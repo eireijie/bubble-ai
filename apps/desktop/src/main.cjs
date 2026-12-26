@@ -1,7 +1,7 @@
 // Bubble AI desktop: the workspace in its own window, plus what only an app on this computer can do:
 // run a hub here, connect this computer as a device for agents (one click, no token to copy), and
 // keep both going from the menu bar after the window closes.
-const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, session, shell, Notification, systemPreferences } = require("electron");
+const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, session, shell, Notification, systemPreferences } = require("electron");
 const permissions = require("./permissions.cjs");
 const fullAccess = require("./full-access.cjs");
 const { desktopVersion } = require("./version.cjs");
@@ -27,6 +27,7 @@ const { Discovery, JoinClient } = require("./join.cjs");
 const { createRemoval, WORD: REMOVAL_WORD } = require("./removal.cjs");
 const { onOrigin, isPage, mainFrameUrl, isRemoteDesktopLink, isObsidianLink } = require("./trust.cjs");
 const downloads = require("./downloads.cjs");
+const { createQuitSave } = require("./quit-save.cjs");
 const { createListenBridge, helperPath } = require("./listen.cjs");
 const { handsPath } = require("./hands.cjs");
 
@@ -197,6 +198,8 @@ function createWindow() {
     e.preventDefault();
     win.setTitle(title.replaceAll("Bubble AI", identity.name));
   });
+  // already given time to save (quit-save.cjs): what's left is kept on this device, so don't stay open for it
+  win.webContents.on("will-prevent-unload", (e) => { if (quitting) e.preventDefault(); });
   // closing the window keeps Bubble AI (and its hub and device) running from the menu bar
   win.on("close", (e) => {
     if (quitting) return;
@@ -1386,8 +1389,16 @@ app.whenReady().then(async () => {
 
 app.on("activate", () => { if (startupComplete) showWindow(); });
 app.on("window-all-closed", () => {}); // stays in the menu bar
+let shutdownAt = 0; // when this Mac last began to log out or shut down
+if (process.platform === "darwin") powerMonitor?.on?.("shutdown", () => { shutdownAt = Date.now(); });
+const holdQuit = createQuitSave({
+  page: () => (mainWin() && onOrigin(win.webContents.getURL(), hubOrigin) ? win.webContents : null),
+  quit: () => app.quit(),
+  hurry: () => Date.now() - shutdownAt < 60_000,
+});
 app.on("before-quit", (event) => {
   if (removalRunning) return event.preventDefault();
+  if (!removing && holdQuit(event)) return;
   if (!removing && updater.installOnQuit(event)) return;
   quitting = true;
   discovery.cancel();

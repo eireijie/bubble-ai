@@ -49,8 +49,10 @@ export interface ComputerController {
   kind: "user";
   id: string;
   since: string;
-  /** on the shared computer, the agent whose own screen they took; absent: the shared screen, or the only one */
+  /** on the shared computer, the agent whose own screen they took; absent: the whole computer, every screen on it */
   screen?: string;
+  /** taken only to sign an agent's app in, on the shared screen: agents with screens of their own go on */
+  signin?: boolean;
 }
 
 export interface Computer {

@@ -9,7 +9,7 @@ import { closePopup, go, goBack, href, type AgentTab } from "../router.ts";
 import { useFeature, useFeatures } from "../features.ts";
 import { openDm } from "../openDm.ts";
 import { isTopOverlay, toBody, useOverlay } from "../overlays.ts";
-import { useComputerState } from "./computerState.ts";
+import { inControl, useComputerState, useGiveBack } from "./computerState.ts";
 import { LiveScreen, ScreenThumb } from "../components/Screen.tsx";
 import { Ghost } from "../components/Ghost.tsx";
 import { useNarrow } from "../components/SetupShell.tsx";
@@ -376,8 +376,8 @@ function Stage({ agent, computer: c, full, onClose, header, onBig }: { agent: Ag
   const members = useStore((s) => s.members);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const mine = !!me && c.controller?.id === me.user.id;
-  const someoneElse = !!c.controller && !mine;
+  const mine = inControl(c, me?.user.id, agent.id);
+  const someoneElse = !!c.controller && c.controller.id !== me?.user.id;
   const canControl = me?.role !== "guest" && c.online && !c.paused && !someoneElse;
   const live = c.online && !c.paused && c.status !== "stopped" && c.status !== "starting";
   const ownScreenDown = !!c.screens && !c.screens.includes(agent.id);
@@ -410,15 +410,9 @@ function Stage({ agent, computer: c, full, onClose, header, onBig }: { agent: Ag
   const activity = () => {
     if (Date.now() - touched.current < 15_000) return;
     touched.current = Date.now();
-    void api("POST", `/api/computers/${c.id}/control`, { take: true, ...(c.screens ? { agent: agent.id } : {}) }).catch(() => {});
+    void api("POST", `/api/computers/${c.id}/control`, { take: true, still: true, ...(c.screens ? { agent: agent.id } : {}) }).catch(() => {});
   };
-  // leaving gives it back, so the agent isn't stuck waiting on a closed view
-  useEffect(
-    () => () => {
-      if (mineRef.current) void api("POST", `/api/computers/${c.id}/control`, { take: false }).catch(() => {});
-    },
-    [c.id],
-  );
+  useGiveBack(c.id, mine);
   const overlayId = useRef(Symbol("screen")).current;
   useOverlay(overlayId, "screen", full);
   useEffect(() => {

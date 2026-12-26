@@ -250,8 +250,8 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
       },
     },
     safe(async ({ name, role, instructions, handle }) => {
-      const a = (await client.spawnAgent({ name, role, instructions, handle })) as { handle: string };
-      return text(`Created @${a.handle}. Hand it work with task_delegate (to: "@${a.handle}").`);
+      const a = (await client.spawnAgent({ name, role, instructions, handle })) as { handle: string; note?: string };
+      return text(`Created @${a.handle}. ${a.note ? `${a.note} ` : ""}Hand it work with task_delegate (to: "@${a.handle}").`);
     }),
   );
 

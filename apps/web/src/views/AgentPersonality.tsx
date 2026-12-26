@@ -9,6 +9,7 @@ import { useAgentBackground } from "../chatBackground.ts";
 import { KitCard, PillButton } from "../components/kit.tsx";
 import { cx, timeAgo } from "../components/ui.tsx";
 import { useVoiceName } from "./AgentProfile.tsx";
+import { merge } from "./files/doc/merge.ts";
 import { SaveBar } from "./SettingsParts.tsx";
 import { Group, HandleLine, ICON, InPlace, Line, Problem } from "./AgentSections.tsx";
 
@@ -88,6 +89,8 @@ interface Commit {
 /** Its personality (SOUL.md), as text. Whether it may rewrite it itself is a switch under Permissions. */
 export function SoulPanel({ agent, onDirty, active, canEdit = true }: { agent: FullAgent; onDirty: (d: boolean) => void; active: boolean; canEdit?: boolean }) {
   const path = soulPath(agent.id);
+  /** the noteVersion this text was read at (0: not written yet) */
+  const version = useRef(0);
   const [saved, setSaved] = useState<string | null>(null); // null = no soul yet
   const [draft, setDraft] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -95,15 +98,18 @@ export function SoulPanel({ agent, onDirty, active, canEdit = true }: { agent: F
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  /** `sent`: the text just saved. What was typed since goes on top of what's there now. */
+  const load = useCallback(async (sent?: string) => {
     try {
-      const n = await api<{ content: string }>("GET", `/api/vault/note?path=${encodeURIComponent(path)}`);
+      const n = await api<{ content: string; version: number }>("GET", `/api/vault/note?path=${encodeURIComponent(path)}`);
+      version.current = n.version;
       setSaved(n.content);
-      setDraft(n.content);
+      setDraft((d) => (sent === undefined || d === sent ? n.content : (merge(sent, d, n.content, true) as { text: string }).text));
       const h = await api<Commit[]>("GET", `/api/vault/history?path=${encodeURIComponent(path)}`);
       setLast(h[0] ?? null);
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) {
+        version.current = 0;
         setSaved(null);
         setDraft("");
       } else setError((e as Error).message);
@@ -129,9 +135,30 @@ export function SoulPanel({ agent, onDirty, active, canEdit = true }: { agent: F
   const save = async () => {
     setSaving(true);
     setError(null);
+    const put = (content: string, at: number) => api("PUT", "/api/vault/note", { path, content, version: at, message: `Update soul of @${agent.handle}` });
     try {
-      await api("PUT", "/api/vault/note", { path, content: draft, message: `Update soul of @${agent.handle}` });
-      await load();
+      try {
+        await put(draft, version.current);
+      } catch (e) {
+        const status = e instanceof ApiError ? e.status : 0;
+        // deleted since it was read: this writes it again
+        if (status === 404) await put(draft, 0);
+        else if (status !== 409) throw e;
+        else {
+          // changed since it was read (the agent rewrites it too): join the two, or show both
+          const theirs = await api<{ content: string; version: number }>("GET", `/api/vault/note?path=${encodeURIComponent(path)}`);
+          const joined = merge(saved ?? "", draft, theirs.content);
+          if (!joined.ok) {
+            version.current = theirs.version;
+            setSaved(theirs.content);
+            setDraft((merge(saved ?? "", draft, theirs.content, true) as { text: string }).text);
+            setError("Someone else changed the same lines. Both are here: keep what you want, then save.");
+            return false;
+          }
+          await put(joined.text, theirs.version);
+        }
+      }
+      await load(draft);
     } catch (e) {
       setError((e as Error).message);
       return false;

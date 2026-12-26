@@ -7,6 +7,8 @@ struct MemoryNote: Decodable, Identifiable, Hashable {
   var links: [String]?
   var updatedAt: Double?
   var content: String?
+  /** which text this is; saving names the one it started from, so nobody else's words are dropped */
+  var version: Int?
   var backlinks: [String]?
   var access: String?
   var editedBy: String?

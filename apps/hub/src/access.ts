@@ -21,6 +21,7 @@ export class MemoryAccess {
 
   /** An agent as access rules see it: its teams and its role on each. */
   agentViewer(agent: Pick<Agent, "id" | "workspaceId" | "settings">, teams: Team[] = this.store.teams(agent.workspaceId)): Viewer {
+    const maker = agent.settings.parentAgentId ? this.store.agent(agent.settings.parentAgentId) : undefined;
     const mine = teams.filter((t) => t.members.some((m) => m.agentId === agent.id));
     return {
       actor: { kind: "agent", id: agent.id },
@@ -30,6 +31,7 @@ export class MemoryAccess {
         return role ? [{ team: t.name, role }] : [];
       }),
       soulLocked: !!agent.settings.soulLocked,
+      ...(maker ? { maker: this.agentViewer(maker, teams) } : {}),
     };
   }
 }

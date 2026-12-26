@@ -1,4 +1,5 @@
 import type { ClientEvent } from "@bubble-ai/core";
+import { startAfresh } from "./leaving.ts";
 import { heicAsJpeg, photoName } from "./photoName.ts";
 
 const TOKEN_KEY = "wisp.token";
@@ -32,15 +33,18 @@ export class ApiError extends Error {
 /** An error's raw output for Details, when it has one. */
 export const errorDetails = (e: unknown): string | null => (e instanceof ApiError ? e.details : null);
 
-export async function api<T = any>(method: string, path: string, body?: unknown, init: { headers?: Record<string, string>; raw?: BodyInit } = {}): Promise<T> {
+export async function api<T = any>(method: string, path: string, body?: unknown, init: { headers?: Record<string, string>; raw?: BodyInit; keepalive?: boolean } = {}): Promise<T> {
   const token = getToken();
+  const headers: Record<string, string> = {
+    ...(token ? { authorization: `Bearer ${token}` } : {}),
+    ...(body !== undefined ? { "content-type": "application/json" } : {}),
+    ...init.headers,
+  };
+  const sent = headers.authorization?.replace(/^Bearer\s+/i, "") ?? null;
   const res = await fetch(path, {
     method,
-    headers: {
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-      ...(body !== undefined ? { "content-type": "application/json" } : {}),
-      ...init.headers,
-    },
+    ...(init.keepalive ? { keepalive: true } : {}),
+    headers,
     body: init.raw ?? (body !== undefined ? JSON.stringify(body) : undefined),
   });
   const text = await res.text();
@@ -51,9 +55,9 @@ export async function api<T = any>(method: string, path: string, body?: unknown,
     data = { error: text };
   }
   // only sign out when this token is still the one in use: switching organizations revokes the old one while requests may be in flight
-  if (res.status === 401 && token && getToken() === token) {
+  if (res.status === 401 && sent && getToken() === sent) {
     setToken(null);
-    location.reload();
+    startAfresh();
   }
   if (!res.ok) throw new ApiError(data?.error ?? res.statusText, res.status, typeof data?.details === "string" ? data.details : null);
   return data as T;

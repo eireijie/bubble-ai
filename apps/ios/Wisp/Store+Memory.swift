@@ -3,8 +3,11 @@ import Foundation
 extension Store {
   func refreshNotes() async throws { notes = try await fetch { try await $0.get("/api/vault/notes") } }
   func readNote(_ path: String) async throws -> MemoryNote { try await fetch { try await $0.get("/api/vault/note", ["path": path]) } }
-  func saveNote(path: String, content: String, message: String) async throws {
-    try await fetch { try await $0.put("/api/vault/note", ["path": path, "content": content, "message": message]) }
+  /** `version`: the one the text was read at (0 for a new note). The server refuses when the note has changed since, or is there already. */
+  func saveNote(path: String, content: String, message: String, version: Int? = nil) async throws {
+    var body = ["path": AnyEncodable(path), "content": AnyEncodable(content), "message": AnyEncodable(message)]
+    if let version { body["version"] = AnyEncodable(version) }
+    try await fetch { [body] in try await $0.put("/api/vault/note", body) }
     memoryVersion += 1
     do { try await refreshNotes() } catch { recordSyncError(error) }
   }

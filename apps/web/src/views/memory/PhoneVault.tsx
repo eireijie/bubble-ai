@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { ChevronLeft, History, Link2, ListTree, MoreHorizontal, Plus, Search, SlidersHorizontal, Waypoints } from "lucide-react";
 import type { AccessRule } from "@bubble-ai/core";
-import { api } from "../../api.ts";
 import { RoundButton } from "../../components/kit.tsx";
 import { useStore } from "../../store.ts";
 import { go, goBack } from "../../router.ts";
@@ -23,6 +22,7 @@ import { type NoteMeta } from "./Sidebar.tsx";
 import { PhoneBar } from "./parts.tsx";
 import { NewFolderDialog, useGraphShows, useHandoffDot, useNoteTools, usePicks } from "./Workspace.tsx";
 import { GRAPH_TAB, wordCount } from "./vaultLogic.ts";
+import { moveNote } from "./noteSaver.ts";
 
 type Panel = "search" | "handoffs" | "recent" | "tags";
 /** A search asked for from a note (its Search button, a tag): the notes screen opens on it. */
@@ -81,7 +81,7 @@ export function PhoneFiles({
 
   const moveInto = async (from: string, dir: string) => {
     try {
-      await api("POST", "/api/vault/move", { from, to: `${dir ? dir + "/" : ""}${from.split("/").pop()}` });
+      await moveNote(from, `${dir ? dir + "/" : ""}${from.split("/").pop()}`);
       await refresh();
     } catch (e) {
       alert((e as Error).message);

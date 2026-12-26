@@ -100,7 +100,9 @@ The device notices which of these are installed (or, for VNC and Remote Desktop,
 
 Open **Computers** to see every screen, which agents use it, and whether one is **Working**. A computer an agent is using also shows up live in the conversation.
 
-**Take control** sends your mouse and keyboard to the computer. While you have it, agents' clicks and typing are refused (they're told who has it and to wait or ask); they can still take screenshots. **Hand back** gives it back. If you go idle for 10 minutes, control returns to the agents.
+**Take control** sends your mouse and keyboard to the computer. While you have it, agents' clicks and typing are refused (they're told who has it); they can still take screenshots. On the shared computer, taking over one agent's screen holds only that agent; taking over the computer itself (from its own page, the shared screen, or an older app) holds every agent on it, and you can use each one's screen. Signing an agent's app in there opens on the shared screen and holds no agent that has a screen of its own.
+
+**Hand back** gives it back, and so does leaving the screen's page. If you go idle for as long as **Give control back after** says (10 minutes unless changed), control returns to the agents. With no live view open (the window closed, the page lost, or you never opened one), it returns 2 minutes after you last took it, used it or watched it. Removing someone from the workspace ends their control at once. An agent that was refused goes on by itself when control ends, unless you stopped it, said never mind or asked it for something else there since. The chat it was working in says in one line that the computer is free.
 
 Take control is for coordinating with agents on shared computers: anyone in the workspace can watch and control a VM or cloud computer. Your own screen is only ever yours.
 

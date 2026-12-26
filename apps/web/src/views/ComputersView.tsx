@@ -15,7 +15,7 @@ import { ClipboardPanel, FilesPanel, remotePlatform, saveScreenshot, sendFiles, 
 import { AgentAvatar, Button, Field, Input, Menu, Modal, Pill, Textarea, cx } from "../components/ui.tsx";
 
 export { computerState, useComputerState, KIND_ICON, stateColor, activityDot } from "./computerState.ts";
-import { useComputerState, stateColor, isWatchHash, sheetTarget, watchBlock, watchHref, watchedAgent } from "./computerState.ts";
+import { useComputerState, stateColor, sheetTarget, watchBlock, watchHref, watchedAgent, inControl, useGiveBack } from "./computerState.ts";
 
 const onHash = (on: () => void) => {
   window.addEventListener("hashchange", on);
@@ -26,11 +26,6 @@ const onHash = (on: () => void) => {
   };
 };
 
-/** Is the address a computer's live view? It is the computer's own address with /watch after it, which the router reads as the same route, so this reads the address itself. */
-function useWatching(): boolean {
-  return isWatchHash(useSyncExternalStore(onHash, () => location.hash, () => ""));
-}
-
 /** The agent whose own screen the live view shows (#/computers/<id>/watch/<agentId>), if any. */
 function useWatchedAgent(): string | null {
   return watchedAgent(useSyncExternalStore(onHash, () => location.hash, () => ""));
@@ -39,13 +34,13 @@ function useWatchedAgent(): string | null {
 /**
  * Computers: one page of tiles. #/computers/<id> and #/computers/d/<nodeId> open that computer's
  * own page; #/computers/<id>/watch (and teaching a task) is its live view, which
- * gets the whole area.
+ * gets the whole area. `watch` comes from the route this was opened for, not the address: the pop-up
+ * with a computer's own page is still closing while its live view opens.
  */
-export function ComputersView({ computerId, teach, deviceId }: { computerId: string | null; teach: string | null; deviceId?: string | null }) {
+export function ComputersView({ computerId, teach, deviceId, watch }: { computerId: string | null; teach: string | null; deviceId?: string | null; watch?: boolean }) {
   const computers = useStore((s) => s.computers);
   const me = useStore((s) => s.me);
   const [nodes, refreshNodes] = useNodes();
-  const watching = useWatching();
   const watchedScreen = useWatchedAgent();
   const selected = computers.find((c) => c.id === computerId);
 
@@ -61,7 +56,7 @@ export function ComputersView({ computerId, teach, deviceId }: { computerId: str
 
   if (me?.role === "guest") return null;
 
-  if (selected && (teach || watching)) return <ComputerLive key={selected.id} computer={selected} devices={nodes} teach={teach} screenOf={teach ? null : watchedScreen} />;
+  if (selected && (teach || watch)) return <ComputerLive key={selected.id} computer={selected} devices={nodes} teach={teach} screenOf={teach ? null : watchedScreen} />;
 
   const target = sheetTarget({ computerId, deviceId }, nodes, computers, computersChecked);
   return target ? <ComputerSheet key={target.key} target={target} refresh={refreshNodes} /> : <ComputersHome nodes={nodes} />;
@@ -279,13 +274,17 @@ export function ComputerLive({ computer: c, devices, teach, screenOf: wanted = n
   const [filesChanged, setFilesChanged] = useState(0);
   const screen = useRef<LiveScreenHandle>(null);
   const touched = useRef(0);
-  const mine = c.controller?.id === me.user.id;
+  const held = c.controller?.id === me.user.id;
   const canEdit = me.role !== "guest";
   const device = devices?.find((d) => d.id === c.nodeId);
   const on = agents.filter((a) => c.agents.includes(a.id));
   // the shared computer gives each agent a screen of its own: a strip to switch between them
   const ownScreens = !!c.screens && !teach;
   const screenOf = ownScreens && wanted && c.agents.includes(wanted) ? wanted : undefined;
+  const mine = inControl(c, me.user.id, screenOf);
+  // nobody has it, or you do (on another screen): Take over moves it here
+  const free = !c.controller || (held && !mine);
+  const take = { take: true, ...(screenOf ? { agent: screenOf } : {}) };
   const teacher = teach ? agents.find((a) => a.id === teach) : undefined;
   // a device and its own screen are one computer: it goes by the device's name
   const own = c.kind === "device" ? device : undefined;
@@ -296,11 +295,11 @@ export function ComputerLive({ computer: c, devices, teach, screenOf: wanted = n
   // nothing to take over or send files to until its screen is there
   const up = !block && !(c.kind !== "device" && c.status === "error");
 
-  const control = async (take: boolean) => {
+  const control = async (on: boolean) => {
     setBusy(true);
     setError(null);
     try {
-      await api("POST", `/api/computers/${c.id}/control`, { take });
+      await api("POST", `/api/computers/${c.id}/control`, on ? take : { take: false });
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -308,15 +307,11 @@ export function ComputerLive({ computer: c, devices, teach, screenOf: wanted = n
     }
   };
 
-  // leaving the desk gives the computer back, so agents aren't stuck waiting on a closed view
-  useEffect(() => () => {
-    const current = useStore.getState().computers.find((computer) => computer.id === c.id);
-    if (current?.controller?.id === me.user.id) void api("POST", `/api/computers/${c.id}/control`, { take: false }).catch(() => {});
-  }, [c.id, me.user.id]);
+  useGiveBack(c.id, mine);
 
   // teaching needs control
   useEffect(() => {
-    if (teacher && c.online && !c.controller) control(true);
+    if (teacher && c.online && free) control(true);
   }, [teacher?.id, c.online]);
 
   const canControl = canEdit && c.online && !c.paused && up;
@@ -381,7 +376,7 @@ export function ComputerLive({ computer: c, devices, teach, screenOf: wanted = n
                 Hand back
               </Button>
             ) : (
-              <Button variant="primary" className="h-8! shrink-0" disabled={busy || !!c.controller} onClick={() => void control(true)}>
+              <Button variant="primary" className="h-8! shrink-0" disabled={busy || !free} onClick={() => void control(true)}>
                 Take over
               </Button>
             ))}
@@ -432,12 +427,12 @@ export function ComputerLive({ computer: c, devices, teach, screenOf: wanted = n
             noRing
             compact
             onInput={teacher ? (i) => screen.current && teachSink.current?.(i) : undefined}
-            onTakeControl={canControl && !c.controller && !teacher ? () => void control(true) : undefined}
+            onTakeControl={canControl && free && !teacher ? () => void control(true) : undefined}
             onActivity={() => {
               // VNC input skips the hub, so say now and then that you're still using it
               if (Date.now() - touched.current < 15_000) return;
               touched.current = Date.now();
-              void api("POST", `/api/computers/${c.id}/control`, { take: true }).catch(() => {});
+              void api("POST", `/api/computers/${c.id}/control`, { ...take, still: true }).catch(() => {});
             }}
           />
           )}

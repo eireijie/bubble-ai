@@ -353,7 +353,7 @@ function Workspace() {
       case "computers": {
         const computers = (
           <div data-tour="computers-page" className="contents">
-            <ComputersView computerId={route.computerId} teach={route.teach ?? null} deviceId={route.deviceId ?? null} />
+            <ComputersView computerId={route.computerId} teach={route.teach ?? null} deviceId={route.deviceId ?? null} watch={route.watch} />
           </div>
         );
         // one computer or device has its own Back to the list; the list itself is a tab on phones

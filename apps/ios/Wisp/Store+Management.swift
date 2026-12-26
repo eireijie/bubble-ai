@@ -210,16 +210,18 @@ extension Store {
     try await fetch { try await $0.get("/api/agents/\(id)/runs") }
   }
 
-  func personality(_ id: String) async throws -> String {
-    struct Note: Decodable { var content: String }
-    do {
-      let note: Note = try await fetch { try await $0.get("/api/vault/note", ["path": "agents/\(id)/SOUL.md"]) }
-      return note.content
-    } catch let error as API.Failure where error.status == 404 { return "" }
+  /** `version`: which text this is, named again when saving it (0: nothing written yet). */
+  struct Personality: Decodable { var content: String; var version: Int? }
+
+  func personality(_ id: String) async throws -> Personality {
+    do { return try await fetch { try await $0.get("/api/vault/note", ["path": "agents/\(id)/SOUL.md"]) } }
+    catch let error as API.Failure where error.status == 404 { return Personality(content: "", version: 0) }
   }
 
-  func savePersonality(_ agent: Agent, content: String) async throws {
-    try await fetch { try await $0.put("/api/vault/note", ["path": "agents/\(agent.id)/SOUL.md", "content": content, "message": "Update soul of @\(agent.handle)"]) }
+  func savePersonality(_ agent: Agent, content: String, version: Int? = nil) async throws {
+    var body = ["path": AnyEncodable("agents/\(agent.id)/SOUL.md"), "content": AnyEncodable(content), "message": AnyEncodable("Update soul of @\(agent.handle)")]
+    if let version { body["version"] = AnyEncodable(version) }
+    try await fetch { [body] in try await $0.put("/api/vault/note", body) }
   }
 
   func harnessState(_ id: String) async throws -> HarnessState {

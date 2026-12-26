@@ -25,7 +25,11 @@ export function AgentsCard({ notes, rules, onEdit, onOpen, refresh }: { notes: N
     setBusy(true);
     setFailed(null);
     try {
-      if (!note) await api("PUT", "/api/vault/note", { path: AGENTS_NOTE, content: "# For every agent\n\n" });
+      // already made somewhere else is fine: it opens as it is
+      if (!note)
+        await api("PUT", "/api/vault/note", { path: AGENTS_NOTE, content: "# For every agent\n\n", version: 0 }).catch((e: { status?: number }) => {
+          if (e.status !== 409) throw e;
+        });
       const start = startEveryone();
       if (!on && may) await api(start.method, start.path, start.body);
       if (!note || (!on && may)) await refresh();

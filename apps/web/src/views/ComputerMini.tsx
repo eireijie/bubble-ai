@@ -4,7 +4,7 @@ import { api } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
 import { ScreenThumb } from "../components/Screen.tsx";
 import { PillButton } from "../components/kit.tsx";
-import { useComputerState, watchBlock, watchHref } from "./computerState.ts";
+import { inControl, useComputerState, watchBlock, watchHref } from "./computerState.ts";
 import "../components/ComputerCard.css";
 
 /** "https://hollismill.example/orders?x=1" → "hollismill.example/orders" */
@@ -31,17 +31,18 @@ export function ComputerMini({ computer, request, agentName, agentId }: { comput
   const ask = request ?? (computer.help && computer.help.agentId === agentId ? computer.help.request : undefined);
   const asking = !!ask && !!computer.help;
   const controller = computer.controller;
-  const mine = !!controller && controller.id === me?.user.id;
+  const held = !!controller && controller.id === me?.user.id;
+  const mine = inControl(computer, me?.user.id, agentId);
   const block = watchBlock(computer);
   // the same rule as the computer's own page: nothing to take over until its screen is there, and never a device's own
-  const canControl = !!me && me.role !== "guest" && computer.kind !== "device" && computer.online && !computer.paused && !block && computer.status !== "error" && (!controller || mine);
+  const canControl = !!me && me.role !== "guest" && computer.kind !== "device" && computer.online && !computer.paused && !block && computer.status !== "error" && (!controller || held);
 
   // its latest move on this computer, while it's fresh; else the tool its run is on
   const act = computer.activity;
   const moved = act && act.agentId === agentId && Date.now() - new Date(act.at).getTime() < 60_000 ? act.text : null;
   const doing = ask || moved || (run?.last ? plainStep(run.last.name, run.last.input) : "Using its computer");
   // why it can't be used right now, or who has it, after whose it is
-  const why = asking ? "Needs you" : state.working || state.label === "Ready" ? (ask ? "Helped" : null) : state.label;
+  const why = asking ? "Needs you" : state.working || state.label === "Ready" || (held && !mine) ? (ask ? "Helped" : null) : state.label;
 
   const control = async (take: boolean) => {
     setBusy(true);

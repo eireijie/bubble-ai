@@ -1,12 +1,51 @@
 import { useEffect, useState } from "react";
 import { Cloud, Laptop, Monitor } from "lucide-react";
 import { harnessInfo, type Agent, type DeviceCapabilities, type DeviceRole } from "@bubble-ai/core";
+import { api } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
 import type { DeviceInfo } from "../devices.ts";
 import { href } from "../router.ts";
 import { decodeOrRaw } from "../decode.ts";
 
 export type Tone = "neutral" | "ok" | "warn" | "bad" | "info";
+
+/**
+ * Are you in control of this screen: `agentId`'s own on the shared computer, or with none named the
+ * shared one? The whole computer has every screen, unless you took it only to sign an app in.
+ */
+export function inControl(c: ComputerInfo, meId: string | undefined, agentId?: string): boolean {
+  const has = c.controller;
+  if (!meId || has?.id !== meId) return false;
+  return !c.screens || (has.screen ? has.screen === agentId : !agentId || !has.signin);
+}
+
+/** The live views of each computer open in this window, and the computers you were in control of in one. */
+const openViews = new Map<string, number>();
+const hadControl = new Set<string>();
+/** Another view of the same computer opening within this long is you staying on it. */
+const LEAVE_MS = 1000;
+
+/**
+ * Leaving a computer's live view gives it back, so agents aren't stuck waiting on a closed page. Not
+ * while another view of it is open here, or opens right after: one screen moves between the chat's
+ * side, a full window and its own page.
+ */
+export function useGiveBack(computerId: string, mine: boolean) {
+  useEffect(() => {
+    if (mine) hadControl.add(computerId);
+  }, [computerId, mine]);
+  useEffect(() => {
+    openViews.set(computerId, (openViews.get(computerId) ?? 0) + 1);
+    return () => {
+      openViews.set(computerId, openViews.get(computerId)! - 1);
+      setTimeout(() => {
+        if (openViews.get(computerId) || !hadControl.delete(computerId)) return;
+        const { me, computers } = useStore.getState();
+        if (me && computers.find((c) => c.id === computerId)?.controller?.id === me.user.id) void api("POST", `/api/computers/${computerId}/control`, { take: false, left: true }).catch(() => {});
+      }, LEAVE_MS);
+    };
+  }, [computerId]);
+}
 
 /** How a computer is doing, in a word or two, for cards and headers. */
 export function computerState(c: ComputerInfo, meId: string | undefined, agents: Agent[], memberName: (id: string) => string): { label: string; tone: Tone; working: boolean } {
@@ -114,7 +153,6 @@ export function computerTiles(devices: DeviceInfo[], computers: ComputerInfo[], 
  * agent's own screen on the shared computer #/computers/<id>/watch/<agentId>.
  */
 export const watchHref = (computerId: string, agentId?: string | null) => `${href({ view: "computers", computerId })}/watch${agentId ? `/${encodeURIComponent(agentId)}` : ""}`;
-export const isWatchHash = (hash: string) => /^#\/computers\/[^/]+\/watch(\/[^/]+)?\/?$/.test(hash);
 /** The agent whose own screen a live-view address is for, if any. */
 export const watchedAgent = (hash: string): string | null => {
   const m = hash.match(/^#\/computers\/[^/]+\/watch\/([^/?]+)/);

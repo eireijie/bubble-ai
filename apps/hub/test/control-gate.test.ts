@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
@@ -42,6 +42,7 @@ class FakeHost extends ComputerHost {
     type: async () => {},
     key: async () => {},
     open: async () => {},
+    openSignIn: async () => {},
     start: async () => {},
     stop: async () => {},
     status: async () => ({ status: "ready" as const, detail: "" }),
@@ -150,8 +151,8 @@ function viewer(ws: WebSocket, conn: Conn, closed: Promise<{ code: number; reaso
   };
 }
 
-const control = (who: WispClient, id: string, take: boolean, agent?: string) => who.request("POST", `/api/computers/${id}/control`, { take, ...(agent ? { agent } : {}) });
-const held = (id: string) => (hub.computers as any).control.get(id) as { touched: number; screen?: string } | undefined;
+const control = (who: WispClient, id: string, take: boolean, agent?: string, still?: boolean) => who.request("POST", `/api/computers/${id}/control`, { take, ...(agent ? { agent } : {}), ...(still ? { still } : {}) });
+const held = (id: string) => (hub.computers as any).control.get(id) as { id: string; touched: number; seen?: number; screen?: string } | undefined;
 
 beforeAll(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "bubble-gate-"));
@@ -284,15 +285,62 @@ describe("a live view and who has control", () => {
     const v = await watch(owner, sharedId, nova.id);
     await control(owner, sharedId, true, nova.id);
     expect(await v.typed(key(CTRL, true))).toEqual(key(CTRL, true));
-    held(sharedId)!.touched -= 29_000;
+    held(sharedId)!.touched -= 9 * 60_000;
     await v.typed(key(0x61, true));
     await expect(nova.api.request("POST", "/api/computers/mine/act", { action: { action: "click", x: 1, y: 1 } })).rejects.toThrow(/Me is using Shared/);
-    // left alone for half a minute, the agent has it back, and what was held comes up
-    held(sharedId)!.touched -= 31_000;
+    // left alone for as long as "Give control back after" says, the agent has it back, and what was held comes up
+    held(sharedId)!.touched -= 11 * 60_000;
     await nova.api.request("POST", "/api/computers/mine/act", { action: { action: "click", x: 1, y: 1 } });
     expect(await v.upTo(key(CTRL, false))).toEqual(Buffer.concat([key(0x61, false), key(CTRL, false)]));
     expect(held(sharedId)).toBeUndefined();
     v.ws.close();
+  });
+
+  it("keeps agents waiting as long as Give control back after says", async () => {
+    await owner.request("PUT", "/api/settings/computers", { controlIdleMinutes: 30 });
+    const v = await watch(owner, sharedId, nova.id);
+    await control(owner, sharedId, true, nova.id);
+    const free = () => nova.api.request("GET", "/api/computers/mine/free");
+    held(sharedId)!.touched -= 29 * 60_000;
+    await expect(free()).rejects.toMatchObject({ status: 409 });
+    held(sharedId)!.touched -= 2 * 60_000;
+    await expect(free()).resolves.toEqual({ ok: true });
+    await owner.request("PUT", "/api/settings/computers", { controlIdleMinutes: 10 });
+    v.ws.close();
+  });
+
+  it("doesn't keep agents waiting long for someone whose view closed without handing back", async () => {
+    const free = () => nova.api.request("GET", "/api/computers/mine/free");
+    const v = await watch(owner, sharedId, nova.id);
+    await control(owner, sharedId, true, nova.id);
+    held(sharedId)!.touched -= 3 * 60_000;
+    // still watching: only the idle time counts
+    await expect(free()).rejects.toMatchObject({ status: 409 });
+    v.ws.close();
+    await waitFor(() => held(sharedId)?.seen);
+    // a moment's grace to come back (a phone fetching a sign-in code, a reload)
+    await expect(free()).rejects.toMatchObject({ status: 409 });
+    held(sharedId)!.seen! -= 3 * 60_000;
+    held(sharedId)!.touched -= 3 * 60_000;
+    // back again: a new view means they're here
+    const again = await watch(owner, sharedId, nova.id);
+    await expect(free()).rejects.toMatchObject({ status: 409 });
+    again.ws.close();
+    await waitFor(() => (held(sharedId)!.seen! > Date.now() - 60_000 ? true : undefined));
+    held(sharedId)!.seen! -= 3 * 60_000;
+    // the sweep gives it back too, so the page doesn't go on saying they have it
+    (hub.computers as any).sweep();
+    expect(held(sharedId)).toBeUndefined();
+    await expect(free()).resolves.toEqual({ ok: true });
+  });
+
+  it("holds an agent whose action was already waiting its turn when you took over", async () => {
+    const spy = vi.spyOn(hub.computers, "takeScreen").mockImplementationOnce(async () => void (await control(owner, sharedId, true, nova.id)));
+    acted.length = 0;
+    await expect(nova.api.request("POST", "/api/computers/mine/act", { action: { action: "click", x: 1, y: 1 } })).rejects.toThrow(/Me is using Shared/);
+    expect(acted).toEqual([]);
+    spy.mockRestore();
+    await control(owner, sharedId, false);
   });
 
   it("releases what's held when control runs out unused", async () => {
@@ -345,6 +393,25 @@ describe("a live view and who has control", () => {
 });
 
 describe("each agent's own screen", () => {
+  it("holds every agent, and has every screen, when control is of the computer as a whole", async () => {
+    const onPip = await watch(owner, sharedId, pip.id);
+    // the Computers page and the iPhone app name no agent's screen
+    await control(owner, sharedId, true);
+    for (const who of [nova, pip]) {
+      await expect(who.api.request("GET", "/api/computers/mine/free")).rejects.toMatchObject({ status: 409 });
+      await expect(who.api.request("POST", "/api/computers/mine/act", { action: { action: "click", x: 1, y: 1 } })).rejects.toThrow(/Me is using Shared/);
+    }
+    expect(await onPip.typed(key(0x61, true), key(0x61, false))).toEqual(Buffer.concat([key(0x61, true), key(0x61, false)]));
+    // using one agent's screen doesn't let go of the others
+    await control(owner, sharedId, true, pip.id);
+    await expect(nova.api.request("GET", "/api/computers/mine/free")).rejects.toMatchObject({ status: 409 });
+    await control(owner, sharedId, false);
+    // the live view saying you're still using it, arriving late, doesn't take it again
+    await control(owner, sharedId, true, undefined, true);
+    expect(held(sharedId)).toBeUndefined();
+    onPip.ws.close();
+  });
+
   it("control of one agent's screen doesn't reach another's", async () => {
     const onNova = await watch(owner, sharedId, nova.id);
     const onPip = await watch(owner, sharedId, pip.id);
@@ -376,9 +443,9 @@ describe("each agent's own screen", () => {
     expect(await onNova.typed(key(0x61, true))).toEqual(Buffer.alloc(0));
     expect(await onPip.typed(key(0x61, true), key(0x61, false))).toEqual(Buffer.concat([key(0x61, true), key(0x61, false)]));
     expect((await owner.request<{ text: string }[]>("GET", `/api/computers/${sharedId}/log`)).map((l) => l.text)).toContain("Took control of pip's screen");
-    // the shared screen, named by no one's agent
+    // the whole computer, which names no agent's screen, and has them all
     expect((await control(owner, sharedId, true)).controller).not.toHaveProperty("screen");
-    expect(await onPip.typed(key(0x62, true))).toEqual(Buffer.alloc(0));
+    expect(await onNova.typed(key(0x62, true), key(0x62, false))).toEqual(Buffer.concat([key(0x62, true), key(0x62, false)]));
     await control(owner, sharedId, false);
     onNova.ws.close();
     onPip.ws.close();
@@ -389,13 +456,263 @@ describe("each agent's own screen", () => {
     await expect(free(nova.api)).resolves.toEqual({ ok: true });
     await nova.api.computerHelp("Sign in to the shop for me.");
     await control(owner, sharedId, true, nova.id);
-    await expect(free(nova.api)).rejects.toMatchObject({ status: 409, message: "Me is using Shared right now. Wait until they hand it back (you'll hear from them), or ask them in chat." });
+    await expect(free(nova.api)).rejects.toMatchObject({ status: 409, message: "Me is using Shared right now, so nothing was done. Tell them you're waiting, or try again later." });
     await expect(free(pip.api)).resolves.toEqual({ ok: true });
-    held(sharedId)!.touched -= 31_000;
+    held(sharedId)!.touched -= 11 * 60_000;
     await expect(free(nova.api)).resolves.toEqual({ ok: true });
     expect((await owner.request("GET", `/api/computers/${sharedId}`)).controller).toBeNull();
     // it went ahead, so it no longer needs the hand it asked for
     expect((await owner.request("GET", `/api/computers/${sharedId}`)).help).toBeNull();
     await expect(free(owner)).rejects.toThrow(/agents only/);
+  });
+});
+
+describe("signing an agent's app in", () => {
+  it("opens on the shared screen and holds nobody who has a screen of their own", async () => {
+    await owner.request("POST", `/api/agents/${nova.id}/signin`);
+    expect((await owner.request("GET", `/api/computers/${sharedId}`)).controller).toMatchObject({ kind: "user" });
+    for (const who of [nova, pip]) await expect(who.api.request("GET", "/api/computers/mine/free")).resolves.toEqual({ ok: true });
+    // the person can type there, and saying they're still there doesn't turn it into a hold on everyone
+    acted.length = 0;
+    await control(owner, sharedId, true, undefined, true);
+    const type = (agent?: string) => owner.request("POST", `/api/computers/${sharedId}/act`, { action: { action: "type", text: "hi" }, ...(agent ? { agent } : {}) });
+    await type();
+    await expect(type(nova.id)).rejects.toThrow(/take control/);
+    expect(acted).toEqual([{ action: "type", screen: undefined }]);
+    await expect(nova.api.request("GET", "/api/computers/mine/free")).resolves.toEqual({ ok: true });
+    // pressing Take over does
+    await control(owner, sharedId, true);
+    await expect(nova.api.request("GET", "/api/computers/mine/free")).rejects.toMatchObject({ status: 409 });
+    await control(owner, sharedId, false);
+  });
+
+  it("doesn't let go of a hold on the whole computer", async () => {
+    await control(owner, sharedId, true);
+    await owner.request("POST", `/api/agents/${nova.id}/signin`);
+    await expect(pip.api.request("GET", "/api/computers/mine/free")).rejects.toMatchObject({ status: 409 });
+    await control(owner, sharedId, false);
+  });
+
+  it("holds the agent where agents have no screens of their own", async () => {
+    const screens = (supported: boolean) => (daemon as unknown as { send: (m: unknown) => void }).send({ type: "agent_screens", computerId: sharedId, supported, agents: [] });
+    screens(false);
+    await waitFor(() => !hub.computers.view(hub.store.computer(sharedId)!).screens);
+    await owner.request("POST", `/api/agents/${nova.id}/signin`);
+    await expect(nova.api.request("GET", "/api/computers/mine/free")).rejects.toMatchObject({ status: 409 });
+    await control(owner, sharedId, false);
+    screens(true);
+    await waitFor(() => hub.computers.view(hub.store.computer(sharedId)!).screens);
+  });
+});
+
+describe("leaving a screen's page", () => {
+  it("gives the computer back once no other window of theirs has it open", async () => {
+    const other = await watch(owner, sharedId, nova.id);
+    const leave = () => owner.request("POST", `/api/computers/${sharedId}/control`, { take: false, left: true });
+    await control(owner, sharedId, true);
+    expect((await leave()).controller).toMatchObject({ kind: "user" });
+    other.ws.close();
+    await other.closed;
+    await waitFor(() => !hub.computers.isViewing(sharedId, held(sharedId)!.id));
+    expect((await leave()).controller).toBeNull();
+  });
+});
+
+describe("control with no live view open", () => {
+  const free = () => nova.api.request("GET", "/api/computers/mine/free");
+
+  it("ends a couple of minutes after it was taken or last used", async () => {
+    await control(owner, sharedId, true, nova.id);
+    held(sharedId)!.touched -= 60_000;
+    await expect(free()).rejects.toMatchObject({ status: 409 });
+    held(sharedId)!.touched -= 2 * 60_000;
+    await expect(free()).resolves.toEqual({ ok: true });
+  });
+
+  it("goes on while its picture is being asked for (the iPhone app watches that way)", async () => {
+    await control(owner, sharedId, true, nova.id);
+    held(sharedId)!.touched -= 5 * 60_000;
+    const login = (owner as unknown as { opts: { token: string } }).opts.token;
+    expect((await fetch(`${url}/api/computers/${sharedId}/screen`, { headers: { authorization: `Bearer ${login}` } })).status).toBe(200);
+    await expect(free()).rejects.toMatchObject({ status: 409 });
+    await control(owner, sharedId, false);
+  });
+});
+
+describe("an agent that was refused", () => {
+  let me: string;
+  let ws: string;
+  const dm = (agent: string) => hub.store.dmChannel(ws, me, agent).id;
+  const lines = async (chat: string) => (await owner.messages(chat, { limit: 50 })).messages.filter((m) => m.author.id === "system").map((m) => (m.parts[0] as { text: string }).text);
+  /** How often it was woken, and for whom. */
+  const woken = (agent: string) => (hub.store.db.prepare("SELECT r.requested_by AS who FROM runs r JOIN messages m ON m.id = r.trigger_message_id WHERE r.agent_id = ? AND m.author_id = 'system'").all(agent) as { who: string }[]).map((r) => r.who);
+  const say = (channelId: string, body: string, author = me, threadId: string | null = null) => hub.store.insertMessage({ channelId, threadId, author: { kind: "user", id: author }, body });
+  /** A run of its own, asked for in this chat, that tries the computer while someone has it. */
+  const asked = (agent: typeof nova, o: { chat?: string; kind?: "background" } = {}) => {
+    const channelId = o.chat ?? dm(agent.id);
+    const id = hub.store.createRun({ agentId: agent.id, channelId, threadId: null, triggerMessageId: say(channelId, `${o.chat ? `@${hub.store.agent(agent.id)!.handle} ` : ""}click the button`).id, hop: 0, requestedBy: me, ...(o.kind ? { kind: o.kind } : {}) });
+    hub.store.setRunStatus(id, "running");
+    return { id, end: (how: "done" | "cancelled" = "done") => (hub.store.setRunStatus(id, how), hub.computers.runEnded(id)) };
+  };
+  const tries = (who: typeof nova) => who.api.request("GET", "/api/computers/mine/free").then(() => "", (e) => (e as Error).message);
+  /** Refused while the owner has the whole computer, and its run is over. */
+  const refused = async (agent: typeof nova, o: Parameters<typeof asked>[1] = {}) => {
+    const run = asked(agent, o);
+    expect(await tries(agent)).toMatch(/is using Shared/);
+    run.end();
+    return run;
+  };
+  const takeOver = () => control(owner, sharedId, true);
+  const handBack = () => control(owner, sharedId, false);
+
+  beforeEach(async () => {
+    ws = hub.store.agent(nova.id)!.workspaceId;
+    me = hub.store.members(ws).find((m) => m.role === "owner")!.id;
+    await handBack();
+    for (const t of ["runs", "messages"]) hub.store.db.prepare(`DELETE FROM ${t}`).run();
+  });
+
+  it("hears that it will, and is woken once when the computer is handed back", async () => {
+    const run = asked(nova);
+    await takeOver();
+    expect(await tries(nova)).toMatch(/Tell them you're waiting\. You'll hear when it's free/);
+    await tries(nova);
+    run.end();
+    await handBack();
+    expect(await lines(dm(nova.id))).toEqual(["Me handed Shared back."]);
+    expect(woken(nova.id)).toEqual([me]);
+    await takeOver();
+    await handBack();
+    expect(woken(nova.id)).toHaveLength(1);
+  });
+
+  it("is woken when control runs out, or moves to another agent's screen", async () => {
+    await control(owner, sharedId, true, nova.id);
+    await refused(nova);
+    held(sharedId)!.touched -= 11 * 60_000;
+    (hub.computers as any).sweep();
+    expect(await lines(dm(nova.id))).toEqual(["Shared is free again."]);
+    await control(owner, sharedId, true, nova.id);
+    await refused(nova);
+    await control(owner, sharedId, true, pip.id);
+    expect(woken(nova.id)).toHaveLength(2);
+    await handBack();
+    expect(woken(nova.id)).toHaveLength(2);
+  });
+
+  it("is woken in every chat it was refused in, and two agents in one chat read one line", async () => {
+    const team = (await owner.request("POST", "/api/channels", { name: "ops", members: [{ kind: "agent", id: nova.id }, { kind: "agent", id: pip.id }] })).id;
+    await takeOver();
+    await refused(nova);
+    await refused(nova, { chat: team });
+    await refused(pip, { chat: team });
+    await handBack();
+    expect(await lines(dm(nova.id))).toEqual(["Me handed Shared back."]);
+    expect(await lines(team)).toEqual(["Me handed Shared back."]);
+    expect([woken(nova.id).length, woken(pip.id).length]).toEqual([2, 1]);
+  });
+
+  it("does the work once when the computer comes back while it's still working", async () => {
+    await takeOver();
+    const again = asked(nova);
+    await tries(nova);
+    await handBack();
+    expect(await tries(nova)).toBe("");
+    again.end();
+    expect(woken(nova.id)).toEqual([]);
+
+    // it didn't try again by itself: woken once it's done, unless the computer was taken again
+    await takeOver();
+    const waits = asked(pip);
+    await tries(pip);
+    await handBack();
+    expect(woken(pip.id)).toEqual([]);
+    await takeOver();
+    waits.end();
+    expect(woken(pip.id)).toEqual([]);
+    await handBack();
+    expect(woken(pip.id)).toEqual([me]);
+
+    await takeOver();
+    const last = asked(nova);
+    await tries(nova);
+    await handBack();
+    last.end();
+    expect(woken(nova.id)).toEqual([me]);
+  });
+
+  it("isn't woken once the person called it off, asked it for something else there or took their message back", async () => {
+    const quiet = async (then: (run: { id: string }) => void) => {
+      await takeOver();
+      then(await refused(nova));
+      await handBack();
+      expect(woken(nova.id)).toEqual([]);
+    };
+    for (const off of ["never mind, don't do it", "/stop", "/new tell me a joke"]) await quiet(() => say(dm(nova.id), off));
+    await quiet(() => asked(nova).end());
+    await quiet((run) => hub.store.setRunStatus(run.id, "cancelled"));
+    await quiet((run) => hub.store.deleteMessage(hub.store.run(run.id)!.triggerMessageId));
+  });
+
+  it("goes on after other talk in a team's chat, but not once it's called off there", async () => {
+    const team = (await owner.request("POST", "/api/channels", { name: "sales", members: [{ kind: "agent", id: nova.id }, { kind: "agent", id: pip.id }] })).id;
+    const sam = hub.store.members(ws).find((m) => m.email === "m@example.com")!.id;
+    const after = async (...said: [string, string?][]) => {
+      const before = woken(nova.id).length;
+      await takeOver();
+      await refused(nova, { chat: team });
+      for (const [body, author] of said) say(team, body, author);
+      await handBack();
+      return woken(nova.id).length > before;
+    };
+    expect(await after(["lunch?"], ["@pip never mind"], ["@pip /stop"], ["never mind", sam])).toBe(true);
+    for (const off of ["never mind", "@nova stop", "@nova /stop"]) expect(await after([off]), off).toBe(false);
+  });
+
+  it("isn't woken where it no longer is, or when it moved to another computer", async () => {
+    const team = (await owner.request("POST", "/api/channels", { name: "old", members: [{ kind: "agent", id: nova.id }, { kind: "agent", id: pip.id }] })).id;
+    await takeOver();
+    await refused(nova, { chat: team });
+    await owner.request("DELETE", `/api/channels/${team}/members/agent/${nova.id}`);
+    await refused(pip);
+    hub.store.updateAgent(pip.id, { computerId: vmId });
+    await handBack();
+    hub.store.updateAgent(pip.id, { computerId: sharedId });
+    expect([...woken(nova.id), ...woken(pip.id)]).toEqual([]);
+
+    // only mentioned there, it never was in it
+    await takeOver();
+    await refused(nova, { chat: team });
+    await handBack();
+    expect(woken(nova.id)).toEqual([me]);
+  });
+
+  it("isn't woken if it asked for that hand, or was checking on its own", async () => {
+    const run = asked(nova);
+    await nova.api.computerHelp("Sign in for me.");
+    await takeOver();
+    await tries(nova);
+    run.end();
+    await handBack();
+    expect(woken(nova.id)).toEqual([]);
+
+    const check = asked(nova, { kind: "background" });
+    await takeOver();
+    expect(await tries(nova)).not.toMatch(/You'll hear/);
+    check.end();
+    await handBack();
+    expect(woken(nova.id)).toEqual([]);
+  });
+
+  it("is woken at once when the person who had control is removed", async () => {
+    await owner.request("POST", "/api/members", { email: "gone@example.com", name: "Gone", password: "password123", role: "member" });
+    const login = await (await fetch(url + "/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "gone@example.com", password: "password123" }) })).json();
+    const gone = new WispClient({ url, token: login.token });
+    const goneId = (await owner.request<{ id: string; email: string }[]>("GET", "/api/members")).find((m) => m.email === "gone@example.com")!.id;
+    await control(gone, sharedId, true, nova.id);
+    await refused(nova);
+    await owner.request("DELETE", `/api/members/${goneId}`);
+    expect(held(sharedId)).toBeUndefined();
+    expect(await lines(dm(nova.id))).toEqual(["Shared is free again."]);
   });
 });

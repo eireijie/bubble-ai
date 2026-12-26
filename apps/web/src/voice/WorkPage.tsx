@@ -9,7 +9,7 @@ import { Ghost } from "../components/Ghost.tsx";
 import { LiveScreen } from "../components/Screen.tsx";
 import { AgentAvatar, Menu, cx } from "../components/ui.tsx";
 import { startComputer } from "../views/ComputersParts.tsx";
-import { watchBlock } from "../views/computerState.ts";
+import { inControl, useGiveBack, watchBlock } from "../views/computerState.ts";
 import { AskPill } from "./ask.tsx";
 import { barLook } from "./barLook.ts";
 import { CallTrouble, CallTyping, useCallNow } from "./CallScreen.tsx";
@@ -93,18 +93,16 @@ function OwnWindow({ agent, computer: c }: { agent: Agent; computer: ComputerInf
   const [frame, setFrame] = useState<{ width: number; height: number; page?: { url: string } } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const mine = c.controller?.id === me.user.id;
+  const mine = inControl(c, me.user.id, agent.id);
   const block = watchBlock(c, undefined);
   const up = c.online && !c.paused && !block;
   const run = async (what: () => Promise<unknown>) => {
     setBusy(true); setError("");
     try { await what(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
-  const control = (take: boolean) => run(() => api("POST", `/api/computers/${c.id}/control`, { take }));
-  // leaving gives it back, so the agent isn't stuck waiting on a page that's gone
-  useEffect(() => () => {
-    if (useStore.getState().computers.find((x) => x.id === c.id)?.controller?.id === me.user.id) void api("POST", `/api/computers/${c.id}/control`, { take: false }).catch(() => {});
-  }, [c.id, me.user.id]);
+  // on the shared computer it's this agent's screen on the page, so that's the one taken
+  const control = (take: boolean) => run(() => api("POST", `/api/computers/${c.id}/control`, { take, ...(c.screens ? { agent: agent.id } : {}) }));
+  useGiveBack(c.id, mine);
   const point = c.activity?.agentId === agent.id ? c.activity.point : undefined;
   const page = host(frame?.page?.url);
   return (
@@ -116,7 +114,7 @@ function OwnWindow({ agent, computer: c }: { agent: Agent; computer: ComputerInf
           {page && <span className="flex h-7 min-w-0 max-w-[420px] items-center gap-2 rounded-full bg-card px-3.5 text-[13px] text-muted"><Lock size={12} className="shrink-0" aria-hidden /><span className="truncate">{page}</span></span>}
         </span>
         {me.role !== "guest" && up && (
-          <button type="button" disabled={busy || (!!c.controller && !mine)} onClick={() => void control(!mine)} className={cx("btn h-[30px]! shrink-0 max-md:ml-auto max-md:h-9!", mine ? "btn-primary" : "btn-secondary")}><Hand size={16} aria-hidden />{mine ? "Hand back" : "Take over"}</button>
+          <button type="button" disabled={busy || (!!c.controller && c.controller.id !== me.user.id)} onClick={() => void control(!mine)} className={cx("btn h-[30px]! shrink-0 max-md:ml-auto max-md:h-9!", mine ? "btn-primary" : "btn-secondary")}><Hand size={16} aria-hidden />{mine ? "Hand back" : "Take over"}</button>
         )}
       </header>
       <div className={cx("relative w-full bg-black", mine && "ring-[3px] ring-inset ring-info")} style={{ aspectRatio: `${frame?.width ?? 1280} / ${frame?.height ?? 800}`, maxHeight: "min(700px, calc(100dvh - 300px))" }}>

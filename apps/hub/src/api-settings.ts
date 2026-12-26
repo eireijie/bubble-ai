@@ -312,6 +312,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     }
     store.removeMember(c.workspaceId, m.id);
     hub.disconnectUser(m.id);
+    hub.computers.dropControlOf(c.workspaceId, m.id);
     return { ok: true };
   });
 

@@ -94,12 +94,18 @@ export class BrowserProxy {
       const why = await this.o.free();
       if (why !== null) return this.refuse(m, why);
     }
+    const ready = this.child && !this.starting;
     try {
       await this.up();
     } catch (err) {
       if (err instanceof Held) return this.refuse(m, err.message);
       if (m.id !== undefined) this.o.write({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: `couldn't start the computer for the browser: ${(err as Error).message}` } });
       return;
+    }
+    // starting takes a while, and someone may have taken the computer meanwhile
+    if (!ready && acts(m)) {
+      const why = await this.o.free();
+      if (why !== null) return this.refuse(m, why);
     }
     if (m.method === "tools/list" && m.id !== undefined) this.listIds.add(m.id);
     this.child!.stdin!.write(JSON.stringify(m) + "\n");
@@ -113,6 +119,7 @@ export class BrowserProxy {
   }
 
   private up(): Promise<void> {
+    if (this.starting) return this.starting;
     if (this.child) return Promise.resolve();
     this.starting ??= (async () => {
       await this.o.start();
@@ -155,6 +162,11 @@ export class BrowserProxy {
       child.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id: initId, method: "initialize", params }) + "\n");
       await ready;
       child.stdin!.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+      const held = await this.o.free();
+      if (held !== null) {
+        child.kill();
+        throw new Held(held);
+      }
       this.child = child;
       // a tab of its own, so other agents on this computer don't navigate it away
       await this.ask("tools/call", { name: "browser_tabs", arguments: { action: "new" } }, 30_000).catch(() => {});
