@@ -172,6 +172,8 @@ describe("full access, switched at the device", () => {
     await atTheDevice(false);
     await waitFor(() => run.signal!.aborted);
     await waitFor(() => JSON.stringify(hub.store.messages(dm, { limit: 20 })).includes("full access was turned off on desk"));
+    // and the chat's one line is that reason, not "Couldn't finish."
+    expect(hub.store.messages(dm, { limit: 20 }).flatMap((m) => m.parts).filter((p) => p.type === "run_failed").at(-1)).toMatchObject({ why: "Full access was turned off on desk." });
     hold = false;
     expect((await ask("try again")).access).toBe("edit");
   });

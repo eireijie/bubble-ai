@@ -1299,7 +1299,9 @@ export class Hub {
     const inVm = agent.settings.runIn === "computer" && !!agent.computerId;
     const device = inVm ? this.store.computer(agent.computerId!)?.name : agent.nodeId ? this.store.node(agent.nodeId)?.name : undefined;
     if (reason !== "error") return runFailureLine(reason, agent.harness, device);
-    const first = plainFailure(error, agent.harness, device).split(/\n|(?<=[.!?])\s/)[0]?.trim() ?? "";
+    // stopped by something other than a person here: that's worth saying ("stopped: full access was turned off on Mac")
+    const said = error.replace(/^stopped: (\S)/i, (_, c: string) => c.toUpperCase());
+    const first = plainFailure(said, agent.harness, device).split(/\n|(?<=[.!?])\s/)[0]?.trim() ?? "";
     if (!first || /^(cancelled|stopped)/i.test(first)) return "";
     const line = first.length > 140 ? `${first.slice(0, 139).trimEnd()}…` : first;
     return /[.!?…]$/.test(line) ? line : `${line}.`;
