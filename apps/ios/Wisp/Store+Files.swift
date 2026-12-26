@@ -9,6 +9,16 @@ import UniformTypeIdentifiers
 extension Store {
   /** Uploads a file for a message (or a task); the hub keeps it with the channel it's shared in. */
   func uploadFile(_ data: Data, name: String, mime: String?, channelId: String? = nil) async throws -> UploadedFile {
+    try await upload(name: name, mime: mime, channelId: channelId) { session, request in
+      var request = request
+      request.httpBody = data
+      return try await session.data(for: request)
+    }
+  }
+
+  /** The request every upload sends (the file is the whole body) and what the hub answers. */
+  private func upload(name: String, mime: String?, channelId: String?,
+                      send: (URLSession, URLRequest) async throws -> (Data, URLResponse)) async throws -> UploadedFile {
     let api = try connection()
     let gen = session
     var request = URLRequest(url: api.base.appending(path: "/api/files"), timeoutInterval: 120)
@@ -18,8 +28,7 @@ extension Store {
     request.setValue(name.addingPercentEncoding(withAllowedCharacters: .alphanumerics), forHTTPHeaderField: "x-filename")
     request.setValue(mime ?? UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream", forHTTPHeaderField: "x-mime-type")
     if let channelId { request.setValue(channelId, forHTTPHeaderField: "x-channel-id") }
-    request.httpBody = data
-    let (body, response) = try await api.session.data(for: request)
+    let (body, response) = try await send(api.session, request)
     guard gen == session else { throw Stale() }
     if (response as? HTTPURLResponse)?.statusCode == 401 {
       authenticationExpired(generation: gen)
@@ -71,8 +80,17 @@ extension Store {
     }.value
   }
 
+  /** A picked file, streamed from disk by URLSession, so a big one is never held in memory. */
   func uploadTaskFile(_ url: URL) async throws -> UploadedFile {
-    try await uploadFile(Self.read(url), name: url.lastPathComponent, mime: UTType(filenameExtension: url.pathExtension)?.preferredMIMEType)
+    let scoped = url.startAccessingSecurityScopedResource()
+    // held until the upload has finished reading the file
+    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+    if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > Self.mostUploadBytes {
+      throw API.Failure(status: 413, message: "\(url.lastPathComponent) is too big to send. Files can be up to 100 MB.")
+    }
+    return try await upload(name: url.lastPathComponent, mime: UTType(filenameExtension: url.pathExtension)?.preferredMIMEType, channelId: nil) { session, request in
+      try await session.upload(for: request, fromFile: url)
+    }
   }
 }
 

@@ -10,6 +10,7 @@ import SwiftUI
  * message, it works (the look for what it is doing: BubbleWork, BubbleRig), its reply lands (it celebrates), or
  * it messages you. A mood can hold a face (listening: calm, asleep: sleepy, an error: confused; BubbleExpr).
  * Reduce Motion (the system's or Bubble AI's) stills everything: the rest pose, or the end state of its look.
+ * It also holds still while its tab is hidden or the app isn't in front.
  */
 struct GhostView: View {
   var look: GhostLook?
@@ -34,6 +35,8 @@ struct GhostView: View {
   @AppStorage(ThemeSettings.motionKey, store: WispPreferences.standard) private var motionSetting = false
   private var reduceMotion: Bool { systemReduceMotion || motionSetting }
   @Environment(\.scenePhase) private var scenePhase
+  /** its tab is hidden (MainTabs keeps it built): the timeline pauses until the tab is shown */
+  @Environment(\.paneActive) private var paneActive
   @Environment(\.colorScheme) private var colorScheme
   @State private var live = BubbleLive()
   @State private var pokeIndex = -1
@@ -51,7 +54,7 @@ struct GhostView: View {
     guard let agentId, let chat else { return nil }
     return BubbleDirector.key(agentId, chat)
   }
-  private var moving: Bool { animate && !reduceMotion && scenePhase == .active && size >= 12 }
+  private var moving: Bool { animate && !reduceMotion && scenePhase == .active && paneActive && size >= 12 }
   private var currentMood: GhostMood { asleep || offline ? .asleep : mood }
   /** working with no message sequence playing: it shows the look for `work` (big bubbles too) */
   private var workingMood: Bool { currentMood == .working || currentMood == .thinking }

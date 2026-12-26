@@ -25,6 +25,50 @@ final class ChatTests: XCTestCase {
     try! Wire.decoder.decode(Message.self, from: Data(message(id, thread: thread, author: author).utf8))
   }
 
+  func testChatFollowsNewMessagesOnlyAtTheEndOrWhenYours() {
+    XCTAssertTrue(ChatScroll.follows(away: false, mine: false), "at the end: an agent's reply comes into view")
+    XCTAssertFalse(ChatScroll.follows(away: true, mine: false), "scrolled up to read: an incoming reply doesn't pull you down")
+    XCTAssertTrue(ChatScroll.follows(away: true, mine: true), "your own message always brings you to the end")
+  }
+
+  func testFencedCodeBlocksKeepTheirLines() {
+    let body = "Here is the fix:\n\n```swift\nfunc greet() {\n    let a = 1\n}\n```\n\nAnd `inline` stays."
+    XCTAssertEqual(ChatMarkdown.segments(body), [
+      .text("Here is the fix:\n"),
+      .code(language: "swift", "func greet() {\n    let a = 1\n}"),
+      .text("\nAnd `inline` stays."),
+    ])
+    let text = String(MarkdownText.attributed(body).characters)
+    XCTAssertEqual(text, "Here is the fix:\n\nfunc greet() {\n    let a = 1\n}\n\nAnd inline stays.", "lines kept, no fences, no language tag")
+  }
+
+  func testCodeBlockFenceEdgeCases() {
+    // no language, tildes, a longer closing fence, CRLF line ends
+    XCTAssertEqual(ChatMarkdown.segments("```\na\nb\n```"), [.code(language: nil, "a\nb")])
+    XCTAssertEqual(ChatMarkdown.segments("~~~py title\nx = 1\n~~~~"), [.code(language: "py", "x = 1")])
+    XCTAssertEqual(ChatMarkdown.segments("```js\r\nlet a\r\nlet b\r\n```"), [.code(language: "js", "let a\nlet b")])
+    // a ``` inside a block doesn't close a ~~~ fence; a shorter run doesn't close a longer one
+    XCTAssertEqual(ChatMarkdown.segments("~~~\n```\n~~~"), [.code(language: nil, "```")])
+    XCTAssertEqual(ChatMarkdown.segments("````\n```\n````"), [.code(language: nil, "```")])
+    // still being written: the block runs to the end
+    XCTAssertEqual(ChatMarkdown.segments("Look:\n```swift\nlet a"), [.text("Look:"), .code(language: "swift", "let a")])
+    // the fence's indent comes off its lines
+    XCTAssertEqual(ChatMarkdown.segments("  ```\n  a\n    b\n  ```"), [.code(language: nil, "a\n  b")])
+    // ```x``` on one line is inline code, not a fence; four spaces in is not a fence
+    XCTAssertEqual(ChatMarkdown.segments("say ```x``` now"), [.text("say ```x``` now")])
+    XCTAssertEqual(ChatMarkdown.segments("```x```"), [.text("```x```")])
+    XCTAssertEqual(ChatMarkdown.segments("    ```\n    a"), [.text("    ```\n    a")])
+    // plain prose is one segment, untouched
+    XCTAssertEqual(ChatMarkdown.segments("one\n\ntwo `code`"), [.text("one\n\ntwo `code`")])
+    XCTAssertEqual(ChatMarkdown.segments(""), [.text("")])
+  }
+
+  func testInlineCodeStillRendersInline() {
+    let s = MarkdownText.attributed("Use `let` and **bold**")
+    XCTAssertEqual(String(s.characters), "Use let and bold")
+    XCTAssertTrue(s.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+  }
+
   func testEditedAndRemovedMessagesUpdateChannelAndThread() {
     let store = makeStore()
     store.messages["c1"] = [msg("m1"), msg("m2")]

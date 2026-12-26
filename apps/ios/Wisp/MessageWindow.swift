@@ -19,7 +19,8 @@ struct JumpButton: View {
       if scrolled.away && !hidden {
         Button(action: action) {
           Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
-            .frame(width: 38, height: 38).glassCircle()
+            // not interactive glass: inside a Button that glass takes the tap for itself and the jump never ran
+            .frame(width: 38, height: 38).glassCircle(interactive: false)
             // the whole circle is the button: without this a tap off the chevron's own strokes did nothing
             .contentShape(Circle())
         }

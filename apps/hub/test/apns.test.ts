@@ -104,6 +104,30 @@ describe("push notifications", () => {
     expect(last.body).toMatchObject({ aps: { alert: { title: "Bubble AI" }, sound: "default", badge: 0 }, wisp: { kind: "test", category: "other" } });
   });
 
+  it("tells the app when Apple refuses the key, instead of staying quiet, until a push gets through", async () => {
+    expect((await api("GET", "/api/me/push")).data.problem).toBeNull();
+    // a key from another Apple team than the app's: APNs says InvalidProviderToken
+    await api("PUT", "/api/settings/push", { keyId: "KEY1234567", teamId: "OTHER12345", key: p8, environment: "sandbox" });
+    const warn = console.warn;
+    const warned: string[] = [];
+    console.warn = (...a: unknown[]) => void warned.push(a.join(" "));
+    try {
+      expect((await api("POST", "/api/me/push/test")).data).toEqual({ sent: 0, failed: [{ status: 403, reason: "InvalidProviderToken" }] });
+      await api("POST", "/api/me/push/test");
+    } finally {
+      console.warn = warn;
+    }
+    // said once in the log, not on every push
+    expect(warned).toEqual([expect.stringContaining("InvalidProviderToken")]);
+    const me = (await api("GET", "/api/me/push")).data;
+    expect(me.problem).toMatch(/Apple turned down this Bubble AI's push key/);
+    // the phone is kept: the key is wrong, not the phone
+    expect(me.devices).toBe(1);
+    await api("PUT", "/api/settings/push", { keyId: "KEY1234567", teamId: "TEAM123456", key: p8, environment: "sandbox" });
+    expect((await api("POST", "/api/me/push/test")).data).toEqual({ sent: 1, failed: [] });
+    expect((await api("GET", "/api/me/push")).data.problem).toBeNull();
+  });
+
   it("pushes an agent's DM and its reply in your thread, with your unread count as the badge", async () => {
     const atlas = (await api("POST", "/api/agents", { handle: "atlas", name: "Atlas", harness: "custom" })).data;
     const agentToken = (await api("POST", `/api/agents/${atlas.id}/token`, {})).data.token;

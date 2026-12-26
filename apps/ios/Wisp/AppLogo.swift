@@ -119,7 +119,7 @@ struct SVGShape: Shape, Sendable {
 
   func path(in rect: CGRect) -> Path {
     let scale = min(rect.width / box.width, rect.height / box.height)
-    return Self.parse(commands).applying(CGAffineTransform(translationX: -box.minX, y: -box.minY).concatenating(CGAffineTransform(scaleX: scale, y: scale)))
+    return Self.parsed(commands).applying(CGAffineTransform(translationX: -box.minX, y: -box.minY).concatenating(CGAffineTransform(scaleX: scale, y: scale)))
   }
 
   static func logo(from data: Data) -> LoadedLogo? {
@@ -137,6 +137,18 @@ struct SVGShape: Shape, Sendable {
   private static func matches(_ pattern: String, _ text: String) -> [String] {
     guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
     return re.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { m in Range(m.range(at: 1), in: text).map { String(text[$0]) } }
+  }
+
+  private final class ParsedPath { let path: Path; init(_ path: Path) { self.path = path } }
+  /** NSCache is thread-safe, and `path(in:)` runs on every render */
+  private nonisolated(unsafe) static let parsedPaths = NSCache<NSString, ParsedPath>()
+
+  /** `parse`, once per `d`. */
+  static func parsed(_ d: String) -> Path {
+    if let hit = parsedPaths.object(forKey: d as NSString) { return hit.path }
+    let path = parse(d)
+    parsedPaths.setObject(ParsedPath(path), forKey: d as NSString)
+    return path
   }
 
   /**

@@ -122,6 +122,8 @@ struct ComputersView: View {
   @State private var phones = 0
   @State private var laterHelp: Set<String> = []
   @State private var loadError: String?
+  /** the tab is shown and the app is in front: the 5-second poll runs only then */
+  @Environment(\.paneActive) private var paneActive
 
   private var devices: [AgentNode] { store.nodes }
   private var cloud: [Computer] { store.computers.filter { c in c.kind == "orgo" || !devices.contains { $0.id == c.nodeId } } }
@@ -179,7 +181,10 @@ struct ComputersView: View {
     }
     .tint(Palette.text)
     .onChange(of: TourRun.shared.nav, initial: true) { if TourRun.shared.active && TourRun.shared.place == .computers { path = [] } }
-    .task { await poll() }
+    .task(id: paneActive) {
+      guard paneActive else { return }
+      await poll()
+    }
     .task(id: store.route) {
       // a tapped "needs you on its computer" notification, or a link to a device
       guard store.canViewComputers else { return }
@@ -200,8 +205,8 @@ struct ComputersView: View {
     var backoff = DevicePollingBackoff()
     while !Task.isCancelled {
       do {
-        try await store.refreshNodes()
-        loadError = nil
+        try await refreshNodes()
+        if loadError != nil { loadError = nil }
         backoff.succeeded()
       } catch {
         if Task.isCancelled { return }
@@ -213,13 +218,19 @@ struct ComputersView: View {
     }
   }
 
+  /** the devices, put in the store only when they changed, so an unchanged poll doesn't redraw every screen that shows them */
+  private func refreshNodes() async throws {
+    let fresh: [AgentNode] = try await store.fetch { try await $0.get("/api/nodes") }
+    if fresh != store.nodes { store.nodes = fresh }
+  }
+
   private func loadPhones() async {
     struct Push: Decodable { var devices: Int }
-    if let p: Push = try? await store.fetch({ try await $0.get("/api/me/push") }) { phones = p.devices }
+    if let p: Push = try? await store.fetch({ try await $0.get("/api/me/push") }), p.devices != phones { phones = p.devices }
   }
 
   private func refresh() async {
-    do { try await store.refreshNodes(); loadError = nil } catch { loadError = error.localizedDescription }
+    do { try await refreshNodes(); loadError = nil } catch { loadError = error.localizedDescription }
     await store.refreshComputers()
     await loadPhones()
   }

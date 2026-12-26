@@ -40,6 +40,8 @@ struct ChannelView: View {
   @State private var place = PlaceKeeper()
   /** how many times ↓ was tapped: each tap rebuilds the list, which opens at its end (see `jumpToNewest`) */
   @State private var jumps = 0
+  /** you just sent something: the chat follows it (and the note the hub may post right after it) to the end */
+  @State private var justSent = false
   /** keeps the end in view while a reply streams in, throttled (ChatScroll.StreamFollow) */
   @State private var follower = StreamFollower()
   /** the agent's panel (board 10): how far it has slid in, while dragging and once open */
@@ -51,6 +53,10 @@ struct ChannelView: View {
   private var current: Channel { store.channels.first { $0.id == channel.id } ?? channel }
 
   private var list: [Message] { store.messages[channel.id] ?? [] }
+  /** the newest message is yours: sending always brings you to the end */
+  private var lastIsMine: Bool { list.last?.author == Actor(kind: .user, id: store.me?.id ?? "") }
+  /** a new message brings the chat to its end: the first batch always, then only at the end or when it's yours */
+  private var followsNewest: Bool { !settled || ChatScroll.follows(away: scrolled.away, mine: lastIsMine || justSent) }
   /** agents working in some thread here, to show on that thread's row */
   private var inThreads: [Agent] { store.working(in: channel.id).filter { store.activityThread[$0.id] != nil } }
 
@@ -206,6 +212,8 @@ struct ChannelView: View {
     .keepsItsEnd(proxy)
     .background { StreamWatch(channelId: channel.id, thread: nil, proxy: proxy, follower: follower) }
     .onChange(of: list.last?.id) {
+      // scrolled up to read: an incoming message doesn't pull you down (the ↓ is there for that)
+      guard followsNewest else { return }
       // the end isn't built (reading far back): a new list, which starts there
       if !window.reachesEnd { return jumpToNewest() }
       follower.reset()
@@ -214,7 +222,10 @@ struct ChannelView: View {
     // once more after layout, for a row whose height arrives late (a picture, a card that loads)
     .task(id: list.last?.id) {
       try? await Task.sleep(for: .milliseconds(300))
-      guard !Task.isCancelled, window.reachesEnd else { return }
+      guard !Task.isCancelled else { return }
+      let follows = followsNewest
+      justSent = false
+      guard follows, window.reachesEnd else { return }
       Bottom.follow(proxy)
       try? await Task.sleep(for: .milliseconds(700))
       if !Task.isCancelled && !scrolled.away { place.settle($window, list) }
@@ -293,7 +304,8 @@ struct ChannelView: View {
 
   private var composer: some View {
     Composer(placeholder: placeholder, channelId: channel.id, refresh: list.count, draft: draft, attachTrigger: attachTrigger, send: { text, files, replyTo in
-            try await store.send(text, in: channel.id, files: files, replyTo: replyTo)
+            justSent = true
+            do { try await store.send(text, in: channel.id, files: files, replyTo: replyTo) } catch { justSent = false; throw error }
           }, onModelCommand: store.dmAgent(current).map { _ in { showRun = true } }, callLive: call != nil,
           onCall: store.dmAgent(current) != nil && canCall && call == nil ? { startCall() } : nil, callName: store.dmAgent(current)?.name,
           onFocus: { on in withAnimation(Motion.pick(Motion.soft, reduceMotion)) { typing = on } })
@@ -771,6 +783,9 @@ enum ChatScroll {
     case .between: was
     }
   }
+
+  /** A new message scrolls the chat to it when you're at the end, or when you sent it. */
+  static func follows(away: Bool, mine: Bool) -> Bool { mine || !away }
 
   /** What decides whether the end is still in view after the list changes size. */
   struct Viewport: Equatable {
