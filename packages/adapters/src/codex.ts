@@ -5,6 +5,7 @@ import { planFromWindows, type AccessLevel, type AgentEvent, type HarnessCatalog
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, RunInput, RunResult } from "./types.ts";
 import { codexCommands } from "./commands.ts";
 import { findSkills } from "./harness-formats.ts";
+import { codexUntrusted } from "./project-settings.ts";
 import { commandVersion, execCommand, launched, runJsonl } from "./process.ts";
 
 const SANDBOX: Record<AccessLevel, string> = { "read-only": "read-only", edit: "workspace-write", full: "danger-full-access" };
@@ -215,10 +216,14 @@ export function codexArgs(input: RunInput, personalServers: string[] = [], perso
   if (input.fast) common.push("-c", `service_tier="priority"`);
   common.push(...codexSettingArgs(input.harnessSettings));
   if (input.ownPlugins !== true) common.push(...codexIsolation(personalServers, personalSkills));
+  // below full access, a repo's own .codex settings don't count: they start commands outside the sandbox
+  const untrusted = sandbox !== "danger-full-access" && !input.launch ? codexUntrusted(input.cwd) : null;
+  if (untrusted) common.push(...untrusted.args);
   common.push(...codexConnectionArgs(input.connection, input.env));
   common.push(...codexMcpConfig(input).overrides);
   // Bubble AI's standing instructions as Codex's own developer instructions, not part of the message
-  if (input.system?.trim()) common.push("-c", `developer_instructions=${tomlString(input.system)}`);
+  const instructions = [input.system?.trim() ? input.system : "", untrusted?.instructions ?? ""].filter(Boolean).join("\n\n");
+  if (instructions) common.push("-c", `developer_instructions=${tomlString(instructions)}`);
   return input.sessionId ? ["exec", "resume", input.sessionId, ...common, "-"] : ["exec", ...common, "-"];
 }
 
