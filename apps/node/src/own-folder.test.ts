@@ -1,11 +1,13 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { lockCommand } from "@bubble-ai/adapters";
+import { lockCommand, type LockedTo } from "@bubble-ai/adapters";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NodeDaemon } from "./daemon.ts";
 import { loadedLater, SignIns } from "./own-folder.ts";
+import { OutsideTools } from "./outside.ts";
 
 // not in a temp folder: every app may write those
 const home = fs.mkdtempSync(path.join(fileURLToPath(new URL("../../../node_modules/", import.meta.url)), ".own-folder-"));
@@ -24,7 +26,7 @@ afterAll(() => {
 const writes = (harness: string, files: string[]) => {
   const daemon = new NodeDaemon({ hub: "http://127.0.0.1:9", token: "t", name: "here", dir: path.join(home, ".bubble-ai") }, () => {});
   const sockets = fs.mkdtempSync(path.join(home, "s-"));
-  const lock = (daemon as unknown as { lockFor(h: string, homes: string[], folders: string[], tools: { dir: string }): Parameters<typeof lockCommand>[0] }).lockFor(harness, [path.join(home, `.${harness}`)], [], { dir: sockets });
+  const lock = (daemon as unknown as { lockFor(h: string, homes: string[], folders: string[], tools: { dir: string; scratch: string }): LockedTo }).lockFor(harness, [path.join(home, `.${harness}`)], [], { dir: sockets, scratch: sockets });
   return Object.fromEntries(files.map((f) => {
     const c = lockCommand(lock, "/bin/sh", ["-c", 'mkdir -p "$(dirname "$1")" && echo planted > "$1"', "sh", path.join(home, f)])!;
     try {
@@ -54,6 +56,27 @@ describe.skipIf(process.platform !== "darwin")("an app held to its folder, in it
     expect(writes("gemini", [".gemini/tmp/chat.json", ".gemini/oauth_creds.json"])).toEqual(all([".gemini/tmp/chat.json", ".gemini/oauth_creds.json"], true));
     const not = [".gemini/settings.json", ".gemini/extensions/x/index.js", ".gemini/commands/x.toml", ".gemini/.env"];
     expect(writes("gemini", not)).toEqual(all(not, false));
+  });
+});
+
+describe("an app held to its folder on Linux", () => {
+  it("shares no temp folder with the person's programs, and still finds Bubble AI when that runs from there", () => {
+    const daemon = new NodeDaemon({ hub: "http://127.0.0.1:9", token: "t", name: "here", dir: path.join(home, ".bubble-ai") }, () => {});
+    const tools = new OutsideTools(home), was = Object.getOwnPropertyDescriptor(process, "platform")!, appDir = process.env.APPDIR;
+    try {
+      Object.defineProperty(process, "platform", { value: "linux" });
+      process.env.APPDIR = "/tmp/.mount_Bubble";
+      const lock = (daemon as unknown as { lockFor(h: string, homes: string[], folders: string[], tools: OutsideTools): LockedTo }).lockFor("hermes", [], [home], tools);
+      expect(lock.writable).toEqual(expect.arrayContaining([home, tools.dir]));
+      for (const d of ["/tmp", os.tmpdir()]) expect(lock.writable).not.toContain(d);
+      expect(lock.temp).toBe(tools.scratch);
+      expect(lock.shown).toEqual(expect.arrayContaining(["/tmp/.mount_Bubble", process.execPath]));
+    } finally {
+      Object.defineProperty(process, "platform", was);
+      if (appDir === undefined) delete process.env.APPDIR;
+      else process.env.APPDIR = appDir;
+      tools.close();
+    }
   });
 });
 

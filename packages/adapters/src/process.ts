@@ -19,10 +19,11 @@ export class RunFiles {
   private dir: string | null = null;
   readonly list: LaunchFile[] = [];
 
-  constructor(private prefix: string) {}
+  /** `at`: the folder to make it in, for an app that doesn't see the shared temp folder (LockedTo.temp) */
+  constructor(private prefix: string, private at = os.tmpdir()) {}
 
   async add(name: string, content: string): Promise<LaunchFile> {
-    this.dir ??= await fsp.mkdtemp(path.join(os.tmpdir(), this.prefix));
+    this.dir ??= await fsp.mkdtemp(path.join(this.at, this.prefix));
     const file = { path: path.join(this.dir, name), content };
     await fsp.writeFile(file.path, content, { mode: 0o600 });
     this.list.push(file);

@@ -31,6 +31,10 @@ export interface LockedTo {
   hidden?: string[];
   /** folders whose local sockets it may use: its own scratch folder, and the tools that run outside the lock. No others, writable or not: a terminal's (tmux) would run anything */
   sockets?: string[];
+  /** Linux: a folder of its own that it sees as /tmp and /var/tmp. In the real ones are other programs' sockets, and new ones come there while it runs. A Mac tells sockets from files, so there it shares them */
+  temp?: string;
+  /** Linux: what it still needs to read in those: Bubble AI itself, when that runs from there (an AppImage does) */
+  shown?: string[];
 }
 
 const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
@@ -87,12 +91,23 @@ export function macProfile(to: LockedTo): string {
   ].join("\n");
 }
 
+/** The shared temp folders on Linux: tmux, X and ssh keep their sockets there. */
+const TEMPS = ["/tmp", "/var/tmp"];
+/** The one service whose sockets stay, where people sign in with a company account: it only looks up who they are. */
+const LOOKS_UP_NAMES = "/var/lib/sss/pipes";
+const within = (dirs: string[], p: string) => dirs.some((d) => p.startsWith(path.join(d, path.sep)));
+
 /** The bubblewrap arguments. Later mounts cover earlier ones. Exported for tests. */
-export function bwrapArgs(to: LockedTo, is: (p: string) => "dir" | "file" | null = kind, list: (dir: string) => string[] = inside): string[] {
+export function bwrapArgs(to: LockedTo, is: (p: string) => "dir" | "file" | null = kind, list: (dir: string) => string[] = inside, open: () => string[] = openSockets): string[] {
   const args = ["--die-with-parent", "--unshare-pid", "--unshare-ipc", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"];
   // other programs' sockets (Docker, the session bus) live here: empty, but for looking names up
   if (is("/run") === "dir") args.push("--tmpfs", "/run");
   if (is("/run/systemd/resolve")) args.push("--ro-bind", "/run/systemd/resolve", "/run/systemd/resolve");
+  const temps = to.temp ? [...new Set(TEMPS.filter((d) => is(d) === "dir").map(real))] : [];
+  for (const d of temps) args.push("--bind", real(to.temp!), d);
+  for (const p of new Set((to.shown ?? []).map(real))) if (within(temps, p) && is(p)) args.push("--ro-bind", p, p);
+  // there to be used, wherever they are; before what it may change, as its scratch folder is in with them
+  for (const p of new Set((to.sockets ?? []).map(real))) if (is(p)) args.push("--ro-bind", p, p);
   for (const p of new Set(to.writable.map(real))) args.push("--bind", p, p);
   // no patterns here, and an app's database needs its folder open: so all of it, then what's there and isn't its to change
   for (const { dir, names } of to.parts ?? []) {
@@ -101,8 +116,10 @@ export function bwrapArgs(to: LockedTo, is: (p: string) => "dir" | "file" | null
     args.push("--bind", p, p);
     for (const n of list(p)) if (!its.test(n) && is(path.join(p, n)) && real(path.join(p, n)) === path.join(p, n)) args.push("--ro-bind", path.join(p, n), path.join(p, n));
   }
-  for (const p of new Set((to.sockets ?? []).map(real))) if (is(p)) args.push("--ro-bind", p, p);
   for (const p of new Set((to.keep ?? []).map(real))) if (is(p)) args.push("--ro-bind", p, p);
+  // a socket can be used wherever it can be seen, read-only or not. Those with no file (X's old kind) can't be covered without taking the network too
+  const used = [...(to.sockets ?? []), LOOKS_UP_NAMES].map(real), gone = ["/run", ...temps], back = [...to.writable, ...(to.parts ?? []).map((p) => p.dir)].map(real);
+  for (const p of new Set(open().map(real))) if (!within(used, p) && (!within(gone, p) || within(back, p))) args.push("--ro-bind", "/dev/null", p);
   for (const p of new Set((to.hidden ?? []).map(real))) {
     const what = is(p);
     if (what === "dir") args.push("--tmpfs", p);
@@ -126,6 +143,23 @@ const inside = (dir: string): string[] => {
     return [];
   }
 };
+
+/** Every program's local sockets that have a place on the disk, on Linux. One that starts later isn't here: most are in /run or a temp folder, which the lock leaves out. */
+function openSockets(): string[] {
+  const there = (p: string) => {
+    try {
+      return fs.lstatSync(p).isSocket();
+    } catch {
+      return false; // gone, or in a folder this person can't look in, so the app can't either
+    }
+  };
+  try {
+    // Num RefCount Protocol Flags Type St Inode Path
+    return fs.readFileSync("/proc/net/unix", "utf8").split("\n").flatMap((l) => /^(?:\S+\s+){7}(\/.*)$/.exec(l)?.[1] ?? []).filter(there);
+  } catch {
+    return [];
+  }
+}
 
 /** `command args` held to `to`, or null where this system can't (see writeLockWorks). */
 export function lockCommand(to: LockedTo, command: string, args: string[], platform: NodeJS.Platform = process.platform): { command: string; args: string[] } | null {
