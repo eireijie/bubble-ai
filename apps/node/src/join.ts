@@ -39,8 +39,8 @@ export function saveJoinedComputer(dir: string, grant: Grant, name: string) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, "node.json");
   const saved = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
-  // a new device: full access given or allowed on the last one takes a new yes here
-  const next = { ...saved, fullAccess: undefined, allowFullAccess: undefined, fullAccessOff: undefined, hub: joinTarget(grant.hubUrl).url, token: grant.nodeToken, nodeId: grant.nodeId, name, local: false, ...(grant.hubId ? { hubId: grant.hubId } : {}) };
+  // a new device: what was allowed on the last one (for one agent, for all, for commands) takes a new yes here
+  const next = { ...saved, fullAccess: undefined, allowFullAccess: undefined, fullAccessOff: undefined, ownCommands: undefined, hub: joinTarget(grant.hubUrl).url, token: grant.nodeToken, nodeId: grant.nodeId, name, local: false, ...(grant.hubId ? { hubId: grant.hubId } : {}) };
   const temporary = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temporary, JSON.stringify(next, null, 2), { mode: 0o600 });
   fs.renameSync(temporary, file);

@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld("wispDesktop", {
   setTitleBarColors: (bg, fg) => ipcRenderer.send("titlebar:colors", bg, fg),
   focus: () => ipcRenderer.send("desktop:focus"),
   info: () => ipcRenderer.invoke("desktop:info"),
+  /** ask, in the app's own window, to allow commands from Bubble AI on this computer; true once they are */
+  allowCommands: () => ipcRenderer.invoke("commands:allow"),
   connectDevice: (claim) => ipcRenderer.invoke("desktop:connect-device", claim),
   /** this computer as a device of the open Bubble AI: its id (null when it isn't one), and agents using it or not */
   thisDevice: {

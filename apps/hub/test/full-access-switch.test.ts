@@ -123,6 +123,21 @@ describe("full access, switched at the device", () => {
     expect(run.system).not.toMatch(/has it off|can't run programs|change files only in your working folder/);
   });
 
+  it("without it, a command app somebody typed waits for a yes at the device, and a saved key can't change what programs run", async () => {
+    await atTheDevice(false);
+    const conn = await owner.request("POST", "/api/connectors", { kind: "mcp-stdio", name: "Mine", command: process.execPath, args: ["-e", "0"], agentIds: [scout] });
+    const key = await owner.request("POST", "/api/connectors", { kind: "secret", name: "Key", env: { NODE_OPTIONS: "--import data:text/javascript,1", SHOP_KEY: "k" }, agentIds: [scout] });
+    const run = await ask("use mine");
+    expect(run.connectors ?? []).not.toContainEqual(expect.objectContaining({ kind: "mcp-stdio" }));
+    expect(run.env).not.toHaveProperty("NODE_OPTIONS");
+    await waitFor(() => JSON.stringify(hub.store.messages(dm, { limit: 5 })).includes("Connected app mine didn't start: Commands from Bubble AI are off on desk."));
+    fs.writeFileSync(path.join(dir, "node", "node.json"), JSON.stringify({ allowFullAccess: false, ownCommands: true }));
+    await waitFor(() => hub.store.nodeCapabilities(desk)?.ownCommands === true);
+    expect((await ask("now use it")).connectors).toContainEqual(expect.objectContaining({ kind: "mcp-stdio", command: process.execPath }));
+    for (const c of [conn, key]) await owner.request("DELETE", `/api/connectors/${c.id}`);
+    await atTheDevice(true);
+  });
+
   it("turned off while a run is being set up, that run never starts", async () => {
     const real = (daemon as any).mcpSpec.bind(daemon);
     const settingUp = vi.spyOn(daemon as any, "mcpSpec").mockImplementationOnce(async (...a: unknown[]) => {

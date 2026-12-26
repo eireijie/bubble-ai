@@ -2,9 +2,10 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { BETA_CHANNEL, DEVICE_TEXT_MAX, MAX_TRANSFER_BYTES, RELEASE_CHANNEL, type DeviceDeleted, type DeviceListing, type DeviceSearch, type DeviceText } from "@bubble-ai/core";
-import { holdsAppSettings, writeChecked } from "@bubble-ai/mcp/src/save-dirs.ts";
+import { DEVICE_TEXT_MAX, MAX_TRANSFER_BYTES, expandHome, type DeviceDeleted, type DeviceListing, type DeviceSearch, type DeviceText } from "@bubble-ai/core";
+import { writeChecked } from "@bubble-ai/mcp/src/save-dirs.ts";
 import { ActionError, has } from "./driver.ts";
+import { RUNS_BY_ITSELF, STATE_DIRS, agentsWork, mayChange } from "./runs-by-itself.ts";
 import { insideHome } from "./transfer.ts";
 
 /**
@@ -37,7 +38,7 @@ const READ_FILE_MAX = 20 * 1024 * 1024;
 /** How long a search may take before it returns what it found so far. */
 const SEARCH_MS = 25_000;
 /** Folders a search never goes into below where it starts (huge, and never what people mean). */
-const SKIP_DIRS = new Set([".git", "node_modules", ".Trash", ".cache", RELEASE_CHANNEL.stateDir, BETA_CHANNEL.stateDir, ...(process.platform === "darwin" ? ["Library"] : process.platform === "win32" ? ["AppData"] : [])]);
+const SKIP_DIRS = new Set([".git", "node_modules", ".Trash", ".cache", ...STATE_DIRS, ...(process.platform === "darwin" ? ["Library"] : process.platform === "win32" ? ["AppData"] : [])]);
 
 export interface DeviceFilesOptions {
   /** is this program on the PATH? (tests turn tools off to reach the fallbacks) */
@@ -51,20 +52,7 @@ export interface DeviceFilesOptions {
 }
 
 /** Where Bubble AI keeps its own things in a home folder: the device's (now, the beta's, and by its old names) and the desktop app's. */
-const OWN_STATE = [RELEASE_CHANNEL.stateDir, BETA_CHANNEL.stateDir, ".wisp", ".warren"];
 const OWN_APP = ["Bubble AI", "Bubble Beta"].flatMap((name) => [`Library/Application Support/${name}`, `.config/${name}`, `AppData/Roaming/${name}`]);
-
-/**
- * Whether a path (relative to one of Bubble AI's own folders) is an agent's work and not Bubble AI's:
- * the agents' working folders, and the files folder of a computer hosted here. Not the settings an
- * AI app or Git reads there: a hook in them would run outside the agent's limits.
- */
-function agentsWork(rel: string): boolean {
-  if (holdsAppSettings(rel)) return false;
-  const [top, name, third] = rel.split(path.sep);
-  if (!name || name.startsWith(".")) return false;
-  return top === "agents" || (top === "computers" && third === "files");
-}
 
 export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}): DeviceFiles {
   // What Bubble AI itself keeps here is closed to agents: node.json says what they may do on this
@@ -75,7 +63,7 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
   const own = () => {
     // each by its name and, when it's a link, by where it leads
     const real = async (dirs: string[]) => [...new Set((await Promise.all(dirs.map(async (d) => [d, await fs.realpath(d).catch(() => d)]))).flat().map(same))];
-    ownDirs ??= fs.realpath(home).catch(() => home).then(async (h) => ({ state: await real([...OWN_STATE.map((d) => path.join(h, d)), ...(opts.dir ? [path.resolve(opts.dir)] : [])]), app: await real(OWN_APP.map((d) => path.join(h, d))) }));
+    ownDirs ??= fs.realpath(home).catch(() => home).then(async (h) => ({ state: await real([...STATE_DIRS.map((d) => path.join(h, d)), ...(opts.dir ? [path.resolve(opts.dir)] : [])]), app: await real(OWN_APP.map((d) => path.join(h, d))) }));
     return ownDirs;
   };
   const isOwn = async (p: string): Promise<boolean> => {
@@ -88,10 +76,17 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
     if (await isOwn(real)) throw new ActionError(OWN_FOLDER);
     return real;
   };
+  /** Refuse a path that runs by itself, by the name it was asked for or where it leads. An agent's own working folder stays open. */
+  const changeable = async (p: string, asked = p) => {
+    const { state } = await own();
+    if (state.some((d) => under(same(p), d) && agentsWork(path.relative(d, same(p))))) return;
+    if (!(await mayChange(home, path.resolve(home, expandHome(asked, home)), p))) throw new ActionError(RUNS_BY_ITSELF);
+  };
   /** Write to a path `inside` gave, checked again on the open file (see writeChecked). */
-  const save = async (p: string, data: string | Uint8Array, replace: boolean) => {
+  const save = async (p: string, asked: string, data: string | Uint8Array, replace: boolean) => {
+    await changeable(p, asked);
     await fs.mkdir(path.dirname(p), { recursive: true });
-    await writeChecked(p, data, async (at) => void (await inside(at)), { replace }).catch((e: NodeJS.ErrnoException) => {
+    await writeChecked(p, data, async (at) => changeable(await inside(at)), { replace }).catch((e: NodeJS.ErrnoException) => {
       throw e instanceof ActionError || e.code ? e : new ActionError(e.message);
     });
   };
@@ -153,7 +148,7 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
       const p = await inside(file, false);
       const st = await fs.stat(p).catch(() => null);
       if (st?.isDirectory()) throw new ActionError(`${p} is a folder`);
-      await save(p, content, true);
+      await save(p, file, content, true);
       return { path: await tilde(p), bytes: Buffer.byteLength(content) };
     },
 
@@ -163,7 +158,7 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
       const count = text.split(find).length - 1;
       if (!count) throw new ActionError(`That text isn't in ${p}. Read the file again and copy it exactly`);
       if (count > 1 && !all) throw new ActionError(`That text is in ${p} ${count} times. Give more of the text around it, or set all to replace every one`);
-      await save(p, all ? text.split(find).join(replace) : text.replace(find, () => replace), true);
+      await save(p, file, all ? text.split(find).join(replace) : text.replace(find, () => replace), true);
       return { path: await tilde(p), replaced: all ? count : 1 };
     },
 
@@ -185,7 +180,7 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
       const base = want.slice(0, want.length - ext.length);
       let target = want;
       for (let i = 1; await fs.lstat(target).then(() => true, () => false); i++) target = `${base} (${i})${ext}`;
-      await save(target, data, false);
+      await save(target, file, data, false);
       return { path: await tilde(target), bytes: data.length };
     },
 

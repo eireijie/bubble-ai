@@ -2,6 +2,7 @@
 // A stand-in for `codex app-server`: answers initialize, thread/start (or resume) and turn/start,
 // then plays a turn as notifications: a line of commentary, a tool that returns a picture, a
 // command, and the answer in pieces. FAKE_CODEX_MODE=no-server exits like a Codex without one.
+import fs from "node:fs";
 import readline from "node:readline";
 
 // FAKE_CODEX_REFUSES=a,b: those models aren't this account's; the one asked for is `-c model="x"`, else the config's
@@ -23,6 +24,8 @@ rl.on("line", (line) => {
   const m = JSON.parse(line);
   if (m.method === "initialize") return send({ id: m.id, result: { userAgent: "fake" } });
   if (m.method === "thread/start" || m.method === "thread/resume") {
+    // FAKE_CODEX_SAVE=file: what the thread was started with, for a test to read
+    if (process.env.FAKE_CODEX_SAVE) fs.writeFileSync(process.env.FAKE_CODEX_SAVE, JSON.stringify(m.params));
     if (process.env.FAKE_CODEX_ARGS) send({ method: "fake/args", params: { argv: process.argv.slice(2), params: m.params } });
     send({ id: m.id, result: { thread: { id: m.params.threadId ?? thread } } });
     if (m.method === "thread/start") note("thread/started", { thread: { id: thread } });

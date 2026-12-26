@@ -7,6 +7,7 @@ import { CLAUDE_BUILTINS, claudeCommands, claudeInitCommands, commandsIn, skills
 import { askClaudeModels } from "./claude-models.ts";
 import { RunFiles, commandVersion, launched, runJsonl } from "./process.ts";
 import { ClaudeSubAgents } from "./subagents.ts";
+import { claudeProjectRisks, plainFolders } from "./project-settings.ts";
 
 const PERMISSION_MODE: Record<AccessLevel, string> = { "read-only": "plan", edit: "acceptEdits", full: "bypassPermissions" };
 
@@ -136,6 +137,14 @@ export function claudeSandbox(input: RunInput): Record<string, unknown> | null {
   };
 }
 
+/** The project settings that keep a run from using the project's own (claudeProjectRisks): below full access, outside a VM. */
+export function claudeSkipsProject(input: Pick<RunInput, "access" | "cwd" | "ownPlugins" | "launch">): string[] {
+  return input.access === "full" || input.launch ? [] : claudeProjectRisks(input.cwd, input.ownPlugins !== true);
+}
+
+/** Said once in a run that leaves them out. */
+export const skippedProject = (risks: string[]) => `What this folder brings for Claude Code can do more here than this agent may (${risks.join(", ")}), so only its instructions are used, not its settings and skills.`;
+
 /**
  * CLI arguments for one run. Bubble AI's standing instructions (`system`) go in as Claude Code's own
  * system prompt from a private file, with the snapshot off so a resumed session rebuilds it every turn
@@ -158,10 +167,14 @@ export function claudeArgs(input: RunInput, opts: { mcpConfigFile?: string; syst
   if (sandbox) settings.sandbox = sandbox;
   // a hook runs outside the sandbox and the permission mode, so one left in the working folder would undo both
   if (input.access !== "full" && input.ownPlugins !== true) settings.disableAllHooks = true;
+  // nor a project's own settings when they can run something: its CLAUDE.md and rules still count (claudeEnv)
+  const risky = claudeSkipsProject(input).length > 0;
   if (Object.keys(settings).length) args.push("--settings", JSON.stringify(settings));
-  if (sandbox) for (const dir of new Set(input.folders ?? [])) args.push("--add-dir", dir);
+  // a shared folder that brings skills like that is left to the shell, which the sandbox holds to it
+  for (const dir of new Set([...(sandbox ? plainFolders(input.folders) : []), ...(risky ? [input.cwd] : [])])) args.push("--add-dir", dir);
   // not the person's own plugins, hooks, MCP servers or browser link: only what Bubble AI passes in below
-  if (input.ownPlugins !== true) args.push("--strict-mcp-config", "--setting-sources", input.ownMemory ? "user,project,local" : "project,local", "--no-chrome");
+  if (input.ownPlugins !== true) args.push("--strict-mcp-config", "--setting-sources", [...(input.ownMemory ? ["user"] : []), ...(risky ? [] : ["project", "local"])].join(","), "--no-chrome");
+  else if (risky) args.push("--setting-sources", "user");
   if (input.system?.trim()) {
     if (opts.systemFile) args.push("--append-system-prompt-file", opts.systemFile);
     else args.push("--append-system-prompt", input.system);
@@ -181,7 +194,7 @@ export function claudeArgs(input: RunInput, opts: { mcpConfigFile?: string; syst
  */
 export function claudeEnv(input: RunInput): Record<string, string> {
   // a tool server that's slow to start (a busy or small computer) gets time to, instead of a run without Bubble AI's tools
-  return { MCP_TIMEOUT: String(MCP_STARTUP_MS), ...input.env };
+  return { MCP_TIMEOUT: String(MCP_STARTUP_MS), ...(claudeSkipsProject(input).length ? { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" } : {}), ...input.env };
 }
 
 /**
@@ -226,6 +239,8 @@ export const claudeCode: HarnessAdapter = {
 
   async run(input: RunInput, onEvent: (e: AdapterEvent) => void): Promise<RunResult> {
     const turn = new ClaudeTurn(input, onEvent);
+    const skipped = claudeSkipsProject(input);
+    if (skipped.length) onEvent({ type: "status", text: skippedProject(skipped) });
     const files = new RunFiles("wisp-claude-");
     let proc;
     try {

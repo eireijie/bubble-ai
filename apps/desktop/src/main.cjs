@@ -655,10 +655,10 @@ const sameOrigin = (a, b) => {
  */
 const deviceHere = (n) => !!(config.device && n.token && hubOrigin && sameOrigin(n.hub, hubOrigin));
 
-/** Screen sharing and pausing live in node.json, which a running device picks up on its own. */
+/** Pausing and the yes to commands live in node.json, which a running device picks up on its own. */
 function setDeviceFlag(key, on) {
-  if (key !== "paused") return;
-  engine.writeNodeConfig({ paused: on });
+  if (key !== "paused" && key !== "ownCommands") return;
+  engine.writeNodeConfig({ [key]: on });
   refresh();
   // the code stays optional: "Pick a Screen Code…" in the same menu, never a window that pops up
 }
@@ -685,6 +685,31 @@ async function setFullAccess(on) {
     accessAsking = false;
     refresh();
   }
+}
+
+/** @type {Promise<boolean> | null} */
+let commandsAsking = null;
+
+/**
+ * Commands its owner starts in Bubble AI (an AI app's own setup screen, their own command apps, checks): a yes to the
+ * app's own question here. A page may ask for the question (a setup screen it couldn't open), never answer it.
+ */
+function setOwnCommands(on) {
+  if (!on) return setDeviceFlag("ownCommands", false), Promise.resolve(false);
+  commandsAsking ??= (async () => {
+    refresh();
+    try {
+      const { response } = await dialog.showMessageBox({ type: "warning", ...permissions.ownCommandsPrompt() });
+      if (response === 0) setDeviceFlag("ownCommands", true);
+      return response === 0;
+    } catch {
+      return false;
+    } finally {
+      commandsAsking = null;
+      refresh();
+    }
+  })();
+  return commandsAsking;
 }
 
 /** Which of the first run's permissions this computer gave Bubble AI. */
@@ -943,6 +968,7 @@ function trayMenu() {
     running || deviceWaiting
       ? { label: deviceWaiting ? "Don't Make This Computer a Device" : "Disconnect This Computer for Agents…", enabled: deviceBy !== "service", click: () => stopDevice() }
       : { label: "Connect This Computer for Agents…", enabled: !!hubOrigin, click: () => startDevice() },
+    { label: "Let Me Run Commands from Bubble AI", type: "checkbox", visible: isDevice, checked: n.ownCommands === true, click: (i) => void setOwnCommands(i.checked) },
     { label: "Allow Full Access on This Computer", type: "checkbox", visible: isDevice, checked: n.allowFullAccess === true, click: (i) => void setFullAccess(i.checked) },
     { label: "Pause Agents on This Computer", type: "checkbox", visible: isDevice, checked: !!n.paused, click: (i) => setDeviceFlag("paused", i.checked) },
     { type: "separator" },
@@ -1227,6 +1253,8 @@ ipcMain.handle("desktop:info", async () => {
   // which of the devices in Bubble AI this computer is, or null when it isn't one
   return { version: desktopVersion(app), platform: process.platform, device: connected, nodeId: (deviceHere(n) && n.nodeId) || null };
 });
+// A setup screen that couldn't open because commands are off here: the page asks for the question, on this computer only.
+ipcMain.handle("commands:allow", (e) => (fromHub(e) && deviceHere(engine.readNodeConfig()) ? (engine.readNodeConfig().ownCommands === true ? true : setOwnCommands(true)) : false));
 // Microphone for calls: macOS asks once, then only System Settings can change the answer.
 ipcMain.handle("microphone:status", (e) => (fromHub(e) && process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("microphone") : "unknown"));
 ipcMain.handle("microphone:request", async (e) => (fromHub(e) && process.platform === "darwin" ? systemPreferences.askForMediaAccess("microphone") : false));

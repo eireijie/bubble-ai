@@ -38,7 +38,7 @@ describe("join addresses", () => {
 describe("join protocol", () => {
   it("discovers, asks, displays the spaced code, polls privately and installs after saving", async () => {
     const f = fixture([{ status: "pending" }, { status: "approved", nodeId: "n1", nodeToken: "private-key", hubUrl: "http://192.168.1.5:4747", workspaceName: "Yug's Bubble AI" }]);
-    fs.writeFileSync(path.join(f.dir, "node.json"), JSON.stringify({ shareScreen: true, local: true, token: "last-key", allowFullAccess: true, fullAccess: { agt_1: { until: "off", at: "2026-12-24T10:00:00.000Z" } } }));
+    fs.writeFileSync(path.join(f.dir, "node.json"), JSON.stringify({ shareScreen: true, local: true, token: "last-key", allowFullAccess: true, ownCommands: true, fullAccess: { agt_1: { until: "off", at: "2026-12-24T10:00:00.000Z" } } }));
     await joinWisp({ dir: f.dir, name: "Laptop" }, f.deps);
     expect(f.deps.discover).toHaveBeenCalledOnce();
     expect(f.http.mock.calls[0]).toEqual(expect.arrayContaining(["http://192.168.1.5:4747/api/join/requests"]));
@@ -55,6 +55,7 @@ describe("join protocol", () => {
     // a new device: full access given to an agent, or allowed for all, on the last one takes a new yes
     expect(saved.fullAccess).toBeUndefined();
     expect(saved.allowFullAccess).toBeUndefined();
+    expect(saved.ownCommands).toBeUndefined();
     if (process.platform !== "win32") expect(fs.statSync(path.join(f.dir, "node.json")).mode & 0o777).toBe(0o600);
   });
   it("joins a mock HTTP service through the real fetch client", async () => {

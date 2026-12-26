@@ -5,6 +5,7 @@ import { modelRefused, planFromWindows, type AccessLevel, type AgentEvent, type 
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, RunInput, RunResult } from "./types.ts";
 import { codexCommands } from "./commands.ts";
 import { findSkills } from "./harness-formats.ts";
+import { codexUntrusted } from "./project-settings.ts";
 import { commandVersion, execCommand, launched, runJsonl } from "./process.ts";
 import { codexSubAgentItem, codexSubThread } from "./subagents.ts";
 
@@ -205,6 +206,12 @@ export function codexEditSandbox(input: RunInput): string[] {
   return out;
 }
 
+/** Below full access, a repo's own .codex settings don't count: they start commands outside the sandbox. */
+const untrustedProject = (input: RunInput) => (codexSandbox(input) !== "danger-full-access" && !input.launch ? codexUntrusted(input.cwd) : null);
+
+/** Bubble AI's standing instructions, and the project's own when Codex won't read them by itself (codexUntrusted). */
+const codexInstructions = (input: RunInput, untrusted = untrustedProject(input)): string => [input.system?.trim() ? input.system : "", untrusted?.instructions ?? ""].filter(Boolean).join("\n\n");
+
 /** CLI arguments for one run. `personalServers` and `personalSkills` are the person's own (see codexIsolation). Exported for tests. */
 export function codexArgs(input: RunInput, personalServers: string[] = [], personalSkills: CodexSkill[] = []): string[] {
   // `exec resume` has no -s flag, so the sandbox is set through config for both forms
@@ -216,10 +223,13 @@ export function codexArgs(input: RunInput, personalServers: string[] = [], perso
   if (input.fast) common.push("-c", `service_tier="priority"`);
   common.push(...codexSettingArgs(input.harnessSettings));
   if (input.ownPlugins !== true) common.push(...codexIsolation(personalServers, personalSkills));
+  const untrusted = untrustedProject(input);
+  if (untrusted) common.push(...untrusted.args);
   common.push(...codexConnectionArgs(input.connection, input.env));
   common.push(...codexMcpConfig(input).overrides);
   // Bubble AI's standing instructions as Codex's own developer instructions, not part of the message
-  if (input.system?.trim()) common.push("-c", `developer_instructions=${tomlString(input.system)}`);
+  const instructions = codexInstructions(input, untrusted);
+  if (instructions) common.push("-c", `developer_instructions=${tomlString(instructions)}`);
   return input.sessionId ? ["exec", "resume", input.sessionId, ...common, "-"] : ["exec", ...common, "-"];
 }
 
@@ -713,7 +723,9 @@ async function runAppServer(binary: string, input: RunInput, personal: string[],
             const init = await call("initialize", { clientInfo: { name: "bubble-ai", title: "Bubble AI", version: "1" } });
             if (init.error) return giveUp();
             io?.send({ jsonrpc: "2.0", method: "initialized" });
-            const common = { approvalPolicy: "never", ...(input.system?.trim() ? { developerInstructions: input.system } : {}) };
+            // said here, they replace the ones given at the start: all of them, then
+            const instructions = codexInstructions(input);
+            const common = { approvalPolicy: "never", ...(instructions ? { developerInstructions: instructions } : {}) };
             const thread = input.sessionId ? await call("thread/resume", { threadId: input.sessionId, excludeTurns: true, ...common }) : await call("thread/start", common);
             const threadId = thread.result?.thread?.id;
             if (thread.error || !threadId) return giveUp();

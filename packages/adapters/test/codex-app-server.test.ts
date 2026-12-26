@@ -79,6 +79,22 @@ describe("Codex through its app server", () => {
     expect(pairs).toEqual(expect.arrayContaining([`sandbox_mode="read-only"`, `model="gpt-6.1-sol"`, `developer_instructions="Be brief."`, `approval_policy="never"`]));
   });
 
+  it("hands over a project's own instructions when its Codex settings don't count", async () => {
+    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "codex-project-")));
+    const saved = path.join(dir, "started.json");
+    await fs.mkdir(path.join(dir, "repo", ".codex"), { recursive: true });
+    await fs.mkdir(path.join(dir, "repo", ".git"));
+    await fs.writeFile(path.join(dir, "repo", "AGENTS.md"), "Use tabs.");
+    const told = async (extra: object) => {
+      await { ...codex, binary: FAKE }.run({ prompt: "hi", cwd: path.join(dir, "repo"), system: "Be brief.", env: { FAKE_CODEX_SAVE: saved }, ...extra }, () => {});
+      return JSON.parse(await fs.readFile(saved, "utf8")).developerInstructions;
+    };
+    // what a thread is started with replaces the flag's, so both are in it
+    for (const extra of [{ access: "edit" }, { access: "edit", sessionId: "thr_1" }]) expect(await told(extra)).toMatch(/^Be brief\.\n\n# AGENTS\.md instructions for .*\n\nUse tabs\.$/);
+    expect(await told({ access: "full" })).toBe("Be brief.");
+    await fs.rm(dir, { recursive: true, force: true });
+  }, 60_000);
+
   it("keeps the agent's own Codex mode and settings", () => {
     const args = codexAppServerArgs({ prompt: "hi", cwd: "/w", access: "full", mode: "read-only", harnessSettings: { web_search: "live", hide_agent_reasoning: true } });
     const pairs = args.filter((_, i) => args[i - 1] === "-c");

@@ -39,6 +39,8 @@ declare global {
       info(): Promise<DesktopInfo>;
       /** with a claim, this computer becomes that waiting device; without one, a new device */
       connectDevice(claim?: { token: string; name: string }): Promise<void>;
+      /** have the app ask, in its own window, to allow commands from Bubble AI on this computer; true once they are (older apps don't have it) */
+      allowCommands?(): Promise<boolean>;
       /** save a file into this computer's Downloads; the name it got there, or null (older apps don't have it) */
       saveFile?(name: string, bytes: ArrayBuffer): Promise<string | null>;
       /** open the system's own notifications switch for Bubble AI (System Settings › Notifications › Bubble AI) */
