@@ -58,9 +58,16 @@ final class AgentProfileTests: XCTestCase {
 
   func testAccessReach() throws {
     let me = try agent()
-    XCTAssertEqual(AccessReach.block(.full, agent: me, device: "Mac", fullAccess: false), "Full access is off on Mac")
-    XCTAssertNil(AccessReach.block(.full, agent: me, device: "Mac", fullAccess: true))
-    XCTAssertNil(AccessReach.block(.edit, agent: me, device: "Mac", fullAccess: false))
+    func can(_ json: String) throws -> DeviceCapabilities { try decode(DeviceCapabilities.self, json) }
+    let off = "Full access is off on Mac"
+    XCTAssertEqual(AccessReach.block(.full, agent: me, device: "Mac", can: try can(#"{"fullAccess":false}"#)), off)
+    XCTAssertNil(AccessReach.block(.full, agent: me, device: "Mac", can: try can(#"{"fullAccess":true}"#)))
+    XCTAssertNil(AccessReach.block(.edit, agent: me, device: "Mac", can: try can(#"{"fullAccess":false}"#)))
+    // given to it alone, until it's turned off; one job's worth, or another agent's, isn't that
+    let at = "2026-12-26T09:00:00.000Z"
+    XCTAssertNil(AccessReach.block(.full, agent: me, device: "Mac", can: try can(##"{"fullAccess":false,"fullAccessAgents":[{"agentId":"\##(me.id)","until":"off","at":"\##(at)"}]}"##)))
+    XCTAssertEqual(AccessReach.block(.full, agent: me, device: "Mac", can: try can(##"{"fullAccess":false,"fullAccessAgents":[{"agentId":"\##(me.id)","until":"job","at":"\##(at)"}]}"##)), off)
+    XCTAssertEqual(AccessReach.block(.full, agent: me, device: "Mac", can: try can(##"{"fullAccess":false,"fullAccessAgents":[{"agentId":"someone-else","until":"off","at":"\##(at)"}]}"##)), off)
     XCTAssertEqual(AccessReach.files(.edit, device: "Mac", computer: "shared", handle: "ghosty").path, "~/files/ghosty on the shared computer")
     XCTAssertEqual(AccessReach.files(.full, device: "Mac", computer: nil, handle: "ghosty").value, "Any file on Mac")
     XCTAssertEqual(AccessReach.files(.edit, device: nil, computer: nil, handle: "ghosty").value, "None yet")

@@ -913,6 +913,8 @@ final class Store {
       Task { do { try await refreshSections() } catch { recordSyncError(error) } }
     case "agent_created", "agent_updated", "agent_removed", "agents_changed":
       Task { do { try await refreshAgents() } catch { recordSyncError(error) } }
+      // someone gave an agent full access at a computer, or took it back: the computer says which agents have it
+      if env.type == "agents_changed" { Task { try? await refreshNodes() } }
     case "lead_changed":
       Task { do { try await refreshTaskLead() } catch { recordSyncError(error) } }
     case "prefs_changed":
