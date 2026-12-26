@@ -34,7 +34,7 @@ rl.on("line", (l) => {
   }
 });`;
 
-function setup(cache?: unknown) {
+function setup(cache?: unknown, takeoverAt?: "initialize" | "tab") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wisp-proxy-"));
   const toolsFile = path.join(dir, "tools.json");
   if (cache) fs.writeFileSync(toolsFile, JSON.stringify(cache));
@@ -45,7 +45,23 @@ function setup(cache?: unknown) {
   // what Bubble AI says when asked: null while nobody has the computer
   const person = { has: null as string | null, asked: 0 };
   const free = async () => (person.asked++, person.has);
-  const proxy = new BrowserProxy({ command: [process.execPath, "-e", FAKE_MCP, logFile, toolLog], toolsFile, start: async () => void starts++, free, write: (m) => void out.push(m) });
+  const spawnChild = (command: string[]) => {
+    const child = spawn(command[0], command.slice(1), { stdio: ["pipe", "pipe", "inherit"] });
+    // Observe the real subprocess's replies before the proxy resumes its awaited startup.
+    let pending = "";
+    child.stdout!.on("data", (chunk) => {
+      pending += chunk.toString();
+      let end: number;
+      while ((end = pending.indexOf("\n")) >= 0) {
+        const reply = JSON.parse(pending.slice(0, end));
+        pending = pending.slice(end + 1);
+        if ((takeoverAt === "initialize" && String(reply.id).startsWith("wisp-init-")) ||
+            (takeoverAt === "tab" && String(reply.id).startsWith("wisp-own-"))) person.has = HELD;
+      }
+    });
+    return child;
+  };
+  const proxy = new BrowserProxy({ spawnChild, command: [process.execPath, "-e", FAKE_MCP, logFile, toolLog], toolsFile, start: async () => void starts++, free, write: (m) => void out.push(m) });
   const reply = async (id: number) => {
     for (let i = 0; i < 200 && !out.some((m) => m.id === id); i++) await new Promise((r) => setTimeout(r, 10));
     return out.find((m) => m.id === id);
@@ -163,6 +179,19 @@ describe("browser tools while a person has the computer", () => {
     await t.proxy.handle({ jsonrpc: "2.0", id: 3, method: "tools/list" });
     expect((await t.reply(3)).error.message).toBe(HELD);
     expect(t.calls()).toEqual([]);
+  });
+
+  it.each(["initialize", "tab"] as const)("holds the pending action when takeover happens during %s startup", async (stage) => {
+    const t = setup({ tools: [{ name: "browser_navigate" }] }, stage);
+    await init(t);
+    try {
+      await t.proxy.handle(call(3, "browser_navigate", { url: "etsy.com" }));
+      expect((await t.reply(3)).result).toEqual(held);
+      expect(t.calls()).toEqual(stage === "initialize" ? [] : ["tabs new"]);
+      expect(t.ran()).toEqual([]);
+    } finally {
+      await t.proxy.close();
+    }
   });
 
   it("checks each call of a batch", async () => {
