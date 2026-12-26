@@ -363,6 +363,8 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
         setTimeout(() => conn.close(), 3000).unref();
       };
       input.signal?.addEventListener("abort", onAbort, { once: true });
+      // cancelled while it was starting: the listener won't hear of that
+      if (input.signal?.aborted) onAbort();
 
       try {
         const init = await conn.request("initialize", { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: "wisp", version: "0.1.0" } }, 60_000);

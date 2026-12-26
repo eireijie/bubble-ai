@@ -302,7 +302,7 @@ Each agent's model, reasoning effort and access level are set in Bubble AI (agen
 | Can edit files (default) | `--permission-mode acceptEdits` | `sandbox_mode = "workspace-write"` |
 | Full access | `--permission-mode bypassPermissions` | `sandbox_mode = "danger-full-access"` |
 
-**For harnesses running directly on a device, full access takes a yes at that device.** Its owner gives it in Bubble AI's menu there (**Allow Full Access on This Computer**), with `bubble-ai node full-access on`, or by starting it with `--allow-full-access`; the hub can't. Without it, agents set to full access run with edit access and say so in the chat. Turning it off stops what was working with it. A device that joins another server, or is added again, takes a new yes.
+**For harnesses running directly on a device, full access takes a yes at that device.** Its owner gives it in Bubble AI's menu there (**Allow Full Access on This Computer**), with `bubble-ai node full-access on`, or by starting it with `--allow-full-access`; an agent's level in Bubble AI isn't enough by itself. Without it, agents set to full access run with edit access and say so in the chat. Turning it off stops what was working with it. A device that joins another server, or is added again, takes a new yes.
 
 **On Windows, Claude Code runs commands only with full access.** It keeps commands to the agent's folder on a Mac or Linux; its sandbox doesn't run on Windows, so at "Can edit files" it refuses them there ("Strict sandbox mode is on"). Editing files still works. Harnesses running inside a VM have full access there unless set to read only.
 

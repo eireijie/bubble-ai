@@ -4,7 +4,7 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { WispClient } from "@bubble-ai/sdk";
-import { savable } from "./save-dirs.ts";
+import { savable, saveFile } from "./save-dirs.ts";
 import { SETTINGS_HARNESSES, SETUP_STEPS, WATCH_SERVICES, frameOutside, type DeviceListing, type DeviceSearch, type DeviceText, type Screenshot } from "@bubble-ai/core";
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -887,10 +887,8 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
       safe(async ({ file_id, dest_dir }) => {
         const f = await client.downloadFile(file_id);
         const dir = dest_dir ?? process.cwd();
-        await savable(path.join(dir, path.basename(f.name)), opts.saveDirs);
-        await fs.mkdir(dir, { recursive: true });
         const dest = path.join(dir, path.basename(f.name));
-        await fs.writeFile(dest, f.data);
+        await saveFile(dest, f.data, opts.saveDirs, { replace: true });
         return text(`Saved to ${dest}.`);
       }),
     );
@@ -944,10 +942,8 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
         const f = await client.storageToWisp(storage, p);
         if (!dest_dir || opts.localFiles === false) return text(`Copied ${f.name} into Bubble AI as ${f.id} (${f.size} bytes).`);
         const got = await client.downloadFile(f.id);
-        await savable(path.join(dest_dir, path.basename(got.name)), opts.saveDirs);
-        await fs.mkdir(dest_dir, { recursive: true });
         const dest = path.join(dest_dir, path.basename(got.name));
-        await fs.writeFile(dest, got.data);
+        await saveFile(dest, got.data, opts.saveDirs, { replace: true });
         return text(`Saved to ${dest} (Bubble AI file ${f.id}).`);
       }),
     );
@@ -1468,7 +1464,7 @@ export function registerDeviceTools(server: McpServer, client: WispClient, safe:
       const ext = path.extname(want);
       let target = want;
       for (let i = 1; await fs.lstat(target).then(() => true, () => false); i++) target = `${want.slice(0, want.length - ext.length)} (${i})${ext}`;
-      await fs.writeFile(target, data, { flag: "wx" });
+      await saveFile(target, data, opts.saveDirs);
       const rel = path.relative(base, target);
       return text(`Copied ${src} on ${from} to ${rel && !rel.startsWith("..") ? rel : target} in your working folder (${data.length} bytes, byte for byte).`);
     }),

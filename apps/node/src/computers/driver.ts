@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import type { Duplex } from "node:stream";
+import { killProcessTree } from "@bubble-ai/adapters";
 import { AGENT_SCREEN, MAX_TRANSFER_BYTES, parseKeys, toScreen, type ComputerAction, type FileData, type KeyCombo, type LoginFillResult, type PageElement, type RunOutput, type Screenshot } from "@bubble-ai/core";
 import type { Clipboard, Files } from "./transfer.ts";
 import type { DeviceFiles } from "./device-files.ts";
@@ -215,10 +216,23 @@ export interface ExecResult {
 
 /** Run a command to completion and collect its output; never throws for a non-zero exit. */
 /** `signal`: aborting it stops the command (SIGTERM, so a build can wind down); it then ends with code -1. */
-export function exec(cmd: string, args: string[], opts: { input?: string | Buffer; timeoutMs?: number; env?: Record<string, string>; cwd?: string; signal?: AbortSignal } = {}): Promise<ExecResult> {
+export function exec(cmd: string, args: string[], opts: { input?: string | Buffer; timeoutMs?: number; env?: Record<string, string>; cwd?: string; signal?: AbortSignal; /** end what it started too, not only it */ tree?: boolean } = {}): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
     if (opts.signal?.aborted) return resolve({ code: -1, stdout: Buffer.alloc(0), stderr: "(cancelled)" });
-    const child = spawn(cmd, args, { env: { ...process.env, ...opts.env }, cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"] });
+    // a group of its own, so the whole of it can be ended (Windows ends a process's tree by its id)
+    const group = !!opts.tree && process.platform !== "win32";
+    const child = spawn(cmd, args, { env: { ...process.env, ...opts.env }, cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], detached: group });
+    const kill = (signal: NodeJS.Signals) => {
+      if (opts.tree && !group) return void killProcessTree(child);
+      if (group && child.pid) {
+        try {
+          return void process.kill(-child.pid, signal);
+        } catch {
+          // the group is gone already
+        }
+      }
+      child.kill(signal);
+    };
     const out: Buffer[] = [];
     let err = "";
     let killed = false;
@@ -226,12 +240,12 @@ export function exec(cmd: string, args: string[], opts: { input?: string | Buffe
     const timer = opts.timeoutMs
       ? setTimeout(() => {
           killed = true;
-          child.kill("SIGKILL");
+          kill("SIGKILL");
         }, opts.timeoutMs)
       : null;
     const onAbort = () => {
       cancelled = true;
-      child.kill("SIGTERM");
+      kill(opts.tree ? "SIGKILL" : "SIGTERM");
     };
     opts.signal?.addEventListener("abort", onAbort, { once: true });
     child.stdout.on("data", (b: Buffer) => out.push(b));

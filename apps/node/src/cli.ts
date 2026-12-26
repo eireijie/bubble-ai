@@ -192,7 +192,7 @@ if (values.help || !cmd) {
   );
   if (what && what !== "on" && what !== "off") process.exit(1);
 } else if (cmd === "node" && sub === "full-access") {
-  // any file, any command: only someone at the device can say yes, never the hub
+  // any file, any command: decided at the device; an agent's level in Bubble AI isn't enough by itself
   const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
   const what = positionals[2];
   if (what === "on" || what === "off") {

@@ -114,6 +114,33 @@ describe("full access, switched at the device", () => {
     expect(run.system).not.toMatch(/has it off|can't run programs|change files only in your working folder/);
   });
 
+  it("turned off while a run is being set up, that run never starts", async () => {
+    const real = (daemon as any).mcpSpec.bind(daemon);
+    const settingUp = vi.spyOn(daemon as any, "mcpSpec").mockImplementationOnce(async (...a: unknown[]) => {
+      fs.writeFileSync(path.join(dir, "node", "node.json"), JSON.stringify({ allowFullAccess: false }));
+      return real(...a);
+    });
+    await waitFor(() => hub.store.activeRuns(scout).length === 0);
+    const n = calls.length;
+    await owner.send(dm, "just before it's off");
+    await waitFor(() => settingUp.mock.calls.length && JSON.stringify(hub.store.messages(dm, { limit: 5 })).includes("full access was turned off on desk"));
+    expect(calls).toHaveLength(n);
+    settingUp.mockRestore();
+    await atTheDevice(true);
+  });
+
+  it("is what node.json says: a setting that's gone, or a file that can't be read, is off", () => {
+    const nodeDir = path.join(dir, "another");
+    fs.mkdirSync(nodeDir);
+    const d = new NodeDaemon({ hub: "http://127.0.0.1:1", token: "t", name: "x", dir: nodeDir, allowFullAccess: true }, () => {}, {});
+    const now = () => (d as any).readLocal().fullAccess;
+    expect(now()).toBe(true); // started with it, and nothing saved yet
+    for (const [text, on] of [['{"allowFullAccess":true}', true], ["{}", false], ['{"allowFullAccess":tr', false], ['{"allowFullAccess":"yes"}', false]] as const) {
+      fs.writeFileSync(path.join(nodeDir, "node.json"), text);
+      expect(now(), text).toBe(on);
+    }
+  });
+
   it("turned off, stops what is working with it, and the next message has less again", async () => {
     hold = true;
     const run = await ask("a long one");

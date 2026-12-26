@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DEVICE_TEXT_MAX, MAX_TRANSFER_BYTES, type DeviceDeleted, type DeviceListing, type DeviceSearch, type DeviceText } from "@bubble-ai/core";
+import { holdsAppSettings, writeChecked } from "@bubble-ai/mcp/src/save-dirs.ts";
 import { ActionError, has } from "./driver.ts";
 import { insideHome } from "./transfer.ts";
 
@@ -57,9 +58,11 @@ const OWN_APP = ["Bubble AI", "Bubble Beta"].flatMap((name) => [`Library/Applica
 
 /**
  * Whether a path (relative to one of Bubble AI's own folders) is an agent's work and not Bubble AI's:
- * the agents' working folders, and the files folder of a computer hosted here.
+ * the agents' working folders, and the files folder of a computer hosted here. Not the settings an
+ * AI app or Git reads there: a hook in them would run outside the agent's limits.
  */
 function agentsWork(rel: string): boolean {
+  if (holdsAppSettings(rel)) return false;
   const [top, name, third] = rel.split(path.sep);
   if (!name || name.startsWith(".")) return false;
   return top === "agents" || (top === "computers" && third === "files");
@@ -86,6 +89,13 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
     const real = await insideHome(home, p, mustExist);
     if (await isOwn(real)) throw new ActionError(OWN_FOLDER);
     return real;
+  };
+  /** Write to a path `inside` gave, checked again on the open file (see writeChecked). */
+  const save = async (p: string, data: string | Uint8Array, replace: boolean) => {
+    await fs.mkdir(path.dirname(p), { recursive: true });
+    await writeChecked(p, data, async (at) => void (await inside(at)), { replace }).catch((e: NodeJS.ErrnoException) => {
+      throw e instanceof ActionError || e.code ? e : new ActionError(e.message);
+    });
   };
   const tool = opts.has ?? has;
   const platform = opts.platform ?? process.platform;
@@ -145,8 +155,7 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
       const p = await inside(file, false);
       const st = await fs.stat(p).catch(() => null);
       if (st?.isDirectory()) throw new ActionError(`${p} is a folder`);
-      await fs.mkdir(path.dirname(p), { recursive: true });
-      await fs.writeFile(p, content, "utf8");
+      await save(p, content, true);
       return { path: await tilde(p), bytes: Buffer.byteLength(content) };
     },
 
@@ -156,7 +165,7 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
       const count = text.split(find).length - 1;
       if (!count) throw new ActionError(`That text isn't in ${p}. Read the file again and copy it exactly`);
       if (count > 1 && !all) throw new ActionError(`That text is in ${p} ${count} times. Give more of the text around it, or set all to replace every one`);
-      await fs.writeFile(p, all ? text.split(find).join(replace) : text.replace(find, () => replace), "utf8");
+      await save(p, all ? text.split(find).join(replace) : text.replace(find, () => replace), true);
       return { path: await tilde(p), replaced: all ? count : 1 };
     },
 
@@ -174,12 +183,11 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
       const st = await fs.stat(want).catch(() => null);
       // a folder: the file goes in it under its own name is the caller's job; here a folder is a mistake
       if (st?.isDirectory()) throw new ActionError(`${await tilde(want)} is a folder; give the file's full path in it`);
-      await fs.mkdir(path.dirname(want), { recursive: true });
       const ext = path.extname(want);
       const base = want.slice(0, want.length - ext.length);
       let target = want;
       for (let i = 1; await fs.lstat(target).then(() => true, () => false); i++) target = `${base} (${i})${ext}`;
-      await fs.writeFile(target, data, { flag: "wx" });
+      await save(target, data, false);
       return { path: await tilde(target), bytes: data.length };
     },
 

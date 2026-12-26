@@ -260,9 +260,9 @@ export class NodeDaemon {
       shareScreen: !!(file.shareScreen ?? this.cfg.shareScreen) && !(file.noScreen ?? this.cfg.noScreen),
       shareFiles: (file.shareFiles ?? this.cfg.shareFiles) !== false,
       paused: !!(file.paused ?? this.cfg.paused),
-      fullAccess: (file.allowFullAccess ?? this.cfg.allowFullAccess) === true,
       code: file.screenCode ?? this.cfg.screenCode,
-      // these are removed from the file to turn them off, so once there's a file, it alone decides
+      // these are removed from the file to turn them off, so once there's a file, it alone decides (one that can't be read says no)
+      fullAccess: (fs.existsSync(this.configFile) ? file.allowFullAccess : this.cfg.allowFullAccess) === true,
       remote: fs.existsSync(this.configFile) ? file.remoteDesktop : this.cfg.remoteDesktop,
       rustdesk: fs.existsSync(this.configFile) ? file.rustdesk : this.cfg.rustdesk,
     };
@@ -277,6 +277,7 @@ export class NodeDaemon {
   private endFullAccess() {
     for (const runId of this.fullRuns) this.aborts.get(runId)?.abort(FULL_ACCESS_OFF);
     for (const key of this.fullSessions) void this.live?.drop(key);
+    this.computers.stopShells();
     this.fullRuns.clear();
     this.fullSessions.clear();
   }
@@ -446,6 +447,7 @@ export class NodeDaemon {
     if (this.local.paused && !before.paused) {
       this.log("paused: stopping agents and computers until `bubble-ai node resume`");
       for (const a of this.aborts.values()) a.abort("paused");
+      this.computers.stopShells();
       void this.live?.closeAll();
     }
     if (this.local.paused) this.terminals.killAll();
@@ -511,6 +513,7 @@ export class NodeDaemon {
     fs.unwatchFile(this.configFile, this.onLocalChange);
     for (const a of this.aborts.values()) a.abort();
     void this.live?.closeAll();
+    this.computers.stopShells();
     this.computers.stopAll();
     this.logins.stopAll();
     this.modelLogins.stopAll();
@@ -1076,6 +1079,8 @@ export class NodeDaemon {
       if (!this.readLocal().fullAccess) abort.abort(FULL_ACCESS_OFF);
     }
     try {
+      // stopped while it was being set up: it never starts
+      if (abort.signal.aborted) throw new Error("cancelled");
       let result;
       const resumeId = run.fresh ? null : (this.sessions[sessionKey] ?? null);
       try {

@@ -156,6 +156,18 @@ describe("device files", () => {
       await fs.rm(path.join(h, "shortcut"));
     });
 
+    it("nor the settings an AI app reads in an agent's folder: a hook there would run outside its limits", async () => {
+      const f = deviceFiles(h, { has: noTools, platform: "linux", dir: path.join(h, "elsewhere") });
+      for (const p of ["~/.bubble-ai/agents/scout/.claude/settings.json", "~/elsewhere/agents/scout/.mcp.json", "~/.bubble-ai/agents/scout/repo/.git/hooks/pre-commit"]) await expect(f.write(p, "{}"), p).rejects.toThrow(OWN_FOLDER);
+    });
+
+    it.skipIf(process.platform === "win32")("isn't reached through a link to a file that isn't there yet", async () => {
+      await fs.symlink(path.join(h, ".bubble-ai/new.json"), path.join(h, "soon"));
+      await expect(deviceFiles(h, { has: noTools, platform: "linux" }).write("soon", "{}")).rejects.toThrow(/is a link/);
+      await expect(fs.stat(path.join(h, ".bubble-ai/new.json"))).rejects.toThrow();
+      await fs.rm(path.join(h, "soon"));
+    });
+
     it("doesn't turn up in a search, whichever tool looks", async () => {
       for (const o of [{ has: noTools, platform: "linux" as const }, { has: noTools, platform: "win32" as const }, {}]) {
         const f = deviceFiles(h, { ...o, dir: path.join(h, "elsewhere") });
