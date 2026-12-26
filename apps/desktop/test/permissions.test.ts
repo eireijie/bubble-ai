@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
-const { IDS, permissionStatus, screenShouldTurnOn, consentNeeded, fullAccessPrompt, requestPermission } = createRequire(import.meta.url)("../src/permissions.cjs");
+const { IDS, permissionStatus, screenShouldTurnOn, consentNeeded, fullAccessPrompt, ownCommandsPrompt, requestPermission } = createRequire(import.meta.url)("../src/permissions.cjs");
 describe("optional desktop permissions", () => {
   it("offers working in your apps together, audio and notifications; reading where they stand never asks, and the screen isn't looked at", () => {
     const prefs = { getMediaAccessStatus: vi.fn(() => "denied"), isTrustedAccessibilityClient: vi.fn(() => false) };
@@ -20,7 +20,9 @@ describe("optional desktop permissions", () => {
     for (const [platform, here] of [["win32", "this PC"], ["darwin", "this Mac"], ["linux", "this computer"]]) {
       const q = fullAccessPrompt(platform);
       expect(q.message).toBe(`Allow full access on ${here}?`);
-      expect([q.buttons[0], q.buttons[q.defaultId], q.buttons[q.cancelId]]).toEqual(["Allow", "Don’t Allow", "Don’t Allow"]);
+      const c = ownCommandsPrompt(platform);
+      expect(c.message).toBe(`Allow commands from Bubble AI on ${here}?`);
+      for (const p of [q, c]) expect([p.buttons[0], p.buttons[p.defaultId], p.buttons[p.cancelId]]).toEqual(["Allow", "Don’t Allow", "Don’t Allow"]);
     }
   });
   it("never asks for the screen; Accessibility asks macOS once, then opens its switch", async () => {

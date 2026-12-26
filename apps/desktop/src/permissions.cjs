@@ -57,6 +57,19 @@ function fullAccessPrompt(platform = process.platform) {
   };
 }
 
+/** The question before commands someone starts in Bubble AI may run here. Don't Allow is what Enter and Esc mean. */
+function ownCommandsPrompt(platform = process.platform) {
+  const here = platform === "darwin" ? "this Mac" : platform === "win32" ? "this PC" : "this computer";
+  return {
+    message: `Allow commands from Bubble AI on ${here}?`,
+    detail: "Whoever is signed in as you can then open an AI app's setup screen here, use command apps you add and run a project's checks, from any of your devices. Turn it off any time from the Bubble AI menu.",
+    buttons: ["Allow", "Don’t Allow"],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  };
+}
+
 /**
  * The Allow button: macOS's own prompt where there is one, else the right pane of System Settings
  * (macOS asks once; after that only the switch there changes the answer).
@@ -83,4 +96,4 @@ async function requestPermission(id, { platform, systemPreferences, shell, deskt
   return "opened";
 }
 
-module.exports = { IDS, PANE, permissionStatus, screenShouldTurnOn, consentNeeded, fullAccessPrompt, requestPermission };
+module.exports = { IDS, PANE, permissionStatus, screenShouldTurnOn, consentNeeded, fullAccessPrompt, ownCommandsPrompt, requestPermission };

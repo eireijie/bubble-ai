@@ -26,9 +26,10 @@ describe("this computer's settings", () => {
       writeNodeConfig({ allowFullAccess: true });
       expect(writeNodeConfig({ token: "a", paused: true }).allowFullAccess).toBe(true);
       for (const token of ["b", undefined]) {
-        writeNodeConfig({ allowFullAccess: true });
+        writeNodeConfig({ allowFullAccess: true, ownCommands: true });
         writeNodeConfig({ token });
         expect(readNodeConfig()).not.toHaveProperty("allowFullAccess");
+        expect(readNodeConfig()).not.toHaveProperty("ownCommands");
       }
       expect(readNodeConfig()).toMatchObject({ shareScreen: true, paused: true });
     } finally {

@@ -292,7 +292,7 @@ The hub talks to `oauth2.googleapis.com` and `fcm.googleapis.com` over HTTPS, so
 | `BUBBLE_FCM_API_KEY` | | Android push: the Firebase project's Web API key |
 | `BUBBLE_FCM_SENDER_ID` | | Android push: the Firebase project number |
 
-Device daemon (`bubble-ai node start`): `--hub`, `--token`, `--name`, `--dir` (default `~/.bubble-ai`), `--allow-full-access`. Settings are saved to `~/.bubble-ai/node.json`. At the device: `bubble-ai node screen on|off` offers its own screen to you (off by default), `bubble-ai node full-access on|off` lets agents set to full access run any command there (off by default), and `bubble-ai node pause` / `bubble-ai node resume` stop and restart everything Bubble AI does there.
+Device daemon (`bubble-ai node start`): `--hub`, `--token`, `--name`, `--dir` (default `~/.bubble-ai`), `--allow-full-access`. Settings are saved to `~/.bubble-ai/node.json`. At the device: `bubble-ai node screen on|off` offers its own screen to you (off by default), `bubble-ai node full-access on|off` lets agents set to full access run any command there (off by default), `bubble-ai node commands on|off` lets you start commands there from Bubble AI (off by default), and `bubble-ai node pause` / `bubble-ai node resume` stop and restart everything Bubble AI does there.
 
 Each agent's model, reasoning effort and access level are set in Bubble AI (agent → **Model**). The device reports which models its harnesses offer, so the list always matches what's installed. Access levels map to each harness's own controls:
 
@@ -303,6 +303,12 @@ Each agent's model, reasoning effort and access level are set in Bubble AI (agen
 | Full access | `--permission-mode bypassPermissions` | `sandbox_mode = "danger-full-access"` |
 
 **For harnesses running directly on a device, full access takes a yes at that device.** Its owner gives it in Bubble AI's menu there (**Allow Full Access on This Computer**), with `bubble-ai node full-access on`, or by starting it with `--allow-full-access`; an agent's level in Bubble AI isn't enough by itself. Without it, agents set to full access run with edit access and say so in the chat. Turning it off stops what was working with it. A device that joins another server, or is added again, takes a new yes.
+
+**Commands you start from Bubble AI take a yes there too.** An AI app's own setup screen, command apps you add yourself and a project's checks stay closed on a device until someone there picks **Let Me Run Commands from Bubble AI** in its menu, or runs `bubble-ai node commands on`, so a sign-in alone runs nothing on it. Until then, saved keys reach agents only under names keys have (`STRIPE_KEY`, `GITHUB_TOKEN`), since other variables can make a program run something. Bubble AI never opens a shell on a device itself. Bubble AI's own apps that only talk to their service (Stripe, Notion, Slack and the like), VMs and Bubble AI's own container on a cloud server need neither; its apps for files, Git or a browser do.
+
+**Files that run by themselves aren't changed from Bubble AI**: hidden files and folders in the home folder (`.zshrc`, `.ssh`, `.config`), `Library`, `AppData`, programs, and the settings of Git and AI apps. iCloud Drive and other cloud folders work as usual.
+
+**A repo's own AI settings count only when they can't run anything.** Below full access, Claude Code leaves out what a repo's `.claude` folder brings when any of it could: settings beyond the harmless ones, or a command, skill or agent that pre-approves edits or starts hooks (its `CLAUDE.md` and rules still count), and Codex leaves out a repo's `.codex` settings (`AGENTS.md` still counts).
 
 **On Windows, Claude Code runs commands only with full access.** It keeps commands to the agent's folder on a Mac or Linux; its sandbox doesn't run on Windows, so at "Can edit files" it refuses them there ("Strict sandbox mode is on"). Editing files still works. Harnesses running inside a VM have full access there unless set to read only.
 

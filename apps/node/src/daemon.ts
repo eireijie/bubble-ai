@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { CONNECTOR_CATALOG, DEVICE_FORGOTTEN, HOST_CONTROL_REMOVED, HARNESSES, HubToNode, FULL_ACCESS_HOW, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
+import { CONNECTOR_CATALOG, DEVICE_FORGOTTEN, HOST_CONTROL_REMOVED, OWN_COMMANDS_HOW, OWN_COMMANDS_OFF, builtInCommand, looksLikeKey, envVar, HARNESSES, HubToNode, FULL_ACCESS_HOW, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
 import { ClaudeLiveSession, HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, claudeCode, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent, codexConnectionArgs } from "@bubble-ai/adapters";
 import { LiveSessions, liveSessionsOn, runLiveOrOnce } from "./live-sessions.ts";
 import { WispClient, WispError } from "@bubble-ai/sdk";
@@ -54,9 +54,12 @@ const MISSED_MAX = 2;
 const ASK_MS = 5_000;
 /** A run that can't reach the hub as it starts asks again for about 15 seconds before it gives up. */
 const REACH_MAX_WAIT_MS = 8_000;
+/** This process runs in the published Docker image, which a cloud server's device is: nobody sits there to say yes, and none of a person's files are. */
+const OWN_CONTAINER = process.platform === "linux" && fs.existsSync("/.dockerenv") && envVar("DEFAULT_DATA_DIR") === "/data";
 /** Why a run was stopped, when someone here turned full access off. */
 const FULL_ACCESS_OFF = "full access off";
 const MCP_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-mcp.mjs", import.meta.url));
+const RUN_IN_BIN = fileURLToPath(new URL("../../../bin/run-in.mjs", import.meta.url));
 const BROWSER_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-browser.mjs", import.meta.url));
 
 export interface NodeConfig {
@@ -78,6 +81,12 @@ export interface NodeConfig {
   allowFullAccess?: boolean;
   /** someone here turned it off: a start with `--allow-full-access` (a service, a restart after an update) doesn't undo that */
   fullAccessOff?: boolean;
+  /**
+   * Let its owner start commands here from Bubble AI: an AI app's own setup screen, a command app of
+   * their own, a project's checks. Off by default, and decided here (the desktop app's menu, or `bubble-ai node
+   * commands on`), so a sign-in alone runs nothing on this device.
+   */
+  ownCommands?: boolean;
   /** change how ACP harnesses start here, or add this device's own ("acp:<name>") */
   harnesses?: Record<string, DeviceHarness>;
   /** "docker" or "podman" for VMs; default: whichever is installed */
@@ -165,12 +174,12 @@ export class NodeDaemon {
   /** which version of Bubble AI's tools each VM has (by container name) */
   private vmTools = new Map<string, string>();
   /** the switches people flip at the device, as last read from node.json (people change them there with the CLI) */
-  private local: { shareScreen: boolean; shareFiles: boolean; paused: boolean; fullAccess: boolean; code?: ScreenCode; remote?: RemoteDesktopConfig; rustdesk?: RustdeskConfig };
+  private local: { shareScreen: boolean; shareFiles: boolean; paused: boolean; fullAccess: boolean; ownCommands: boolean; code?: ScreenCode; remote?: RemoteDesktopConfig; rustdesk?: RustdeskConfig };
   /** the screen's code: checked here, with its own count of wrong tries */
   private lock: ScreenLock;
   /** tunnels opened with the screen's code */
   private codeTunnels = new Set<string>();
-  /** the Code mod's shells, here and in the VMs (keys: "dev:<computer>:<session>" or "vm:…") */
+  /** the Code mod's shells, here and in the VMs (keys: "device:<computer>:<session>" or "vm:…") */
   private terminals = new Terminals();
   /** terminals still starting (a VM coming up), and whether the hub let go of them meanwhile */
   private openingTerms = new Map<string, { end?: boolean; gone?: boolean }>();
@@ -305,6 +314,7 @@ export class NodeDaemon {
       code: file.screenCode ?? this.cfg.screenCode,
       // these are removed from the file to turn them off, so once there's a file, it alone decides (one that can't be read says no)
       fullAccess: (fs.existsSync(this.configFile) ? file.allowFullAccess : this.cfg.allowFullAccess) === true,
+      ownCommands: (fs.existsSync(this.configFile) ? file.ownCommands : this.cfg.ownCommands) === true,
       remote: fs.existsSync(this.configFile) ? file.remoteDesktop : this.cfg.remoteDesktop,
       rustdesk: fs.existsSync(this.configFile) ? file.rustdesk : this.cfg.rustdesk,
     };
@@ -313,6 +323,25 @@ export class NodeDaemon {
   /** Remote Desktop's server runs while the screen is on and the device isn't paused. */
   private applyRemoteServer() {
     // Core never starts a personal-device remote desktop server. Legacy config is inert.
+  }
+
+  /** A connected app that's downloaded as it starts (npx, uvx…), started from Bubble AI's own folder and not the agent's (see bin/run-in.mjs). */
+  private inOwnFolder(c: ConnectorSpec): ConnectorSpec {
+    if (c.kind !== "mcp-stdio" || !c.command || !(builtInCommand(c) || /^(?:npx|bunx|pnpx|uvx|pipx)(?:\.(?:cmd|exe))?$/i.test(path.basename(c.command)))) return c;
+    const folder = path.join(this.cfg.dir, "apps");
+    fs.mkdirSync(folder, { recursive: true });
+    // without one, npx looks for the app in the folders above it, up to the home folder
+    fs.writeFileSync(path.join(folder, "package.json"), '{ "private": true }\n');
+    return { ...c, command: process.execPath, args: [RUN_IN_BIN, folder, c.command, ...(c.args ?? [])], env: { ...c.env, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}) } };
+  }
+
+  /** May its owner start commands here from Bubble AI? Someone here said so, for these or for any command. */
+  private ownCommands(l: { ownCommands: boolean; fullAccess: boolean } = this.readLocal()): boolean {
+    return l.ownCommands || l.fullAccess || OWN_CONTAINER;
+  }
+
+  private get ownCommandsOff() {
+    return `${OWN_COMMANDS_OFF} on ${this.cfg.name}. ${OWN_COMMANDS_HOW}`;
   }
 
   /** Full access was turned off here: what was working with it stops, and no app started with it stays open. */
@@ -331,8 +360,9 @@ export class NodeDaemon {
   }
 
   /**
-   * A shell for the Code mod, on this device or inside one of its VMs. The hub lets only the
-   * computer's owner ask; this device's own shell also needs the screen's code, checked here every time.
+   * A shell inside one of this device's VMs, or an AI app's own setup screen on the device itself,
+   * where no shell opens. The hub lets only the computer's owner ask; on the device it also needs
+   * something only given here: a yes to commands from Bubble AI.
    */
   private async openTerminal(msg: Extract<HubToNode, { type: "term_open" }>) {
     const { termId, computer } = msg;
@@ -340,6 +370,7 @@ export class NodeDaemon {
     if ((computer.kind === "device" && !(msg.settings && msg.launch)) || msg.takeover) return closed(HOST_CONTROL_REMOVED);
     if (this.local.paused) return closed("the device is paused");
     if (computer.kind !== "vm" && computer.kind !== "device") return closed("this computer has no terminal here");
+    if (computer.kind === "device" && !this.ownCommands()) return closed(this.ownCommandsOff);
     const session = sessionName(msg.session);
     const key = `${computer.kind}:${computer.id}:${session}`;
     const command = async () => {
@@ -458,7 +489,7 @@ export class NodeDaemon {
       // a new code (or none) or a new server: whatever the old one opened closes
       this.lock.lockAll();
       this.closeTunnels();
-      if (codeChanged) this.terminals.killAll("dev:");
+      if (codeChanged) this.terminals.killAll("device:");
       this.computers.stopAll();
     }
     this.applyRemoteServer();
@@ -467,8 +498,13 @@ export class NodeDaemon {
       this.log(`full access is now ${this.local.fullAccess ? "on for the agents set to it" : "off"}`);
       if (!this.local.fullAccess) this.endFullAccess();
     }
+    const ownChanged = this.ownCommands(before) !== this.ownCommands(this.local);
+    if (ownChanged && !this.ownCommands(this.local)) {
+      this.terminals.killAll("device:");
+      void this.deviceMcp.close();
+    }
     if (before.shareScreen === this.local.shareScreen && before.paused === this.local.paused) {
-      if (accessChanged || codeChanged || remoteChanged || before.rustdesk?.id !== this.local.rustdesk?.id || before.shareFiles !== this.local.shareFiles) void this.sendCapabilities();
+      if (accessChanged || ownChanged || codeChanged || remoteChanged || before.rustdesk?.id !== this.local.rustdesk?.id || before.shareFiles !== this.local.shareFiles) void this.sendCapabilities();
       return;
     }
     if (this.local.paused && !before.paused) {
@@ -497,6 +533,7 @@ export class NodeDaemon {
     caps.runParts = true;
     // agents using this device from elsewhere may run commands on it only with full access here
     caps.fullAccess = this.local.fullAccess;
+    caps.ownCommands = this.ownCommands(this.local);
     // its files, apart from its screen: on unless someone here turned them off
     caps.files = this.local.shareFiles;
     caps.commands = this.commandsHere();
@@ -840,6 +877,7 @@ export class NodeDaemon {
     } else if (msg.type === "device_mcp") {
       const { requestId } = msg;
       if (this.local.paused) return this.send({ type: "result", requestId, ok: false, error: `${this.cfg.name} is paused` });
+      if (!builtInCommand(msg.spec) && !this.ownCommands()) return this.send({ type: "result", requestId, ok: false, error: this.ownCommandsOff });
       this.deviceMcp.handle(msg.connectorId, msg.spec, msg.op, msg.tool, msg.args).then(
         (result) => this.send({ type: "result", requestId, ok: true, result }),
         (err) => this.send({ type: "result", requestId, ok: false, error: (err as Error).message.slice(0, 1000) }),
@@ -928,6 +966,8 @@ export class NodeDaemon {
       else if (msg.what === "files") void answer(branchFiles(this.cfg.dir, w));
       else if (msg.what === "file") void answer(branchFiles(this.cfg.dir, { ...w, file: msg.file ?? "" }));
       else {
+        // the scripts are whatever the branch says they are
+        if (!this.ownCommands()) return void answer(Promise.reject(new Error(this.ownCommandsOff)));
         this.log(`running checks on ${msg.branch}`);
         void answer(runChecks(this.cfg.dir, w));
       }
@@ -1067,13 +1107,24 @@ export class NodeDaemon {
     let connectors = run.bare ? [] : (run.connectors ?? []);
     if (run.bare) access = "read-only";
     if (!inside) {
-      const missing = connectors.filter((c) => c.kind === "mcp-stdio" && c.command && !commandExists(c.command));
+      // a command someone typed in Bubble AI, not one of its own apps, takes a yes here
+      const own = this.ownCommands();
+      const unasked = connectors.filter((c) => c.kind === "mcp-stdio" && !own && !builtInCommand(c));
+      if (!own)
+        connectors = connectors.map((c) => {
+          const risky = c.kind === "secret" ? Object.keys(c.env ?? {}).filter((k) => !looksLikeKey(k)) : [];
+          if (!risky.length) return c;
+          this.send({ type: "run_event", runId: run.runId, event: { type: "notice", text: `Saved key ${risky.join(", ")} wasn't used: its name isn't one keys have (like STRIPE_KEY or GITHUB_TOKEN), and some others change how programs start. ${this.ownCommandsOff}.` } });
+          return { ...c, env: Object.fromEntries(Object.entries(c.env!).filter(([k]) => !risky.includes(k))) };
+        });
+      const missing = connectors.filter((c) => c.kind === "mcp-stdio" && c.command && (unasked.includes(c) || !commandExists(c.command)));
       for (const c of missing) {
-        const text = `Connected app ${c.name} didn't start: "${c.command}" isn't installed on ${this.cfg.name}.`;
+        const text = `Connected app ${c.name} didn't start: ${unasked.includes(c) ? `${this.ownCommandsOff}.` : `"${c.command}" isn't installed on ${this.cfg.name}.`}`;
         this.log(`@${agent.handle}: ${text}`);
         this.send({ type: "run_event", runId: run.runId, event: { type: "notice", text } });
       }
       connectors = connectors.filter((c) => !missing.includes(c));
+      if (access !== "full") connectors = connectors.map((c) => this.inOwnFolder(c));
     }
 
     // did the harness get going (text, a tool call)? A resumed session that failed after that isn't rerun from scratch
