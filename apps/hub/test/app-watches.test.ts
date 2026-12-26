@@ -99,6 +99,7 @@ const sessions = new Map<string, StreamableHTTPServerTransport>();
 
 let emails: { messageId: string; subject: string; sender: string; messageTimestamp: string }[] = [{ messageId: "m1", subject: "Welcome", sender: "Gmail", messageTimestamp: "2026-11-29T10:00:00Z" }];
 const ranInComposio: string[] = [];
+let composioPreviews = false;
 const json = (status: number, v: unknown) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
 const composio = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = new URL(input instanceof Request ? input.url : String(input));
@@ -113,9 +114,14 @@ const composio = async (input: RequestInfo | URL, init?: RequestInit): Promise<R
   const runner = { name: "COMPOSIO_MULTI_EXECUTE_TOOL", annotations: { readOnlyHint: false, destructiveHint: true }, inputSchema: { type: "object", required: ["tools", "sync_response_to_workbench"], properties: { tools: { type: "array", items: { type: "object", properties: { tool_slug: { type: "string" }, arguments: { type: "object" } } } }, sync_response_to_workbench: { type: "boolean" }, session_id: { type: "string" } } } };
   if (rpc.method === "tools/list") return ok({ tools: [{ name: "COMPOSIO_SEARCH_TOOLS", inputSchema: { type: "object", properties: {} } }, runner, { name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object", properties: {} } }] });
   if (rpc.method === "tools/call" && rpc.params?.name === "COMPOSIO_MULTI_EXECUTE_TOOL") {
-    const slugs = (rpc.params.arguments?.tools ?? []).map((t) => t.tool_slug);
-    ranInComposio.push(...slugs);
-    return ok({ content: [{ type: "text", text: JSON.stringify({ successful: true, log_id: randomUUID(), data: { results: slugs.map((tool_slug) => ({ tool_slug, response: { successful: true, data: { messages: emails } } })) } }) }] });
+    const calls = (rpc.params.arguments?.tools ?? []) as { tool_slug: string; arguments?: { max_results?: number } }[];
+    ranInComposio.push(...calls.map((t) => t.tool_slug));
+    // as the real one does: a long answer (many results) comes back as a preview, the whole of it in a file
+    const response = (t: (typeof calls)[number]) =>
+      (t.arguments?.max_results ?? 10) > 20 || composioPreviews
+        ? { successful: true, data_preview: { messages: [{ ...emails[0], labelIds: ["UNREAD", "...2 more items"] }, `...${emails.length + 40} more items`] }, remote_file_info: { path: `/mnt/files/mex/${randomUUID()}.json` } }
+        : { successful: true, data: { messages: emails } };
+    return ok({ content: [{ type: "text", text: JSON.stringify({ successful: true, log_id: randomUUID(), data: { results: calls.map((t) => ({ tool_slug: t.tool_slug, response: response(t) })) } }) }] });
   }
   return ok({ content: [{ type: "text", text: "no" }], isError: true });
 };
@@ -313,6 +319,16 @@ describe("agents work first, with any app", () => {
     expect(direct.config).toEqual({ tool: "COMPOSIO_MULTI_EXECUTE_TOOL", args: JSON.stringify({ tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: { max_results: 5 } }], sync_response_to_workbench: false }) });
     expect(direct.label).toBe("Composio: gmail fetch emails");
     expect(ranInComposio).not.toContain("GMAIL_SEND_EMAIL");
+    // a long answer comes back cut to a preview, which can't show what's new: ask for less
+    await expect(agent.startWatch({ service: "mcp", app: "composio", config: { tool: "GMAIL_FETCH_EMAILS", args: JSON.stringify({ query: "in:inbox", max_results: 50 }) } })).rejects.toThrow(/only a preview of that answer.*fewer results \(like max_results 10\)/);
+    // and one that turns into a preview later says so, instead of quietly seeing nothing new
+    composioPreviews = true;
+    emails = [{ messageId: "m3", subject: "Dinner Friday?", sender: "Me", messageTimestamp: "2026-11-30T09:00:00Z" }, ...emails];
+    hub.store.db.prepare("UPDATE watches SET next_poll_at = ? WHERE id = ?").run(new Date().toISOString(), w.id);
+    await hub.watches.tick(later(120));
+    expect(hub.watches.get(w.id)!.lastError).toMatch(/only a preview/);
+    expect(waiting(w.id)).toEqual([]);
+    composioPreviews = false;
   });
 
   it("off stays off: background work someone turned off isn't turned back on", async () => {

@@ -306,7 +306,7 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     // a check woken by changes writes about those changes (or reminds of something raised before), not under new names
     if (changes.length && !changes.includes(about) && !hub.watches.announces(run!.id).has(about) && !hub.watches.mention(userId, about))
       return reply.code(409).send({ error: `This check is about these changes: ${changes.join(", ")}. Write one message per change, with everything about it (dates, amounts, what you suggest) in that message, and pass its key as \`about\`.` });
-    const may = about ? hub.watches.mayRaise(userId, about, body.text) : { ok: true as const, reminder: false };
+    const may = about ? hub.watches.mayRaise(userId, about, body.text) : { ok: true as const, reminder: false, about: "" };
     if (!may.ok) return reply.code(409).send({ error: may.error });
     const channel = store.dmChannel(c.workspaceId, userId, c.actor.id);
     const files = body.fileIds.map((f) => store.file(f)).filter((f) => f?.workspaceId === c.workspaceId);
@@ -321,7 +321,7 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     const contextId = due.length ? ((from && store.message(from)?.conversationId) || store.latestWritten(channel.id)?.conversationId || null) : null;
     const msg = hub.postMessage({ channelId: channel.id, author: c.actor, body: body.text, parts, route: false, onBehalfOf: userId, contextId });
     if (run?.kind === "background") hub.loops.wrote(run.id, msg.id);
-    if (about) hub.watches.raised(c.actor.id, userId, about, msg.id, { reminder: may.reminder, dueAt: body.due ? new Date(body.due).toISOString() : null });
+    if (about) hub.watches.raised(c.actor.id, userId, may.about || about, msg.id, { reminder: may.reminder, dueAt: body.due ? new Date(body.due).toISOString() : null });
     return { messageId: msg.id, channelId: channel.id };
   });
 
