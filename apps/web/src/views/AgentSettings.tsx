@@ -24,6 +24,7 @@ import { useComputerMode } from "../computerMode.ts";
 import { setupNextStep } from "../components/AgentPanel.tsx";
 import { BackgroundTab, LibraryTab, MemoryTab, MoreTab, PART_PARENT, RecentRuns, RolePart, VoiceTab, profilePlace } from "./AgentProfile.tsx";
 import { BubbleLook, ComputerStage, EditAgent, ShortProfile } from "./AgentShort.tsx";
+import { commandsNote } from "./commandsNote.ts";
 
 export type NodeInfo = DeviceInfo;
 
@@ -604,6 +605,7 @@ function AsksFirst({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
   const options = catalog?.options ?? [];
   const mine = agent.settings.harnessSettings ?? {};
   const device = nodes.find((n) => n.id === agent.nodeId);
+  const blocked = commandsNote(access, agent.harness, device, agent.settings.runIn === "computer" && computer?.kind === "vm");
 
   const patch = async (settings: { access?: AccessLevel; mode?: string | null; harnessSettings?: Record<string, HarnessSettingValue | null>; ownPlugins?: boolean; soulLocked?: boolean }) => {
     setError(null);
@@ -684,13 +686,14 @@ function AsksFirst({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
           <ShieldAlert size={15} className="shrink-0 mt-0.5" />
           {advanced ? (
             <span>
-              It can run any command as {place.device ?? "the device"}'s user. The device must opt in with <code>bubble-ai node start --allow-full-access</code>; otherwise it runs with edit access.
+              It can run any command as {place.device ?? "the device"}'s user. Someone there has to allow it first; until then it runs with edit access.
             </span>
           ) : (
             <span>Only for an agent you trust: it can change anything{place.device ? ` on ${place.device}` : ""}.</span>
           )}
         </p>
       )}
+      {blocked && <p className="px-1 text-[13px] text-muted">{blocked}</p>}
       {canOwnPlugins && ownPlugins && (
         <p className="flex gap-2 px-1 text-[13px] text-bad">
           <ShieldAlert size={15} className="shrink-0 mt-0.5" />

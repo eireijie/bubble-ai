@@ -62,6 +62,22 @@ function consentNeeded({ platform, node }) {
   return node.shareScreen === true ? "existing" : false;
 }
 
+/**
+ * The question before agents get full access here (the menu's Allow Full Access on This Computer).
+ * It reaches only the agents someone set to it in Bubble AI. Don't Allow is what Enter and Esc mean.
+ */
+function fullAccessPrompt(platform = process.platform) {
+  const here = platform === "darwin" ? "this Mac" : platform === "win32" ? "this PC" : "this computer";
+  return {
+    message: `Allow full access on ${here}?`,
+    detail: "Agents you set to Full access or Bypass permissions can open any file and run any command here, as you. Other agents stay in their own folders. Turn it off any time from this menu.",
+    buttons: ["Allow", "Don’t Allow"],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  };
+}
+
 /** The one question Windows and Linux ask before agents can use the device (the Mac's wording, for Bubble AI). */
 function consentPrompt(kind = "new") {
   if (kind === "existing") {
@@ -111,4 +127,4 @@ async function requestPermission(id, { platform, systemPreferences, shell, deskt
   return "opened";
 }
 
-module.exports = { IDS, PANE, permissionStatus, screenShouldTurnOn, consentNeeded, consentPrompt, requestPermission };
+module.exports = { IDS, PANE, permissionStatus, screenShouldTurnOn, consentNeeded, consentPrompt, fullAccessPrompt, requestPermission };

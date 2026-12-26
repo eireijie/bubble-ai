@@ -176,7 +176,7 @@ describe("the person's devices, as if the agent ran on them", () => {
     // the device says it doesn't allow full access: no commands, said plainly
     const caps = hub.store.nodeCapabilities(mac)!;
     hub.store.setNodeCapabilities(mac, { ...caps, fullAccess: false });
-    expect((await call("device_run", { device: "Mac mini", command: "ls" })).text).toMatch(/Mac mini doesn't take commands: full access is off at the device.*--allow-full-access/);
+    expect((await call("device_run", { device: "Mac mini", command: "ls" })).text).toMatch(/Mac mini doesn't take commands: full access is off at the device.*Allow Full Access on This Computer/);
     hub.store.setNodeCapabilities(mac, caps);
   });
 

@@ -43,7 +43,7 @@ struct AgentPermissions: View {
       CardCaption(access.scope(name: current.name, handle: current.handle, device: device?.name))
       if access == .full {
         AgentCard {
-          Label("The agent can run any command as the device's user. The device must opt in with bubble-ai node start --allow-full-access; otherwise it runs with edit access.", systemImage: "exclamationmark.shield")
+          Label("The agent can run any command as the device's user. Someone at the device has to allow it first: Bubble AI icon, Allow Full Access on This Computer. Until then it runs with edit access.", systemImage: "exclamationmark.shield")
             .font(.system(size: 13)).foregroundStyle(Palette.red)
         }
       }
