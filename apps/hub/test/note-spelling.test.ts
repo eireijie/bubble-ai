@@ -282,40 +282,9 @@ describe("a note keeps the one name it has on disk", () => {
     }
   });
 
-  it("and a folder can be given other capitals, with its rules, all its notes and their history", async (t) => {
-    if (!oneFile) return t.skip();
-    for (const n of ["soup", "bread", "old/pie"]) await api("PUT", "/api/vault/note", { path: `shared/cooking/${n}.md`, content: `[[soup]] ${n}` }, owner);
-    const closed = { subject: { kind: "members" }, level: "none" };
-    const old = (await api("PUT", "/api/access", { path: "shared/cooking", ...closed }, owner)).data;
-    // as the web app does it
-    await api("PUT", "/api/access", { path: "shared/Cooking", ...closed }, owner);
-    for (const n of ["soup", "bread", "old/pie"]) expect((await api("POST", "/api/vault/move", { from: `shared/cooking/${n}.md`, to: `shared/Cooking/${n}.md` }, owner)).data.path, n).toBe(`shared/Cooking/${n}.md`);
-    await api("DELETE", `/api/access/${old.id}`, undefined, owner);
-    const there = async () => (await listed(owner)).filter((p) => /cooking/i.test(p)).sort();
-    const names = ["shared/Cooking/bread.md", "shared/Cooking/old/pie.md", "shared/Cooking/soup.md"];
-    expect(await there()).toEqual(names);
-    expect(fs.readdirSync(path.join(hub.vaults.primary.root, "shared"))).toContain("Cooking");
-    await api("POST", "/api/vault/sync", undefined, owner);
-    expect(await there()).toEqual(names);
-    for (const n of names) {
-      expect((await api("GET", `/api/vault/history?path=${encodeURIComponent(n)}`, undefined, owner)).data, n).toHaveLength(2);
-      expect((await read(n, ben.token)).status, n).toBe(403);
-    }
-    expect((await api("GET", "/api/vault/mentions?path=shared/Cooking/soup.md", undefined, owner)).status).toBe(200);
-    // somebody's own folder keeps the name Bubble AI gave it
-    await api("POST", "/api/vault/move", { from: `people/${ana.id}/Diary.md`, to: `people/${ana.id.toUpperCase()}/Diary.md` }, ana.token);
-    expect(await listed(ana.token)).toContain(`people/${ana.id}/Diary.md`);
-  });
-
   it("and can still be renamed to other capitals, in a folder written another way", async () => {
     await api("PUT", "/api/vault/note", { path: "shared/ideas.md", content: "x" }, owner);
     expect((await api("POST", "/api/vault/move", { from: "shared/ideas.md", to: "shared/Ideas.md" }, owner)).status).toBe(200);
     expect((await listed(owner)).filter((p) => /ideas/i.test(p))).toEqual(["shared/Ideas.md"]);
-    // its history comes along, later saves are in it, and it's still one note after a look at the disk
-    await api("PUT", "/api/vault/note", { path: "shared/Ideas.md", content: "y" }, owner);
-    await api("POST", "/api/vault/sync", undefined, owner);
-    expect((await listed(owner)).filter((p) => /ideas/i.test(p))).toEqual(["shared/Ideas.md"]);
-    expect((await api("GET", "/api/vault/history?path=shared/Ideas.md", undefined, owner)).data.map((e: any) => e.message)).toEqual(["Update shared/Ideas.md", "Move shared/ideas.md -> shared/Ideas.md", "Update shared/ideas.md"]);
-    expect((await api("DELETE", "/api/vault/note?path=shared/Ideas.md", undefined, owner)).status).toBe(200);
   });
 });

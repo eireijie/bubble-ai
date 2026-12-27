@@ -339,9 +339,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
 
   /**
    * Validate a note path and require at least `need` on the note it leads to, however it's written.
-   * Returns the path that note is listed by. `rename`: a new name for a note, not one that's there.
+   * Returns the path that note is listed by. `from`: it's a new name for this note, not one that's there.
    */
-  function noteFor(c: Caller, raw: string, need: MemoryLevel, reply: FastifyReply, rename = false): string | null {
+  function noteFor(c: Caller, raw: string, need: MemoryLevel, reply: FastifyReply, from?: string): string | null {
     const vault = vaultOf(c);
     let p: string;
     let typed: string;
@@ -349,7 +349,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     try {
       typed = notePath(raw);
       there = vault.onDisk(typed);
-      p = (!rename && vault.listed(typed)) || vault.place(typed);
+      // a folder is given other capitals note by note, each keeping its own name
+      const respelled = !!from && pathKey(from) === pathKey(typed) && from.split("/").pop() === typed.split("/").pop();
+      p = respelled ? typed : ((!from && vault.listed(typed)) || vault.place(typed));
     } catch {
       reply.code(400).send({ error: "invalid path" });
       return null;
@@ -2770,17 +2772,11 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const body = parse(z.object({ from: z.string().min(1), to: z.string().min(1) }), req.body, reply);
     const from = body && noteFor(c, body.from, "edit", reply);
-    const to = from && noteFor(c, body.to, "edit", reply, true);
+    const to = from && noteFor(c, body.to, "edit", reply, from);
     if (!from || !to) return;
     // links to it are updated in the notes the mover may edit; the rest are named (if they can see them)
     const check = memory(c);
-    const vault = vaultOf(c);
-    const folder = vault.respelling(from, body.to);
-    if (folder && atLeast(check(folder.from).level, "edit")) {
-      await vault.respell(folder, commitAuthor(c));
-      return { ...vault.list().find((n) => n.path === folder.to + from.slice(folder.from.length)), relinked: [], notRelinked: [] };
-    }
-    const moved = await vault.move(from, to, commitAuthor(c), { relink: (p) => atLeast(check(p).level, "edit") && mayShape(c, p) });
+    const moved = await vaultOf(c).move(from, to, commitAuthor(c), { relink: (p) => atLeast(check(p).level, "edit") && mayShape(c, p) });
     const canRead = readable(c);
     return { ...moved, notRelinked: moved.notRelinked.filter(canRead) };
   });
@@ -2957,11 +2953,10 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const limit = limitParam(q.limit, 50, 200);
     const since = q.since ? new Date(q.since) : undefined;
     if (since && Number.isNaN(since.getTime())) return reply.code(400).send({ error: "since: use a date like 2026-11-30 or 2026-11-30T09:00:00Z" });
-    return (await vaultOf(c).changes(limit * 4, { since }))
-      .map(({ touched, ...ch }) => {
+    return (await vaultOf(c).changes(limit * 4, { since, allow: canRead }))
+      .map(({ open, ...ch }) => {
         const files = ch.files.filter((f) => canRead(f.path) && (!prefix || f.path.toLowerCase() === prefix || f.path.toLowerCase().startsWith(prefix + "/"))).map(({ from, ...f }) => ({ ...f, ...(from && canRead(from) ? { from } : {}) }));
-        // a message can name the other notes and files in it, or what one was called before
-        return { ...ch, files, message: touched.every(canRead) ? ch.message : `Update ${files.length === 1 ? files[0].path : `${files.length} notes`}` };
+        return { ...ch, files, message: open ? ch.message : `Update ${files.length === 1 ? files[0].path : `${files.length} notes`}` };
       })
       .filter((ch) => ch.files.length && (!q.author || ch.author === q.author))
       .slice(0, limit);

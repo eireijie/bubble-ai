@@ -545,12 +545,41 @@ describe("a note's earlier versions", () => {
     const open = (p: string) => p.startsWith("shared/");
     await vault.write(`people/ana/Fire ${quote}Bob${quote}.md`, "one two three four five six\n", me);
     await vault.move(`people/ana/Fire ${quote}Bob${quote}.md`, `shared/The ${quote}Plan${quote}.md`, me);
-    // put into the folder by hand and moved before git saw it
-    await fs.writeFile(path.join(dir, "people/ana/Divorce.md"), "x\n");
-    await vault.move("people/ana/Divorce.md", "shared/Recipe.md", me);
-    const said = [...(await vault.history(`shared/The ${quote}Plan${quote}.md`, 50, open)), ...(await vault.history("shared/Recipe.md", 50, open))].map((e) => e.message);
-    expect(said).toEqual([`Add shared/The ${quote}Plan${quote}.md`, "Update shared/Recipe.md"]);
-    expect((await vault.changes(2)).map((c) => c.files[0])).toEqual([{ path: "shared/Recipe.md", change: "added" }, { path: `shared/The ${quote}Plan${quote}.md`, change: "renamed", from: `people/ana/Fire ${quote}Bob${quote}.md` }]);
+    expect((await vault.history(`shared/The ${quote}Plan${quote}.md`, 50, open)).map((e) => e.message)).toEqual([`Add shared/The ${quote}Plan${quote}.md`]);
+    expect((await vault.changes(1)).map((c) => c.files)).toEqual([[{ path: `shared/The ${quote}Plan${quote}.md`, change: "renamed", from: `people/ana/Fire ${quote}Bob${quote}.md` }]]);
+    // a link to a note goes by the words in the text, and what it was called before by nothing
+    await vault.write("people/ana/Robert.md", "# Let Robert go in January\n", me);
+    await vault.write("shared/team.md", "Ask Robert first.\n", me);
+    await vault.linkMention("shared/team.md", "people/ana/Robert.md", me);
+    await vault.write("shared/team.md", "Ask [[Robert]] or Ben.\n", me, "Link Let Robert go in January");
+    const team = async (allow?: typeof open) => (await vault.history("shared/team.md", 2, allow)).map((e) => e.message);
+    expect(await team(open)).toEqual(["Update shared/team.md", 'Make "Robert" a link']);
+    expect(await team(() => true)).toEqual(["Link Let Robert go in January", 'Make "Robert" a link']);
+    expect((await vault.changes(2, { allow: open })).map((c) => c.open)).toEqual([false, true]);
+  });
+
+  it("don't show what a merge was called, which can't say what's in it", async () => {
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Ana", "-c", "user.email=a@x", ...args], { cwd: dir, stdio: ["ignore", "pipe", "ignore"] });
+    const both = async (shared: string, own: string) => {
+      await fs.mkdir(path.join(dir, "people/ana"), { recursive: true });
+      await fs.writeFile(path.join(dir, "shared/x.md"), shared);
+      await fs.writeFile(path.join(dir, "people/ana/x.md"), own);
+      git("add", "-A");
+    };
+    await both("one\n", "one\n");
+    git("commit", "-q", "-m", "start");
+    git("checkout", "-q", "-b", "laptop");
+    await both("two\n", "two\n");
+    git("commit", "-q", "-m", "laptop");
+    git("checkout", "-q", "-");
+    await both("three\n", "three\n");
+    git("commit", "-q", "-m", "here");
+    try {
+      git("merge", "-q", "laptop");
+    } catch {} // they differ: settled by hand
+    await both("four\n", "four\n");
+    git("commit", "-q", "-m", "Both, and the divorce");
+    expect((await vault.history("shared/x.md", 50, (p) => p.startsWith("shared/"))).map((e) => e.message)).toEqual(["Update shared/x.md", "Update shared/x.md", "Update shared/x.md", "Add shared/x.md"]);
   });
 
   it("hold only what was saved, moved or deleted, not what lies ready in git", async () => {
@@ -571,14 +600,6 @@ describe("a note's earlier versions", () => {
     expect((await vault.changes(1))[0].files).toEqual([{ path: "shared/plan.md", change: "added" }]);
   });
 
-  it("are in order after a note was made and deleted at the same moment", async () => {
-    for (let i = 0; i < 4; i++) await Promise.all([vault.write(`shared/n${i}.md`, "x\n", me), vault.remove(`shared/n${i}.md`, me).catch((e) => e)]);
-    await vault.syncFromDisk();
-    const there = (await fs.readdir(path.join(dir, "shared"))).filter((n) => /^n\d/.test(n)).map((n) => `shared/${n}`);
-    expect(vault.list().map((n) => n.path).filter((p) => /\/n\d/.test(p))).toEqual(there);
-    expect(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" })).toBe("");
-  });
-
   it("of a note made again after it was deleted go back to the first", async () => {
     await vault.write("shared/x.md", "one\n", me);
     await vault.remove("shared/x.md", me);
@@ -587,23 +608,7 @@ describe("a note's earlier versions", () => {
   });
 });
 
-describe("renaming a folder by its capitals", () => {
-  it("is told from any other move, and left alone where Bubble AI picked the name", async () => {
-    for (const p of ["shared/plans/a.md", "projects/x/a.md", "people/usr_1/a.md", "shared/😀 plans/deep/a.md"]) await vault.write(p, "x\n", me);
-    const one = await fs.stat(path.join(dir, "SHARED")).then(() => true, () => false);
-    const rename = (from: string, to: string) => vault.respelling(from, to);
-    expect(rename("shared/plans/a.md", "shared/Plans/a.md")).toEqual(one ? { from: "shared/plans", to: "shared/Plans" } : null);
-    expect(rename("projects/x/a.md", "Projects/x/a.md")).toEqual(one ? { from: "projects", to: "Projects" } : null);
-    for (const [from, to] of [["shared/plans/a.md", "Shared/plans/a.md"], ["people/usr_1/a.md", "people/USR_1/a.md"], ["shared/plans/a.md", "shared/plans/A.md"], ["shared/plans/a.md", "shared/Plans/b.md"], ["shared/plans/a.md", "shared/plans/a.md"], ["projects/x/a.md", "Projects/X/a.md"], ["shared/plans/a.md", "projects/x/b.md"]]) expect(rename(from, to), to).toBeNull();
-    if (!one) return;
-    await vault.respell({ from: "shared/😀 plans", to: "shared/😀 Plans" }, me);
-    expect(vault.list().map((n) => n.path)).toContain("shared/😀 Plans/deep/a.md");
-    expect((await vault.history("shared/😀 Plans/deep/a.md")).map((e) => e.message)).toEqual(["Rename shared/😀 plans -> shared/😀 Plans", "Update shared/😀 plans/deep/a.md"]);
-    expect(await vault.syncFromDisk()).toBe(0);
-  });
-});
-
-describe("two names that differ in capitals alone, or in letters some disks take for the same", () => {
+describe("two names that differ in capitals alone", () => {
   it("are two notes or one, whichever the disk says", async () => {
     await vault.write("shared/Ideas.md", "big\n", me);
     const two = !(await fs.stat(path.join(dir, "shared/ideas.md")).then(() => true, () => false));
@@ -616,32 +621,17 @@ describe("two names that differ in capitals alone, or in letters some disks take
       expect(names()).toEqual(["shared/Ideas.md", "shared/x.md"]);
       expect([await text("shared/Ideas.md"), await text("shared/x.md")]).toEqual(["big\n", "small\n"]);
     } else {
-      await vault.write("shared/Strasse.md", "x\n", me);
-      await vault.move("shared/Strasse.md", "shared/Straße.md", me);
-      expect(names()).toEqual(["shared/Ideas.md", "shared/Straße.md"]);
-      expect(await fs.readdir(path.join(dir, "shared"))).toContain("Straße.md");
-      expect(await vault.history("shared/Straße.md")).toHaveLength(2);
+      await vault.move("shared/Ideas.md", "shared/ideas.md", me);
+      expect(names()).toEqual(["shared/ideas.md"]);
     }
     expect(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" })).toBe("");
   });
-});
 
-describe("a note renamed outside by its capitals", () => {
-  it("keeps its history under the new name, and is one note after opening them again", async () => {
-    for (const p of ["shared/soup.md", "shared/plans/a.md"]) await vault.write(p, "one\n", me);
-    await fs.rename(path.join(dir, "shared/soup.md"), path.join(dir, "shared/Soup.md"));
-    await fs.rename(path.join(dir, "shared/plans"), path.join(dir, "shared/Plans"));
-    const names = () => vault.list().map((n) => n.path).filter((p) => /soup|plans/i.test(p));
-    for (const open of [() => vault.syncFromDisk(), () => vault.init()]) {
-      await open();
-      expect(names()).toEqual(["shared/Plans/a.md", "shared/Soup.md"]);
-    }
-    expect((await vault.history("shared/Soup.md")).map((e) => e.message)).toEqual(["Renamed in Obsidian", "Update shared/soup.md"].map((m) => (m.startsWith("Renamed") ? expect.stringMatching(/in Obsidian$/) : m)));
-    await vault.write("shared/Soup.md", "two\n", me);
-    await vault.remove("shared/Plans/a.md", me);
-    expect(await vault.syncFromDisk()).toBe(0);
-    expect(names()).toEqual(["shared/Soup.md"]);
-    expect((await vault.history("shared/Soup.md")).length).toBe(3);
+  it("and one name is only given to one of two notes moved to it at the same moment", async () => {
+    for (const n of ["a", "b"]) await vault.write(`shared/${n}.md`, `${n}\n`, me);
+    const moved = await Promise.allSettled(["a", "b"].map((n) => vault.move(`shared/${n}.md`, "shared/c.md", me)));
+    expect(moved.map((m) => m.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect((await fs.readdir(path.join(dir, "shared"))).filter((n) => /^[abc]\.md$/.test(n))).toHaveLength(2);
   });
 });
 

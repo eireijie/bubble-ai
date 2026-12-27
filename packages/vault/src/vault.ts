@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, realpathSync, unlinkSync, watch as watchDir, type FSWatcher } from "node:fs";
+import { existsSync, realpathSync, renameSync, watch as watchDir, type FSWatcher } from "node:fs";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -79,8 +79,8 @@ export interface Change {
   date: string;
   message: string;
   files: { path: string; change: "added" | "modified" | "deleted" | "renamed"; from?: string }[];
-  /** every file in it, notes or not, by the names before and after: the message is for those who may open them all */
-  touched: string[];
+  /** whether the reader may see what it was called (see `telling`) */
+  open: boolean;
 }
 
 /**
@@ -134,7 +134,6 @@ export class Vault {
     } else if (ignoreChanged) {
       await this.commit([".gitignore"], BUBBLE_AUTHOR, "Keep Obsidian settings and trash out of memory");
     }
-    if (started) await this.respelled();
     await this.reindex(true);
   }
 
@@ -384,13 +383,12 @@ export class Vault {
     const p = notePath(rel);
     await this.saving([p], async () => {
       try {
-        // at once with taking it off the list: a save in between would leave a note that isn't listed
-        unlinkSync(this.resolve(p));
+        await fs.unlink(this.resolve(p));
       } catch {
         throw new VaultError("note not found", 404);
       }
       this.unindex(p);
-      await this.commit([], author, `Delete ${p}`, p);
+      await this.commit([p], author, `Delete ${p}`);
     });
   }
 
@@ -404,8 +402,12 @@ export class Vault {
     const a = notePath(from);
     const b = notePath(to);
     const note = await this.read(a);
-    // "ideas" to "Ideas" is the note itself on a Mac, but can be another one on Linux
-    if (this.onDisk(a) !== this.onDisk(b) && existsSync(this.resolve(b))) throw new VaultError(`there's already a note at ${b}`, 409);
+    const free = () => {
+      // "ideas" to "Ideas" is the note itself on a Mac, but can be another one on Linux
+      const itself = a.toLowerCase() === b.toLowerCase() && this.onDisk(a) === this.onDisk(b);
+      if (!itself && existsSync(this.resolve(b))) throw new VaultError(`there's already a note at ${b}`, 409);
+    };
+    free();
     const all = this.list();
     const stored = (all.find((n) => n.path === a) ?? all.find((n) => n.path.toLowerCase() === a.toLowerCase()))?.path ?? a;
     const movedAll = all.map((n) => (n.path === stored ? { path: b, title: parseNote(b, note.content).title } : n));
@@ -438,7 +440,8 @@ export class Vault {
     const moved = relinkIn(note.content, stored, b);
     return this.saving([a, b, ...edits.map((e) => e.path)], async () => {
       await fs.mkdir(path.dirname(this.resolve(b)), { recursive: true });
-      await fs.rename(this.resolve(a), this.resolve(b));
+      free(); // somebody else may have taken the name meanwhile
+      renameSync(this.resolve(a), this.resolve(b));
       if (moved !== note.content) await fs.writeFile(this.resolve(b), moved, "utf8");
       for (const e of edits) await fs.writeFile(this.resolve(e.path), e.content, "utf8");
       const now = Date.now();
@@ -446,32 +449,8 @@ export class Vault {
       const meta = this.indexNote(b, moved, now);
       for (const e of edits) this.indexNote(e.path, e.content, now);
       const relinked = edits.map((e) => e.path);
-      await this.commit([b, ...relinked], author, `Move ${a} -> ${b}${relinked.length ? ` and update links in ${relinked.length} note${relinked.length === 1 ? "" : "s"}` : ""}`, stored);
+      await this.commit([stored, b, ...relinked], author, `Move ${a} -> ${b}${relinked.length ? ` and update links in ${relinked.length} note${relinked.length === 1 ? "" : "s"}` : ""}`);
       return { ...meta, relinked, notRelinked };
-    });
-  }
-
-  /**
-   * The folder a move renames when that's all it does: "recipes" to "Recipes", one folder on a Mac, so no note
-   * moves anywhere. Null for any other move, and for the folders Bubble AI names itself.
-   */
-  respelling(from: string, to: string): { from: string; to: string } | null {
-    const [a, b] = [from, notePath(to).normalize("NFC")].map((p) => p.split("/"));
-    const at = a.findIndex((s, i) => s !== b[i]);
-    const [was, now] = [a, b].map((p) => p.slice(0, at + 1).join("/"));
-    const own = /^shared$/i.test(a[0]) ? 1 : /^(agents|people|teams|groups)$/i.test(a[0]) ? 2 : 0;
-    if (at < own || at === a.length - 1 || now + from.slice(was.length) !== b.join("/")) return null;
-    return this.onDisk(was) === this.onDisk(now) ? { from: was, to: now } : null;
-  }
-
-  async respell({ from, to }: { from: string; to: string }, author: CommitAuthor): Promise<void> {
-    await this.saving([from, to], async () => {
-      await fs.rename(this.resolve(from), this.resolve(to));
-      this.db.transaction(() => {
-        for (const [table, column] of [["vault_notes", "path"], ["vault_links", "src"], ["vault_fts", "path"]])
-          this.db.prepare(`UPDATE ${table} SET ${column} = ? || substr(${column}, ?) WHERE ${column} > ? AND ${column} < ?`).run(to, [...from].length + 1, `${from}/`, `${from}0`);
-      })();
-      await this.commit([to], author, `Rename ${from} -> ${to}`, from);
     });
   }
 
@@ -578,7 +557,8 @@ export class Vault {
     const named = [name, to.title].some((n) => linkKey(n) === linkKey(text));
     const wiki = named && resolve(text, p) === to.path && !/[[\]|#^]/.test(text) ? `[[${text}]]` : `[[${link}|${text}]]`;
     const content = note.content.slice(0, fm + at) + wiki + note.content.slice(fm + at + len);
-    return this.write(p, content, author, `Link ${to.title}`);
+    // by the words in the note, not the title of the other one: whoever reads this note may not know that
+    return this.write(p, content, author, `Make "${text}" a link`);
   }
 
   /** A note's text without its front matter, or null when it can't be read. */
@@ -710,6 +690,7 @@ export class Vault {
     let name = notePath(rel);
     let from = "HEAD";
     this.resolve(name);
+    const told = this.telling(allow);
     const out: (HistoryEntry & { path: string })[] = [];
     for (let moves = 0, portion = 50; moves <= MOVES && out.length < limit; ) {
       const n = Math.min(portion, limit - out.length);
@@ -718,10 +699,8 @@ export class Vault {
       let older: string | undefined;
       for (const { files, hash, ...commit } of commits) {
         const here = files.find((f) => f.path === name);
-        // a message can name the other notes and files in it, or what this one was called
-        const open = !allow || files.every((f) => allow(f.path) && (!f.from || allow(f.from)));
-        const did = here?.from || here?.status === "A" ? "Add" : here && here.status !== "D" ? "Update" : "Delete";
-        out.push({ hash, ...commit, message: open ? commit.message : `${did} ${name}`, path: name });
+        const did = here?.from || here?.status === "A" ? "Add" : here?.status === "D" || (!here && files.length) ? "Delete" : "Update";
+        out.push({ hash, ...commit, message: told({ files, ...commit }) ? commit.message : `${did} ${name}`, path: name });
         if (until && hash.startsWith(until)) return out;
         from = `${hash}^@`;
         older = here?.from;
@@ -735,6 +714,17 @@ export class Vault {
       else portion *= 2;
     }
     return out;
+  }
+
+  /** Whether a reader may see what a save was called: it can name any note or file in it, so they must be able to open them all. */
+  private telling(allow?: (path: string) => boolean): (save: { message: string; files: { path: string; from?: string }[] }) => boolean {
+    if (!allow) return () => true;
+    let all: boolean | undefined;
+    return ({ message, files }) =>
+      files.length > 0 && // a merge doesn't say what's in it
+      files.every((f) => allow(f.path) && (!f.from || allow(f.from))) &&
+      // up to 0.1.19 a mention made a link was called "Link" and the title of the other note, which isn't in the save
+      (!message.startsWith("Link ") || (all ??= this.list().every((n) => allow(n.path))));
   }
 
   /** Commits, newest first, with the files in each. They're told apart by NULs, the one thing no name and no message can hold. */
@@ -782,11 +772,12 @@ export class Vault {
   }
 
   /** Recent commits across the vault, newest first, with the notes each one touched. */
-  async changes(limit = 100, opts: { since?: Date } = {}): Promise<Change[]> {
+  async changes(limit = 100, opts: { since?: Date; allow?: (path: string) => boolean } = {}): Promise<Change[]> {
+    const told = this.telling(opts.allow);
     const since = opts.since && !Number.isNaN(opts.since.getTime()) ? [`--since=${opts.since.toISOString()}`] : [];
     const kinds: Record<string, Change["files"][number]["change"]> = { A: "added", M: "modified", D: "deleted", R: "renamed" };
     return (await this.log([`-n${limit}`, ...since, "-M"]))
-      .map((c) => ({ ...c, touched: c.files.flatMap((f) => (f.from ? [f.from, f.path] : [f.path])), files: c.files.filter((f) => isNote(f.path)).map((f) => ({ path: f.path, change: kinds[f.status] ?? "modified", ...(f.from ? { from: f.from } : {}) })) }))
+      .map((c) => ({ ...c, open: told(c), files: c.files.filter((f) => isNote(f.path)).map((f) => ({ path: f.path, change: kinds[f.status] ?? "modified", ...(f.from ? { from: f.from } : {}) })) }))
       // git reads some dates loosely (or not at all, far in the future): check again
       .filter((c) => !since.length || Date.parse(c.date) >= opts.since!.getTime());
   }
@@ -853,31 +844,7 @@ export class Vault {
     return this.serial(() => this.syncNow(author, message));
   }
 
-  /**
-   * Git doesn't notice a note renamed outside by its capitals alone, on a disk that takes both names for one,
-   * and goes on with the old one. Tell it, so that git, the disk and the list agree on what it's called.
-   */
-  private async respelled(): Promise<void> {
-    if (this.onDisk("SHARED") !== "shared") return; // names differ here, so git sees it itself
-    const there = new Map<string, string>();
-    const names = new Set<string>();
-    for (const f of await walk(this.root)) {
-      const name = f.normalize("NFC");
-      there.set(name.toLowerCase(), name);
-      names.add(f).add(name);
-    }
-    const known = (await this.git(["ls-files", "-z"])).stdout.split("\0").filter((p) => !names.has(p));
-    const now = known.map((p) => there.get(p.normalize("NFC").toLowerCase()));
-    const old = known.filter((p, i) => now[i] && !this.pending.has(p) && !this.pending.has(now[i]));
-    for (let i = 0; i < old.length; i += 200) {
-      await this.git(["rm", "-q", "--cached", "--", ...old.slice(i, i + 200)]);
-      await this.git(["add", "-A", "--", ...old.slice(i, i + 200).map((p) => there.get(p.normalize("NFC").toLowerCase())!)]);
-    }
-    if (old.length) await this.commitStaged(OUTSIDE_AUTHOR, "Renamed in Obsidian", undefined, false);
-  }
-
   private async syncNow(author: CommitAuthor, message: string): Promise<number> {
-    await this.respelled();
     const dirty = (await this.dirtyPaths()).filter((p) => !isHiddenPath(p) && !this.pending.has(p));
     if (dirty.length) {
       for (let i = 0; i < dirty.length; i += 200) await this.git(["add", "-A", "--", ...dirty.slice(i, i + 200)]);
@@ -885,7 +852,7 @@ export class Vault {
     }
     const head = await this.head();
     if (head === this.indexedHead) return 0;
-    let changed: { path: string; gone: boolean }[] | null = null;
+    let changed: string[] | null = null;
     if (head && this.indexedHead) {
       try {
         changed = await this.changedPaths(this.indexedHead, head);
@@ -905,21 +872,18 @@ export class Vault {
       .map((e) => e.slice(3));
   }
 
-  private async changedPaths(from: string, to: string): Promise<{ path: string; gone: boolean }[]> {
-    const parts = (await this.git(["diff", "--name-status", "-z", "--no-renames", from, to])).stdout.split("\0");
-    return parts.flatMap((path, i) => (i % 2 ? [{ path, gone: parts[i - 1] === "D" }] : []));
+  private async changedPaths(from: string, to: string): Promise<string[]> {
+    const { stdout } = await this.git(["diff", "--name-only", "-z", "--no-renames", from, to]);
+    return stdout.split("\0").filter(Boolean);
   }
 
   /** Bring the index in line with these paths on disk. Returns how many notes that touched. */
-  private async reindexPaths(changed: { path: string; gone: boolean }[]): Promise<number> {
+  private async reindexPaths(paths: string[]): Promise<number> {
     let n = 0;
-    const notes = changed.filter(({ path: p }) => !isHiddenPath(p) && p.toLowerCase().endsWith(".md"));
-    const now = new Set(notes.filter((c) => !c.gone).map((c) => this.onDisk(c.path)));
-    for (const { path: p, gone } of notes) {
+    for (const p of paths) {
+      if (isHiddenPath(p) || !p.toLowerCase().endsWith(".md")) continue;
       n++;
       try {
-        // "soup" is gone once it's "Soup", though a Mac still finds the file by its old name
-        if (gone && now.has(this.onDisk(p))) throw new Error("renamed");
         const abs = path.join(this.root, p);
         const stat = await fs.lstat(abs);
         if (!stat.isFile()) throw new Error("not a file");
@@ -1049,12 +1013,12 @@ export class Vault {
     } catch {
       throw new VaultError("Bubble AI is saving changes to the same notes right now; try again in a moment", 409);
     }
-    const changed = await this.changedPaths(from, to);
+    const paths = await this.changedPaths(from, to);
     const commits = (await this.git(["rev-list", `${from}..${to}`])).stdout.split("\n").filter(Boolean);
     this.attribute(commits, who);
     if (this.indexedHead === from) this.indexedHead = to;
-    await this.reindexPaths(changed);
-    return changed.map((c) => c.path);
+    await this.reindexPaths(paths);
+    return paths;
   }
 
   /** Mark notes as being saved by Bubble AI while `fn` runs. */
@@ -1097,22 +1061,10 @@ export class Vault {
     this.db.prepare("DELETE FROM vault_fts WHERE path = ?").run(p);
   }
 
-  /** Save these notes in git. `gone`: what a note or folder was called that's moved or deleted. */
-  private commit(paths: string[], author: CommitAuthor, message: string, gone?: string) {
+  private commit(paths: string[], author: CommitAuthor, message: string) {
     return this.serial(async () => {
-      const knows = async (p: string) => !!(await this.git(["ls-files", "-z", "--", p])).stdout;
-      // git may not have seen it yet: then there's nothing to take away, and its name is nobody's business
-      const was = gone && (await knows(gone)) ? gone : null;
-      const now: string[] = [];
-      // one that was deleted again meanwhile, before git saw it, has nothing to save
-      for (const p of paths) if (existsSync(path.join(this.root, p)) || (await knows(p))) now.push(p);
-      if (was) await this.git(["rm", "-r", "-q", "--cached", "--", was]);
-      if (now.length) await this.git(["add", "-A", "--", ...now]);
-      const all = was ? [...now, was] : now;
-      if (!all.length) return;
-      // "soup" to "Soup" is one file on a Mac: named here, git would take the old name back in
-      const respelled = !!was && now.some((p) => this.onDisk(p) === this.onDisk(was));
-      await this.commitStaged(author, gone && !was ? `Update ${now[0]}` : message, respelled ? undefined : all);
+      await this.git(["add", "-A", "--", ...paths]);
+      await this.commitStaged(author, message, paths);
     });
   }
 
@@ -1125,10 +1077,10 @@ export class Vault {
 
   /** Commit what's staged (only `paths`, when given). Does nothing when there's nothing to commit. `indexed`: the commit's notes are already in the index. */
   private async commitStaged(author: CommitAuthor, message: string, paths?: string[], indexed = true) {
-    const { stdout } = await this.git(paths ? ["status", "--porcelain", "--", ...paths] : ["diff", "--cached", "--name-only"]);
+    const { stdout } = await this.git(["status", "--porcelain", ...(paths ? ["--", ...paths] : [])]);
     if (!stdout.trim()) return;
     const before = await this.head();
-    await this.git(["-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", message.replace(/[\0-\x09\x0b-\x1f\x7f]+/g, " "), "--author", `${author.name} <${author.email}>`, ...(paths ? ["--", ...paths] : [])], author);
+    await this.git(["-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", message, "--author", `${author.name} <${author.email}>`, ...(paths ? ["--", ...paths] : [])], author);
     // Bubble AI's own saves are already in the index; edits found on disk are not
     if (indexed && this.indexedHead === before) this.indexedHead = await this.head();
   }

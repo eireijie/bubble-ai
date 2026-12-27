@@ -73,7 +73,7 @@ describe("POST /api/vault/link-mention", () => {
     expect(r).toEqual({ ok: true, path: "shared/costs.md" });
     expect((await helper.readNote("shared/costs.md")).content).toBe("# Costs\nWe pay nothing for `cloudflare pages`, and [[cloudflare pages]] is free.\n");
     const [last] = await helper.request("GET", "/api/vault/history?path=shared/costs.md");
-    expect(last).toMatchObject({ author: "@helper", message: "Link Cloudflare Pages" });
+    expect(last).toMatchObject({ author: "@helper", message: 'Make "cloudflare pages" a link' });
     expect(await status(helper.request("POST", "/api/vault/link-mention", { path: "shared/costs.md", target: "shared/topics/cloudflare-pages.md" }))).toBe(409);
   });
 
