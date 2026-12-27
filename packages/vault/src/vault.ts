@@ -62,8 +62,6 @@ export interface SaveHints {
 export const DUPLICATE_SCORE = 0.8;
 /** At most this many links go on the "Related:" line Bubble AI adds to a note that links nothing. */
 const AUTO_LINKS = 3;
-/** A note's history is followed through at most this many moves: git takes a look for each. */
-const MOVES = 50;
 
 /** A run of consecutive lines last changed by the same commit. */
 export interface BlameBlock {
@@ -82,6 +80,14 @@ export interface Change {
   /** whether the reader may see what it was called (see `telling`) */
   open: boolean;
 }
+
+/**
+ * Whether a reader may see what a save was called: it can name any note or file in it, so they must be able to open
+ * them all. Up to 0.1.19 a mention made a link was called "Link" and the title of the other note, which isn't in the
+ * save: nobody is told those.
+ */
+const telling = (allow?: (path: string) => boolean) => (save: { message: string; files: { path: string; from?: string }[] }) =>
+  !allow || (save.files.length > 0 && !save.message.startsWith("Link ") && save.files.every((f) => allow(f.path) && (!f.from || allow(f.from))));
 
 /**
  * A git-backed folder of markdown notes, compatible with Obsidian.
@@ -679,65 +685,56 @@ export class Vault {
 
   /** A note's saves, newest first. `allow`: the names the reader may open; what a note was before it had such a name stays out, and so does what else was in a commit. */
   async history(rel: string, limit = 50, allow?: (path: string) => boolean): Promise<HistoryEntry[]> {
-    return (await this.trail(rel, limit, allow)).map(({ path: _, ...entry }) => entry);
+    const saves = await this.trail(rel, limit, allow);
+    const whole = allow && saves.length ? await this.log(["--no-walk", "--no-renames", ...saves.map((s) => s.hash)]) : [];
+    const open = new Set(whole.filter(telling(allow)).map((c) => c.hash));
+    return saves.map(({ path: then, did, ...save }) => (!allow || open.has(save.hash) ? save : { ...save, message: `${did} ${then}` }));
   }
 
   /**
-   * A note's commits, each with the name it had then. They're followed back through moves only: git's own
-   * --follow also goes on into any other note that reads alike. `until`: the commit to stop at.
+   * A note's commits, each with the name it had then. They're the ones git's --follow finds, up to where that goes
+   * on from a new note into another one that reads alike.
    */
-  private async trail(rel: string, limit: number, allow?: (path: string) => boolean, until?: string): Promise<(HistoryEntry & { path: string })[]> {
+  private async trail(rel: string, limit: number, allow?: (path: string) => boolean): Promise<(HistoryEntry & { path: string; did: string })[]> {
     let name = notePath(rel);
-    let from = "HEAD";
     this.resolve(name);
-    const told = this.telling(allow);
-    const out: (HistoryEntry & { path: string })[] = [];
-    for (let moves = 0, portion = 50; moves <= MOVES && out.length < limit; ) {
-      const n = Math.min(portion, limit - out.length);
-      // with all the files of each, so the one that moved this note says where from
-      const commits = await this.log([`-n${n}`, ...(limit > 1 ? ["-M", "--full-diff"] : ["--no-renames"]), from, "--", name]);
-      let older: string | undefined;
-      for (const { files, hash, ...commit } of commits) {
+    const out: (HistoryEntry & { path: string; did: string })[] = [];
+    for (let from = "HEAD"; from && out.length < limit; ) {
+      const saves = await this.log([`-n${limit - out.length}`, "--follow", from, "--", name]);
+      from = "";
+      for (const { files, ...save } of saves) {
         const here = files.find((f) => f.path === name);
-        const did = here?.from || here?.status === "A" ? "Add" : here?.status === "D" || (!here && files.length) ? "Delete" : "Update";
-        out.push({ hash, ...commit, message: told({ files, ...commit }) ? commit.message : `${did} ${name}`, path: name });
-        if (until && hash.startsWith(until)) return out;
-        from = `${hash}^@`;
-        older = here?.from;
-        if (older) break;
+        if (!here) continue; // in a folder that once had the note's name
+        out.push({ ...save, path: name, did: here.from || here.status === "A" ? "Add" : here.status === "D" ? "Delete" : "Update" });
+        let older = here.from;
+        // it reads like one that is still there: another note, unless the name is the same but for capitals (on a Mac
+        // git goes on having "école" beside "École")
+        if (here.status === "C" && older!.toUpperCase() !== name.toUpperCase() && existsSync(path.join(this.root, older!))) {
+          // so this is a new one, or it was moved and changed at once
+          older = (await this.log(["-n1", "-M", save.hash]))[0].files.find((f) => f.path === name)?.from;
+          if (!older) return out;
+          from = `${save.hash}^@`;
+        }
+        if (older && allow && !allow(older)) return out;
+        name = older ?? name;
+        if (from) break;
       }
-      if (older) {
-        if (allow && !allow(older)) break;
-        [name, portion] = [older, 50];
-        moves++;
-      } else if (commits.length < n) break;
-      else portion *= 2;
     }
     return out;
   }
 
-  /** Whether a reader may see what a save was called: it can name any note or file in it, so they must be able to open them all. */
-  private telling(allow?: (path: string) => boolean): (save: { message: string; files: { path: string; from?: string }[] }) => boolean {
-    if (!allow) return () => true;
-    let all: boolean | undefined;
-    return ({ message, files }) =>
-      files.length > 0 && // a merge doesn't say what's in it
-      files.every((f) => allow(f.path) && (!f.from || allow(f.from))) &&
-      // up to 0.1.19 a mention made a link was called "Link" and the title of the other note, which isn't in the save
-      (!message.startsWith("Link ") || (all ??= this.list().every((n) => allow(n.path))));
-  }
-
   /** Commits, newest first, with the files in each. They're told apart by NULs, the one thing no name and no message can hold. */
   private async log(args: string[]): Promise<(HistoryEntry & { files: { status: string; path: string; from?: string }[] })[]> {
-    const parts = (await this.git(["log", "-z", "--name-status", "--format=%x00%x00%H%x00%an%x00%aI%x00%s", ...args])).stdout.split("\0");
+    // the owner's Git may be set to say who signed a commit, in between them
+    const parts = (await this.git(["-c", "log.showSignature=false", "log", "-z", "--name-status", "--format=%x00%x00%H%x00%an%x00%aI%x00%s", ...args])).stdout.split("\0");
     const out: (HistoryEntry & { files: { status: string; path: string; from?: string }[] })[] = [];
-    // two empty parts, the commit's four, then a status and a name (two for a rename) per file
+    // two empty parts, the commit's four, then a status and a name (two for a rename or a copy) per file
     for (let i = 2; i + 3 < parts.length; i += 2) {
       const [hash, author, date, message] = parts.slice(i, i + 4);
       const files: { status: string; path: string; from?: string }[] = [];
       for (i += 4; parts[i]; i++) {
         const status = parts[i].trim()[0];
-        const from = status === "R" ? { from: parts[++i] } : {};
+        const from = /[RC]/.test(status) ? { from: parts[++i] } : {};
         files.push({ status, path: parts[++i], ...from });
       }
       out.push({ hash, author: this.credit(hash, author), date, message: message.replace(/[\0-\x1f\x7f]+/g, " "), files });
@@ -773,7 +770,7 @@ export class Vault {
 
   /** Recent commits across the vault, newest first, with the notes each one touched. */
   async changes(limit = 100, opts: { since?: Date; allow?: (path: string) => boolean } = {}): Promise<Change[]> {
-    const told = this.telling(opts.allow);
+    const told = telling(opts.allow);
     const since = opts.since && !Number.isNaN(opts.since.getTime()) ? [`--since=${opts.since.toISOString()}`] : [];
     const kinds: Record<string, Change["files"][number]["change"]> = { A: "added", M: "modified", D: "deleted", R: "renamed" };
     return (await this.log([`-n${limit}`, ...since, "-M"]))
@@ -787,9 +784,11 @@ export class Vault {
     const p = notePath(rel);
     this.resolve(p);
     if (!/^[0-9a-f]{7,40}$/.test(hash)) throw new VaultError("invalid revision", 400);
-    const then = (await this.trail(p, 1000, allow, hash)).find((c) => c.hash.startsWith(hash))?.path ?? p;
+    let then: string | undefined;
+    // first among as many as history() shows: a note can have thousands, and those take a second
+    for (const many of [50, 1000]) then ??= (await this.trail(p, many, allow)).find((c) => c.hash.startsWith(hash))?.path;
     // a commit's, never a folder's: with that hash "Diary.md" would be the one in there
-    const { stdout } = await this.git(["cat-file", "blob", `${hash}^{commit}:${then}`]).catch((e) => {
+    const { stdout } = await this.git(["cat-file", "blob", `${hash}^{commit}:${then ?? p}`]).catch((e) => {
       throw typeof (e as { code?: unknown }).code === "number" ? new VaultError("This note has no version from then.", 404) : e;
     });
     return stdout;
