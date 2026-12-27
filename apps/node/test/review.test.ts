@@ -2,8 +2,11 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { branchDiff, branchFiles, runChecks } from "../src/review.ts";
+
+// many small git commands, on busy machines
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 /** A repo with main, and a task branch checked out in its own worktree with uncommitted work. */
 let dir: string;
@@ -59,7 +62,10 @@ describe("a task branch, read on the device", () => {
   });
 
   it("runs the package's checks and says which failed", async () => {
-    const r = await runChecks(state, w());
+    // npm is this computer's, whatever files the branch holds
+    const own = path.join(work, "npm.cmd");
+    fs.writeFileSync(own, "@exit 0\r\n");
+    const r = await runChecks(state, w()).finally(() => fs.rmSync(own));
     expect(r.map((c) => [c.name, c.ok])).toEqual([
       ["lint", false],
       ["test", true],

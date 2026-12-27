@@ -6,6 +6,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type Database from "better-sqlite3";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 import { fillFrontmatter, guessType, linkNames, mentions, noteWords, overlap } from "./filing.ts";
 import { basename, linkKey, normalizeTarget, parseNote, rewriteLinks, withoutCode } from "./markdown.ts";
 
@@ -1953,26 +1954,28 @@ export class Vault {
     return since && Date.now() - since > 10 * 60_000 ? lock : undefined;
   }
 
-  private runGit(args: string[], { author, input, index, literal = true, peek }: GitOptions) {
+  private async runGit(args: string[], { author, input, index, literal = true, peek }: GitOptions) {
     const { name, email } = author ?? { name: "Bubble AI", email: "wisp@localhost" };
     const who = { name: /[^\s\x00-\x1f.,:;<>"'\\]/.test(name) ? name : "Somebody", email }; // (git takes no name of nothing but such signs)
-    const run = exec("git", args, {
-      cwd: this.root,
-      windowsHide: true,
-      maxBuffer: 256 * 1024 * 1024,
-      // a path names one note here: without this Git takes "*" or "[a]" in it for a pattern, and answers for others too
-      // (nor does it go looking for a repository in the folders above, when this one is damaged)
-      env: trustVaultGit({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !ELSEWHERE.test(k))), ...(index ? { GIT_INDEX_FILE: index } : {}), ...(peek ? { GIT_OPTIONAL_LOCKS: "0" } : {}), GIT_CEILING_DIRECTORIES: path.dirname(this.root), GIT_LITERAL_PATHSPECS: literal ? "1" : "0", GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email, GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email }),
-    });
-    run.child.stdin?.on("error", () => undefined); // git may stop before it has read it all: it says why itself
-    run.child.stdin?.end(input);
-    return run.catch((err) => {
+    try {
+      const run = exec(programPath("git"), args, {
+        cwd: this.root,
+        windowsHide: true,
+        maxBuffer: 256 * 1024 * 1024,
+        // a path names one note here: without this Git takes "*" or "[a]" in it for a pattern, and answers for others too
+        // (nor does it go looking for a repository in the folders above, when this one is damaged)
+        env: trustVaultGit({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !ELSEWHERE.test(k))), ...(index ? { GIT_INDEX_FILE: index } : {}), ...(peek ? { GIT_OPTIONAL_LOCKS: "0" } : {}), GIT_CEILING_DIRECTORIES: path.dirname(this.root), GIT_LITERAL_PATHSPECS: literal ? "1" : "0", GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email, GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email }),
+      });
+      run.child.stdin?.on("error", () => undefined); // git may stop before it has read it all: it says why itself
+      run.child.stdin?.end(input);
+      return await run;
+    } catch (err) {
       // the vault keeps its notes in git: without it, say so instead of a stack trace
       if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new Error("Bubble AI needs Git to keep its notes. Install it from git-scm.com, then start Bubble AI again.");
       // Apple's stand-in /usr/bin/git on a Mac without the command line tools (the desktop app brings its own Git instead)
       if (/xcrun: error|active developer (path|directory)/i.test(String((err as { stderr?: unknown }).stderr ?? ""))) throw new Error("Bubble AI needs Git to keep its notes. Install Apple's command line tools (run xcode-select --install) or Git from git-scm.com, then start Bubble AI again.");
       throw err;
-    });
+    }
   }
 }
 

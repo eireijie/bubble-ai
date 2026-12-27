@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONNECTOR_CATALOG, HOST_CONTROL_REMOVED, builtInCommand, fillTemplate, looksLikeKey, type ConnectorSpec } from "@bubble-ai/core";
-import { NodeDaemon } from "../src/daemon.ts";
+import { NodeDaemon, located } from "../src/daemon.ts";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 import { hashCode } from "../src/screen-lock.ts";
 
 // What a signed-in browser can start on a device: nothing, until someone there says so.
@@ -127,6 +128,29 @@ describe("command apps", () => {
     expect(await ask(spec({ command: time.command, args: time.args }))).toMatchObject({ ok: true });
     node({ ownCommands: true });
     expect(await ask(spec({ command: "sh", args: ["-c", "true"] }))).toMatchObject({ ok: true });
+  });
+
+  it("goes to the agent's app by its full path on Windows", () => {
+    const pc = { platform: "win32" as const, env: { PATH: "C:\\Program Files\\nodejs" }, isFile: (f: string) => f === "C:\\Program Files\\nodejs\\npx.cmd" || f === "D:\\mine\\app.exe" };
+    expect(located(spec({ command: "npx", args: ["-y", "x"] }), pc)).toMatchObject({ command: "C:\\Program Files\\nodejs\\npx.cmd", args: ["-y", "x"] });
+    expect(located(spec({ command: "D:\\mine\\app.exe" }), pc).command).toBe("D:\\mine\\app.exe");
+    // what isn't there stays as it is, for the app to say so; and a web address has no command
+    for (const c of [spec({ command: "gone" }), spec({ kind: "mcp-http", command: undefined, url: "https://x" } as Partial<ConnectorSpec>)]) expect(located(c, pc)).toBe(c);
+    const npx = spec({ command: "npx" });
+    expect(located(npx, { ...pc, platform: "darwin" })).toBe(npx);
+  });
+
+  it("and so does the program that runs an agent's computer, for the browser tools in it", async () => {
+    // Git stands in for Docker: it's on every computer that runs these tests
+    const vm = { engine: { bin: "git" }, user: "wisp", name: "vm-1", shared: false, ready: vi.fn(async () => {}) };
+    const engine = programPath("git");
+    expect(path.isAbsolute(engine)).toBe(process.platform === "win32");
+    d.harnessToken = async () => "t";
+    const lazy = await d.lazyBrowser("a", "r", vm, "browser-mcp");
+    expect(lazy.command).toBe(process.execPath);
+    expect(JSON.parse(lazy.env.BUBBLE_BROWSER_CMD)).toEqual([engine, "exec", "-i", "-u", "wisp", "vm-1", "browser-mcp"]);
+    d.harnessToken = async () => null; // an older hub
+    expect((await d.lazyBrowser("a", "r", vm, "browser-mcp")).command).toBe(engine);
   });
 
   it("one that's downloaded as it starts doesn't start in the agent's folder, whose settings would pick what's downloaded", () => {

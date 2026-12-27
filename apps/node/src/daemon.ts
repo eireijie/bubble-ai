@@ -12,6 +12,7 @@ import { Lanes } from "./lanes.ts";
 import { LiveSessions, keepsOpen, liveSessionsOn, runLiveOrOnce, type LiveSession } from "./live-sessions.ts";
 import { WispClient, WispError } from "@bubble-ai/sdk";
 import { MEMORY_ANSWER_MAX, memoryPrompt } from "@bubble-ai/core/src/memory-import.ts";
+import { findProgram, programPath, type ProgramOptions } from "@bubble-ai/core/src/programs.ts";
 import { branchDiff, branchFiles, runChecks } from "./review.ts";
 import { runUpdate, version } from "@bubble-ai/update";
 import { ComputerHost, type Tunnel } from "./computers/index.ts";
@@ -1290,6 +1291,7 @@ export class NodeDaemon {
       }
       connectors = connectors.filter((c) => !missing.includes(c));
       if (access !== "full") connectors = connectors.map((c) => this.inOwnFolder(c));
+      connectors = connectors.map((c) => located(c));
     }
 
     // a chat with a harness that can stay open (Claude Code, Hermes) keeps its process between messages
@@ -1927,7 +1929,7 @@ export class NodeDaemon {
    * runs them in the VM straight away.
    */
   private async lazyBrowser(agentId: string, runId: string, vm: DockerVm, browserBin: string): Promise<McpServerSpec> {
-    const direct = [vm.engine.bin, "exec", "-i", "-u", vm.user, ...(vm.shared ? ["-e", `WISP_AGENT=${screenSlug(agentId)}`] : []), vm.name, browserBin];
+    const direct = [programPath(vm.engine.bin), "exec", "-i", "-u", vm.user, ...(vm.shared ? ["-e", `WISP_AGENT=${screenSlug(agentId)}`] : []), vm.name, browserBin];
     const token = await this.harnessToken(agentId);
     if (!token) {
       await vm.ready();
@@ -1987,6 +1989,12 @@ export function normalizeHubUrl(raw: string): string {
   } catch {}
   if (!u || !/^https?:$/.test(u.protocol) || !u.hostname) throw new Error(`"${raw}" isn't a hub address. It should look like http://my-server:4747 (what you open in the browser).`);
   return u.toString().replace(/\/+$/, "");
+}
+
+/** A connected app with its command by full path, on Windows: the agent's app starts it in the agent's folder. */
+export function located(c: ConnectorSpec, opts: ProgramOptions = {}): ConnectorSpec {
+  const command = (opts.platform ?? process.platform) === "win32" && c.kind === "mcp-stdio" && c.command ? findProgram(c.command, { ...opts, scripts: true }) : null;
+  return command ? { ...c, command } : c;
 }
 
 /** Is `cmd` on this process's PATH (as the harness would find it)? A path to a file counts when it exists. */

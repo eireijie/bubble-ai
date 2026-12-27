@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fitInto, type KeyCombo } from "@bubble-ai/core";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 import { ActionError, cached, type Button, type Direction, type Driver, type Shot, type Size } from "./driver.ts";
 
 /**
@@ -128,7 +129,7 @@ export class WindowsDesktop implements Driver {
     const file = path.join(os.tmpdir(), `wisp-input-${process.pid}.ps1`);
     // with a BOM, PowerShell reads the script as UTF-8 whatever the system code page is
     fs.writeFileSync(file, "\ufeff" + HELPER);
-    const p = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const p = spawn(programPath("powershell.exe"), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     p.stdin.setDefaultEncoding("utf8");
     p.stdout.setEncoding("utf8");
     p.stdout.on("data", (chunk: string) => {

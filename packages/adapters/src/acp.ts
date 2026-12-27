@@ -4,6 +4,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { shortDescription, type AccessLevel, type AgentEvent, type CommandOption, type ConnectorSpec, type HarnessCatalog, type HarnessMode, type ModelOption } from "@bubble-ai/core";
+import { findProgram, type ProgramOptions } from "@bubble-ai/core/src/programs.ts";
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, McpServerSpec, RunInput, RunResult } from "./types.ts";
 import { AcpLiveSession, type AcpKeep } from "./acp-live.ts";
 import { lockCommand } from "./write-lock.ts";
@@ -172,6 +173,13 @@ export function acpIsolationArgs(id: string, input: Pick<RunInput, "mcp" | "brow
   return ["-e", "none", ...(names.length ? names.flatMap((n) => [`--allowed-mcp-server-names=${n}`]) : ["--allowed-mcp-server-names=wisp"])];
 }
 
+/** pi-acp starts Pi by its name, in the agent's folder: on Windows it's told where Pi is. Exported for tests. */
+export function acpEnv(id: string, opts: ProgramOptions = {}): Record<string, string> {
+  const wanted = id === "pi" && (opts.platform ?? process.platform) === "win32" && !(opts.env ?? process.env).PI_ACP_PI_COMMAND;
+  const pi = wanted ? findProgram("pi", { ...opts, scripts: true }) : null;
+  return pi ? { PI_ACP_PI_COMMAND: pi } : {};
+}
+
 /** ACP wants MCP server env as a list of {name, value}. Exported for tests. */
 export function acpMcpServers(mcp: McpServerSpec | undefined, browser?: McpServerSpec, connectors: ConnectorSpec[] = []): Json[] {
   const out: Json[] = [];
@@ -332,7 +340,7 @@ function lastLine(s: string) {
 
 /** Start an ACP agent and connect to it (through the run's launcher, if it has one), held to its folders when the run says so. */
 export async function spawnAcp(label: string, input: RunInput, cmd: AcpCommand, onNotify: (method: string, params: Json) => void, onRequest: (method: string, params: Json) => Promise<Json>): Promise<AcpConnection> {
-  const l = await launched(input, cmd.command, cmd.args, input.env);
+  const l = await launched(input, cmd.command, cmd.args, { ...cmd.env, ...input.env });
   const held = input.lock ? lockCommand(input.lock, l.command, l.args) : l;
   if (!held) throw new Error(`${label} can't be kept to its own folder on this computer, so it needs full access here`);
   return new AcpConnection(spawnCommand(held.command, held.args, { cwd: l.cwd, env: { ...process.env, ...l.env }, stdio: ["pipe", "pipe", "pipe"] }), onNotify, onRequest);
@@ -420,7 +428,7 @@ export const ACP_KEEP_OPEN: Record<string, AcpKeep> = {
 export function acpAdapter(info: { id: string; label: string; binary: string; args: string[]; /** asked for the version when the ACP program prints none (pi-acp: pi) */ cli?: string; vm?: { binary: string; args: string[] } }): HarnessAdapter {
   const command = (input?: RunInput): AcpCommand => {
     // inside a VM the agent is the copy that comes with the image, not whatever this device's node.json points at
-    const base = input?.launch && info.vm ? { command: info.vm.binary, args: info.vm.args } : { command: info.binary, args: info.args };
+    const base: AcpCommand = input?.launch && info.vm ? { command: info.vm.binary, args: info.vm.args } : { command: info.binary, args: info.args, env: acpEnv(info.id) };
     return input && input.ownPlugins !== true ? { ...base, args: [...base.args, ...acpIsolationArgs(info.id, input)] } : base;
   };
 
@@ -484,12 +492,12 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
      */
     async catalog(place?: CatalogPlace): Promise<HarnessCatalog> {
       if (place && !info.vm) return { harness: info.id, version: null, models: [], efforts: [] };
-      const cmd = place ? { command: info.vm!.binary, args: info.vm!.args } : command();
+      const cmd: AcpCommand = place ? { command: info.vm!.binary, args: info.vm!.args } : command();
       const version = place ? await place.exec(cmd.command, ["--version"], { timeout: 20_000 }).then(versionLine, () => null) : await commandVersion(info.cli ?? info.binary);
       const base: HarnessCatalog = { harness: info.id, version, models: [], efforts: [] };
       if (version === null) return base;
       const dir = place ? null : fs.mkdtempSync(path.join(os.tmpdir(), "wisp-acp-"));
-      const l = place ? await place.launch({ command: cmd.command, args: cmd.args, cwd: "", env: {} }) : { command: cmd.command, args: cmd.args, cwd: dir!, env: {} };
+      const l = place ? await place.launch({ command: cmd.command, args: cmd.args, cwd: "", env: {} }) : { command: cmd.command, args: cmd.args, cwd: dir!, env: cmd.env ?? {} };
       const child = spawnCommand(l.command, l.args, { cwd: l.cwd, env: { ...process.env, ...l.env }, stdio: ["pipe", "pipe", "pipe"] });
       // agents announce their "/" commands in a session/update right after the session starts
       let announced: (c: Json) => void = () => {};

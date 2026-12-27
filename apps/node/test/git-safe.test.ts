@@ -5,15 +5,16 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import zlib from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 import { mergeBranch, prepareCheckout, repoRoot } from "../src/git.ts";
 import { branchDiff } from "../src/review.ts";
 
 // many small git commands, on busy machines
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 // Bubble AI's own Git runs outside every sandbox, in repos agents write to.
 let dir: string, repo: string, ran: string;
-const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.email=a@example.com", "-c", "user.name=a", ...a], { cwd, stdio: "pipe" }).toString();
+const git = (cwd: string, ...a: string[]) => execFileSync(programPath("git"), ["-c", "user.email=a@example.com", "-c", "user.name=a", ...a], { cwd, stdio: "pipe" }).toString();
 beforeAll(() => {
   dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "git-safe-")));
   repo = path.join(dir, "repo");
@@ -89,6 +90,26 @@ it("a person's own repo works message after message, whatever they set in it", a
   git(wt, "commit", "-qm", "task");
   expect(await branchDiff(state, w)).toMatchObject({ ahead: 1, uncommitted: false, files: [{ path: "new.txt", status: "A" }] });
   // main is checked out in the person's own folder, which moves along
+  expect(await mergeBranch(state, w)).toMatch(/^Merged task into main/);
+  expect(fs.existsSync(path.join(mine, "new.txt"))).toBe(true);
+});
+
+it("Git is the one on PATH, whatever files the repo and its checkouts hold", async () => {
+  const state = path.join(dir, "state7");
+  const mine = path.join(dir, "mine7");
+  makeRepo(mine);
+  for (const name of ["git.exe", "git.com", "git.cmd"])
+    if (process.platform === "win32") fs.copyFileSync(path.join(process.env.SystemRoot!, "System32", "hostname.exe"), path.join(mine, name));
+    else fs.writeFileSync(path.join(mine, name), "not Git");
+  git(mine, "add", "-A");
+  git(mine, "commit", "-qm", "programs");
+  const w = { repo: mine, branch: "task", base: "main", mode: "work" };
+  const wt = await prepareCheckout(state, "scout", w as never);
+  expect(fs.existsSync(path.join(wt, "git.exe"))).toBe(true);
+  fs.writeFileSync(path.join(wt, "new.txt"), "x");
+  git(wt, "add", "-A");
+  git(wt, "commit", "-qm", "task");
+  expect(await branchDiff(state, w)).toMatchObject({ ahead: 1, uncommitted: false, files: [{ path: "new.txt", status: "A" }] });
   expect(await mergeBranch(state, w)).toMatch(/^Merged task into main/);
   expect(fs.existsSync(path.join(mine, "new.txt"))).toBe(true);
 });

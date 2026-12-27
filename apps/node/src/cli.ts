@@ -21,6 +21,7 @@ import { installService, isService, serviceStatus, servicePort, uninstallService
 import { NodeDaemon, fullAccessAtStart, normalizeHubUrl, switchedFullAccess, type NodeConfig } from "./daemon.ts";
 import { expandHome, folderProblem } from "./agent-folders.ts";
 import { changeGiven, givenIn } from "./full-access.ts";
+import { findProgram, programPath } from "@bubble-ai/core/src/programs.ts";
 import { REPO_ROOT, RESTART_CODE, checkForUpdate, runUpdate, underKeeper, version, watchForUpdates } from "@bubble-ai/update";
 
 import { migrateHomes, defaultHubDataDir } from "./migrate-home.ts";
@@ -156,6 +157,8 @@ if (values.help || !cmd) {
     process.exit(1);
   }
   if (cfg.local && !cfg.token) cfg = await waitForLocalHub(cfg);
+  // it works from Bubble AI's own folder, as the service and the app's device do, not from where this was typed
+  if (process.platform === "win32") process.chdir(REPO_ROOT);
   const daemon = new NodeDaemon(cfg);
   const { hubId, nodeId } = cfg as NodeConfig & { nodeId?: string };
   if (hubId && nodeId)
@@ -370,7 +373,7 @@ async function rustdesk(_what: string | undefined) {
 function run(cmd: string, args: string[]): boolean {
   console.log(`  $ ${[cmd, ...args].join(" ")}`);
   try {
-    execFileSync(cmd, args, { stdio: "inherit" });
+    execFileSync(programPath(cmd), args, { stdio: "inherit" });
     return true;
   } catch {
     return false;
@@ -571,8 +574,9 @@ async function setup(yes: boolean) {
   const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
   const askHere = (q: string) => ask(q, yes);
   const which = (bin: string) => {
+    if (process.platform === "win32") return !!findProgram(bin, { scripts: true });
     try {
-      execFileSync(process.platform === "win32" ? "where" : "which", [bin], { stdio: "ignore" });
+      execFileSync("which", [bin], { stdio: "ignore" });
       return true;
     } catch {
       return false;

@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { RunWorkspace } from "@bubble-ai/core";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 import { GIT_SAFE, bestRef, checkedOut, git, hasRef, isAddress, repoRoot, safeName } from "./git.ts";
 
 /**
@@ -28,8 +29,9 @@ const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** Git here with input and output as files, for packs too big to hold. */
 function packTo(root: string, file: string, input: string): Promise<void> {
   return new Promise((resolve, reject) => {
+    const git = programPath("git");
     const out = fs.openSync(file, "wx", 0o600);
-    const child = spawn("git", [...GIT_SAFE, "pack-objects", "--revs", "--thin", "--delta-base-offset", "--stdout", "-q"], { cwd: root, stdio: ["pipe", out, "pipe"] });
+    const child = spawn(git, [...GIT_SAFE, "pack-objects", "--revs", "--thin", "--delta-base-offset", "--stdout", "-q"], { cwd: root, stdio: ["pipe", out, "pipe"] });
     fs.closeSync(out);
     let err = "";
     child.stderr!.setEncoding("utf8").on("data", (c: string) => (err = (err + c).slice(-4000)));
@@ -44,7 +46,7 @@ function packTo(root: string, file: string, input: string): Promise<void> {
 async function known(root: string, shas: string[]): Promise<string[]> {
   if (!shas.length) return [];
   return new Promise((resolve, reject) => {
-    const child = spawn("git", [...GIT_SAFE, "cat-file", "--batch-check=%(objecttype) %(objectname)"], { cwd: root, stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawn(programPath("git"), [...GIT_SAFE, "cat-file", "--batch-check=%(objecttype) %(objectname)"], { cwd: root, stdio: ["pipe", "pipe", "ignore"] });
     let out = "";
     child.stdout.setEncoding("utf8").on("data", (c: string) => (out += c));
     child.on("error", reject);

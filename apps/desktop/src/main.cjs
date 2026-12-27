@@ -8,6 +8,9 @@ const { desktopVersion } = require("./version.cjs");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+// It works from the Windows folder, wherever it was started. Not from its own: updating and removing it
+// leave a helper running, which would keep that folder in use.
+if (process.platform === "win32" && app.isPackaged) process.chdir(process.env.SystemRoot || "C:\\Windows");
 // first: which Bubble this is. A beta sets its own folder and port for everything below
 const { identity } = (() => { const id = require("./identity.cjs"); return { identity: id.start() }; })();
 const migration = require("./migration.cjs").createMigration({ appData: app.getPath("appData") });

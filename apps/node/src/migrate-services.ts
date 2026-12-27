@@ -2,6 +2,7 @@ import { channel } from "@bubble-ai/core";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 
 export type ServiceRunner = (command: string, args: string[]) => string;
 export interface ServiceMigrationOptions {
@@ -16,7 +17,7 @@ export interface ServiceMigrationOptions {
   removeOnly?: boolean;
   log?: (line: string) => void;
 }
-export const serviceRunner: ServiceRunner = (command, args) => execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+export const serviceRunner: ServiceRunner = (command, args) => execFileSync(programPath(command), args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 const quote = (s: string) => `'${s.replaceAll("'", "''")}'`;
 
 /** Rewrite only our names/paths; all arguments and environment settings remain in the definition. */
