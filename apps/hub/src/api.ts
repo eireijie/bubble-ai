@@ -3059,8 +3059,11 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.get("/api/vault/moved", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
-    const p = noteFor(c, (req.query as { path?: string }).path ?? "", "read", reply);
+    const asked = (req.query as { path?: string }).path ?? "";
+    const p = noteFor(c, asked, "read", reply);
     if (!p) return;
+    // it's there all the same, only its capitals are others now
+    if (p !== notePath(asked) && vaultOf(c).listed(p)) return { path: p };
     return { path: await vaultOf(c).movedTo(p, readable(c)) };
   });
 

@@ -8,7 +8,7 @@ import { RoundButton } from "../../components/kit.tsx";
 import { Button, cx, timeAgo } from "../../components/ui.tsx";
 import { saveWords } from "../files/doc/DocView.tsx";
 import { type Saver, type SaveState } from "../files/doc/saver.ts";
-import { follow, followCaret, keptFor, noteSaver, openNotes } from "./noteSaver.ts";
+import { asItWas, follow, followCaret, followKept, keptFor, noteSaver, openNotes } from "./noteSaver.ts";
 import { RoundMenu } from "../vault/RoundMenu.tsx";
 import { fileName } from "./graphLayout.ts";
 import { obsidianLink, onHubMachine, useMemoryStorage } from "../../obsidian.ts";
@@ -67,7 +67,7 @@ export function NotePane({
   onOpen: (path: string, fresh: boolean) => void;
   onWrite?: (title: string) => void;
   onSearch: (q: string) => void;
-  onShare: () => void;
+  onShare: (path: string) => void;
   onStorage: () => void;
   onChanged: () => void;
   onMoved: (from: string, to: string | null) => void;
@@ -99,6 +99,7 @@ export function NotePane({
   const reload = useRef(() => {});
   /** its new name, when somebody moved it while it's open here */
   const [went, setWent] = useState<string | null>(null);
+  const wentTo = useRef<string | null>(null);
   const editing = useRef(false);
   editing.current = draft !== null;
   // pending while a word is half composed (accents, Japanese, phone keyboards)
@@ -119,11 +120,13 @@ export function NotePane({
       if (live && (!saver.current || e.status === 404)) setError(e.message);
       throw e;
     };
-    const opened = (n: OpenNote) => {
+    const opened = async (n: OpenNote) => {
+      const kept = readOnly ? null : await keptFor(workspaceId ?? null, meId ?? null, path);
+      // (words typed when they could still change it are shown, with what became of it)
+      const writer = !readOnly && (kept || n.access === "edit" || n.access === "manage") ? (meId ?? null) : null;
       if (!live) return;
       read(n);
-      const writable = !readOnly && (n.access === "edit" || n.access === "manage");
-      const sv = noteSaver<OpenNote>(workspaceId ?? null, path, writable && meId ? meId : null, n, {
+      const sv = noteSaver<OpenNote>(workspaceId ?? null, path, writer, n, {
         read: (next) => live && read(next),
         wrote: () => onChanged(),
         // in the box at once: a key pressed before it got there would wipe the words that just arrived
@@ -138,7 +141,7 @@ export function NotePane({
         gone: () => live && !saver.current?.dirty && saver.current?.status !== "conflict" && setError("Note not found"),
         moved: (to) => {
           if (!live) return;
-          setWent(to);
+          setWent((wentTo.current = to));
           // nobody is pulled out of a sentence: the page goes there when they're done
           if (!editing.current) onMoved(path, to);
         },
@@ -147,7 +150,7 @@ export function NotePane({
           // what's waiting for a choice is on screen
           if (state === "conflict" && saver.current) setDraft(saver.current.text);
         },
-      });
+      }, kept);
       saver.current = sv;
       openNotes.add(sv);
       // typed here last time and never saved
@@ -161,16 +164,17 @@ export function NotePane({
       const to = await follow(workspaceId ?? null, meId ?? null, path);
       if (to) return void (live && onMoved(path, to));
       // deleted, with words typed here that never got there: they're shown again, to be copied
-      const kept = readOnly ? null : keptFor(workspaceId ?? null, meId ?? null, path);
+      const kept = readOnly ? null : await keptFor(workspaceId ?? null, meId ?? null, path);
       if (!kept) return failed(e);
-      opened({ path, title: noteName(path), tags: [], links: [], updatedAt: 0, content: kept.base, version: kept.version, frontmatter: {}, backlinks: [], access: "edit", editedBy: null, editedAt: null });
+      await opened({ path, title: noteName(path), tags: [], links: [], ...asItWas(kept), frontmatter: {}, backlinks: [], access: "edit", editedBy: null, editedAt: null });
     };
     reload.current = () => {
       if (saver.current) return void saver.current.remote();
       if (opening) return;
       opening = true;
-      api<OpenNote>("GET", `/api/vault/note?path=${encodeURIComponent(path)}`)
-        .then(opened, missing)
+      const kept = readOnly ? undefined : followKept(workspaceId ?? null, meId ?? null, path).catch(() => {});
+      Promise.all([api<OpenNote>("GET", `/api/vault/note?path=${encodeURIComponent(path)}`), kept])
+        .then(([n]) => opened(n), missing)
         .catch(() => {})
         .finally(() => (opening = false));
     };
@@ -228,7 +232,7 @@ export function NotePane({
     // text the server doesn't have stays in the editor
     if (sv?.dirty || sv?.status === "conflict") return;
     setDraft(null);
-    if (went) onMoved(path, went);
+    if (wentTo.current) onMoved(path, wentTo.current);
   };
   const toggle = () => (draft === null ? startEditing() : stopEditing());
   const firstEdit = useRef(editFirst);
@@ -340,7 +344,7 @@ export function NotePane({
           icon={<MoreHorizontal {...round} />}
           label="More"
           items={[
-            { label: "Who can see it", icon: <Lock size={17} />, onSelect: onShare },
+            { label: "Who can see it", icon: <Lock size={17} />, onSelect: () => onShare(here) },
             ...(canEdit ? [{ label: "Rename", icon: <PencilLine size={17} />, onSelect: () => setDialog("rename") }, { label: "Move to…", icon: <FolderInput size={17} />, onSelect: () => setDialog("move") }] : []),
             ...extras,
             { label: "Open in Obsidian", icon: <ExternalLink size={17} />, onSelect: openObsidian },
@@ -383,7 +387,7 @@ export function NotePane({
             <SourceEditor value={draft} onChange={change} notes={notes} path={path} composed={composed} />
           ) : (
             <>
-              {handoff && <HandoffHead fm={fm} at={note.editedAt} onReply={canEdit ? () => startEditing(`${shown.replace(/\s+$/, "")}\n\n## Reply\n`) : undefined} onShare={onShare} />}
+              {handoff && <HandoffHead fm={fm} at={note.editedAt} onReply={canEdit ? () => startEditing(`${shown.replace(/\s+$/, "")}\n\n## Reply\n`) : undefined} onShare={() => onShare(here)} />}
               <h1 className="mb-3 break-words text-[30px] font-bold leading-[38px] tracking-[-0.01em]">{title}</h1>
               <Properties fm={fm} tags={note.tags} resolve={(t) => resolve(t, path)} onOpen={onOpen} onSearch={onSearch} />
               <div ref={textRef} onClick={onText} onDoubleClick={() => canEdit && !window.getSelection()?.toString() && startEditing()} className={cx("prose-w vault-note pt-4", !readOnly && onWrite && "[&_.wikilink.missing]:cursor-pointer")} dangerouslySetInnerHTML={{ __html: html }} />

@@ -766,6 +766,12 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
     await vault.remove("shared/plans/d.md", me);
     expect(await vault.movedTo("shared/b.md")).toBeNull();
     expect(await vault.movedTo("shared/never.md")).toBeNull();
+    // one deleted and another made from the same template in one go aren't one note
+    const template = "# Meeting\n\n## Who\n\n- Sam\n- Ana\n\n## Agenda\n\n- \n\n## Decisions\n\n- \n";
+    await vault.write("shared/20 Dec.md", `${template}\nbring cake\n`, me);
+    await fs.rename(abs("shared/20 Dec.md"), abs("shared/27 Dec.md"));
+    await fs.writeFile(abs("shared/27 Dec.md"), template);
+    expect(await vault.movedTo("shared/20 Dec.md")).toBeNull();
   });
 
   it("two notes moved to one free name: one is refused, and no words are lost", async () => {

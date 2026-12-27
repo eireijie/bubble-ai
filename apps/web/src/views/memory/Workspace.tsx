@@ -439,7 +439,7 @@ export function Workspace({
             onOpen={open}
             onWrite={onWrite}
             onSearch={search}
-            onShare={() => onShare(current, false)}
+            onShare={(p) => onShare(p, false)}
             onStorage={onStorage}
             onChanged={() => void refresh()}
             onMoved={moved}

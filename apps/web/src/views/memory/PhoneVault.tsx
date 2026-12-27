@@ -181,7 +181,7 @@ export function PhoneNote({
   readOnly: boolean;
   pendingEdit: MutableRefObject<string | null>;
   onWrite?: (title: string) => void;
-  onShare: () => void;
+  onShare: (path: string) => void;
   onStorage: () => void;
   refresh: () => Promise<void> | void;
 }) {

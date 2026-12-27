@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api.ts";
 import { draftKeyFor } from "../files/doc/drafts.ts";
-import { followCaret, followKept, keptFor, moveCaret, moveNote, noteSaver, openNotes } from "./noteSaver.ts";
+import { asItWas, followCaret, followKept, keptFor, moveCaret, moveNote, noteSaver, openNotes } from "./noteSaver.ts";
 
 const server = vi.hoisted(() => ({ content: "", version: 1, saves: 0, gone: false, token: "", away: false, name: "shared/Plans.md" }));
 vi.mock("../../api.ts", () => ({
@@ -10,7 +10,7 @@ vi.mock("../../api.ts", () => ({
   api: vi.fn(async (method: string, url: string, body?: { path: string; content: string; version?: number }) => {
     if (server.away) throw new TypeError("Failed to fetch");
     const path = body?.path ?? new URL(url, "http://x").searchParams.get("path");
-    if (url.startsWith("/api/vault/moved")) return { path: server.gone || path === server.name ? null : server.name };
+    if (url.startsWith("/api/vault/moved")) return { path: server.gone || path !== "shared/Plans.md" || path === server.name ? null : server.name };
     if (server.gone || path !== server.name) throw Object.assign(new Error("Note not found"), { status: 404 });
     if (method === "GET") return { content: server.content, version: server.version };
     if (body!.version !== server.version) throw Object.assign(new Error("changed"), { status: 409 });
@@ -29,15 +29,15 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const window_ = (workspace = "acme", person = "me") => {
+const window_ = async (workspace = "acme", person = "me") => {
   const shown = { text: server.content, state: "saved" };
-  const saver = noteSaver(workspace, "shared/Plans.md", person, { content: server.content, version: server.version }, { read: () => {}, wrote: () => {}, apply: (t) => (shown.text = t), state: (s) => (shown.state = s) });
+  const saver = noteSaver(workspace, "shared/Plans.md", person, { content: server.content, version: server.version }, { read: () => {}, wrote: () => {}, apply: (t) => (shown.text = t), state: (s) => (shown.state = s) }, await keptFor(workspace, person, "shared/Plans.md"));
   return { saver, shown };
 };
 
 describe("renaming a note that's being written", () => {
   it("saves what was just typed first", async () => {
-    const { saver } = window_();
+    const { saver } = await window_();
     openNotes.add(saver);
     saver.edit("Monday soup\n\nFriday\n");
     vi.mocked(api).mockClear();
@@ -50,15 +50,15 @@ describe("renaming a note that's being written", () => {
 });
 
 describe("a note somebody else moves while it's being written", () => {
-  const open = (path = "shared/Plans.md") => {
+  const open = async (path = "shared/Plans.md") => {
     const moved = vi.fn();
     const shown = { text: server.content, state: "saved", message: "" };
-    const saver = noteSaver("acme", path, "me", { content: server.content, version: server.version }, { read: () => {}, wrote: () => {}, apply: (t) => (shown.text = t), state: (s, m) => Object.assign(shown, { state: s, message: m ?? "" }), moved });
+    const saver = noteSaver("acme", path, "me", { content: server.content, version: server.version, updatedAt: 1_766_000_000_000 }, { read: () => {}, wrote: () => {}, apply: (t) => (shown.text = t), state: (s, m) => Object.assign(shown, { state: s, message: m ?? "" }), moved }, await keptFor("acme", "me", path));
     return { saver, shown, moved };
   };
 
   it("takes what's typed along, and what's typed after that", async () => {
-    const { saver, shown, moved } = open();
+    const { saver, shown, moved } = await open();
     server.name = "shared/Meals.md";
     // its own words changed with it
     Object.assign(server, { content: "Monday\n\nFriday, see [[Meals]]\n", version: 2 });
@@ -73,7 +73,7 @@ describe("a note somebody else moves while it's being written", () => {
   });
 
   it("finds words again that were typed offline, by the note's new name", async () => {
-    const { saver } = open();
+    const { saver } = await open();
     server.away = true;
     saver.edit("Monday soup\n\nFriday\n");
     await saver.close();
@@ -81,41 +81,74 @@ describe("a note somebody else moves while it's being written", () => {
     // neither another workspace's words, nor somebody else's, nor a note's that's still there
     const others = [["globex", "me", "shared/Plans.md"], ["acme", "you", "shared/Plans.md"], ["acme", "me", "shared/Here.md"]] as const;
     for (const [w, u, p] of others) kept.set(draftKeyFor(u, `note:${JSON.stringify([w, p])}`), JSON.stringify({ text: "t", base: "b", version: 1 }));
-    await followKept("acme", "me", ["shared/food/Meals.md", "shared/Here.md"], null);
-    for (const [w, u, p] of others) expect(keptFor(w, u, p)?.text).toBe("t");
-    expect(keptFor("acme", "me", "shared/Plans.md")).toBeNull();
-    const again = open("shared/food/Meals.md");
+    // opened by its new name, wherever they come from
+    await followKept("acme", "me", "shared/food/Meals.md");
+    for (const [w, u, p] of others) expect((await keptFor(w, u, p))?.text).toBe("t");
+    expect(await keptFor("acme", "me", "shared/Plans.md")).toBeNull();
+    const again = await open("shared/food/Meals.md");
     expect(again.saver.text).toBe("Monday soup\n\nFriday\n");
     await again.saver.flush();
     expect(server.content).toBe("Monday soup\n\nFriday\n");
     await again.saver.close();
   });
 
+  it("leaves words to the window that still has them in hand", async () => {
+    const { saver, shown } = await open();
+    openNotes.add(saver);
+    saver.edit("Monday soup\n\nFriday\n");
+    // the same person's other window, where the note is only read
+    vi.resetModules();
+    const other = await import("./noteSaver.ts");
+    expect(await other.keptFor("acme", "me", "shared/Plans.md")).toBeNull();
+    const reading = other.noteSaver("acme", "shared/Plans.md", "me", { content: server.content, version: 1 }, { read: () => {}, wrote: () => {}, apply: () => {}, state: () => {} });
+    server.name = "shared/Meals.md";
+    await reading.remote();
+    expect(await other.follow("acme", "me", "shared/Plans.md")).toBe("shared/Meals.md");
+    await other.followKept("acme", "me", "shared/Meals.md");
+    expect([...kept.keys()]).toEqual([draftKeyFor("me", 'note:["acme","shared/Plans.md"]')]);
+    await saver.flush();
+    expect([server.content, server.saves, shown.state, kept.size]).toEqual(["Monday soup\n\nFriday\n", 1, "saved", 0]);
+    // once it's closed, they're anybody's again
+    server.away = true;
+    saver.edit("Monday bread\n\nFriday\n");
+    await saver.flush();
+    openNotes.delete(saver);
+    expect((await other.keptFor("acme", "me", "shared/Meals.md"))?.text).toBe("Monday bread\n\nFriday\n");
+    await Promise.all([saver.close(), reading.close()]);
+  });
+
   it("keeps the words and says so when it was deleted", async () => {
-    const { saver, shown, moved } = open();
+    const { saver, shown, moved } = await open();
     server.gone = true;
     saver.edit("Monday soup\n\nFriday\n");
     await saver.flush();
     expect([shown.state, shown.message]).toEqual(["error", "This note was moved or deleted. Your text is still here: copy it before you leave."]);
     expect(moved).not.toHaveBeenCalled();
-    await followKept("acme", "me", [], null);
-    expect(keptFor("acme", "me", "shared/Plans.md")?.text).toBe("Monday soup\n\nFriday\n");
+    await followKept("acme", "me", "shared/Other.md");
     await saver.close();
+    // opened again, there's nothing to choose between: only her words, and what happened
+    const words = (await keptFor("acme", "me", "shared/Plans.md"))!;
+    expect(words).toMatchObject({ text: "Monday soup\n\nFriday\n", saved: 1_766_000_000_000, sent: [expect.anything()] });
+    const again = { state: "", message: "" };
+    const back = noteSaver("acme", "shared/Plans.md", "me", asItWas(words), { read: () => {}, wrote: () => {}, apply: () => {}, state: (s, m) => Object.assign(again, { state: s, message: m ?? "" }) }, words);
+    await back.flush();
+    expect([back.text, again.state, again.message]).toEqual(["Monday soup\n\nFriday\n", "error", shown.message]);
+    await back.close();
   });
 });
 
 describe("what's kept on this device", () => {
   it("comes back only for the same person in the same workspace", async () => {
-    const { saver } = window_();
+    const { saver } = await window_();
     saver.edit("Monday soup\n\nFriday\n");
     // one from before it said which workspace
     kept.set(draftKeyFor("me", "note:shared/Plans.md"), JSON.stringify({ text: "another workspace's", base: server.content, version: 1 }));
-    for (const other of [window_("globex"), window_("acme", "someone else")]) {
+    for (const other of [await window_("globex"), await window_("acme", "someone else")]) {
       expect([other.saver.text, other.saver.dirty]).toEqual([server.content, false]);
       await other.saver.close();
     }
     expect(server.saves).toBe(0);
-    const again = window_();
+    const again = await window_();
     expect([again.saver.text, again.saver.dirty]).toEqual(["Monday soup\n\nFriday\n", true]);
     await Promise.all([again.saver.close(), saver.close()]);
   });
@@ -139,7 +172,7 @@ describe("what's kept on this device", () => {
 
 describe("leaving for another workspace", () => {
   it("never saves the note there", async () => {
-    const { saver } = window_();
+    const { saver } = await window_();
     vi.mocked(api).mockClear();
     server.token = "globex";
     saver.edit("Monday soup\n\nFriday\n");
@@ -154,8 +187,8 @@ describe("leaving for another workspace", () => {
 
 describe("a note open twice", () => {
   it("joins changes in different places", async () => {
-    const a = window_();
-    const b = window_();
+    const a = await window_();
+    const b = await window_();
     a.saver.edit("Monday soup\n\nFriday\n");
     await a.saver.flush();
     b.saver.edit("Monday\n\nFriday fish\n");
@@ -169,15 +202,15 @@ describe("a note open twice", () => {
   });
 
   it("asks when the same place changed, and keeps what was typed even after closing", async () => {
-    const a = window_();
-    const b = window_();
+    const a = await window_();
+    const b = await window_();
     a.saver.edit("Monday soup\n\nFriday\n");
     await a.saver.flush();
     b.saver.edit("Monday stew\n\nFriday\n");
     await b.saver.close();
     expect(server.content).toBe("Monday soup\n\nFriday\n");
     expect(b.shown.state).toBe("conflict");
-    const again = window_();
+    const again = await window_();
     expect([again.saver.status, again.saver.text]).toEqual(["conflict", "Monday stew\n\nFriday\n"]);
     await again.saver.resolve("both");
     expect(server.content).toBe("Monday soup\n\nMonday stew\n\nFriday\n");

@@ -971,8 +971,9 @@ export class Vault {
     for (let names = 0, waited = false; names < 20; ) {
       if (existsSync(this.resolve(name))) return names ? name : null;
       const [gone] = await this.log(["-n1", "--no-renames", "--diff-filter=D", "HEAD", "--", name]);
-      const [commit] = gone ? await this.log(["-n1", "-M", gone.hash]) : [];
-      // (a short note whose own links changed with it doesn't look like the same one to git: then the message says it)
+      // Moved in the app, the message says where to. Outside, only a file with the very same words is the same one: git's guess
+      // would take a new note made from the same template for it
+      const [commit] = gone ? await this.log(["-n1", "-M100%", gone.hash]) : [];
       const to = commit?.files.find((f) => f.from === name || (f.status === "A" && commit.message.startsWith(`Move ${name} -> ${f.path}`)))?.path;
       if (!to && !waited) {
         // a move that's being recorded right now, or one made outside that nobody looked at yet

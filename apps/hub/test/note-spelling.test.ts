@@ -318,6 +318,9 @@ describe("where a note went", () => {
     expect((await went(hers, ben.token)).status).toBe(403);
     expect((await went("shared/Idea.md", ben.token)).data).toEqual({ path: null });
     expect((await went("shared/Idea.md", ana.token)).data).toEqual({ path: "shared/Plan again.md" });
+    expect((await went("shared/Plan again.md", ana.token)).data).toEqual({ path: null });
+    await api("POST", "/api/vault/move", { from: "shared/Plan again.md", to: "shared/plan Again.md" }, ana.token);
+    expect((await went("shared/Plan again.md", ana.token)).data).toEqual({ path: "shared/plan Again.md" });
     expect((await went("../outside", ana.token)).status).toBe(400);
     expect((await went("shared/Idea.md", "")).status).toBe(401);
   });

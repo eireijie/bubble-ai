@@ -1,7 +1,7 @@
 /** A note saving itself the way a doc in Files does (files/doc/saver.ts), so two writers' words are both kept. */
 import { api, getToken } from "../../api.ts";
 import { draftKeyFor, readDraft, writeDraft } from "../files/doc/drafts.ts";
-import { Saver, type SaverIo } from "../files/doc/saver.ts";
+import { Saver, type Draft, type SaverIo } from "../files/doc/saver.ts";
 
 export interface NoteText {
   content: string;
@@ -38,53 +38,96 @@ export async function moveNote(from: string, to: string) {
 
 const keyFor = (workspaceId: string | null, userId: string | null, path: string) => (userId && workspaceId ? draftKeyFor(userId, `note:${JSON.stringify([workspaceId, path])}`) : null);
 
-/** What was typed in this note on this device and never saved. */
-export const keptFor = (workspaceId: string | null, userId: string | null, path: string) => {
-  const key = keyFor(workspaceId, userId, path);
-  return key ? readDraft(key) : null;
-};
+/** What each open note here keeps its unsaved words under. */
+const keptUnder = new WeakMap<Saver, () => string | null>();
+/** The windows of this browser share what's kept, so they ask each other: words one of them still has in hand are its own to save. */
+const windows = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("wisp.notes");
+(windows as { unref?(): void } | null)?.unref?.(); // (in a test, it doesn't keep Node waiting)
+windows?.addEventListener("message", ({ data }: MessageEvent<{ ask?: string }>) => {
+  if (data.ask && [...openNotes].some((s) => s.dirty && keptUnder.get(s)?.() === data.ask)) windows.postMessage({ mine: data.ask });
+});
+function inHandElsewhere(key: string): Promise<boolean> {
+  if (!windows) return Promise.resolve(false);
+  return new Promise((done) => {
+    const end = (mine: boolean) => {
+      clearTimeout(timer);
+      windows.removeEventListener("message", heard);
+      done(mine);
+    };
+    const heard = ({ data }: MessageEvent<{ mine?: string }>) => data.mine === key && end(true);
+    const timer = setTimeout(end, 200, false);
+    windows.addEventListener("message", heard);
+    windows.postMessage({ ask: key });
+  });
+}
 
-/** Where the note went that had this name, or null when it's gone or nobody can say. What was typed in it and never saved goes along. */
-export async function follow(workspaceId: string | null, userId: string | null, path: string, headers?: Record<string, string>): Promise<string | null> {
-  const to = await api<{ path: string | null }>("GET", `/api/vault/moved?path=${encodeURIComponent(path)}`, undefined, { headers }).then((r) => r.path, () => null);
-  const kept = to && keptFor(workspaceId, userId, path);
-  if (kept && !keptFor(workspaceId, userId, to) && writeDraft(keyFor(workspaceId, userId, to)!, kept)) writeDraft(keyFor(workspaceId, userId, path)!, null);
+/** What was typed in this note on this device and never saved, unless another window is at it. */
+export async function keptFor(workspaceId: string | null, userId: string | null, path: string): Promise<Draft | null> {
+  const key = keyFor(workspaceId, userId, path);
+  return key && readDraft(key) && !(await inHandElsewhere(key)) ? readDraft(key) : null;
+}
+
+/** A deleted note as this device knew it, for showing what was typed in it: to the saver nothing has changed since. */
+export const asItWas = (kept: Draft) => ({ content: kept.base, version: kept.version, updatedAt: kept.saved ?? 0 });
+
+/** Where the note went that had this name, or null when it's gone or nobody can say. */
+const whereTo = (path: string, headers?: Record<string, string>) =>
+  api<{ path: string | null }>("GET", `/api/vault/moved?path=${encodeURIComponent(path)}`, undefined, { headers }).then((r) => r.path, () => null);
+
+/** The same for a note that isn't open here: what was typed in it and never saved goes along. */
+export async function follow(workspaceId: string | null, userId: string | null, path: string): Promise<string | null> {
+  const to = await whereTo(path);
+  const kept = to && (await keptFor(workspaceId, userId, path));
+  const [was, now] = [path, to ?? path].map((p) => keyFor(workspaceId, userId, p)!);
+  if (kept && !readDraft(now) && writeDraft(now, kept)) writeDraft(was, null);
   return to;
 }
 
-/** Words kept on this device for notes that aren't in the list any more: those that were moved meanwhile get theirs. `open`: the one on show looks after itself. */
-export async function followKept(workspaceId: string, userId: string, notes: string[], open: string | null) {
+/**
+ * Words kept on this device by a name their note doesn't have any more get the one it has now. Asked whenever a note is
+ * opened (`open`, by its own name), so they're found however somebody gets to it.
+ */
+export async function followKept(workspaceId: string | null, userId: string | null, open: string) {
+  if (!workspaceId || !userId) return;
   const mine = draftKeyFor(userId, "note:");
   for (const key of Object.keys(globalThis.localStorage ?? {})) {
     if (!key.startsWith(`${mine}[`)) continue;
     const [workspace, path] = JSON.parse(key.slice(mine.length)) as [string, string];
-    if (workspace === workspaceId && path !== open && !notes.includes(path)) await follow(workspaceId, userId, path);
+    if (workspace === workspaceId && path !== open) await follow(workspaceId, userId, path);
   }
 }
 
-/** `first`: the note as it was just read. Without a workspace and a person, nothing typed here is kept (read only). */
-export function noteSaver<N extends NoteText>(workspaceId: string | null, path: string, userId: string | null, first: N, on: NoteSaverOn<N>): Saver {
+/** `first`: the note as it was just read. `kept`: what was typed in it here before (keptFor). Without a workspace and a person, nothing typed here is kept (read only). */
+export function noteSaver<N extends NoteText>(workspaceId: string | null, path: string, userId: string | null, first: N, on: NoteSaverOn<N>, kept: Draft | null = null): Saver {
   // Every workspace can have a note by this name. So what's kept says whose it is, and it's saved with the sign-in it
   // was opened with: leaving for another workspace, here or in another window, replaces the one the page uses.
   let at = path;
   let key = keyFor(workspaceId, userId, path);
   const token = getToken();
   const headers = token ? { authorization: `Bearer ${token}` } : undefined;
+  /** what's under our key is ours: another window's stays */
+  let ours = !!kept;
+  const keep = (draft: Draft | null) => {
+    if (!key || (!draft && !ours)) return true;
+    ours = !!draft;
+    return writeDraft(key, draft);
+  };
   /** Ask for the note by the name it has, and once more by its new one when somebody moved it meanwhile. */
   const asked = async <T>(ask: () => Promise<T>): Promise<T> => {
     try {
       return await ask();
     } catch (e) {
-      const to = (e as { status?: number }).status === 404 ? await follow(workspaceId, userId, at, headers) : null;
+      const to = (e as { status?: number }).status === 404 ? await whereTo(at, headers) : null;
       if (!to) throw e;
-      // what's typed here is kept by the new name alone, whatever was there
-      if (key) writeDraft(key, null);
+      const words = key && ours ? readDraft(key) : null;
+      keep(null);
       [at, key] = [to, keyFor(workspaceId, userId, to)];
+      if (words) keep(words);
       on.moved?.(to);
       return ask();
     }
   };
-  return new Saver(
+  const saver = new Saver(
     {
       save: async (text, version) => {
         // a short save still arrives when the page is closed under it
@@ -103,9 +146,8 @@ export function noteSaver<N extends NoteText>(workspaceId: string | null, path: 
         return { text: note.content, version: note.version!, saved: note.updatedAt };
       },
       keep: (draft) => {
-        if (!key) return;
-        const ok = writeDraft(key, draft);
-        on.persisted?.(ok);
+        const ok = keep(draft);
+        if (key) on.persisted?.(ok);
       },
       apply: on.apply,
       state: on.state,
@@ -114,8 +156,10 @@ export function noteSaver<N extends NoteText>(workspaceId: string | null, path: 
       delay: 1200,
     },
     { text: first.content, version: first.version!, saved: first.updatedAt },
-    key ? readDraft(key) : null,
+    kept,
   );
+  keptUnder.set(saver, () => key);
+  return saver;
 }
 
 /** Carry the cursor over to `next`, remembering where it landed so the update after this one starts there. */

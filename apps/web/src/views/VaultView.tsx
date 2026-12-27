@@ -8,7 +8,6 @@ import { type GraphData } from "../components/MemoryGraph.tsx";
 import { type Change } from "./MemoryHome.tsx";
 import { StorageDialog } from "./memory/Storage.tsx";
 import { DeleteFolderDialog, NewNoteDialog, RenameFolderDialog } from "./memory/NoteDialogs.tsx";
-import { followKept } from "./memory/noteSaver.ts";
 import { Workspace } from "./memory/Workspace.tsx";
 import { PhoneFiles, PhoneGraph, PhoneNote } from "./memory/PhoneVault.tsx";
 import { GRAPH_TAB } from "./memory/vaultLogic.ts";
@@ -76,13 +75,6 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
   useEffect(() => {
     api<{ changed: number }>("POST", "/api/vault/sync").then((r) => void (r.changed && refresh()), () => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // words typed on this device that never got to the server find their note again, when it was moved meanwhile
-  const workspaceId = useStore((s) => s.me?.workspace.id);
-  const listed = !!notes;
-  useEffect(() => {
-    if (notes && workspaceId && meId && !readOnly) void followKept(workspaceId, meId, notes.map((n) => n.path), path);
-  }, [listed, workspaceId, meId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isNote = !!path && isNotePath(path);
 
@@ -157,7 +149,7 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
             readOnly={readOnly}
             pendingEdit={pendingEdit}
             onWrite={readOnly ? undefined : writeMissing}
-            onShare={() => setSharing({ path: path!, folder: false })}
+            onShare={(p) => setSharing({ path: p, folder: false })}
             onStorage={() => setStorageOpen(true)}
             refresh={refresh}
           />
