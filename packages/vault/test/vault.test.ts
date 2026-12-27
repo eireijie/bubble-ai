@@ -590,7 +590,8 @@ describe("a note's earlier versions", () => {
   });
 });
 
-describe("saves and changes outside that meet", () => {
+// (many Git commands each, and a busy machine takes its time for those)
+describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
   const ana = { name: "Ana", email: "ana@example.com" };
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const abs = (p: string) => path.join(dir, p);
@@ -620,7 +621,7 @@ describe("saves and changes outside that meet", () => {
       await fs.writeFile(abs(`shared/outside${n}.md`), "from Obsidian\n");
       await agree();
     }
-  }, 60_000);
+  });
 
   it("a vault an earlier version left stuck gets going again", async () => {
     await vault.write("shared/a.md", "one\n", me);
@@ -721,7 +722,7 @@ describe("saves and changes outside that meet", () => {
     // the top folder too
     await fs.rename(abs("shared"), abs("Shared"));
     await agree();
-  }, 30_000);
+  });
 
   it("a note moved to where .gitignore leaves it out leaves git, and says no name", async () => {
     await fs.appendFile(abs(".gitignore"), "private/\n");
@@ -749,13 +750,22 @@ describe("saves and changes outside that meet", () => {
   });
 
   it("moving a note keeps what's saved meanwhile in it and in the notes that link to it", async () => {
-    for (let i = 0; i < 30; i++) await vault.write(`shared/l${i}.md`, `see [[old name]]\n`, me);
-    await vault.write("shared/old name.md", "one\n", me);
-    const moving = vault.move("shared/old name.md", "shared/new name.md", me);
-    const saving = vault.write("shared/l7.md", "Ana's words, see [[old name]]\n", ana);
-    await Promise.all([moving, saving]);
-    expect((await vault.read("shared/l7.md")).content).toContain("Ana's words");
-    expect((await vault.read("shared/l8.md")).content).toBe("see [[new name]]\n");
+    await fs.mkdir(abs("shared"), { recursive: true });
+    for (let i = 0; i < 40; i++) await fs.writeFile(abs(`shared/l${i}.md`), "see [[name 0]]\n");
+    await fs.writeFile(abs("shared/name 0.md"), "this is [[name 0]]\n");
+    await vault.syncFromDisk();
+    let n = 0;
+    // (the move looks at all of them, which takes it some milliseconds)
+    for (const ms of [0, 1, 2, 4, 7]) for (const at of ["l0", ""]) {
+      const words = `Ana's words ${n}`;
+      const was = `name ${n}`;
+      const moving = vault.move(`shared/${was}.md`, `shared/name ${++n}.md`, me);
+      await Promise.all([moving, wait(ms).then(() => vault.write(`shared/${at || was}.md`, `${words}, see [[${was}]]\n`, ana))]);
+      // where the note is now, or under its old name when that was free again
+      const now = await Promise.all((at ? [at] : [was, `name ${n}`]).map((f) => fs.readFile(abs(`shared/${f}.md`), "utf8").catch(() => "")));
+      expect(now.join(""), `${at || "the note itself"}, ${ms} ms`).toContain(words);
+      expect(await fs.readFile(abs("shared/l9.md"), "utf8")).toBe(`see [[name ${n}]]\n`);
+    }
     await agree();
   });
 
