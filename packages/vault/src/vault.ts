@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type Database from "better-sqlite3";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 import { fillFrontmatter, guessType, linkNames, mentions, noteWords, overlap } from "./filing.ts";
 import { basename, linkKey, normalizeTarget, parseNote, rewriteLinks, withoutCode } from "./markdown.ts";
 
@@ -1091,20 +1092,22 @@ export class Vault {
     return next;
   }
 
-  private git(args: string[], author?: CommitAuthor) {
+  private async git(args: string[], author?: CommitAuthor) {
     const who = author ?? { name: "Bubble AI", email: "wisp@localhost" };
-    return exec("git", args, {
-      cwd: this.root,
-      maxBuffer: 32 * 1024 * 1024,
-      // a path names one note here: without this Git takes "*" or "[a]" in it for a pattern, and answers for others too
-      env: trustVaultGit({ ...process.env, GIT_LITERAL_PATHSPECS: "1", GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email, GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email }),
-    }).catch((err) => {
+    try {
+      return await exec(programPath("git"), args, {
+        cwd: this.root,
+        maxBuffer: 32 * 1024 * 1024,
+        // a path names one note here: without this Git takes "*" or "[a]" in it for a pattern, and answers for others too
+        env: trustVaultGit({ ...process.env, GIT_LITERAL_PATHSPECS: "1", GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email, GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email }),
+      });
+    } catch (err) {
       // the vault keeps its notes in git: without it, say so instead of a stack trace
       if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new Error("Bubble AI needs Git to keep its notes. Install it from git-scm.com, then start Bubble AI again.");
       // Apple's stand-in /usr/bin/git on a Mac without the command line tools (the desktop app brings its own Git instead)
       if (/xcrun: error|active developer (path|directory)/i.test(String((err as { stderr?: unknown }).stderr ?? ""))) throw new Error("Bubble AI needs Git to keep its notes. Install Apple's command line tools (run xcode-select --install) or Git from git-scm.com, then start Bubble AI again.");
       throw err;
-    });
+    }
   }
 }
 

@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { runJsonl } from "@bubble-ai/adapters";
+import { exec, has } from "../src/computers/driver.ts";
 import { deviceShell } from "../src/computers/index.ts";
 
 const alive = (pid: number) => {
@@ -25,6 +26,22 @@ it("stopping a command on this device ends what it started too", async () => {
   stop.abort();
   expect((await done).exitCode).toBe(-1);
   await expect.poll(() => alive(pid), { timeout: 10_000 }).toBe(false);
+}, 40_000);
+
+it.runIf(process.platform === "win32")("a program is the one on PATH, whatever files the folder it works in holds", async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "device-program-"));
+  fs.copyFileSync(path.join(process.env.SystemRoot!, "System32", "hostname.exe"), path.join(folder, "powershell.exe"));
+  const r = await exec("powershell.exe", ["-NoProfile", "-Command", "'hi'"], { cwd: folder });
+  expect(r.stdout.toString().trim()).toBe("hi");
+  // and it's only there when PATH has it
+  fs.copyFileSync(path.join(folder, "powershell.exe"), path.join(folder, "only-here.exe"));
+  const was = process.cwd();
+  process.chdir(folder);
+  try {
+    expect([await has("only-here"), await has("powershell"), await has("npm")]).toEqual([false, true, true]);
+  } finally {
+    process.chdir(was);
+  }
 }, 40_000);
 
 it("a run cancelled while it was being set up never starts its program", async () => {

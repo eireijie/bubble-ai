@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import zlib from "node:zlib";
 import { promisify } from "node:util";
 import type { RunWorkspace } from "@bubble-ai/core";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 import { namedFolders } from "./agent-folders.ts";
 
 const exec = promisify(execFile);
@@ -24,7 +25,7 @@ export const gitOptions = (at: Place) => (typeof at === "string" ? { cwd: at } :
 
 export async function git(at: Place, args: string[]): Promise<string> {
   try {
-    const { stdout } = await exec("git", [...GIT_SAFE, ...args], { ...gitOptions(at), maxBuffer: 16 * 1024 * 1024 });
+    const { stdout } = await exec(programPath("git"), [...GIT_SAFE, ...args], { ...gitOptions(at), maxBuffer: 16 * 1024 * 1024 });
     return stdout.trim();
   } catch (e) {
     const err = e as { stderr?: string; stdout?: string; message: string };

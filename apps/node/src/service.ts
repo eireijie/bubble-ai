@@ -1,5 +1,6 @@
 import { migrateServices } from "./migrate-services.ts";
 import { envVar } from "@bubble-ai/core";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 // `bubble-ai service`: keep the hub or this device running with the system's own service manager:
 // a LaunchAgent on macOS, systemd on Linux, and a task at sign-in on Windows (not a Windows
 // service, which runs outside the desktop session, so agents couldn't use the screen).
@@ -34,7 +35,7 @@ export function spec(kind: ServiceKind, dir: string): Spec {
   return { kind, name, args: [process.execPath, script, ...(kind === "node" ? ["node", "start"] : [])], env, log: path.join(dir, `${kind}.log`) };
 }
 
-const run = (cmd: string, args: string[], quiet = false) => execFileSync(cmd, args, { encoding: "utf8", stdio: quiet ? ["ignore", "pipe", "pipe"] : ["ignore", "inherit", "inherit"] });
+const run = (cmd: string, args: string[], quiet = false) => execFileSync(programPath(cmd), args, { encoding: "utf8", stdio: quiet ? ["ignore", "pipe", "pipe"] : ["ignore", "inherit", "inherit"] });
 const attempt = (cmd: string, args: string[]) => {
   try {
     run(cmd, args, true);

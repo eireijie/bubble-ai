@@ -158,7 +158,7 @@ try {
     $NodeLiteral = "'" + $Node.Replace("'", "''") + "'"
     $ScriptLiteral = "'" + $Script.Replace("'", "''") + "'"
     Set-Content -Path (Join-Path $Bin "$Alias-entry.ps1") -Encoding UTF8 -Value "& $NodeLiteral $ScriptLiteral @args`r`nexit `$LASTEXITCODE"
-    Set-Content -Path (Join-Path $Bin "$Alias.cmd") -Encoding ASCII -Value "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0$Alias-entry.ps1`" %*`r`n"
+    Set-Content -Path (Join-Path $Bin "$Alias.cmd") -Encoding ASCII -Value "@echo off`r`n`"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -ExecutionPolicy Bypass -File `"%~dp0$Alias-entry.ps1`" %*`r`n"
   }
   $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
   if ($Bin -notin ($UserPath -split ';')) { [Environment]::SetEnvironmentVariable("Path", "$Bin;$UserPath", "User") }
