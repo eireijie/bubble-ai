@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,6 +7,8 @@ import { buildHub } from "../src/app.ts";
 import { openDb } from "../src/db.ts";
 import type { Hub } from "../src/hub.ts";
 import { Store } from "../src/store.ts";
+
+vi.setConfig({ testTimeout: 30_000 }); // git is slow on GitHub's Windows machines
 
 /** One note, many ways to write its path: who may open it doesn't depend on which one is used. */
 

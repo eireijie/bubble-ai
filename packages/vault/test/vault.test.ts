@@ -507,7 +507,8 @@ describe.skipIf(process.platform === "win32")("without a working Git", () => {
   });
 });
 
-describe("a note's earlier versions", () => {
+// git is slow on GitHub's Windows machines
+describe("a note's earlier versions", { timeout: 30_000 }, () => {
   // Windows takes none of these in a file name: " ? *
   const windows = process.platform === "win32";
   const [ask, star, quote] = windows ? ["Why", "[a] star", "'"] : ["Why?", "[a] star*", '"'];
@@ -624,14 +625,14 @@ describe("a note's earlier versions", () => {
   });
 
   it("stay with a note that is given other capitals, also those git can't fold", async () => {
-    for (const p of ["école", "über/a"]) for (const text of ["one\n", "two\n"]) await vault.write(`shared/${p}.md`, text, me);
+    for (const p of ["école", "über/a"]) for (const text of ["one", "two"]) await vault.write(`shared/${p}.md`, `${p} ${text}\n`, me);
     await vault.move("shared/école.md", "shared/École.md", me);
     await fs.rename(path.join(dir, "shared/über"), path.join(dir, "shared/Über"));
     await vault.syncFromDisk();
     for (const [was, is, how] of [["école", "École", "Move shared/école.md -> shared/École.md"], ["über/a", "Über/a", "Edited in Obsidian"]]) {
       const h = await vault.history(`shared/${is}.md`, 50, (p) => p.startsWith("shared/"));
       expect(h.map((e) => e.message)).toEqual([how, `Update shared/${was}.md`, `Update shared/${was}.md`]);
-      expect(await Promise.all(h.map((e) => vault.readAt(`shared/${is}.md`, e.hash)))).toEqual(["two\n", "two\n", "one\n"]);
+      expect(await Promise.all(h.map((e) => vault.readAt(`shared/${is}.md`, e.hash)))).toEqual([`${was} two\n`, `${was} two\n`, `${was} one\n`]);
     }
   });
 
