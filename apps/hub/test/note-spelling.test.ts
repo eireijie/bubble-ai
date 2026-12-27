@@ -133,8 +133,9 @@ describe("a private note asked for by another spelling", () => {
     await api("POST", "/api/vault/move", { from: `people/${ana.id}/Old name.md`, to: `people/${ana.id}/New name.md` }, ana.token);
     const links = (await api("GET", `/api/vault/history?path=${encodeURIComponent("shared/Café links.md")}`, undefined, ben.token)).data.map((e: any) => e.message);
     expect(links).toEqual(["Update shared/Café links.md", "Update shared/Café links.md"]);
-    await api("PUT", "/api/vault/note", { path: `people/${ana.id}/Fire "Ben".md`, content: "one two three" }, ana.token);
-    await api("POST", "/api/vault/move", { from: `people/${ana.id}/Fire "Ben".md`, to: "shared/Handbook.md" }, ana.token);
+    const fire = `people/${ana.id}/Fire ${process.platform === "win32" ? "'Ben'" : '"Ben"'}.md`; // Windows has no " in names
+    await api("PUT", "/api/vault/note", { path: fire, content: "one two three" }, ana.token);
+    await api("POST", "/api/vault/move", { from: fire, to: "shared/Handbook.md" }, ana.token);
     const newest = (await api("GET", "/api/vault/changes?limit=1", undefined, ben.token)).data;
     expect(newest).toMatchObject([{ message: "Update shared/Handbook.md", files: [{ path: "shared/Handbook.md" }] }]);
     expect(JSON.stringify(newest)).not.toMatch(/Fire|from/);

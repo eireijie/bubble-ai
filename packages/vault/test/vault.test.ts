@@ -508,8 +508,12 @@ describe.skipIf(process.platform === "win32")("without a working Git", () => {
 });
 
 describe("a note's earlier versions", () => {
+  // Windows takes none of these in a file name: " ? *
+  const windows = process.platform === "win32";
+  const [ask, star, quote] = windows ? ["Why", "[a] star", "'"] : ["Why?", "[a] star*", '"'];
+
   it("are found by the name it had then, whatever is in the name", async () => {
-    for (const n of ["Why?", "[a] star*", "plain"]) {
+    for (const n of [ask, star, "plain"]) {
       await vault.write(`shared/${n}.md`, `first ${n}\n`, me);
       await vault.write(`shared/${n}.md`, `second ${n}\n`, me);
       await vault.move(`shared/${n}.md`, `shared/kept/${n}.md`, me);
@@ -522,7 +526,7 @@ describe("a note's earlier versions", () => {
       await vault.write("shared/other.md", `${n}\n`, me);
       await expect(vault.readAt(`shared/kept/${n}.md`, (await vault.history("shared/other.md"))[0].hash)).resolves.toBe(`second ${n}\n`);
     }
-    const before = (await vault.history("shared/Why?.md")).at(-1)!.hash;
+    const before = (await vault.history(`shared/${ask}.md`)).at(-1)!.hash;
     await expect(vault.readAt("shared/other.md", before)).rejects.toMatchObject({ status: 404 });
   });
 
@@ -539,14 +543,14 @@ describe("a note's earlier versions", () => {
 
   it("say nothing of notes the reader may not open, whatever is in their names", async () => {
     const open = (p: string) => p.startsWith("shared/");
-    await vault.write('people/ana/Fire "Bob".md', "one two three four five six\n", me);
-    await vault.move('people/ana/Fire "Bob".md', 'shared/The "Plan".md', me);
+    await vault.write(`people/ana/Fire ${quote}Bob${quote}.md`, "one two three four five six\n", me);
+    await vault.move(`people/ana/Fire ${quote}Bob${quote}.md`, `shared/The ${quote}Plan${quote}.md`, me);
     // put into the folder by hand and moved before git saw it
     await fs.writeFile(path.join(dir, "people/ana/Divorce.md"), "x\n");
     await vault.move("people/ana/Divorce.md", "shared/Recipe.md", me);
-    const said = [...(await vault.history('shared/The "Plan".md', 50, open)), ...(await vault.history("shared/Recipe.md", 50, open))].map((e) => e.message);
-    expect(said).toEqual(['Add shared/The "Plan".md', "Update shared/Recipe.md"]);
-    expect((await vault.changes(2)).map((c) => c.files[0])).toEqual([{ path: "shared/Recipe.md", change: "added" }, { path: 'shared/The "Plan".md', change: "renamed", from: 'people/ana/Fire "Bob".md' }]);
+    const said = [...(await vault.history(`shared/The ${quote}Plan${quote}.md`, 50, open)), ...(await vault.history("shared/Recipe.md", 50, open))].map((e) => e.message);
+    expect(said).toEqual([`Add shared/The ${quote}Plan${quote}.md`, "Update shared/Recipe.md"]);
+    expect((await vault.changes(2)).map((c) => c.files[0])).toEqual([{ path: "shared/Recipe.md", change: "added" }, { path: `shared/The ${quote}Plan${quote}.md`, change: "renamed", from: `people/ana/Fire ${quote}Bob${quote}.md` }]);
   });
 
   it("hold only what was saved, moved or deleted, not what lies ready in git", async () => {

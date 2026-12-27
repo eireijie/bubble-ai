@@ -62,6 +62,8 @@ export interface SaveHints {
 export const DUPLICATE_SCORE = 0.8;
 /** At most this many links go on the "Related:" line Bubble AI adds to a note that links nothing. */
 const AUTO_LINKS = 3;
+/** A note's history is followed through at most this many moves: git takes a look for each. */
+const MOVES = 50;
 
 /** A run of consecutive lines last changed by the same commit. */
 export interface BlameBlock {
@@ -702,36 +704,37 @@ export class Vault {
 
   /**
    * A note's commits, each with the name it had then. They're followed back through moves only: git's own
-   * --follow also goes on into any other note that reads alike.
+   * --follow also goes on into any other note that reads alike. `until`: the commit to stop at.
    */
-  private async trail(rel: string, limit: number, allow?: (path: string) => boolean): Promise<(HistoryEntry & { path: string })[]> {
+  private async trail(rel: string, limit: number, allow?: (path: string) => boolean, until?: string): Promise<(HistoryEntry & { path: string })[]> {
     let name = notePath(rel);
     let from = "HEAD";
     this.resolve(name);
     const out: (HistoryEntry & { path: string })[] = [];
-    for (let moved = true; moved; ) {
-      moved = false;
-      const commits = await this.log([`-n${limit - out.length}`, "--no-renames", ...(allow ? ["--full-diff"] : []), from, "--", name]);
+    for (let moves = 0, portion = 50; moves <= MOVES && out.length < limit; ) {
+      const n = Math.min(portion, limit - out.length);
+      // with all the files of each, so the one that moved this note says where from
+      const commits = await this.log([`-n${n}`, ...(limit > 1 ? ["-M", "--full-diff"] : ["--no-renames"]), from, "--", name]);
+      let older: string | undefined;
       for (const { files, hash, ...commit } of commits) {
-        const made = files.some((f) => f.path === name && f.status === "A");
+        const here = files.find((f) => f.path === name);
         // a message can name the other notes and files in it, or what this one was called
-        const open = !allow || files.every((f) => allow(f.path));
-        out.push({ hash, ...commit, message: open ? commit.message : `${made ? "Add" : "Update"} ${name}`, path: name });
-        if (out.length >= limit || !made) continue;
-        const older = await this.movedFrom(hash, name);
-        if (!older) continue; // made here, or made again after it was deleted
-        if (allow && !allow(older)) return out;
-        [name, from, moved] = [older, `${hash}^`, true];
-        break;
+        const open = !allow || files.every((f) => allow(f.path) && (!f.from || allow(f.from)));
+        const did = here?.from || here?.status === "A" ? "Add" : here && here.status !== "D" ? "Update" : "Delete";
+        out.push({ hash, ...commit, message: open ? commit.message : `${did} ${name}`, path: name });
+        if (until && hash.startsWith(until)) return out;
+        from = `${hash}^@`;
+        older = here?.from;
+        if (older) break;
       }
+      if (older) {
+        if (allow && !allow(older)) break;
+        [name, portion] = [older, 50];
+        moves++;
+      } else if (commits.length < n) break;
+      else portion *= 2;
     }
     return out;
-  }
-
-  /** What a note was called before this commit, when the commit moved it. */
-  private async movedFrom(hash: string, name: string): Promise<string | null> {
-    const [commit] = await this.log(["-n1", "-M", hash]);
-    return commit?.files.find((f) => f.path === name)?.from ?? null;
   }
 
   /** Commits, newest first, with the files in each. They're told apart by NULs, the one thing no name and no message can hold. */
@@ -793,7 +796,7 @@ export class Vault {
     const p = notePath(rel);
     this.resolve(p);
     if (!/^[0-9a-f]{7,40}$/.test(hash)) throw new VaultError("invalid revision", 400);
-    const then = (await this.trail(p, 1000, allow)).find((c) => c.hash.startsWith(hash))?.path ?? p;
+    const then = (await this.trail(p, 1000, allow, hash)).find((c) => c.hash.startsWith(hash))?.path ?? p;
     // a commit's, never a folder's: with that hash "Diary.md" would be the one in there
     const { stdout } = await this.git(["cat-file", "blob", `${hash}^{commit}:${then}`]).catch((e) => {
       throw typeof (e as { code?: unknown }).code === "number" ? new VaultError("This note has no version from then.", 404) : e;
