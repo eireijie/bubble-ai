@@ -282,11 +282,13 @@ function draw(
   const stash: string[] = [];
   // in a chat, where a link goes is a path too: "Report #final.pdf" or "@kai.md" there is no tag or mention
   // (and "[[1]](https://…)", as agents write their sources, is a link and no note's name)
-  text = text.replace(opts.files ? /```[\s\S]*?```|`[^`\n]*`|(?<!\])\]\((?:[^()\n]|\([^()\n]*\))*\)|\]\]\((?=[^\s()]*[:/])(?:[^\s()]|\([^\s()]*\))+\)/g : /```[\s\S]*?```|`[^`\n]*`/g, (m) => `\u0000${stash.push(m) - 1}\u0000`);
+  text = text.replace(opts.files ? /```[\s\S]*?```|`[^`\n]*`|(?<!\])\]\((?:[^()\n]|\([^()\n]*\))*\)|(?:\[\[[^[\]\n]{1,500})?\]\]\((?=[^\s()]*[:/])(?:[^\s()]|\([^\s()]*\))+\)/g : /```[\s\S]*?```|`[^`\n]*`/g, (m) => `\u0000${stash.push(m) - 1}\u0000`);
   const withCode = (s: string) => s.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => stash[Number(i)]!);
 
-  // (names have an end, so a message of nothing but "[[" isn't read over and over)
-  text = text.replace(/(!?)\[\[([^\]|#]{1,500})(#[^\]|]{0,500})?(?:\|([^\]]{0,500}))?\]\]/g, (m, embed: string, target: string, _h, alias: string | undefined, at: number, all: string) => {
+  // (names have an end, so a message of nothing but "[[" isn't read over and over; in a chat that's the end of their
+  // line or the next "[", so brackets nothing closes don't take the words after them along)
+  const noteNames = opts.files ? /(!?)\[\[([^[\]|#\n]{1,500})(#[^[\]|\n]{0,500})?(?:\|([^[\]\n]{0,500}))?\]\]/g : /(!?)\[\[([^\]|#]{1,500})(#[^\]|]{0,500})?(?:\|([^\]]{0,500}))?\]\]/g;
+  text = text.replace(noteNames, (m, embed: string, target: string, _h, alias: string | undefined, at: number, all: string) => {
     // ("\![[page]]" escapes only the "!": the link after it still works)
     const bang = escaped(all, at);
     if ((bang && !embed) || (opts.files && !namesNote(target, all[at - 1]))) return m;

@@ -127,7 +127,7 @@ describe("file links in a chat", () => {
 
   it("isn't held up by a message made to be slow", () => {
     // each took from 14 seconds to many minutes: marked read the rest of the message again for every one of them
-    for (const s of ["[", "](", "[a](", "[a](<", "![a](", "[a](b\"", "[a](b c ", "[a](( ", "*a ", "**a ", "_a "])
+    for (const s of ["[", "](", "[a](", "[a](<", "![a](", "[a](b\"", "[a](b c ", "[a](( ", "*a ", "**a ", "_a ", "[[", "[[a", "[[a]](b:", "[[a]](b:(", "]](b:"])
       for (const end of ["", " x)"]) {
         const began = performance.now();
         draw(s.repeat(Math.floor(39_000 / s.length)) + end);
@@ -151,6 +151,27 @@ describe("file links in a chat", () => {
     for (const name of ["2026-12-26", "Plan 2", "me/ideas"]) expect(draw(`([[${name}]])`), name).toContain(`data-wikilink="${name}"`);
     // a note keeps Obsidian's way
     expect(renderMarkdown("grid [[0]]")).toContain('data-wikilink="0"');
+  });
+
+  it("keeps a source, a note's name and what's between them apart", () => {
+    const names = (html: string) => [...html.matchAll(/data-wikilink="([^"]*)"/g)].map((m) => m[1]);
+    for (const src of [
+      "Costs went up [[1]](https://a.example/x).\n\nNext steps are below.\n\nSee [[Plan]] for details.",
+      "Costs went up [[1]](https://a.example/x), see [[Plan]].",
+      "- up [[1]](https://a.example/x)\n- down\n- see [[Plan]]",
+      "see [[Plan]] and [[1]](https://a.example/x)",
+      // words with a bracket of their own, and brackets nothing closes
+      "[[see [1]]](https://a.example/x) and [[Plan]]",
+      "[[see [1]](https://a.example/x) and [[Plan]]",
+      "[1](https://a.example/x) [[ and\n[[Plan]]",
+    ]) {
+      const html = draw(src);
+      expect(names(html), src).toEqual(["Plan"]);
+      expect(hrefs(html).filter((a) => a !== "#/vault"), src).toEqual(["https://a.example/x"]);
+      for (const words of src.match(/Costs went up|Next steps are below\.|down|for details/g) ?? []) expect(html.replace(/<a [\s\S]*?<\/a>/g, ""), src).toContain(words);
+    }
+    // the same words as a source's and as a name
+    expect(names(draw("[[House rules]](https://a.example/x), then [[House rules]]"))).toEqual(["House rules"]);
   });
 
   it("a picture that is a path links to it, spaces or not", () => {
