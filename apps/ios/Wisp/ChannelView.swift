@@ -41,6 +41,8 @@ struct ChannelView: View {
   @State private var place = PlaceKeeper()
   /** how many times ↓ was tapped: each tap rebuilds the list, which opens at its end (see `jumpToNewest`) */
   @State private var jumps = 0
+  /** the newest message the list last went to the end for */
+  @State private var followed: String?
   /** keeps the end in view while a reply streams in, throttled (ChatScroll.StreamFollow) */
   @State private var follower = StreamFollower()
   /** the agent's panel (board 10): how far it has slid in, while dragging and once open */
@@ -234,6 +236,9 @@ struct ChannelView: View {
     }
     // once more after layout, for a row whose height arrives late (a picture, a card that loads)
     .task(id: list.last?.id) {
+      // this also runs on coming back from a file, a note or a thread: with nothing new, the chat stays where it was read
+      if list.last != nil && followed == list.last?.id && scrolled.away { return }
+      followed = list.last?.id
       try? await Task.sleep(for: .milliseconds(300))
       guard !Task.isCancelled, window.reachesEnd else { return }
       Bottom.follow(proxy)
@@ -801,7 +806,7 @@ struct ThreadRoot: View {
       if message.deletedAt != nil {
         Text("This message was deleted.").italic().foregroundStyle(Palette.muted)
       } else {
-        if !message.body.isEmpty { MarkdownText(message.body, edited: message.editedAt != nil) }
+        if !message.body.isEmpty { MarkdownText(MessageLink.body(message), edited: message.editedAt != nil).modifier(MessageLinks(channelId: message.channelId, author: message.author, files: message.files.map { .init(id: $0.id, name: $0.name) })) }
         ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in PartView(part: part, message: message) }
       }
     }

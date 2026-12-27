@@ -131,6 +131,13 @@ struct MessageRow: View {
     .accessibilityElement(children: .contain)
   }
 
+  private struct Combined: ViewModifier {
+    var on: Bool
+    func body(content: Content) -> some View {
+      if on { content.accessibilityElement(children: .combine) } else { content }
+    }
+  }
+
   /** Opens this message's menu over the chat. */
   private func hold() {
     guard let actions, message.author.id != "system", message.deletedAt == nil else { return }
@@ -169,13 +176,15 @@ struct MessageRow: View {
             VStack(alignment: .leading, spacing: 6) {
               if let quote = message.replyTo { QuoteBlock(quote: quote, side: mine ? .mine : .theirs, chat: message.conversationId) }
               if isSummary {
-                DisclosureGroup("Summary of the conversation") { MarkdownText(message.body, edited: false, selectable: false).padding(.top, 4) }
+                DisclosureGroup("Summary of the conversation") { MarkdownText(MessageLink.body(message), edited: false, selectable: false).padding(.top, 4) }
                   .font(.system(size: 14)).foregroundStyle(Palette.muted)
               } else if !message.body.isEmpty { MessageBody(message: message) }
             }
           }
           .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { bubbleBox.frame = $0 }
-          .accessibilityElement(children: .combine)
+          .modifier(MessageLinks(channelId: message.channelId, author: message.author, files: message.files.map { .init(id: $0.id, name: $0.name) }))
+          // one element, unless it has headings or tables to read one by one
+          .modifier(Combined(on: isSummary || !MarkdownText.laidOut(message.body)))
           .accessibilityActions { voiceOverActions }
         }
         ForEach(links) { LinkCard(link: $0) }
@@ -463,7 +472,252 @@ struct PartView: View {
   }
 }
 
-/** Message bodies are Markdown; inline styles and links render, block structure stays as written. */
+/**
+ * Where a link in a message leads inside Bubble AI ("shared/plan.pdf", "me/notes.md", "#/files/..."), by the
+ * web app's rules (fileLinks.ts): anything that isn't a web, mail or phone address is read as a path and
+ * opened here, so it never leaves the app. The server answers who may open what.
+ */
+enum MessageLink {
+  struct File: Equatable { var id: String; var name: String }
+  /** whose folders "me/" and "person/" are in one message ("agents/<id>", "people/<id>"); nil: not known */
+  struct Owners: Equatable { var me: String?; var person: String? }
+
+  struct Ref: Equatable {
+    /** where it may be in Files or the Vault, likeliest first */
+    var files: [String] = []
+    var notes: [String] = []
+    /** the names an attachment of the message may have */
+    var names: [String] = []
+    /** an attachment's own address (/api/files/<id>) */
+    var fileId: String?
+  }
+
+  /** "[[House rules]]", a note's name, as a link of this app's own */
+  private static let noteScheme = "bubble-note:"
+  static func noteName(_ link: String) -> String? {
+    link.hasPrefix(noteScheme) ? String(link.dropFirst(noteScheme.count)).removingPercentEncoding : nil
+  }
+
+  /** The link as written, or nil for one that's the phone's to open (a website, mail, a call). */
+  static func inApp(_ url: URL) -> String? {
+    let link = url.absoluteString
+    return isAddress(link) ? nil : link
+  }
+
+  static func isAddress(_ link: String) -> Bool {
+    link.range(of: #"^((https?|ftp)://|mailto:|tel:|sms:|[\\/]{2})"#, options: [.regularExpression, .caseInsensitive]) != nil
+  }
+
+  static func parse(_ link: String, _ who: Owners) -> Ref {
+    var s = link.trimmed
+    var page: String?
+    if let found = s.range(of: #"^/?#/(files|vault)/"#, options: .regularExpression) {
+      page = s[found].contains("vault") ? "vault" : "files"
+      s = String(s[found.upperBound...])
+    }
+    if let scheme = s.range(of: #"^(bubble-file|file|sandbox):(//)?"#, options: [.regularExpression, .caseInsensitive]) {
+      let bubble = s[scheme].lowercased().hasPrefix("bubble-file")
+      s = String(s[scheme.upperBound...])
+      // bubble-file: is only ever a path in Files, however many slashes it came with
+      if bubble { s = String(s.drop { $0 == "/" }) }
+    }
+    // "report.md:12" and "report.md#L12" are a line in report.md, "report.md#Goals" a heading
+    // (a name may really end that way, so both count)
+    let whole = s
+    if let line = s.range(of: #"(:\d+(:\d+)?|#L\d+(-L?\d+)?|(?<=\.[a-z0-9]{1,8})#[^./\\]*)$"#, options: [.regularExpression, .caseInsensitive]) { s = String(s[..<line.lowerBound]) }
+    var ref = Ref()
+    for form in [s.removingPercentEncoding ?? s, s, whole.removingPercentEncoding ?? whole] {
+      let name = form.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
+      if !name.isEmpty && !ref.names.contains(name) { ref.names.append(name) }
+      // a path from the top of the agent's computer, or its home folder, is no path in Files
+      var parts = form.split(separator: "/").map(String.init).filter { $0 != "." }
+      if parts.first?.lowercased() == "files" { parts.removeFirst() }
+      guard let first = parts.first?.lowercased(), !parts.contains(".."), !form.contains("\\"),
+            !form.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else { continue }
+      parts.removeFirst()
+      let root: String? = switch first {
+      case "me": who.me
+      case "person": who.person
+      case "shared": first
+      case "people", "agents", "teams": parts.isEmpty ? nil : "\(first)/\(parts.removeFirst())"
+      default: nil
+      }
+      guard let root else { continue }
+      let path = ([root] + parts).joined(separator: "/")
+      if page != "vault" && !ref.files.contains(path) { ref.files.append(path) }
+      if page != "files" && !ref.notes.contains(path) { ref.notes.append(path) }
+    }
+    if let file = s.range(of: #"^/?api/files/[\w-]+$"#, options: .regularExpression) { ref.fileId = s[file].split(separator: "/").last.map(String.init) }
+    return ref
+  }
+
+  /** The attachment a link means; none when several have the name, as nothing says which. */
+  static func attached(_ ref: Ref, in files: [File]) -> File? {
+    if let file = files.first(where: { $0.id == ref.fileId }) { return file }
+    let named = named(ref, in: files)
+    return named.allSatisfy { $0.id == named[0].id } ? named.first : nil
+  }
+  static func named(_ ref: Ref, in files: [File]) -> [File] {
+    files.filter { file in ref.names.contains { same($0) == same(file.name) } }
+  }
+
+  /** Names and paths are compared as the drive does: capitals and the two ways to write an accent don't count. */
+  private static func same(_ s: String) -> String { s.precomposedStringWithCanonicalMapping.lowercased() }
+
+  /** The note a path means, of those this person can see: with or without ".md", agents by handle too. */
+  static func note(_ path: String, in notes: [String], agents: [(id: String, handle: String)]) -> String? {
+    var parts = path.split(separator: "/").map(String.init)
+    if parts.count > 1, parts[0].lowercased() == "agents" {
+      let handle = String(parts[1].drop { $0 == "@" }).lowercased()
+      if let agent = agents.first(where: { $0.handle.lowercased() == handle }) { parts[1] = agent.id }
+    }
+    let want = same(parts.joined(separator: "/"))
+    return notes.first { same($0) == want || same($0) == want + ".md" }
+  }
+
+  /** A folder at the top (shared, a person's, an agent's): a place to look in, not an item to ask about. */
+  static func isTopFolder(_ path: String) -> Bool { DriveLogic.isRoot(path) }
+
+  /**
+   * `code` | [[a note's name]] or [[its name|words]] | [words](an address), a picture too.
+   * Not a note's name: a source ("[[1]](https://...)"), and lists, tables and tests in code ("[[0, 1]]", "df[[x]]", "[[ -z $a ]]").
+   */
+  private static let marks = try! NSRegularExpression(pattern: #"(`+[^`]*`+)|(?<![\\\p{L}\p{N}_)\]])!?\[\[(?![\s"'$-]|[\d\s.,]*[\]|#])([^\[\]|#\n]{0,499}[^\[\]|#\s])(?:#[^\[\]|\n]{0,500})?(?:\|([^\[\]\n]{0,500}))?\]\](?!\([^\s()]*[:/])|!?\[((?:[^\[\]\n]|\[[^\[\]\n]{0,200}\]){0,500})\]\(((?:[^()<>\n]|\([^()<>\n]{0,200}\)){1,500})\)"#)
+
+  /**
+   * What agents write as links and Markdown doesn't take for one: "[[House rules]]", a note's name, and
+   * "[words](shared/My File.pdf)", an address with spaces.
+   */
+  static func written(_ source: String) -> String {
+    guard source.contains("](") || source.contains("[[") else { return source }
+    var out = source
+    for m in marks.matches(in: source, range: NSRange(source.startIndex..., in: source)).reversed() {
+      guard let whole = Range(m.range, in: source) else { continue }
+      if let name = Range(m.range(at: 2), in: source) {
+        let target = source[name].trimmingCharacters(in: .whitespaces)
+        let alias = Range(m.range(at: 3), in: source).map { source[$0].trimmingCharacters(in: .whitespaces) } ?? ""
+        guard let address = target.addingPercentEncoding(withAllowedCharacters: .alphanumerics), !target.isEmpty else { continue }
+        out.replaceSubrange(whole, with: "[\((alias.isEmpty ? target : alias).replacingOccurrences(of: "\\", with: "\\\\"))](\(noteScheme)\(address))")
+      } else if let words = Range(m.range(at: 4), in: source), let range = Range(m.range(at: 5), in: source) {
+        let to = source[range].trimmingCharacters(in: .whitespaces)
+        // a picture shows nothing here but its words: they link to it
+        defer { if source[whole].hasPrefix("!") { out.replaceSubrange(whole.lowerBound..<words.upperBound, with: words.isEmpty ? "[Image" : "[" + source[words]) } }
+        // (one with a "title" is Markdown's own to read)
+        guard to.contains(" "), !to.hasSuffix("\""), !to.hasSuffix("'"), !isAddress(to), isPath(to, words: source[words].trimmingCharacters(in: .whitespaces)) else { continue }
+        out.replaceSubrange(range, with: "<\(to)>")
+      }
+    }
+    return out
+  }
+
+  /** A message's words, with "[the report](Weekly report.md)" readable as a link to that file when it's on the message. */
+  static func body(_ message: Message) -> String {
+    guard message.body.contains("](") else { return message.body }
+    return message.files.map { $0.name }.filter { $0.contains(" ") }.reduce(message.body) { $0.replacingOccurrences(of: "](\($1))", with: "](<\($1)>)") }
+  }
+
+  /** With spaces in it, only what is plainly a path: anything else in brackets is somebody's words, and must stay on screen. */
+  private static func isPath(_ to: String, words: String) -> Bool {
+    func matches(_ pattern: String) -> Bool { to.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+    guard matches(#"(\.(?=\d{0,7}[a-z])[a-z0-9]{1,8}((:\d+){1,2}|#L\d+(-L?\d+)?|#[^./]*)?|/)$"#) else { return false }
+    if matches(#"^(/|\./|~/|(bubble-file|file|sandbox):|(files/)?(shared|person|me|people|agents|teams)/)(?!\s)"#) { return true }
+    // "[My File](out/My File.pdf)": the words name the file, so none are lost
+    let name = to.split(separator: "/").last.map(String.init) ?? to
+    return words == name || words == name.replacingOccurrences(of: #"\.[A-Za-z0-9]{1,8}$"#, with: "", options: .regularExpression)
+  }
+}
+
+enum LinkedPlace: Hashable {
+  case file(DriveEntry)
+  case note(String)
+}
+
+struct LinkedPlaceView: View {
+  var place: LinkedPlace
+  var body: some View {
+    switch place {
+    case .file(let entry): if entry.isFolder { DriveFolderView(folder: entry) } else { DriveFileView(entry: entry) }
+    case .note(let path): NoteView(path: path)
+    }
+  }
+}
+
+extension MessageActions {
+  /** A tapped path: a file attached to that message by that name, then Files at that path, then the note. A note's name is looked up the way the Vault does. */
+  func open(_ link: String, owners: MessageLink.Owners, files: [MessageLink.File], store: Store) async {
+    let note = MessageLink.noteName(link)
+    let ref = MessageLink.parse(note ?? link, owners)
+    do {
+      if let note {
+        do {
+          opened = .note(try await store.resolveNote(note, from: "\(owners.me ?? "shared")/chat.md"))
+          return
+        } catch let e as API.Failure where e.status == 404 {}
+      }
+      if let file = MessageLink.attached(ref, in: files) {
+        preview = try await store.localFile(file.id, name: file.name)
+        return
+      }
+      for path in ref.files {
+        if MessageLink.isTopFolder(path) {
+          opened = .file(DriveEntry(path: path, name: DriveLogic.rootName(path, DriveWho(store)), kind: "folder", access: "read"))
+          return
+        }
+        do {
+          opened = .file(try await store.driveInfo(path))
+          return
+          // not there, or not theirs to open: it may still be a note
+        } catch let e as API.Failure where [400, 403, 404].contains(e.status) {}
+      }
+      if !ref.notes.isEmpty {
+        try await store.refreshNotes()
+        let agents = store.agents.map { (id: $0.id, handle: $0.handle) }
+        if let note = ref.notes.lazy.compactMap({ MessageLink.note($0, in: store.notes.map(\.path), agents: agents) }).first {
+          opened = .note(note)
+          return
+        }
+      }
+      failure = !MessageLink.named(ref, in: files).isEmpty ? "Several files have that name. Open one below." : note == nil ? "That file isn't there." : "That note isn't there."
+    } catch is Store.Stale {
+    } catch is CancellationError {
+    } catch is API.AuthenticationExpired {
+      // signing out already says so
+    } catch {
+      failure = note == nil ? "Couldn't open that file." : "Couldn't open that note."
+    }
+  }
+}
+
+/** Sends the links in a message's words to `MessageActions.open`; web links are left to the phone. */
+struct MessageLinks: ViewModifier {
+  @Environment(Store.self) private var store
+  @Environment(\.messageActions) private var actions
+  var channelId: String
+  var author: Actor
+  var files: [MessageLink.File] = []
+
+  /** as on the web: in a chat with an agent, "person/" is whose chat it is; elsewhere it's only certain with one person here */
+  private var owners: MessageLink.Owners {
+    if author.kind == .user { return .init(me: "people/\(author.id)", person: "people/\(author.id)") }
+    let channel = store.channels.first { $0.id == channelId }
+    let people = store.members.filter { $0.role != "guest" }
+    let parts = channel?.kind == "dm" ? channel?.name.split(separator: ":").map(String.init) : nil
+    let person = channel?.kind == "dm" ? (parts?.count ?? 0 > 1 ? parts?[1] : nil) : people.count == 1 ? people[0].id : nil
+    return .init(me: "agents/\(author.id)", person: person.map { "people/\($0)" })
+  }
+
+  func body(content: Content) -> some View {
+    content.environment(\.openURL, OpenURLAction { url in
+      if url.scheme == nil && url.absoluteString.lowercased().hasPrefix("www."), let web = URL(string: "https://\(url.absoluteString)") { return .systemAction(web) }
+      guard let link = MessageLink.inApp(url) else { return .systemAction }
+      guard let actions else { return .discarded }
+      Task { await actions.open(link, owners: owners, files: files, store: store) }
+      return .handled
+    })
+  }
+}
+
+/** Message bodies are Markdown: headings, lists, tables, code and quotes are drawn (MessageBlocks); plain writing is one Text. */
 struct MarkdownText: View {
   var source: String
   /** its author changed it: "(edited)" at the end, like the web app */
@@ -488,7 +742,8 @@ struct MarkdownText: View {
       // image small, and while a reply streams in only its last piece repaints.
       VStack(alignment: .leading, spacing: 0) {
         ForEach(shown, id: \.self) { i in
-          MarkdownPiece(source: pieces[i].text, edited: edited && i == pieces.count - 1, selectable: selectable)
+          MarkdownPiece(source: pieces[i].drawn, edited: edited && i == pieces.count - 1, selectable: selectable,
+                        joinTop: pieces[i].joinsAbove, joinBottom: i + 1 < pieces.count && pieces[i + 1].joinsAbove)
             .padding(.top, pieces[i].gap && i > shown.lowerBound ? Self.paragraphGap : 0)
         }
         if !live && shown.upperBound < pieces.count {
@@ -524,7 +779,34 @@ struct MarkdownText: View {
     var continues = false
     /** cut inside a ``` block: it starts with the block's fence opened again (the piece before closes it) */
     var reopened = false
+    /**
+     * cut inside a table, or a block the splitter doesn't open again: what's read above this piece so it's
+     * still drawn as one (the table's header, or a fence). Not part of the message's words.
+     */
+    var head: String?
+
+    /** what the piece is drawn from */
+    var drawn: String { head.map { $0 + "\n" + text } ?? text }
+    /** its code block started in the piece before */
+    var joinsAbove: Bool { !gap && (reopened || head?.first == "`" || head?.first == "~") }
   }
+
+  /** the longest header or fence repeated above a later piece */
+  static let longestHead = 600
+
+  /** Has something drawn as blocks (a heading, a list, a table, code). Remembered: a row asks each time it's drawn. */
+  static func laidOut(_ source: String) -> Bool {
+    let key = source as NSString
+    if let hit = blocky.object(forKey: key) { return hit.boolValue }
+    let found = MarkdownBlock.split(String(source.prefix(mostShown))).contains { if case .paragraph = $0 { false } else { true } }
+    blocky.setObject(NSNumber(value: found), forKey: key)
+    return found
+  }
+  nonisolated(unsafe) private static let blocky: NSCache<NSString, NSNumber> = {
+    let cache = NSCache<NSString, NSNumber>()
+    cache.countLimit = 600
+    return cache
+  }()
 
   /** the blank line between two pieces: one line of the 15pt text */
   static let paragraphGap = UIFont.systemFont(ofSize: 15).lineHeight
@@ -578,16 +860,32 @@ struct MarkdownText: View {
     var gap = false
     var continues = false
     var reopened = false
-    func cut(dropping blanks: Int, nextGap: Bool, nextContinues: Bool = false) {
+    var head: String?
+    /** the ~~~ run of a block being read: it isn't closed and opened again like ```, but it is one */
+    var tilde: Substring?
+    /** the header and "|---|" lines of the table being read */
+    var table: String?
+    /** the line before this one */
+    var above = ""
+    /** what a piece starting with `next` (a line's words) has to be read under */
+    func carried(_ next: String) -> String? {
+      let found: String? = if let tilde { String(tilde) }
+        else if fenced { blockWraps ? nil : "```" }
+        else if next.contains("|") { table ?? (MarkdownBlock.tableAligns(head: above, under: next) != nil ? above : nil) }
+        else { nil }
+      return found.flatMap { $0.utf8.count <= longestHead ? $0 : nil }
+    }
+    func cut(dropping blanks: Int, nextGap: Bool, nextContinues: Bool = false, nextHead: String? = nil) {
       let wrap = wrapped
       if wrap { lines.append(Substring(fence)) }
-      pieces.append(Piece(text: lines.dropLast(blanks).joined(separator: "\n"), gap: gap, continues: continues, reopened: reopened))
+      pieces.append(Piece(text: lines.dropLast(blanks).joined(separator: "\n"), gap: gap, continues: continues, reopened: reopened, head: head))
       lines = wrap ? [Substring(fence)] : []
       size = wrap ? fence.utf8.count + 1 : 0
       base = size
       gap = nextGap
       continues = nextContinues
       reopened = wrap
+      head = nextHead
     }
     for line in source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
       let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -595,36 +893,50 @@ struct MarkdownText: View {
       // a line too long for any piece, even wrapped in its block's fences: it gets pieces of its own
       let lineCap = hardCap - (wrapped ? 2 * (fence.utf8.count + 1) : 0)
       if n - 1 > lineCap {
-        if size > base { cut(dropping: !fenced ? blankRun : 0, nextGap: !fenced && blankRun > 0) }
+        let plain = !fenced && tilde == nil
+        if size > base { cut(dropping: plain ? blankRun : 0, nextGap: plain && blankRun > 0, nextHead: carried("")) }
         let parts = hardSplit(line, cap: lineCap)
         for (k, part) in parts.enumerated() {
           lines.append(part)
           size += part.utf8.count + 1
-          if k < parts.count - 1 { cut(dropping: 0, nextGap: false, nextContinues: true) }
+          if k < parts.count - 1 { cut(dropping: 0, nextGap: false, nextContinues: true, nextHead: carried("")) }
         }
         blankRun = 0
         continue
       }
-      let opens = !fenced && trimmed.hasPrefix("```")
+      let opens = !fenced && tilde == nil && trimmed.hasPrefix("```") && MarkdownBlock.openingFence(trimmed) != nil
+      // only a bare run at least as long closes it: ``` inside a ```` block is code
+      let closes = fenced && trimmed.hasPrefix(fence) && trimmed.allSatisfy { $0 == "`" }
       let fenceAfter = opens ? String(trimmed.prefix { $0 == "`" }) : fence
-      let fencedAfter = trimmed.hasPrefix("```") ? !fenced : fenced
+      let fencedAfter = opens || (fenced && !closes)
       let wrapsAfter = opens ? rewraps(fenceAfter, opening: line) : blockWraps
       let closing = fencedAfter && wrapsAfter ? fenceAfter.utf8.count + 1 : 0
-      if !trimmed.isEmpty && size > base && blankRun > 0 && !fenced && size >= pieceSize {
+      let plain = !fenced && tilde == nil
+      if !trimmed.isEmpty && size > base && blankRun > 0 && plain && size >= pieceSize {
         cut(dropping: blankRun, nextGap: true)
       } else if size > base && size + n + closing > hardCap {
-        let atBlank = !trimmed.isEmpty && blankRun > 0 && !fenced
-        cut(dropping: atBlank ? blankRun : 0, nextGap: atBlank)
+        let atBlank = !trimmed.isEmpty && blankRun > 0 && plain
+        cut(dropping: atBlank ? blankRun : 0, nextGap: atBlank, nextHead: atBlank ? nil : carried(trimmed))
       }
       if trimmed.isEmpty {
         blankRun += 1
       } else {
         blankRun = 0
-        if trimmed.hasPrefix("```") {
-          fenced.toggle()
-          if fenced { fence = fenceAfter; blockWraps = wrapsAfter }
+        if opens || closes {
+          fenced = opens
+          if opens { fence = fenceAfter; blockWraps = wrapsAfter }
+        } else if let run = tilde {
+          if trimmed.hasPrefix(run) && trimmed.allSatisfy({ $0 == "~" }) { tilde = nil }
+        } else if !fenced && trimmed.hasPrefix("~~~") {
+          tilde = line.drop { $0 == " " }.prefix { $0 == "~" }
         }
       }
+      if fenced || tilde != nil || !trimmed.contains("|") {
+        table = nil
+      } else if table == nil && MarkdownBlock.tableAligns(head: above, under: trimmed) != nil {
+        table = above + "\n" + trimmed
+      }
+      above = trimmed
       lines.append(line)
       size += n
     }
@@ -694,11 +1006,12 @@ struct MarkdownText: View {
     return s
   }
 
-  private static func parse(_ source: String) -> AttributedString {
+  /** Not remembered: MessageBlocks keeps a whole piece's blocks together. */
+  nonisolated static func parse(_ source: String) -> AttributedString {
     var opts = AttributedString.MarkdownParsingOptions()
     opts.interpretedSyntax = .inlineOnlyPreservingWhitespace
     opts.failurePolicy = .returnPartiallyParsedIfPossible
-    var s = (try? AttributedString(markdown: source, options: opts)) ?? AttributedString(source)
+    var s = (try? AttributedString(markdown: MessageLink.written(source), options: opts)) ?? AttributedString(source)
     for run in s.runs where run.inlinePresentationIntent?.contains(.code) == true {
       s[run.range].font = .system(size: 15, design: .monospaced)
       s[run.range].backgroundColor = Color(.secondarySystemFill)
@@ -712,23 +1025,33 @@ private struct MarkdownPiece: View, Equatable {
   var source: String
   var edited: Bool
   var selectable: Bool
+  var joinTop = false
+  var joinBottom = false
   /** in a message bubble: 14.5pt on a 20pt line (board "Chat bubbles: smaller"), else 15pt */
   @Environment(\.inBubble) private var inBubble
 
-  nonisolated static func == (a: MarkdownPiece, b: MarkdownPiece) -> Bool { a.source == b.source && a.edited == b.edited && a.selectable == b.selectable }
+  nonisolated static func == (a: MarkdownPiece, b: MarkdownPiece) -> Bool { a.source == b.source && a.edited == b.edited && a.selectable == b.selectable && a.joinTop == b.joinTop && a.joinBottom == b.joinBottom }
+
+  private var size: CGFloat { inBubble ? 14.5 : 15 }
+  private var spacing: CGFloat { inBubble ? 20 - UIFont.systemFont(ofSize: 14.5).lineHeight : 0 }
 
   var body: some View {
-    Group {
-      if edited {
-        Text(MarkdownText.attributed(source)) + Text(" (edited)").font(.caption).foregroundStyle(.tertiary)
-      } else {
-        Text(MarkdownText.attributed(source))
+    if let blocks = DrawnBlock.of(source) {
+      MessageBlocks(blocks: blocks, size: size, spacing: spacing, edited: edited, joinTop: joinTop, joinBottom: joinBottom)
+        .modifier(Selectable(on: selectable))
+    } else {
+      Group {
+        if edited {
+          Text(MarkdownText.attributed(source)) + Text(" (edited)").font(.caption).foregroundStyle(.tertiary)
+        } else {
+          Text(MarkdownText.attributed(source))
+        }
       }
+        .font(.system(size: size))
+        .lineSpacing(spacing)
+        .modifier(Selectable(on: selectable))
+        .fixedSize(horizontal: false, vertical: true)
     }
-      .font(.system(size: inBubble ? 14.5 : 15))
-      .lineSpacing(inBubble ? 20 - UIFont.systemFont(ofSize: 14.5).lineHeight : 0)
-      .modifier(Selectable(on: selectable))
-      .fixedSize(horizontal: false, vertical: true)
   }
 
   private struct Selectable: ViewModifier {

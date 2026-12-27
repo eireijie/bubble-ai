@@ -741,7 +741,8 @@ struct ChatRow: View {
   /** the row's second line: what was said last, or what it does */
   static func line(_ entry: ChatEntry, store: Store) -> String {
     if let m = entry.last, m.deletedAt == nil {
-      var text = SearchText.clean(m.body, max: 120)
+      // the words without the signs that lay them out (only the start of a long message is read)
+      var text = SearchText.clean(MarkdownBlock.words(String(m.body.prefix(2000))), max: 120)
       if text.isEmpty, !m.files.isEmpty { text = "Sent \(m.files.count == 1 ? "a file" : "\(m.files.count) files")" }
       if !text.isEmpty {
         if m.author.kind == .user && m.author.id == store.me?.id { return "You: \(text)" }

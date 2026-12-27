@@ -272,6 +272,7 @@ struct StreamingRow: View {
       VStack(alignment: .leading, spacing: 3) {
         if !home { Text(store.agent(run.agentId)?.name ?? "Agent").font(.system(size: 12)).foregroundStyle(Palette.faint).padding(.leading, 14) }
         Bubble(side: .theirs, tail: true) { MarkdownText(run.text, live: true) }
+          .modifier(MessageLinks(channelId: run.channelId, author: Actor(kind: .agent, id: run.agentId)))
       }
       // as in MessageRow: measured once, not at three widths
       .padding(.trailing, 44)

@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Wisp
 
@@ -261,5 +262,246 @@ final class LongMessageTests: XCTestCase {
         XCTAssertEqual(reassemble(pieces), text, "tilde \(count) info \(info)")
       }
     }
+  }
+}
+
+/** A message's headings, lists, tables and code are drawn, not shown as signs. */
+final class MessageBlocksTests: XCTestCase {
+  func testPlainWritingIsStillOneText() {
+    for plain in ["", "hi", "Two lines\nof words\n\nand **bold** `code` [a](https://a.com)", "#hashtag | a pipe, 3-4 and ```inline``` code", "a\n--\nb"] {
+      XCTAssertNil(DrawnBlock.of(plain), plain)
+      XCTAssertFalse(MarkdownText.laidOut(plain), plain)
+    }
+  }
+
+  func testBlocksAreFound() {
+    XCTAssertEqual(MarkdownBlock.split("```js\nconst a = 1;\n\nif (a) {\n  go();\n}\n```"), [.code("const a = 1;\n\nif (a) {\n  go();\n}")])
+    XCTAssertEqual(MarkdownBlock.split("1. Run:\n   ```\n   make\n     all\n   ```"), [.item(marker: "1.", text: "Run:", indent: 0), .code("make\n  all")])
+    XCTAssertEqual(MarkdownBlock.split("a\n\n---\n* * *\n___"), [.paragraph("a"), .rule, .rule, .rule])
+    XCTAssertEqual(MarkdownBlock.split("Title\n---\n## Closed ##\n## C#"), [.heading(2, "Title"), .heading(2, "Closed"), .heading(2, "C#")])
+  }
+
+  func testTables() {
+    XCTAssertEqual(MarkdownBlock.split("| Fruit | N |\n|:---|--:|\n| Pear \\| Fig | 2 |\n| Plum |\nafter"),
+                   [.table([["Fruit", "N"], ["Pear | Fig", "2"], ["Plum"]], [.leading, .trailing]), .paragraph("after")])
+    XCTAssertEqual(MarkdownBlock.split("a | b\n--|:-:\n1 | 2 | extra"), [.table([["a", "b"], ["1", "2"]], [.leading, .center])])
+    // a pipe in a sentence, and a delimiter that doesn't fit the header, are words
+    XCTAssertEqual(MarkdownBlock.split("a | b\nc | d"), [.paragraph("a | b\nc | d")])
+    XCTAssertEqual(MarkdownBlock.split("| a | b |\n|---|"), [.paragraph("| a | b |\n|---|")])
+  }
+
+  func testAShortRowIsFilledOutOnlyWhenItIsDrawn() {
+    guard case .table(let rows, _)? = DrawnBlock.of("|a|b|c|\n|-|-|-|\n|1|")?.first else { return XCTFail("not a table") }
+    XCTAssertEqual(rows.map(\.count), [3, 3])
+  }
+
+  func testAWideTableOverEmptyRowsStaysAsSmallAsTheMessage() {
+    let head = String(repeating: "|a", count: 140) + "|\n" + String(repeating: "|-", count: 140) + "|\n"
+    // rows of nothing, and rows of empty cells with one word at the far end
+    for row in ["|", String(repeating: "|", count: 140) + "x|"] {
+      let text = head + String(repeating: row + "\n", count: 12_000 / (row.count + 1))
+      let began = Date()
+      for piece in MarkdownText.pieces(text) {
+        guard case .code(let drawn)? = DrawnBlock.of(piece.drawn)?.first else { return XCTFail("a big table is one block of text") }
+        XCTAssertLessThan(drawn.utf8.count, 5 * piece.drawn.utf8.count + 4_000)
+      }
+      XCTAssertLessThan(MarkdownBlock.words(text).utf8.count, 2 * text.utf8.count)
+      XCTAssertLessThan(Date().timeIntervalSince(began), 1)
+    }
+  }
+
+  func testCodePastTheMostBlocksKeepsEveryCharacter() {
+    let code = "__init__ = a**2 + b**2"
+    for tail in ["```\n" + code + "\n```", "> ```\n> " + code + "\n> ```"] {
+      guard case .text(let rest)? = DrawnBlock.of(String(repeating: "- x\n", count: DrawnBlock.mostBlocks) + "\n" + tail)?.last else { return XCTFail("no rest") }
+      XCTAssertTrue(String(rest.characters).contains(code), String(rest.characters))
+    }
+  }
+
+  func testATableWithAShortDelimiterIsNeverAHeaderForLaterPieces() {
+    let rows = (1...600).map { "row \($0) | some words here" }.joined(separator: "\n")
+    for head in ["| a | b | c |\n|---|---|", "> a | b\n|---|---|", "# a | b\n|---|---|"] {
+      let pieces = MarkdownText.pieces(head + "\n" + rows)
+      XCTAssertGreaterThan(pieces.count, 2)
+      XCTAssertTrue(pieces.allSatisfy { $0.head == nil }, head)
+    }
+  }
+
+  @MainActor func testALoneLineHasTheHeightOfALineAndAQuoteIsMarkedEditedOnce() {
+    func height(_ text: String, edited: Bool = false) -> CGFloat {
+      UIHostingController(rootView: MarkdownText(text, edited: edited)).sizeThatFits(in: CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude)).height
+    }
+    for line in ["---", "***", "> ---"] { XCTAssertGreaterThan(height(line), 15, line) }
+    XCTAssertEqual(height("> a quoted line", edited: true), height("> a quoted line"), accuracy: 2)
+  }
+
+  func testListsNestByTheirIndent() {
+    guard case .item(_, let a, _)? = DrawnBlock.of("- a\n  - b\n    - c\n  - d\n- e")?[0] else { return XCTFail("not a list") }
+    XCTAssertEqual(a, 0)
+    XCTAssertEqual(DrawnBlock.of("- a\n  - b\n    - c\n  - d\n- e")?.map { if case .item(_, let level, _) = $0 { level } else { -1 } }, [0, 1, 2, 1, 0])
+  }
+
+  func testHugeTablesAndListsStayCheap() {
+    let table = "|a|b|\n|-|-|\n" + String(repeating: "|1|22|\n", count: 500)
+    guard case .code(let text)? = DrawnBlock.of(table)?.first else { return XCTFail("a big table is one block of text") }
+    XCTAssertTrue(text.hasPrefix("a  b\n1  22\n"))
+    let list = String(repeating: "- x\n", count: 1_000)
+    XCTAssertEqual(DrawnBlock.of(list)?.count, DrawnBlock.mostBlocks + 1)
+  }
+
+  func testATableCutBetweenPiecesKeepsItsHeader() {
+    let text = "| Name | Note |\n|---|---|\n" + (1...600).map { "| row \($0) | some words here |" }.joined(separator: "\n")
+    let pieces = MarkdownText.pieces(text)
+    XCTAssertGreaterThan(pieces.count, 2)
+    XCTAssertEqual(pieces.map(\.text).joined(separator: "\n"), text, "the words are untouched")
+    for p in pieces {
+      XCTAssertEqual(MarkdownBlock.split(p.drawn).count, 1)
+      XCTAssertLessThanOrEqual(p.drawn.utf8.count, MarkdownText.hardCap + MarkdownText.longestHead + 1)
+    }
+    XCTAssertTrue(pieces.dropFirst().allSatisfy { $0.head == "| Name | Note |\n|---|---|" })
+  }
+
+  func testEveryPieceOfACutBlockIsStillCode() {
+    let lines = (1...700).map { "# line \($0) | x" }.joined(separator: "\n\n")
+    for text in ["```sh\n" + lines + "\n```", "~~~\n" + lines + "\n~~~", "````md\n```\n" + lines + "\n```\n````"] {
+      let pieces = MarkdownText.pieces(text)
+      XCTAssertGreaterThan(pieces.count, 1)
+      for (i, p) in pieces.enumerated() {
+        let blocks = MarkdownBlock.split(p.drawn)
+        XCTAssertTrue(blocks.count == 1 && { if case .code = blocks[0] { true } else { false } }(), "piece \(i) of \(text.prefix(8))")
+        XCTAssertEqual(p.joinsAbove, i > 0)
+      }
+    }
+  }
+
+  func testAPreviewHasTheWordsWithoutTheSigns() {
+    let body = "## Plan\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\n> - [x] done\n\n```js\ngo();\n```"
+    XCTAssertEqual(SearchText.clean(MarkdownBlock.words(body)), "Plan a b 1 2 done go();")
+  }
+}
+
+/** A path in a message's link opens inside the app; only web, mail and phone addresses leave it. */
+final class MessageLinkTests: XCTestCase {
+  private let who = MessageLink.Owners(me: "agents/agt_1", person: "people/usr_1")
+
+  /** what a link written this way asks for, through the Markdown parser a message goes through */
+  private func ref(_ link: String) -> MessageLink.Ref? {
+    let text = MarkdownText.parse("[x](\(link))")
+    return text.runs.compactMap(\.link).first.flatMap(MessageLink.inApp).map { MessageLink.parse($0, who) }
+  }
+
+  func testTheWaysAPathIsWritten() {
+    for link in ["shared/x.pdf", "/shared/x.pdf", "./shared/x.pdf", "Shared/x.pdf", "files/shared/x.pdf", "bubble-file://shared/x.pdf", "bubble-file:///shared/x.pdf", "file://shared/x.pdf", "sandbox:/shared/x.pdf", "shared/x.pdf:12", "shared/x.pdf#L12-L20", "#/files/shared/x.pdf"] {
+      XCTAssertEqual(ref(link)?.files.first, "shared/x.pdf", link)
+    }
+    XCTAssertEqual(ref("me/notes/a.md")?.files.first, "agents/agt_1/notes/a.md")
+    XCTAssertEqual(ref("person/Taxes.pdf")?.files.first, "people/usr_1/Taxes.pdf")
+    XCTAssertEqual(ref("teams/Design%20crew/a.pdf")?.files.first, "teams/Design crew/a.pdf")
+    XCTAssertEqual(ref("shared/Scanned letter.pdf")?.files.first, "shared/Scanned letter.pdf")
+    XCTAssertEqual(ref("<shared/Report #2.pdf>")?.files.first, "shared/Report #2.pdf")
+    XCTAssertEqual(ref("#/vault/shared/a.md")?.files, [])
+    XCTAssertEqual(ref("#/vault/shared/a.md")?.notes, ["shared/a.md"])
+    XCTAssertEqual(ref("/api/files/fil_9")?.fileId, "fil_9")
+    for web in ["https://a.com/shared/x.pdf", "HTTP://a.com", "mailto:a@b.co", "tel:123", "//a.com/x"] { XCTAssertNil(ref(web), web) }
+  }
+
+  func testNothingElseIsLookedUp() {
+    for link in ["../secret", "shared/../people/usr_2/x.pdf", "shared/%2e%2e/x.pdf", "shared/a%5Cb.pdf", "shared/a%00.pdf", "/Users/x/shared/report.pdf", "~/shared/report.pdf", "javascript:alert(1)", "bubble://pair?code=1", "report.pdf"] {
+      let found = ref(link)
+      XCTAssertNotNil(found, "\(link) stays in the app")
+      XCTAssertEqual(found?.files.filter { !$0.contains("%") }, [], link)
+    }
+    XCTAssertEqual(MessageLink.parse("person/a.pdf", .init()).files, [])
+    XCTAssertEqual(MessageLink.parse("shared/a..b.pdf", who).files, ["shared/a..b.pdf"])
+  }
+
+  func testAnAttachmentIsFoundByNameOrItsAddress() {
+    let files = [MessageLink.File(id: "f1", name: "Plan.pdf")]
+    XCTAssertEqual(MessageLink.attached(MessageLink.parse("/Users/x/out/plan.pdf", who), in: files)?.id, "f1")
+    XCTAssertEqual(MessageLink.attached(MessageLink.parse("/api/files/f1", who), in: files)?.id, "f1")
+    XCTAssertNil(MessageLink.attached(MessageLink.parse("shared/plan.md", who), in: files))
+  }
+
+  func testANoteIsMatchedAsTheWebDoes() {
+    let notes = ["agents/agt_1/Ideas.md", "shared/Plan.md"]
+    XCTAssertEqual(MessageLink.note("Shared/plan", in: notes, agents: []), "shared/Plan.md")
+    XCTAssertEqual(MessageLink.note("agents/@nova/ideas.md", in: notes, agents: [(id: "agt_1", handle: "nova")]), "agents/agt_1/Ideas.md")
+    XCTAssertNil(MessageLink.note("shared/other", in: notes, agents: []))
+    XCTAssertTrue(MessageLink.isTopFolder("shared"))
+    XCTAssertTrue(MessageLink.isTopFolder("teams/web"))
+    XCTAssertFalse(MessageLink.isTopFolder("shared/x"))
+  }
+
+  func testCodeIsNotRewrittenForSpaces() {
+    for code in ["`[a](shared/a b.pdf)`", "`[[House rules]]`", "\\[[House rules]]"] { XCTAssertEqual(MessageLink.written(code), code) }
+    XCTAssertEqual(MessageLink.written("see [a](shared/a b.pdf)."), "see [a](<shared/a b.pdf>).")
+    for plain in ["[a](https://x.com/a b)", "[a](shared/a.md \"T\")", "(not a link) [x] (y z)"] { XCTAssertEqual(MessageLink.written(plain), plain) }
+  }
+
+  func testWordsThatAreNoPathStayOnScreen() {
+    for words in ["Call f[x](t - 0.5) then stop", "[Note](ask Sam about the bill from example.com) thanks", "[Update](fixed the typo in README.md)", "[a](/ hour, see plan.md)"] {
+      XCTAssertEqual(MessageLink.written(words), words)
+      XCTAssertEqual(String(MarkdownText.parse(words).characters), words)
+    }
+    for (link, name) in [("[My Report.pdf](out/My Report.pdf)", "My Report.pdf"), ("[My Report](out/My Report.pdf)", "My Report.pdf"), ("[a](/Users/x/My Report.pdf)", "My Report.pdf"), ("[a](shared/My Plan.md#Goals)", "My Plan.md")] {
+      let url = MarkdownText.parse(link).runs.compactMap(\.link).first
+      XCTAssertEqual(url.flatMap(MessageLink.inApp).map { MessageLink.parse($0, who).names.first }, name, link)
+    }
+  }
+
+  func testAnAttachedFileCanBeLinkedByItsName() throws {
+    func message(_ body: String) throws -> Message {
+      try JSONDecoder().decode(Message.self, from: Data(#"{"id":"m","channelId":"c","author":{"kind":"agent","id":"a"},"body":"\#(body)","parts":[{"type":"file","fileId":"f","name":"Weekly report.md","mime":"text/markdown","size":4}],"createdAt":"2026-01-01T00:00:00.000Z"}"#.utf8))
+    }
+    XCTAssertEqual(MessageLink.body(try message("See [the report](Weekly report.md).")), "See [the report](<Weekly report.md>).")
+    for same in ["See [the report](Other report.md).", "Weekly report.md", "[a](x) Weekly report.md"] { XCTAssertEqual(MessageLink.body(try message(same)), same) }
+  }
+
+  func testANotesNameIsALink() {
+    let text = MarkdownText.parse("They're in [[House rules]], and [[me/ideas#Later|my *ideas*]].")
+    XCTAssertEqual(String(text.characters), "They're in House rules, and my ideas.")
+    XCTAssertEqual(text.runs.compactMap(\.link).compactMap(MessageLink.inApp).compactMap(MessageLink.noteName).first, "House rules")
+    XCTAssertEqual(text.runs.compactMap(\.link).compactMap(MessageLink.inApp).compactMap(MessageLink.noteName).last, "me/ideas")
+    for name in ["Why? 100% [no", "a/b & c", "Überblick 🌍"] where !name.contains("[") {
+      XCTAssertEqual(MarkdownText.parse("[[\(name)]]").runs.compactMap(\.link).first.flatMap(MessageLink.inApp).flatMap(MessageLink.noteName), name)
+    }
+    for raw in ["[[]]", "[[ ]]", "[[a", "[[a]"] { XCTAssertEqual(String(MarkdownText.parse(raw).characters), raw) }
+    XCTAssertNil(MessageLink.noteName("shared/x.md"))
+    XCTAssertEqual(SearchText.clean("They're in [[House rules]] and [[a/b|the other]]."), "They're in House rules and the other.")
+  }
+
+  func testSourcesAndCodeInDoubleBracketsStayAsWritten() {
+    let text = MarkdownText.parse("Paris is the capital[[1]](https://en.wikipedia.org/wiki/Paris), see [[2]](https://b.com).")
+    XCTAssertEqual(String(text.characters), "Paris is the capital[1], see [2].")
+    XCTAssertEqual(text.runs.compactMap(\.link).map(\.absoluteString), ["https://en.wikipedia.org/wiki/Paris", "https://b.com"])
+    for code in ["Run if [[ -z $x ]]; then echo; fi", "df[[name]]", "grid = [[0]]", "m = [[1, 2.5]]", #"a = [["x","y"]]"#, "[[$x]]"] {
+      XCTAssertEqual(MessageLink.written(code), code)
+      XCTAssertEqual(SearchText.clean("so " + code), "so " + code)
+    }
+    XCTAssertEqual(SearchText.clean("Paris is the capital[[1]](https://en.wikipedia.org/wiki/Paris_(city))."), "Paris is the capital[1].")
+    XCTAssertEqual(MarkdownText.parse("[[Page]](draft)").runs.compactMap(\.link).first.flatMap(MessageLink.inApp).flatMap(MessageLink.noteName), "Page")
+    for name in ["2026-12-26", "Plan 2", "C# notes".replacingOccurrences(of: "#", with: "")] {
+      XCTAssertEqual(MarkdownText.parse("([[\(name)]])").runs.compactMap(\.link).first.flatMap(MessageLink.inApp).flatMap(MessageLink.noteName), name)
+    }
+  }
+
+  func testAPicturesWordsLinkToIt() {
+    let text = MarkdownText.parse("![chart](shared/My Chart.png) and ![](https://a.com/x.png)")
+    XCTAssertEqual(String(text.characters), "chart and Image")
+    XCTAssertEqual(text.runs.compactMap(\.link).first.flatMap(MessageLink.inApp).map { MessageLink.parse($0, who).files.first }, "shared/My Chart.png")
+  }
+
+  func testAHeadingInAFileIsTheFile() {
+    XCTAssertEqual(ref("shared/Plan.md#Goals")?.files.first, "shared/Plan.md")
+    XCTAssertEqual(ref("<shared/Report #2.pdf>")?.files.first, "shared/Report #2.pdf")
+  }
+
+  func testNoneOfSeveralAttachmentsWithOneNameIsPicked() {
+    let files = [MessageLink.File(id: "f1", name: "notes.txt"), MessageLink.File(id: "f2", name: "Notes.txt")]
+    let link = MessageLink.parse("/Users/k/v2/notes.txt", who)
+    XCTAssertNil(MessageLink.attached(link, in: files))
+    XCTAssertEqual(MessageLink.named(link, in: files).count, 2)
+    XCTAssertEqual(MessageLink.attached(MessageLink.parse("/api/files/f2", who), in: files)?.id, "f2")
+    XCTAssertNil(MessageLink.attached(MessageLink.parse("other.txt", who), in: files))
   }
 }
