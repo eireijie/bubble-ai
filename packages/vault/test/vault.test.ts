@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -16,7 +17,8 @@ beforeEach(async () => {
   vault = new Vault(dir, new Database(":memory:"));
   await vault.init();
 });
-afterEach(() => fs.rm(dir, { recursive: true, force: true }));
+// (on Windows a folder can't go while a program that's just ending still uses it)
+afterEach(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
 describe("parseNote", () => {
   it("doesn't take numbers like order #1001 for tags", () => {
@@ -592,7 +594,7 @@ describe("a note's earlier versions", { timeout: 30_000 }, () => {
 });
 
 // (many Git commands each, and a busy machine takes its time for those)
-describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
+describe("saves and changes outside that meet", { timeout: process.platform === "win32" ? 240_000 : 60_000 }, () => {
   const ana = { name: "Ana", email: "ana@example.com" };
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const abs = (p: string) => path.join(dir, p);
@@ -717,10 +719,12 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
     await vault.write("shared/straße.md", "one\n", ana);
     await vault.syncFromDisk();
     await fs.rename(abs("shared/plans"), abs("shared/Plans"));
+    // (one name to a Mac, two to Windows)
+    const alike = existsSync(abs("shared/STRASSE.md"));
     await fs.rename(abs("shared/straße.md"), abs("shared/STRASSE.md"));
     await agree();
     expect(git("ls-files", "-z").split("\0")).toContain("shared/Plans/pic.png");
-    expect((await vault.history("shared/STRASSE.md")).map((h) => h.message)).toEqual(["Renamed in Obsidian", "Update shared/straße.md"]);
+    expect((await vault.history("shared/STRASSE.md")).map((h) => h.message)).toEqual([alike ? "Renamed in Obsidian" : "Edited in Obsidian", "Update shared/straße.md"]);
     expect(await vault.history("shared/Plans/n1.md")).toHaveLength(2);
     // the top folder too
     await fs.rename(abs("shared"), abs("Shared"));
@@ -749,6 +753,7 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
     await vault.move("shared/a.md", "shared/b.md", ana);
     // asked while the next move is still being recorded
     const moving = vault.move("shared/b.md", "people/usr_1/c.md", ana);
+    while (existsSync(abs("shared/b.md"))) await wait(1);
     expect(await vault.movedTo("shared/a.md")).toBe("people/usr_1/c.md");
     await moving;
     await fs.mkdir(abs("shared/plans"), { recursive: true });
@@ -1096,6 +1101,44 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
     }
   });
 
+  it("two notes in conflict that have the same words are told apart when one is renamed", async () => {
+    const text = (line: string) => `# Plan\n\none\ntwo\nthree\n${line}\nfour\nfive\nsix\n`;
+    await vault.write("shared/plan.md", text("first"), me);
+    git("checkout", "-q", "-b", "phone");
+    git("mv", "shared/plan.md", "shared/phone.md");
+    await fs.writeFile(abs("shared/phone.md"), text("phone"));
+    git("commit", "-qam", "phone");
+    git("checkout", "-q", "-");
+    git("mv", "shared/plan.md", "shared/desk.md");
+    await fs.writeFile(abs("shared/desk.md"), text("desk"));
+    git("commit", "-qam", "desk");
+    expect(() => git("merge", "-q", "phone")).toThrow();
+    // both have what met there. One gets another name outside, and the other is deleted before anybody looks
+    await fs.rename(abs("shared/phone.md"), abs("shared/later.md"));
+    await vault.remove("shared/desk.md", ana);
+    await vault.move("shared/later.md", "shared/last.md", ana);
+    await vault.syncFromDisk();
+    expect(git("log", "--format=", "-p", "-S<<<<<<<")).toBe("");
+    expect(git("ls-files", "-u")).toContain("shared/last.md");
+    await vault.write("shared/last.md", text("both"), ana);
+    await agree();
+    expect(() => git("rev-parse", "-q", "--verify", "MERGE_HEAD")).toThrow();
+  });
+
+  it("a note about git's marks that one side deleted holds up nobody", async () => {
+    await vault.write("shared/howto.md", howto, me);
+    git("checkout", "-q", "-b", "phone");
+    git("rm", "-q", "shared/howto.md");
+    git("commit", "-qm", "phone");
+    git("checkout", "-q", "-");
+    await fs.appendFile(abs("shared/howto.md"), "desk\n");
+    git("commit", "-qam", "desk");
+    expect(() => git("merge", "-q", "phone")).toThrow();
+    await agree();
+    expect(() => git("rev-parse", "-q", "--verify", "MERGE_HEAD")).toThrow();
+    expect(git("show", "HEAD:shared/howto.md")).toBe(`${howto}desk\n`);
+  });
+
   it("a note about git's marks can be in conflict itself, and be settled", async () => {
     for (const how of ["in the app", "in Obsidian"]) {
       await vault.write("shared/howto.md", `first\n\n${howto}`, me);
@@ -1404,6 +1447,66 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
     expect(vault.list().map((n) => n.path)).toContain("local/diary.md");
   });
 
+  it("on Windows, the same words in many notes go in one after the other, and a busy file is tried again", async () => {
+    await vault.write("shared/name.md", "one\n", me);
+    for (let i = 0; i < 12; i++) await vault.write(`shared/l${i}.md`, `see [[name]]${i % 3 ? "" : " too"}\n`, me);
+    // there, nobody can write a file that somebody else is writing at that moment
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    const inside = vault as unknown as { runGit(args: string[], opts: { input?: unknown }): Promise<unknown> };
+    const run = inside.runGit.bind(vault);
+    const writing = new Set<string>();
+    let met = 0;
+    let busy = 0;
+    inside.runGit = async (args, opts) => {
+      if (args[0] !== "hash-object" && args[0] !== "write-tree" && args[0] !== "commit-tree") return run(args, opts);
+      const words = `${args[0]} ${opts.input}`;
+      if (writing.has(words)) met++;
+      if (writing.has(words) || busy++ % 4 === 0) throw Object.assign(new Error("Command failed"), { stderr: "error: unable to write file .git/objects/52/fbda76: Permission denied\nfatal: Unable to add it to database\n" });
+      writing.add(words);
+      await wait(5);
+      return run(args, opts).finally(() => writing.delete(words));
+    };
+    try {
+      await vault.move("shared/name.md", "shared/other.md", ana);
+      await vault.write("shared/other.md", "two\n", ana);
+    } finally {
+      platform.mockRestore();
+      inside.runGit = run;
+    }
+    expect([met, busy > 8]).toEqual([0, true]);
+    expect((await vault.changes(2)).map((c) => [c.author, c.files.length])).toEqual([["Ana", 1], ["Ana", 13]]);
+    await agree();
+  });
+
+  it("asks git nothing twice, and still sees whatever others do to its index", async () => {
+    await vault.write("shared/a.md", "one\n", me);
+    await vault.write("shared/b.md", "one\n", me);
+    for (let i = 0; i < 2; i++) await vault.syncFromDisk();
+    await vault.write("shared/a.md", "once\n", me);
+    const inside = vault as unknown as { runGit(args: string[], opts: unknown): Promise<unknown> };
+    const run = inside.runGit.bind(vault);
+    let asked: string[] = [];
+    inside.runGit = (args, opts) => (asked.push(args[0]), run(args, opts));
+    for (const words of ["two\n", "three\n"]) {
+      await vault.syncFromDisk(); // (as after every save: the watcher saw it)
+      asked = [];
+      await vault.write("shared/a.md", words, ana);
+      expect(asked.sort(), words).toEqual(["commit-tree", "hash-object", "update-index", "update-index", "update-ref", "write-tree"]);
+    }
+    // staged by hand between two saves: it's theirs, and it stays where it is
+    await fs.writeFile(abs("shared/b.md"), "by hand\n");
+    git("add", "shared/b.md");
+    await vault.write("shared/a.md", "four\n", ana);
+    expect(git("show", "--name-only", "--format=%an", "HEAD")).toBe("Ana\n\nshared/a.md\n");
+    expect(git("diff", "--cached", "--name-only")).toBe("shared/b.md\n");
+    // committed by hand
+    git("commit", "-qm", "by hand");
+    await vault.write("shared/a.md", "five\n", ana);
+    expect(git("show", "HEAD:shared/b.md")).toBe("by hand\n");
+    inside.runGit = run;
+    await agree();
+  });
+
   it("on Windows, somebody's own repository keeps its line ends, and a vault made here gets plain ones", async () => {
     const settings = path.join(dir, "gitconfig");
     await fs.writeFile(settings, "[core]\n\tautocrlf = true\n");
@@ -1606,7 +1709,7 @@ describe("a path as the disk spells it", () => {
     await fs.symlink(os.tmpdir(), path.join(dir, "outside"));
     expect(vault.onDisk("again/Trip Plan.md")).toBe("shared/Trip Plan.md");
     expect(vault.onDisk("outside/x.md")).toBe("outside/x.md");
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     expect(vault.onDisk("shared/Trip Plan.md")).toBe("shared/Trip Plan.md");
   });
 });
