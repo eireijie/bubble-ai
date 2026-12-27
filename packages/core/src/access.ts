@@ -86,8 +86,27 @@ export function cleanRulePath(p: string): string {
   return p.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
 }
 
-/** Paths compare case-insensitively: macOS and Windows file systems do. */
-const pathKey = (p: string) => cleanRulePath(p).toLowerCase();
+/**
+ * A path the way Mac and Windows disks compare it. One file answers to more than one spelling there:
+ * other capitals, accents written apart, "ſ" for "s", "ﬁ" for "fi", invisible characters in between.
+ * A rule is about the file, so it covers them all.
+ */
+export function pathKey(p: string): string {
+  const clean = cleanRulePath(p);
+  if (/^[\x00-\x7f]*$/.test(clean)) return clean.toLowerCase();
+  let key = keys.get(clean);
+  if (key === undefined) {
+    // down, up and down again folds letters that grow or have two small forms (ß, ς); a Mac keeps "ı" apart from "i"
+    key = Array.from(clean.normalize("NFD").replace(SKIPPED, ""), (ch) => (ch === "ı" ? ch : ch.toLowerCase().toUpperCase().toLowerCase())).join("").normalize("NFC");
+    if (keys.size >= 20_000) keys.clear();
+    keys.set(clean, key);
+  }
+  return key;
+}
+/** Names with accents take a moment each, and a list of notes asks for thousands of them at once. */
+const keys = new Map<string, string>();
+/** What a drive in the older Mac format (HFS+) skips when it compares names; exFAT skips the last at the start of one. */
+const SKIPPED = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g;
 const depth = (key: string) => (key ? key.split("/").length : 0);
 
 /** Does a rule on `rulePath` cover `path` (the same note/folder or something inside it)? */
@@ -169,7 +188,7 @@ export function accessChecker(v: Viewer, rules: AccessRule[]): (path: string) =>
     .map((rule) => ({ rule, key: pathKey(rule.path), spec: specificity(v, rule.subject) }))
     .filter((r) => r.spec > 0)
     .sort((a, b) => depth(b.key) - depth(a.key) || b.spec - a.spec || Number(!!a.rule.builtin) - Number(!!b.rule.builtin) || MEMORY_LEVELS.indexOf(b.rule.level) - MEMORY_LEVELS.indexOf(a.rule.level));
-  const soul = v.actor.kind === "agent" && v.soulLocked ? soulPath(v.actor.id).toLowerCase() : null;
+  const soul = v.actor.kind === "agent" && v.soulLocked ? pathKey(soulPath(v.actor.id)) : null;
   return (path) => {
     const p = pathKey(path);
     // a visitor: shared/ only, never more than its grant

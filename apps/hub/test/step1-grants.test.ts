@@ -117,6 +117,18 @@ describe("a read grant", () => {
     expect(await code(scoutIn(shop).readNote(`agents/${scout.id}/SOUL.md`))).toBe(403);
   });
 
+  it("doesn't reach a private note by another spelling, or by a link to it in shared/", async () => {
+    for (const p of ["People/Private-Notes.md", "shared/../people/private-notes.md", "\u017fhared/../people/private-notes.md", "people\u200d/private-notes.md"]) expect(await code(scoutIn(shop).readNote(p)), p).not.toBe(200);
+    if (process.platform === "win32") return; // making a link takes special rights there
+    const link = path.join(hub.vault(shop).root, "shared", "Prices.md");
+    await fs.symlink(path.join("..", "people", "private-notes.md"), link);
+    try {
+      expect(await code(scoutIn(shop).readNote("shared/Prices.md"))).toBe(403);
+    } finally {
+      await fs.rm(link);
+    }
+  });
+
   it("can't post, write, or reach anything else there", async () => {
     expect(await code(scoutIn(shop).send(shopGeneral, "hello from home"))).toBe(403);
     expect(await code(scoutIn(shop).writeNote("shared/Suppliers.md", "changed"))).toBe(403);

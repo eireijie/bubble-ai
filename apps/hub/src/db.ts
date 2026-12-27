@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import Database from "better-sqlite3";
-import { splitConversations, type ChatPoint } from "@bubble-ai/core";
+import { atLeast, pathKey, splitConversations, type ChatPoint, type MemoryLevel } from "@bubble-ai/core";
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -568,6 +568,7 @@ export function openDb(file: string): Database.Database {
   // run again until every top-level message has its chat (an upgrade cut short picks up where it stopped)
   if (db.prepare("SELECT 1 FROM messages WHERE thread_id IS NULL AND conversation_id IS NULL LIMIT 1").get()) migrateConversations(db);
   migrateGrants(db);
+  migrateRuleKeys(db);
   migrateGroups(db);
   migrateNodeOwners(db);
   if (added.has("nodes.role")) migrateNodeRoles(db);
@@ -787,6 +788,27 @@ function migrateGroups(db: Database.Database) {
   })();
 }
 
+/**
+ * Rules are found by pathKey(), which came to fold more than capitals (accents written apart, ß): older
+ * ones follow. Two that turn out to name one path for the same people or agents become one, the stricter.
+ */
+function migrateRuleKeys(db: Database.Database) {
+  const rules = db.prepare("SELECT id, workspace_id AS ws, path, path_key AS key, subject, level FROM access_rules").all() as { id: string; ws: string; path: string; key: string; subject: string; level: MemoryLevel }[];
+  const older = rules.filter((r) => pathKey(r.path) !== r.key);
+  if (!older.length) return;
+  const drop = db.prepare("DELETE FROM access_rules WHERE id = ?");
+  db.transaction(() => {
+    for (const r of older) {
+      const there = db.prepare("SELECT id, level FROM access_rules WHERE workspace_id = ? AND path_key = ? AND subject = ?").get(r.ws, pathKey(r.path), r.subject) as { id: string; level: MemoryLevel } | undefined;
+      if (there && atLeast(r.level, there.level)) drop.run(r.id);
+      else {
+        if (there) drop.run(there.id);
+        db.prepare("UPDATE access_rules SET path_key = ? WHERE id = ?").run(pathKey(r.path), r.id);
+      }
+    }
+  })();
+}
+
 /** v0.1 shared memory per scope ("grants"); those become access rules on the scope's folder. */
 function migrateGrants(db: Database.Database) {
   const rows = db.prepare("SELECT id, workspace_id, scope_json, grantee_json, perms_json, created_at FROM grants").all() as {
@@ -808,7 +830,7 @@ function migrateGrants(db: Database.Database) {
       const path = scope.kind === "workspace" ? "shared" : scope.kind === "group" ? `groups/${scope.name}` : `agents/${scope.id}`;
       const subject = grantee.kind === "all_agents" ? "all_agents" : grantee.kind === "group" ? `team:${grantee.name?.toLowerCase()}` : `agent:${grantee.id}`;
       const level = (JSON.parse(r.perms_json) as string[]).includes("write") ? "edit" : "read";
-      insert.run(r.id.replace(/^grt_/, "rule_"), r.workspace_id, path, path.toLowerCase(), subject, level, r.created_at);
+      insert.run(r.id.replace(/^grt_/, "rule_"), r.workspace_id, path, pathKey(path), subject, level, r.created_at);
     }
     db.prepare("DELETE FROM grants").run();
   })();
