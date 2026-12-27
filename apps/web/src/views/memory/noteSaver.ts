@@ -61,12 +61,20 @@ function inHandElsewhere(key: string): Promise<boolean> {
   });
 }
 
-/** What was typed in this note on this device and never saved, unless another window is at it. */
-export async function keptFor(workspaceId: string | null, userId: string | null, path: string): Promise<Draft | null> {
+/** What's kept on this device for this note at this moment. */
+export const keptNow = (workspaceId: string | null, userId: string | null, path: string): Draft | null => {
   const key = keyFor(workspaceId, userId, path);
-  // read first, asked after: a save that's still on its way when somebody comes back to the note takes them away with its
-  // answer, and the note as it was just read doesn't have them yet
-  const kept = key ? readDraft(key) : null;
+  return key ? readDraft(key) : null;
+};
+
+/**
+ * What was typed in this note on this device and never saved, unless another window is at it. `before`: what was kept
+ * when the note was asked for. A save that's still on its way when somebody comes back to the note takes the words away
+ * with its answer, and the note as it was read may not have them yet.
+ */
+export async function keptFor(workspaceId: string | null, userId: string | null, path: string, before: Draft | null = null): Promise<Draft | null> {
+  const key = keyFor(workspaceId, userId, path);
+  const kept = key ? (readDraft(key) ?? before) : null;
   return kept && !(await inHandElsewhere(key!)) ? kept : null;
 }
 

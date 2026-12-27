@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api.ts";
 import { draftKeyFor } from "../files/doc/drafts.ts";
-import { asItWas, followCaret, followKept, keptFor, moveCaret, moveNote, noteSaver, openNotes } from "./noteSaver.ts";
+import { asItWas, followCaret, followKept, keptFor, keptNow, moveCaret, moveNote, noteSaver, openNotes } from "./noteSaver.ts";
 
 const server = vi.hoisted(() => ({ content: "", version: 1, saves: 0, gone: false, token: "", away: false, name: "shared/Plans.md", asked: 0, slow: 0 }));
 vi.mock("../../api.ts", () => ({
@@ -144,14 +144,16 @@ describe("a note somebody else moves while it's being written", () => {
 });
 
 describe("coming back to a note", () => {
-  it("goes on where it was left, though the last save is still on its way", async () => {
+  it.each([["gets there while the note is read", false], ["is done by the time the note is here", true]])("goes on where it was left, though the last save %s", async (_when, done) => {
     const { saver } = await window_();
     server.slow = 100;
     saver.edit("Monday\n\nFriday\n\nfirst\n");
     const leaving = saver.close();
     // as the server has it, a moment before that save gets there
     const asRead = { content: server.content, version: server.version };
-    const words = await keptFor("acme", "me", "shared/Plans.md");
+    const before = keptNow("acme", "me", "shared/Plans.md");
+    if (done) await leaving;
+    const words = await keptFor("acme", "me", "shared/Plans.md", before);
     await leaving;
     server.slow = 0;
     const shown = { state: "" };

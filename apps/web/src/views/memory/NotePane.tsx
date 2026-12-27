@@ -7,8 +7,8 @@ import { renderMarkdown } from "../../markdown.ts";
 import { RoundButton } from "../../components/kit.tsx";
 import { Button, cx, timeAgo } from "../../components/ui.tsx";
 import { saveWords } from "../files/doc/DocView.tsx";
-import { type Saver, type SaveState } from "../files/doc/saver.ts";
-import { asItWas, follow, followCaret, followKept, keptFor, noteSaver, openNotes } from "./noteSaver.ts";
+import { type Draft, type Saver, type SaveState } from "../files/doc/saver.ts";
+import { asItWas, follow, followCaret, followKept, keptFor, keptNow, noteSaver, openNotes } from "./noteSaver.ts";
 import { RoundMenu } from "../vault/RoundMenu.tsx";
 import { fileName } from "./graphLayout.ts";
 import { obsidianLink, onHubMachine, useMemoryStorage } from "../../obsidian.ts";
@@ -120,9 +120,9 @@ export function NotePane({
       if (live && (!saver.current || e.status === 404)) setError(e.message);
       throw e;
     };
-    const opened = async (n: OpenNote) => {
+    const opened = async (n: OpenNote, before: Draft | null = null) => {
       const writer = !readOnly && (n.access === "edit" || n.access === "manage") ? (meId ?? null) : null;
-      const kept = await keptFor(workspaceId ?? null, writer, path);
+      const kept = await keptFor(workspaceId ?? null, writer, path, before);
       if (!live) return;
       read(n);
       const sv = noteSaver<OpenNote>(workspaceId ?? null, path, writer, n, {
@@ -171,9 +171,10 @@ export function NotePane({
       if (saver.current) return void saver.current.remote();
       if (opening) return;
       opening = true;
+      const before = keptNow(workspaceId ?? null, meId ?? null, path);
       const kept = readOnly ? undefined : followKept(workspaceId ?? null, meId ?? null, path).catch(() => {});
       Promise.all([api<OpenNote>("GET", `/api/vault/note?path=${encodeURIComponent(path)}`), kept])
-        .then(([n]) => opened(n), missing)
+        .then(([n]) => opened(n, before), missing)
         .catch(() => {})
         .finally(() => (opening = false));
     };

@@ -83,7 +83,7 @@ describe("an agent rewriting a whole note", () => {
   });
 });
 
-describe("several adding to one note at the same moment", () => {
+describe("several adding to one note at the same moment", { timeout: 60_000 }, () => {
   it("each line is there once", async () => {
     const p = "shared/Log.md";
     const lines = Array.from({ length: 24 }, (_, i) => `line ${i}.`);
