@@ -85,7 +85,7 @@ describe("linkMention", () => {
     await vault.write("shared/a.md", "---\nnote: cloudflare pages\n---\n# A\n`cloudflare pages` then [[other|cloudflare pages]], then Cloudflare Pages here, and cloudflare pages later.\n", me);
     await vault.linkMention("shared/a.md", "shared/topics/cloudflare-pages.md", { name: "@scout", email: "scout@agents.wisp" });
     expect((await vault.read("shared/a.md")).content).toBe("---\nnote: cloudflare pages\n---\n# A\n`cloudflare pages` then [[other|cloudflare pages]], then [[Cloudflare Pages]] here, and cloudflare pages later.\n");
-    expect(log()).toBe("@scout|Link Cloudflare Pages");
+    expect(log()).toBe('@scout|Make "Cloudflare Pages" a link');
     expect(vault.backlinks("shared/topics/cloudflare-pages.md")).toEqual(["shared/a.md"]);
   });
 
