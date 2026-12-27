@@ -84,6 +84,9 @@ function put(abs: string, content: string, before?: Buffer) {
   }
 }
 
+/** Whether git's marks of a conflict are still in these words. */
+const marked = (words: string | Buffer) => /^<{7} /m.test(words.toString("utf8"));
+
 /** The id git gives these words, where it takes them as they are. `like`: another id there (git has two kinds). */
 const idOf = (words: Buffer, like = "") => createHash(like.length === 64 ? "sha256" : "sha1").update(`blob ${words.length}\0`).update(words).digest("hex");
 
@@ -238,14 +241,10 @@ export class Vault {
     // front matter `type:` (person, project, decision…), added after the first release
     const cols = this.db.prepare("PRAGMA table_info(vault_notes)").all() as { name: string }[];
     if (!cols.some((c) => c.name === "type")) this.db.exec("ALTER TABLE vault_notes ADD COLUMN type TEXT");
-    // Always run git init: it leaves a working repository (and its history) as it is, and it repairs
-    // a .git folder that is empty or half made, which git doesn't count as a repository at all.
+    // A working repository is left as it is: a second git init breaks some kinds of them, and one that's cut off leaves
+    // a lock behind. A .git folder that's empty or half made, which git doesn't count as one, is repaired by it.
     const theirs = existsSync(path.join(this.root, ".git", "HEAD"));
-    await this.git(["init", "-q"]).catch(async (e) => {
-      // a start that was cut off leaves its lock on git's settings, which nothing here needs: this vault's own repository works without
-      const own = await this.git(["rev-parse", "--git-dir"]).then((r) => r.stdout.trim() === ".git", () => false);
-      if (!own) throw e;
-    });
+    if (!(await this.git(["rev-parse", "--git-dir"]).then((r) => r.stdout.trim() === ".git", () => false))) await this.git(["init", "-q"]);
     // Git for Windows turns on core.autocrlf system-wide: notes would be checked out with CRLF and an
     // Obsidian push would leave the vault looking edited. Notes are kept byte for byte. (Somebody's own
     // repository goes on as they have it: changed there, every line of every note would count as edited.)
@@ -962,6 +961,11 @@ export class Vault {
     return out;
   }
 
+  /** Whether there's a note by this name right now, whoever made it. */
+  has(rel: string): boolean {
+    return existsSync(this.resolve(notePath(rel)));
+  }
+
   /**
    * What a note is called now that was moved or renamed, here or outside. Null when it's still there by this name, when
    * it was deleted, and when a name it got since is one `allow` doesn't show them.
@@ -1205,9 +1209,11 @@ export class Vault {
 
   /** Whether the two sides of a conflict were made one in the note itself. */
   private settled(how: string, p: string): boolean {
-    if (how !== "UU" && how !== "AA") return false; // one side deleted it: git leaves no marks, so only they can say
-    const words = wordsAt(path.join(this.root, p));
-    return !words || (isNote(p) && !/^<{7} /m.test(words.toString("utf8")));
+    const abs = path.join(this.root, p);
+    if (!statOf(abs)) return true; // deleted, whatever the other side did with it
+    // where one side deleted it, and in a picture or a note git can't read, git leaves no marks: then only they can say
+    const words = how === "UU" || how === "AA" ? wordsAt(abs) : undefined;
+    return !!words && isNote(p) && !words.includes(0) && !marked(words);
   }
 
   private async changedPaths(from: string, to: string): Promise<{ path: string; gone: boolean }[]> {
@@ -1305,7 +1311,7 @@ export class Vault {
     try {
       return (this.tip = (await this.git(["rev-parse", "--verify", "-q", "HEAD"])).stdout.trim() || null);
     } catch {
-      return null;
+      return (this.tip = null);
     }
   }
 
@@ -1364,6 +1370,7 @@ export class Vault {
     try {
       await this.git(["merge", "--ff-only", "-q", to]);
     } catch {
+      if (existsSync(path.join((await this.places()).dir, "MERGE_HEAD"))) throw new VaultError("a Git merge in the notes folder on the Bubble server isn't finished; finish it there, then push again", 409);
       throw new VaultError("Bubble AI is saving changes to the same notes right now; try again in a moment", 409);
     }
     const changed = await this.changedPaths(from, to);
@@ -1492,6 +1499,7 @@ export class Vault {
         const was = index.get(p) ?? all.get(same[0]);
         const mode = was?.mode ?? (takes[i] ? "100644" : "");
         if (was?.left || !mode.startsWith("100")) continue; // a link, or a note git is told to leave alone
+        if (staged.get(p)?.open && marked(notes[i].content)) continue; // a line more in it doesn't settle its conflict
         for (const q of same) if (q !== name) out.add(q);
         into.set(name, { mode, id });
         here.push(name);
@@ -1674,6 +1682,10 @@ export class Vault {
           if (existsSync(path.join(hooks, "post-commit"))) await this.git(["hook", "run", "post-commit"]).catch(() => undefined);
           return { from, to };
         }
+      } catch (e) {
+        // The commit we took for the last one may not even be there any more: somebody put another history in its place while
+        // the app runs (a backup, a new start). Then it's decided anew on what's there now.
+        if (isLocked(e) || tries === 10 || (await this.head()) === from) throw e;
       } finally {
         await fs.rm(apart, { recursive: true, force: true }).catch(() => undefined); // (the save is done, whether that goes or not)
       }
@@ -1699,23 +1711,32 @@ export class Vault {
     if (made && made.from === this.indexedHead) this.indexedHead = made.to;
   }
 
+  /**
+   * Finish a merge that somebody began and that has nothing left to settle, as git does it: with these files, or with
+   * nothing more when the last conflict was settled by a save in the app. Until then git takes no pull and no push here.
+   */
+  private async finishMerge(files: string[], author: CommitAuthor, message: string) {
+    const { dir } = await this.places();
+    const under = (f: string) => existsSync(path.join(dir, f));
+    if (!under("MERGE_HEAD") && !under("CHERRY_PICK_HEAD") && !under("REVERT_HEAD")) return null;
+    const from = await this.head();
+    const staged = await this.staged(from);
+    if ([...staged].some(([f, s]) => s.open || !files.includes(f)) || (!staged.size && !under("MERGE_HEAD"))) return null;
+    const by = ["--author", `${author.name} <${author.email}>`];
+    const done = await this.git(["-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", message, ...by], { author }).then(() => true, (e) => {
+      if (isLocked(e)) throw e;
+      return false; // then these files go in like any others
+    });
+    return done ? { from, to: await this.head() } : null;
+  }
+
   /** Commit what's staged of these files, and nothing but them. */
   private async record(files: string[], author: CommitAuthor, message: string) {
-    if (!files.length) return null;
-    const { dir } = await this.places();
-    const mine = (staged: Map<string, { open: boolean }>) => files.filter((f) => staged.get(f)?.open === false);
-    // a merge that has nothing left to settle is finished with it, as git does it
-    if (["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"].some((f) => existsSync(path.join(dir, f)))) {
-      const staged = await this.staged(await this.head());
-      if (staged.size && mine(staged).length === staged.size) {
-        const from = this.tip;
-        await this.git(["-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", message, "--author", `${author.name} <${author.email}>`], { author });
-        return { from, to: await this.head() };
-      }
-    }
+    const merged = await this.finishMerge(files, author, message);
+    if (merged || !files.length) return merged;
     return this.onTop(async (head, copy) => {
       const staged = await this.staged(head, copy);
-      const ours = mine(staged);
+      const ours = files.filter((f) => staged.get(f)?.open === false);
       const into = new Map(ours.flatMap((f) => (staged.get(f)!.now ? [[f, staged.get(f)!.now!] as const] : [])));
       return { steps: ours.length ? [{ out: ours.filter((f) => !into.has(f)), into, author, message }] : [], alone: ours.length === staged.size };
     });

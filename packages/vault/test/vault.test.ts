@@ -1005,6 +1005,80 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
     }
   });
 
+  it("a conflict is settled by whoever settles it, and by nothing else", async () => {
+    const conflict = async (p: string, desk: string | Buffer | null, phone: string | Buffer | null) => {
+      await vault.write(p, "first\n", me);
+      const side = async (words: string | Buffer | null) => {
+        if (words === null) await fs.rm(abs(p));
+        else await fs.writeFile(abs(p), words);
+        git("commit", "-qam", "side");
+      };
+      git("checkout", "-q", "-B", "phone");
+      await side(phone);
+      git("checkout", "-q", "-");
+      await side(desk);
+      expect(() => git("merge", "-q", "phone")).toThrow();
+      await vault.syncFromDisk();
+      expect(git("status", "--porcelain")).toMatch(/^(UU|DU|UD) /);
+    };
+    const over = () => expect(() => git("rev-parse", "-q", "--verify", "MERGE_HEAD")).toThrow();
+    // an agent's line goes into the note, and the conflict stays
+    await conflict("shared/log.md", "desk\n", "phone\n");
+    await vault.append("shared/log.md", "a line by Ana", ana);
+    await vault.syncFromDisk();
+    expect(git("status", "--porcelain")).toBe("UU shared/log.md\n");
+    expect((await vault.read("shared/log.md")).content).toContain("a line by Ana");
+    await vault.write("shared/log.md", "both\n", ana);
+    await agree();
+    over();
+    // one side deleted it, and that's what they want
+    for (const [desk, phone] of [[null, "phone\n"], ["desk\n", null]]) {
+      await conflict("shared/plan.md", desk, phone);
+      await fs.rm(abs("shared/plan.md"), { force: true });
+      await agree();
+      over();
+    }
+    // git can't put marks into this one
+    await conflict("shared/old.md", Buffer.from("desk", "utf16le"), Buffer.from("phone", "utf16le"));
+    git("add", "shared/old.md");
+    await agree();
+    over();
+  });
+
+  it("a merge whose last conflict is settled in the app is finished", async () => {
+    await vault.write("shared/plan.md", "first\n", me);
+    git("checkout", "-q", "-b", "phone");
+    await fs.writeFile(abs("shared/plan.md"), "phone\n");
+    git("commit", "-qam", "phone");
+    git("checkout", "-q", "-");
+    await fs.writeFile(abs("shared/plan.md"), "desk\n");
+    git("commit", "-qam", "desk");
+    expect(() => git("merge", "-q", "phone")).toThrow();
+    await vault.syncFromDisk();
+    await vault.write("shared/plan.md", "desk\n", ana);
+    await agree();
+    expect(() => git("rev-parse", "-q", "--verify", "MERGE_HEAD")).toThrow();
+    expect(git("merge", "phone")).toContain("up to date");
+  });
+
+  it("goes on when another history is put in place of this one", async () => {
+    await vault.write("shared/a.md", "one\n", me);
+    const backup = path.join(dir, "..", `backup-${path.basename(dir)}`);
+    await fs.cp(abs(".git"), backup, { recursive: true });
+    await vault.write("shared/a.md", "two\n", me);
+    for (const how of ["a backup", "a new start"]) {
+      await fs.rm(abs(".git"), { recursive: true });
+      if (how === "a backup") await fs.rename(backup, abs(".git"));
+      else git("init", "-q");
+      await vault.write("shared/a.md", `after ${how}\n`, ana);
+      expect((await vault.history("shared/a.md"))[0].author, how).toBe("Ana");
+      // (Bubble AI's own file, which goes in at the next start)
+      if (how === "a new start") git("add", ".gitignore"), git("commit", "-q", "-m", "start", "--", ".gitignore");
+      await fs.writeFile(abs("shared/outside.md"), `from Obsidian, after ${how}\n`);
+      await agree();
+    }
+  });
+
   it("a save that doesn't fit on the disk leaves the note as it was", async () => {
     if (process.platform === "win32") return;
     await vault.write("shared/a.md", "one\n", me);
