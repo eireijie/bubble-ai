@@ -131,6 +131,11 @@ describe("a note somebody else moves while it's being written", () => {
     // (asked about once: opening other notes doesn't wait for it again)
     for (let i = 0; i < 3; i++) await followKept("acme", "me", "shared/Other.md");
     expect(server.asked).toBe(2);
+    // and again after a while: it can be back, or theirs to read again
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6 * 60_000);
+    await followKept("acme", "me", "shared/Other.md");
+    later.mockRestore();
+    expect(server.asked).toBe(3);
     await saver.close();
     // opened again, there's nothing to choose between: only her words, and what happened
     const words = (await keptFor("acme", "me", "shared/Plans.md"))!;

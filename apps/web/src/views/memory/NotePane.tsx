@@ -120,13 +120,21 @@ export function NotePane({
       if (live && (!saver.current || e.status === 404)) setError(e.message);
       throw e;
     };
+    const mayWrite = (n: OpenNote) => !readOnly && (n.access === "edit" || n.access === "manage");
     const opened = async (n: OpenNote, before: Draft | null = null) => {
-      const writer = !readOnly && (n.access === "edit" || n.access === "manage") ? (meId ?? null) : null;
+      const writer = mayWrite(n) ? (meId ?? null) : null;
       const kept = await keptFor(workspaceId ?? null, writer, path, before);
       if (!live) return;
       read(n);
       const sv = noteSaver<OpenNote>(workspaceId ?? null, path, writer, n, {
-        read: (next) => live && read(next),
+        read: (next) => {
+          if (!live) return;
+          if (writer || !meId || !mayWrite(next)) return read(next);
+          // they may write in it from now on: it's opened anew, with what this device still has for it
+          if (saver.current) openNotes.delete(saver.current);
+          saver.current = null;
+          reload.current();
+        },
         wrote: () => onChanged(),
         // in the box at once: a key pressed before it got there would wipe the words that just arrived
         apply: (text) =>

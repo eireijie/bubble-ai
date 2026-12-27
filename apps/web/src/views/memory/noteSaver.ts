@@ -85,15 +85,15 @@ export const asItWas = (kept: Draft) => ({ content: kept.base, version: kept.ver
 const whereTo = (path: string, headers?: Record<string, string>) =>
   api<{ path: string | null; here?: boolean }>("GET", `/api/vault/moved?path=${encodeURIComponent(path)}`, undefined, { headers }).then((r) => ({ to: r.path, gone: !r.path && !r.here }), () => ({ to: null, gone: false }));
 
-/** What's kept for notes that are gone: asked about once, not with every note that's opened. */
-const gone = new Set<string>();
+/** What's kept for notes that are gone, and when that turned out: not asked about with every note that's opened. */
+const gone = new Map<string, number>();
 
 /** The same for a note that isn't open here: what was typed in it and never saved goes along. */
 export async function follow(workspaceId: string | null, userId: string | null, path: string): Promise<string | null> {
   const { to, gone: lost } = await whereTo(path);
   const kept = to && (await keptFor(workspaceId, userId, path));
   const [was, now] = [path, to ?? path].map((p) => keyFor(workspaceId, userId, p)!);
-  if (lost && was) gone.add(was);
+  if (lost && was) gone.set(was, Date.now());
   if (kept && !readDraft(now) && writeDraft(now, kept)) writeDraft(was, null);
   return to;
 }
@@ -105,7 +105,7 @@ export async function follow(workspaceId: string | null, userId: string | null, 
 export async function followKept(workspaceId: string | null, userId: string | null, open: string) {
   if (!workspaceId || !userId) return;
   const mine = draftKeyFor(userId, "note:");
-  const kept = Object.keys(globalThis.localStorage ?? {}).filter((key) => key.startsWith(`${mine}[`) && !gone.has(key)).map((key) => JSON.parse(key.slice(mine.length)) as [string, string]);
+  const kept = Object.keys(globalThis.localStorage ?? {}).filter((key) => key.startsWith(`${mine}[`) && Date.now() - (gone.get(key) ?? 0) > 5 * 60_000).map((key) => JSON.parse(key.slice(mine.length)) as [string, string]);
   await Promise.all(kept.filter(([workspace, path]) => workspace === workspaceId && path !== open).map(([, path]) => follow(workspaceId, userId, path)));
 }
 
