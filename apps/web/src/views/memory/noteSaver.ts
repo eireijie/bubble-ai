@@ -64,7 +64,10 @@ function inHandElsewhere(key: string): Promise<boolean> {
 /** What was typed in this note on this device and never saved, unless another window is at it. */
 export async function keptFor(workspaceId: string | null, userId: string | null, path: string): Promise<Draft | null> {
   const key = keyFor(workspaceId, userId, path);
-  return key && readDraft(key) && !(await inHandElsewhere(key)) ? readDraft(key) : null;
+  // read first, asked after: a save that's still on its way when somebody comes back to the note takes them away with its
+  // answer, and the note as it was just read doesn't have them yet
+  const kept = key ? readDraft(key) : null;
+  return kept && !(await inHandElsewhere(key!)) ? kept : null;
 }
 
 /** A deleted note as this device knew it, for showing what was typed in it: to the saver nothing has changed since. */
@@ -72,13 +75,17 @@ export const asItWas = (kept: Draft) => ({ content: kept.base, version: kept.ver
 
 /** Where the note went that had this name, or null when it's gone or nobody can say. */
 const whereTo = (path: string, headers?: Record<string, string>) =>
-  api<{ path: string | null }>("GET", `/api/vault/moved?path=${encodeURIComponent(path)}`, undefined, { headers }).then((r) => r.path, () => null);
+  api<{ path: string | null; here?: boolean }>("GET", `/api/vault/moved?path=${encodeURIComponent(path)}`, undefined, { headers }).then((r) => ({ to: r.path, gone: !r.path && !r.here }), () => ({ to: null, gone: false }));
+
+/** What's kept for notes that are gone: asked about once, not with every note that's opened. */
+const gone = new Set<string>();
 
 /** The same for a note that isn't open here: what was typed in it and never saved goes along. */
 export async function follow(workspaceId: string | null, userId: string | null, path: string): Promise<string | null> {
-  const to = await whereTo(path);
+  const { to, gone: lost } = await whereTo(path);
   const kept = to && (await keptFor(workspaceId, userId, path));
   const [was, now] = [path, to ?? path].map((p) => keyFor(workspaceId, userId, p)!);
+  if (lost && was) gone.add(was);
   if (kept && !readDraft(now) && writeDraft(now, kept)) writeDraft(was, null);
   return to;
 }
@@ -90,11 +97,8 @@ export async function follow(workspaceId: string | null, userId: string | null, 
 export async function followKept(workspaceId: string | null, userId: string | null, open: string) {
   if (!workspaceId || !userId) return;
   const mine = draftKeyFor(userId, "note:");
-  for (const key of Object.keys(globalThis.localStorage ?? {})) {
-    if (!key.startsWith(`${mine}[`)) continue;
-    const [workspace, path] = JSON.parse(key.slice(mine.length)) as [string, string];
-    if (workspace === workspaceId && path !== open) await follow(workspaceId, userId, path);
-  }
+  const kept = Object.keys(globalThis.localStorage ?? {}).filter((key) => key.startsWith(`${mine}[`) && !gone.has(key)).map((key) => JSON.parse(key.slice(mine.length)) as [string, string]);
+  await Promise.all(kept.filter(([workspace, path]) => workspace === workspaceId && path !== open).map(([, path]) => follow(workspaceId, userId, path)));
 }
 
 /** `first`: the note as it was just read. `kept`: what was typed in it here before (keptFor). Without a workspace and a person, nothing typed here is kept (read only). */
@@ -117,7 +121,7 @@ export function noteSaver<N extends NoteText>(workspaceId: string | null, path: 
     try {
       return await ask();
     } catch (e) {
-      const to = (e as { status?: number }).status === 404 ? await whereTo(at, headers) : null;
+      const to = (e as { status?: number }).status === 404 ? (await whereTo(at, headers)).to : null;
       if (!to) throw e;
       const words = key && ours ? readDraft(key) : null;
       keep(null);

@@ -121,9 +121,8 @@ export function NotePane({
       throw e;
     };
     const opened = async (n: OpenNote) => {
-      const kept = readOnly ? null : await keptFor(workspaceId ?? null, meId ?? null, path);
-      // (words typed when they could still change it are shown, with what became of it)
-      const writer = !readOnly && (kept || n.access === "edit" || n.access === "manage") ? (meId ?? null) : null;
+      const writer = !readOnly && (n.access === "edit" || n.access === "manage") ? (meId ?? null) : null;
+      const kept = await keptFor(workspaceId ?? null, writer, path);
       if (!live) return;
       read(n);
       const sv = noteSaver<OpenNote>(workspaceId ?? null, path, writer, n, {

@@ -306,7 +306,7 @@ describe("where a note went", () => {
   const went = (p: string, token: string) => api("GET", `/api/vault/moved?path=${encodeURIComponent(p)}`, undefined, token);
   it("is said to those who may open it there, and to others as if it had been deleted", async () => {
     await api("PUT", "/api/vault/note", { path: "shared/Idea.md", content: "an idea\n" }, ana.token);
-    expect((await went("shared/Idea.md", ben.token)).data).toEqual({ path: null });
+    expect((await went("shared/Idea.md", ben.token)).data).toEqual({ path: null, here: true });
     await api("POST", "/api/vault/move", { from: "shared/Idea.md", to: "shared/Plan.md" }, ana.token);
     for (const who of [ana, ben]) expect((await went("shared/Idea.md", who.token)).data).toEqual({ path: "shared/Plan.md" });
     const hers = `people/${ana.id}/Plan.md`;
@@ -318,9 +318,9 @@ describe("where a note went", () => {
     expect((await went(hers, ben.token)).status).toBe(403);
     expect((await went("shared/Idea.md", ben.token)).data).toEqual({ path: null });
     expect((await went("shared/Idea.md", ana.token)).data).toEqual({ path: "shared/Plan again.md" });
-    expect((await went("shared/Plan again.md", ana.token)).data).toEqual({ path: null });
+    expect((await went("shared/Plan again.md", ana.token)).data).toEqual({ path: null, here: true });
     await api("POST", "/api/vault/move", { from: "shared/Plan again.md", to: "shared/plan Again.md" }, ana.token);
-    expect((await went("shared/Plan again.md", ana.token)).data).toEqual({ path: "shared/plan Again.md" });
+    expect((await went("shared/Plan again.md", ana.token)).data).toMatchObject({ path: "shared/plan Again.md" });
     expect((await went("../outside", ana.token)).status).toBe(400);
     expect((await went("shared/Idea.md", "")).status).toBe(401);
   });

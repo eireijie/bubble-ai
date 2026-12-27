@@ -4,15 +4,19 @@ import { api } from "../../api.ts";
 import { draftKeyFor } from "../files/doc/drafts.ts";
 import { asItWas, followCaret, followKept, keptFor, moveCaret, moveNote, noteSaver, openNotes } from "./noteSaver.ts";
 
-const server = vi.hoisted(() => ({ content: "", version: 1, saves: 0, gone: false, token: "", away: false, name: "shared/Plans.md" }));
+const server = vi.hoisted(() => ({ content: "", version: 1, saves: 0, gone: false, token: "", away: false, name: "shared/Plans.md", asked: 0, slow: 0 }));
 vi.mock("../../api.ts", () => ({
   getToken: () => server.token,
   api: vi.fn(async (method: string, url: string, body?: { path: string; content: string; version?: number }) => {
     if (server.away) throw new TypeError("Failed to fetch");
     const path = body?.path ?? new URL(url, "http://x").searchParams.get("path");
-    if (url.startsWith("/api/vault/moved")) return { path: server.gone || path !== "shared/Plans.md" || path === server.name ? null : server.name };
+    if (url.startsWith("/api/vault/moved")) {
+      server.asked++;
+      return { path: server.gone || path !== "shared/Plans.md" || path === server.name ? null : server.name, here: !server.gone && (path === server.name || path === "shared/Here.md") };
+    }
     if (server.gone || path !== server.name) throw Object.assign(new Error("Note not found"), { status: 404 });
     if (method === "GET") return { content: server.content, version: server.version };
+    if (server.slow) await new Promise((r) => setTimeout(r, server.slow));
     if (body!.version !== server.version) throw Object.assign(new Error("changed"), { status: 409 });
     server.content = body!.content;
     server.saves++;
@@ -24,7 +28,7 @@ const kept = new Map<string, string>();
 beforeEach(() => {
   // (its keys are its own properties, as in a browser)
   vi.stubGlobal("localStorage", new Proxy({ getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) }, { ownKeys: () => [...kept.keys()], getOwnPropertyDescriptor: (_t, k) => (kept.has(String(k)) ? { value: kept.get(String(k)), enumerable: true, configurable: true } : undefined) }));
-  Object.assign(server, { content: "Monday\n\nFriday\n", version: 1, saves: 0, gone: false, token: "acme", away: false, name: "shared/Plans.md" });
+  Object.assign(server, { content: "Monday\n\nFriday\n", version: 1, saves: 0, gone: false, token: "acme", away: false, name: "shared/Plans.md", asked: 0, slow: 0 });
   kept.clear();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -124,7 +128,9 @@ describe("a note somebody else moves while it's being written", () => {
     await saver.flush();
     expect([shown.state, shown.message]).toEqual(["error", "This note was moved or deleted. Your text is still here: copy it before you leave."]);
     expect(moved).not.toHaveBeenCalled();
-    await followKept("acme", "me", "shared/Other.md");
+    // (asked about once: opening other notes doesn't wait for it again)
+    for (let i = 0; i < 3; i++) await followKept("acme", "me", "shared/Other.md");
+    expect(server.asked).toBe(2);
     await saver.close();
     // opened again, there's nothing to choose between: only her words, and what happened
     const words = (await keptFor("acme", "me", "shared/Plans.md"))!;
@@ -134,6 +140,27 @@ describe("a note somebody else moves while it's being written", () => {
     await back.flush();
     expect([back.text, again.state, again.message]).toEqual(["Monday soup\n\nFriday\n", "error", shown.message]);
     await back.close();
+  });
+});
+
+describe("coming back to a note", () => {
+  it("goes on where it was left, though the last save is still on its way", async () => {
+    const { saver } = await window_();
+    server.slow = 100;
+    saver.edit("Monday\n\nFriday\n\nfirst\n");
+    const leaving = saver.close();
+    // as the server has it, a moment before that save gets there
+    const asRead = { content: server.content, version: server.version };
+    const words = await keptFor("acme", "me", "shared/Plans.md");
+    await leaving;
+    server.slow = 0;
+    const shown = { state: "" };
+    const again = noteSaver("acme", "shared/Plans.md", "me", asRead, { read: () => {}, wrote: () => {}, apply: () => {}, state: (s) => (shown.state = s) }, words);
+    expect(again.text).toContain("first");
+    again.edit(`${again.text}second\n`);
+    await again.flush();
+    expect([server.content, shown.state, kept.size]).toEqual(["Monday\n\nFriday\n\nfirst\nsecond\n", "saved", 0]);
+    await again.close();
   });
 });
 
