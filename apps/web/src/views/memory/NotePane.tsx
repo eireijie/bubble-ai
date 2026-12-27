@@ -133,7 +133,8 @@ export function NotePane({
           // they may write in it from now on: it's opened anew, with what this device still has for it
           if (saver.current) openNotes.delete(saver.current);
           saver.current = null;
-          reload.current();
+          opening = true;
+          void opened(next, keptNow(workspaceId ?? null, meId, path)).finally(() => (opening = false));
         },
         wrote: () => onChanged(),
         // in the box at once: a key pressed before it got there would wipe the words that just arrived
