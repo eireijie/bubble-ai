@@ -1201,10 +1201,19 @@ export class Vault {
     const { stdout } = await this.git(["status", "--porcelain=v1", "-z", "--no-renames", "-uall"]);
     // (a repository inside the vault is written with a slash at the end)
     const all = stdout.split("\0").filter((e) => e.length > 3).map((e) => ({ how: e.slice(0, 2), path: e.slice(3).replace(/\/$/, "") }));
-    const open = new Set(all.filter((e) => /U|AA|DD/.test(e.how) && !isHiddenPath(e.path) && !this.settled(e.how, e.path)).map((e) => e.path));
+    const conflicts = all.filter((e) => /U|AA|DD/.test(e.how) && !isHiddenPath(e.path));
+    // one that was renamed, marks and all, is as open as before under both names: git doesn't know the new one yet
+    const inConflict = conflicts.map((e) => e.path);
+    const renamed = inConflict.length ? all.filter((e) => e.how === "??" && isNote(e.path) && this.renamedFrom(e.path, inConflict) && marked(wordsAt(path.join(this.root, e.path)) ?? "")) : [];
+    const open = new Set([...conflicts.filter((e) => !this.settled(e.how, e.path) || (renamed.length && !statOf(path.join(this.root, e.path)))), ...renamed].map((e) => e.path));
     const ours = open.size ? all.filter((e) => !open.has(e.path) && !e.how.endsWith(" ")) : all;
     const taken = (e: { how: string }) => e.how === "D ";
     return { changed: ours.filter((e) => !taken(e)).map((e) => e.path), takenOut: ours.filter(taken).map((e) => e.path) };
+  }
+
+  /** Whether a note git doesn't know can be one of these by another name: one of them isn't there any more, or is this very file. */
+  private renamedFrom(p: string, names: string[]): boolean {
+    return names.some((q) => !statOf(path.join(this.root, q)) || (fold(q) === fold(p) && this.onDisk(q) === this.onDisk(p)));
   }
 
   /** Whether the two sides of a conflict were made one in the note itself. */
@@ -1474,12 +1483,15 @@ export class Vault {
     const ids = await inTurn(8, notes, (n) => this.blob(n.path, n.content));
     this.listedTo(await this.onTop(async (head, copy) => {
       const [index, staged] = await Promise.all([this.known(names, copy), this.staged(head, copy)]);
+      const conflicts = [...staged].flatMap(([q, s]) => (s.open ? [q] : []));
+      /** Whether these are the words of a note in conflict, by its own name or by one it got since. */
+      const torn = (p: string, words: string | Buffer) => conflicts.length > 0 && marked(words) && (conflicts.includes(p) || (!index.has(p) && this.renamedFrom(p, conflicts)));
       // new to git, or known to it by the name it had before its capitals changed outside
       const [all, takes] = await Promise.all([
         this.folds() && names.some((p) => !index.has(p)) ? this.known([], copy) : index,
         inTurn(8, notes, async (n) => !index.has(n.path) && this.tracks(this.spelled(n.path))),
       ]);
-      const alike = (p: string) => (all === index ? [] : [...all.keys()].filter((q) => fold(q) === fold(p)));
+      const alike = (p: string) => (all === index ? [] : [...all.keys(), ...conflicts].filter((q) => fold(q) === fold(p)));
       const out = new Set<string>();
       const into = new Map<string, Entry>();
       const here: string[] = [];
@@ -1488,7 +1500,7 @@ export class Vault {
       const had = async (name: string, was: Entry | undefined, before?: Buffer) => {
         // (the index may have this save's words already, from a try that somebody's commit came before)
         const known = [was?.id, staged.get(name)?.last?.id];
-        if (!before || staged.get(name)?.open || known.includes(idOf(before, known.find(Boolean)))) return;
+        if (!before || staged.get(name)?.open || torn(name, before) || known.includes(idOf(before, known.find(Boolean)))) return;
         const id = await this.blob(name, before);
         if (!known.includes(id)) typed.set(name, { mode: was?.mode ?? "100644", id });
       };
@@ -1499,7 +1511,7 @@ export class Vault {
         const was = index.get(p) ?? all.get(same[0]);
         const mode = was?.mode ?? (takes[i] ? "100644" : "");
         if (was?.left || !mode.startsWith("100")) continue; // a link, or a note git is told to leave alone
-        if (staged.get(p)?.open && marked(notes[i].content)) continue; // a line more in it doesn't settle its conflict
+        if (torn(same[0] ?? p, notes[i].content)) continue; // neither a line more in it nor another name settles a conflict
         for (const q of same) if (q !== name) out.add(q);
         into.set(name, { mode, id });
         here.push(name);
@@ -1514,7 +1526,7 @@ export class Vault {
         await had(gone.path, undefined, gone.before);
         was = gone.path;
       }
-      if (was && !here.includes(was)) out.add(was);
+      if (was && !here.includes(was) && !(staged.get(was)?.open && notes[0] && marked(notes[0].content))) out.add(was);
       const files = [...out, ...into.keys()];
       // what somebody staged outside in one of these notes is theirs and goes in first, under their own name. (Not this save's
       // own words, staged by somebody who stages whatever is there.) Whatever else they staged stays as it is
@@ -1721,7 +1733,11 @@ export class Vault {
     if (!under("MERGE_HEAD") && !under("CHERRY_PICK_HEAD") && !under("REVERT_HEAD")) return null;
     const from = await this.head();
     const staged = await this.staged(from);
-    if ([...staged].some(([f, s]) => s.open || !files.includes(f)) || (!staged.size && !under("MERGE_HEAD"))) return null;
+    // (what it changed in hidden files, which nobody sees here, belongs to it)
+    if ([...staged].some(([f, s]) => s.open || !(files.includes(f) || isHiddenPath(f)))) return null;
+    // with none of these files in it, only one that had stopped at a conflict: any other is held open by somebody on purpose
+    const stopped = () => under("MERGE_HEAD") && /Conflicts:/.test(wordsAt(path.join(dir, "MERGE_MSG"))?.toString("utf8") ?? "");
+    if (!files.some((f) => staged.has(f)) && !stopped()) return null;
     const by = ["--author", `${author.name} <${author.email}>`];
     const done = await this.git(["-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", message, ...by], { author }).then(() => true, (e) => {
       if (isLocked(e)) throw e;
@@ -1802,7 +1818,8 @@ export class Vault {
       windowsHide: true,
       maxBuffer: 32 * 1024 * 1024,
       // a path names one note here: without this Git takes "*" or "[a]" in it for a pattern, and answers for others too
-      env: trustVaultGit({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !ELSEWHERE.test(k))), ...(index ? { GIT_INDEX_FILE: index } : {}), GIT_LITERAL_PATHSPECS: literal ? "1" : "0", GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email, GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email }),
+      // (nor does it go looking for a repository in the folders above, when this one is damaged)
+      env: trustVaultGit({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !ELSEWHERE.test(k))), ...(index ? { GIT_INDEX_FILE: index } : {}), GIT_CEILING_DIRECTORIES: path.dirname(this.root), GIT_LITERAL_PATHSPECS: literal ? "1" : "0", GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email, GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email }),
     });
     run.child.stdin?.on("error", () => undefined); // git may stop before it has read it all: it says why itself
     run.child.stdin?.end(input);

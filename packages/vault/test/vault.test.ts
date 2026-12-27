@@ -1045,6 +1045,89 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
     over();
   });
 
+  it("a note in conflict that's renamed is still in conflict", async () => {
+    for (const how of ["in the app", "in Obsidian", "in the app, by its capitals"]) {
+      const [was, now] = [`shared/${how}.md`, how.endsWith("capitals") ? `shared/${how.toUpperCase()}.md` : `shared/${how}, on Friday.md`];
+      await vault.write(was, "first\n", me);
+      await vault.write("shared/links.md", `[[${how}]]\n`, me);
+      git("checkout", "-q", "-B", "phone");
+      await fs.writeFile(abs(was), "phone\n");
+      git("commit", "-qam", "phone");
+      git("checkout", "-q", "-");
+      await fs.writeFile(abs(was), "desk\n");
+      git("commit", "-qam", "desk");
+      expect(() => git("merge", "-q", "phone")).toThrow();
+      await vault.syncFromDisk();
+      if (how.startsWith("in the app")) await vault.move(was, now, ana);
+      else await fs.rename(abs(was), abs(now));
+      for (let i = 0; i < 2; i++) await vault.syncFromDisk();
+      // it's there by its new name for everybody, and a line more in it changes nothing
+      await vault.append(now, "a line by Ana", ana);
+      await vault.syncFromDisk();
+      expect((await vault.read(now)).content).toContain("a line by Ana");
+      expect(git("ls-files", "-u"), how).toContain(was);
+      expect(git("log", "--all", "--format=", "-p", "-S<<<<<<< "), how).toBe("");
+      expect(git("rev-parse", "-q", "--verify", "MERGE_HEAD"), how).toMatch(/\w/);
+      // settled under the new name, the merge is finished
+      await vault.write(now, "both\n", ana);
+      await agree();
+      expect(() => git("rev-parse", "-q", "--verify", "MERGE_HEAD"), how).toThrow();
+      expect(git("ls-files", "shared")).not.toContain(`${was}\n`);
+      expect((await vault.history(now))[0].author, how).toBe("Ana");
+    }
+  });
+
+  it("a merge takes the hidden files along that came with it, and one that's held open stays open", async () => {
+    await fs.writeFile(abs(".gitignore"), `${await fs.readFile(abs(".gitignore"), "utf8")}one.tmp\n`);
+    git("commit", "-qam", "ignore");
+    await vault.write("shared/plan.md", "first\n", me);
+    git("checkout", "-q", "-b", "phone");
+    await fs.appendFile(abs(".gitignore"), "two.tmp\n");
+    await fs.writeFile(abs("shared/plan.md"), "phone\n");
+    git("commit", "-qam", "phone");
+    git("checkout", "-q", "-");
+    await fs.writeFile(abs("shared/plan.md"), "desk\n");
+    git("commit", "-qam", "desk");
+    expect(() => git("merge", "-q", "phone")).toThrow();
+    await vault.syncFromDisk();
+    await vault.write("shared/plan.md", "desk\n", ana);
+    await agree();
+    expect(() => git("rev-parse", "-q", "--verify", "MERGE_HEAD")).toThrow();
+    expect(git("show", "HEAD:.gitignore")).toContain("two.tmp");
+    // somebody looks at a merge before they commit it
+    git("checkout", "-q", "-b", "tablet", "HEAD~1");
+    await fs.writeFile(abs("shared/tablet.md"), "tablet\n");
+    git("add", "shared/tablet.md");
+    git("commit", "-qm", "tablet");
+    git("checkout", "-q", "-");
+    git("merge", "-q", "--no-commit", "-s", "ours", "tablet");
+    await vault.syncFromDisk();
+    await vault.write("shared/other.md", "other\n", ana);
+    await vault.syncFromDisk();
+    expect(git("rev-parse", "-q", "--verify", "MERGE_HEAD")).toMatch(/\w/);
+    expect((await vault.history("shared/other.md"))[0].author).toBe("Ana");
+  });
+
+  it("never writes into a repository around it", async () => {
+    const outer = await fs.mkdtemp(path.join(os.tmpdir(), "wisp-outer-"));
+    const inner = path.join(outer, "notes");
+    const at = (where: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=O", "-c", "user.email=o@x", ...args], { cwd: where, encoding: "utf8" });
+    try {
+      at(outer, "init", "-q");
+      at(outer, "commit", "-q", "--allow-empty", "-m", "theirs");
+      const first = new Vault(inner, new Database(":memory:"));
+      await first.init();
+      await first.write("shared/a.md", "one\n", me);
+      // a power cut left this file empty, and git no longer takes the folder for a repository
+      await fs.writeFile(path.join(inner, ".git", "HEAD"), "");
+      const again = new Vault(inner, new Database(":memory:"));
+      await again.init().then(() => again.write("shared/a.md", "two\n", me)).catch(() => {});
+      expect(at(outer, "log", "--format=%s", "--all")).toBe("theirs\n");
+    } finally {
+      await fs.rm(outer, { recursive: true, force: true });
+    }
+  });
+
   it("a merge whose last conflict is settled in the app is finished", async () => {
     await vault.write("shared/plan.md", "first\n", me);
     git("checkout", "-q", "-b", "phone");
