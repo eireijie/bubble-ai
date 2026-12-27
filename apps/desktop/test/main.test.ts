@@ -19,6 +19,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
   const executeJavaScript = vi.fn(async (): Promise<string | null> => "session-token");
   const showNotification = vi.fn();
   const showMessageBox = vi.fn();
+  const openExternal = vi.fn(async (_url: string) => {});
   const updater = { menu: () => [], start: vi.fn(), stop: vi.fn(), installOnQuit: vi.fn(() => false) };
   const work = { available: () => false, ready: vi.fn(), stop: vi.fn(), watch: vi.fn(), menu: () => [] };
   const buddy = { menu: () => ({ label: "Desk buddy" }), connect: vi.fn(), ready: vi.fn(), destroy: vi.fn() };
@@ -88,7 +89,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
         dialog: { showMessageBox }, Menu: { buildFromTemplate: (items: unknown[]) => items, setApplicationMenu: vi.fn() },
         nativeImage: { createFromPath: () => ({ resize: vi.fn() }) }, Tray: class { on = vi.fn(); },
         Notification: class { static isSupported = () => true; show = showNotification; },
-        session: { defaultSession },
+        session: { defaultSession }, shell: { openExternal },
       };
       if (name === "node:fs") return { readFileSync: () => JSON.stringify(config), mkdirSync: vi.fn(), writeFileSync, existsSync: () => false };
       if (name === "./migration.cjs") return { createMigration: () => ({ prepare: () => ({ userData: "/desktop-test" }), migrateServices: () => migrationDone }) };
@@ -102,7 +103,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
       return require(name);
     },
   });
-  return { listen, work, main: module.exports, cfg, app, updater, cloud, buddy, engine, handlers, downloads, downloadFinished, defaultSession, fetch, loadFile, showNotification, showMessageBox, ready: () => ready(), server, windows, executeJavaScript,
+  return { listen, work, main: module.exports, cfg, app, updater, cloud, buddy, engine, handlers, downloads, downloadFinished, defaultSession, fetch, loadFile, showNotification, showMessageBox, openExternal, ready: () => ready(), server, windows, executeJavaScript,
     savedConfig: () => JSON.parse(writeFileSync.mock.calls.at(-1)![1]),
     setupEvent: () => {
       const window = windows.at(-1)!;
@@ -551,6 +552,41 @@ describe("the window setup opens for a VM's sign-in", () => {
     const hub = { preventDefault: vi.fn() };
     child.webContents.emit("will-navigate", hub, "https://hub/#/computers/cmp_1");
     expect(hub.preventDefault).not.toHaveBeenCalled();
+  });
+});
+
+describe("a link for another app", () => {
+  const open = async () => {
+    const f = fixture(false, { mode: "remote", hubUrl: "https://hub", device: false });
+    await f.ready();
+    await vi.waitFor(() => expect(f.windows[0].loadURL).toHaveBeenCalledWith("https://hub/"));
+    return { ...f, window: f.windows[0] };
+  };
+  it("goes to that app and leaves the page where it is, and says so when there's none", async () => {
+    const f = await open();
+    const url = "vnc://192.168.1.20";
+    const e = { preventDefault: vi.fn() };
+    f.window.webContents.emit("will-navigate", e, url);
+    expect(e.preventDefault).toHaveBeenCalled();
+    expect(f.openExternal).toHaveBeenLastCalledWith(url);
+    expect(f.showMessageBox).not.toHaveBeenCalled();
+    f.openExternal.mockRejectedValueOnce(new Error("no application"));
+    f.window.webContents.emit("will-navigate", e, url);
+    await vi.waitFor(() => expect(f.showMessageBox).toHaveBeenCalledWith(f.window, expect.objectContaining({ detail: "Install a VNC viewer first, then try again." })));
+  });
+
+  it("that no browser can read doesn't leave the window blank", async () => {
+    const f = await open();
+    const navigationHistory = { canGoBack: vi.fn(() => true), goBack: vi.fn() };
+    Object.assign(f.window.webContents, { navigationHistory });
+    f.window.webContents.emit("did-navigate", {}, "https://hub/");
+    expect(navigationHistory.goBack).not.toHaveBeenCalled();
+    f.window.webContents.emit("did-navigate", {}, "about:blank#blocked");
+    expect(navigationHistory.goBack).toHaveBeenCalledOnce();
+    navigationHistory.canGoBack.mockReturnValue(false);
+    f.window.loadURL.mockClear();
+    f.window.webContents.emit("did-navigate", {}, "about:blank#blocked");
+    expect(f.window.loadURL).toHaveBeenCalledWith("https://hub/");
   });
 });
 

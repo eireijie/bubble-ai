@@ -25,7 +25,7 @@ const { hasBattery } = require("./machine.cjs");
 const { reachableAddresses } = require("./addresses.cjs");
 const { Discovery, JoinClient } = require("./join.cjs");
 const { createRemoval, WORD: REMOVAL_WORD } = require("./removal.cjs");
-const { onOrigin, isPage, mainFrameUrl, isRemoteDesktopLink, isObsidianLink } = require("./trust.cjs");
+const { onOrigin, isPage, mainFrameUrl, isRemoteDesktopLink, openRemoteDesktop, isObsidianLink } = require("./trust.cjs");
 const downloads = require("./downloads.cjs");
 const { createQuitSave } = require("./quit-save.cjs");
 const { createListenBridge, helperPath } = require("./listen.cjs");
@@ -33,6 +33,18 @@ const { handsPath } = require("./hands.cjs");
 
 // links that hand off to another app on this computer: remote desktop apps, and Obsidian for the vault
 const isExternalAppLink = (url) => isRemoteDesktopLink(url) || isObsidianLink(url);
+const APP_FOR = { "rustdesk:": "RustDesk", "anydesk:": "AnyDesk", "teamviewer10:": "TeamViewer", "rdp:": process.platform === "linux" ? "Remmina" : "Microsoft's Windows App", "vnc:": "a VNC viewer", "obsidian:": "Obsidian" };
+/** Open a link in the app it's for, and say so when this computer has none: the page can't tell. */
+async function openInApp(url) {
+  const to = isRemoteDesktopLink(url) ? openRemoteDesktop(url) : { link: url };
+  try {
+    if (!to.program) return await shell.openExternal(to.link);
+    const { spawn } = require("node:child_process");
+    await new Promise((done, failed) => spawn(to.program, to.args, { detached: true, stdio: "ignore" }).once("error", failed).once("spawn", done).unref());
+  } catch {
+    dialog.showMessageBox(win, { type: "info", message: "No app on this computer opens that", detail: `Install ${APP_FOR[new URL(url).protocol]} first, then try again.` });
+  }
+}
 
 const PORT = Number(process.env.PORT || identity.port);
 const LOCAL_HUB = `http://localhost:${PORT}`;
@@ -230,7 +242,8 @@ function createWindow() {
     // about:blank: setup opens a window first (browsers only allow that right on the click), then points it at a computer's screen
     if (onOrigin(url, hubOrigin) || url === "about:blank") return { action: "allow" };
     // a device page's Open for RustDesk, AnyDesk and the like opens that app on this computer
-    if (/^https?:|^mailto:/.test(url) || isExternalAppLink(url)) shell.openExternal(url);
+    if (isExternalAppLink(url)) void openInApp(url);
+    else if (/^https?:|^mailto:/.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
   // a window Bubble AI opened only ever shows Bubble AI; anything else goes to the browser
@@ -253,7 +266,15 @@ function createWindow() {
   win.webContents.on("will-navigate", (e, url) => {
     if (isPage(url, SETUP_PAGE) || onOrigin(url, hubOrigin)) return;
     e.preventDefault();
-    if (/^https?:/.test(url) || isExternalAppLink(url)) shell.openExternal(url);
+    if (isExternalAppLink(url)) void openInApp(url);
+    else if (/^https?:/.test(url)) shell.openExternal(url);
+  });
+  // a link no browser can read leaves an empty page, and a reload loads that one again: back to where they were
+  win.webContents.on("did-navigate", (_e, url) => {
+    if (!hubOrigin || !/^about:blank/.test(url)) return;
+    const { navigationHistory } = w.webContents;
+    if (navigationHistory.canGoBack()) navigationHistory.goBack();
+    else w.loadURL(hubOrigin + "/");
   });
   win.webContents.on("did-fail-load", (_e, code, desc, url) => {
     if (code === -3 || removing || !onOrigin(url, hubOrigin)) return; // -3: aborted by a navigation

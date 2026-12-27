@@ -35,7 +35,17 @@ function mainFrameUrl(e, win) {
 
 /** A device page's "Open" for a remote desktop app (RustDesk, AnyDesk, TeamViewer, Remote Desktop, VNC): opens that app here. */
 function isRemoteDesktopLink(url) {
-  return /^(rustdesk:\/\/|anydesk:)[A-Za-z0-9@._-]+$|^teamviewer10:\/\/control\?device=\d+$|^rdp:\/\/full%20address=s:[A-Za-z0-9.-]+(:\d+)?$|^vnc:\/\/[A-Za-z0-9.-]+(:\d+)?$/.test(url);
+  return /^(rustdesk:\/\/|anydesk:)[A-Za-z0-9@._-]+$|^teamviewer10:\/\/control\?device=\d+$|^rdp:\/\/full%20address=s%3A[A-Za-z0-9.-]+(%3A\d+)?$|^vnc:\/\/[A-Za-z0-9.-]+(:\d+)?$/.test(url);
+}
+
+/**
+ * How to open one of those here: a link for the system, or a program with what to tell it. Windows has its own
+ * Remote Desktop, which no link starts, and the apps on Linux take the computer's name alone.
+ */
+function openRemoteDesktop(url, platform = process.platform, windows = process.env.SystemRoot || "C:\\Windows") {
+  const at = /^rdp:/.test(url) ? decodeURIComponent(url).replace(/^rdp:\/\/full address=s:/, "") : "";
+  if (at && platform === "win32") return { program: `${windows}\\System32\\mstsc.exe`, args: [`/v:${at}`] };
+  return { link: at && platform === "linux" ? `rdp://${at}` : url };
 }
 
 /** The vault's "Open in Obsidian": opens the Obsidian app here on that folder or note. */
@@ -43,4 +53,4 @@ function isObsidianLink(url) {
   return /^obsidian:\/\/open\?path=[A-Za-z0-9%._~!*'()-]+$/.test(url);
 }
 
-module.exports = { onOrigin, isPage, mainFrameUrl, isRemoteDesktopLink, isObsidianLink };
+module.exports = { onOrigin, isPage, mainFrameUrl, isRemoteDesktopLink, openRemoteDesktop, isObsidianLink };

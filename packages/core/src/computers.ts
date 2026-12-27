@@ -482,7 +482,8 @@ export function remoteDesktopLink(r: OwnRemoteDesktop): string | null {
     case "teamviewer":
       return /^\d+$/.test(v) ? `teamviewer10://control?device=${v}` : null;
     case "rdp":
-      return `rdp://full%20address=s:${v}`;
+      // Microsoft writes "s:host" with plain colons, which no browser takes for an address (the page went blank)
+      return `rdp://full%20address=s%3A${v.replace(":", "%3A")}`;
     case "screen-sharing":
     case "vnc":
       return `vnc://${v}`;

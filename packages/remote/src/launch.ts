@@ -117,7 +117,7 @@ export function planLaunch(input: Computer, machine: Machine): LaunchPlan {
       const service = "Remote Desktop";
       const at = `${bracket(c.host)}:${c.port}`;
       // https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-uri
-      if (platform === "darwin") return mac(service, macApp("Windows App", "Microsoft Remote Desktop"), GET.windowsApp, `rdp://full%20address=s:${at}`);
+      if (platform === "darwin") return mac(service, macApp("Windows App", "Microsoft Remote Desktop"), GET.windowsApp, `rdp://full%20address=s%3A${at.replaceAll(":", "%3A")}`);
       // https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/mstsc
       if (platform === "win32") return exists(system32("mstsc.exe")) ? open(service, system32("mstsc.exe"), [`/v:${at}`]) : { action: "none", service, note: "This copy of Windows has no Remote Desktop Connection app." };
       // https://manpages.debian.org/testing/remmina/remmina.1.en.html, else FreeRDP
