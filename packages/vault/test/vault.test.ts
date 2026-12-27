@@ -740,6 +740,31 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
     expect(vault.list()).toEqual([]);
   });
 
+  it("says where a note went, however often it moved and whoever moved it", async () => {
+    await vault.write("shared/a.md", "one\ntwo\nthree\n", me);
+    expect(await vault.movedTo("shared/a.md")).toBeNull();
+    await vault.move("shared/a.md", "shared/b.md", ana);
+    // asked while the next move is still being recorded
+    const moving = vault.move("shared/b.md", "people/usr_1/c.md", ana);
+    expect(await vault.movedTo("shared/a.md")).toBe("people/usr_1/c.md");
+    await moving;
+    await fs.mkdir(abs("shared/plans"), { recursive: true });
+    await fs.rename(abs("people/usr_1/c.md"), abs("shared/plans/d.md"));
+    for (const p of ["shared/a.md", "shared/b.md", "people/usr_1/c.md"]) expect(await vault.movedTo(p), p).toBe("shared/plans/d.md");
+    // not past a name somebody may not know about
+    expect(await vault.movedTo("shared/a.md", (p) => !p.startsWith("people/"))).toBeNull();
+    // one line, and that one changes with its name
+    await vault.write("shared/me.md", "[[me]]\n", me);
+    await vault.move("shared/me.md", "shared/myself.md", me);
+    expect(await vault.movedTo("shared/me.md")).toBe("shared/myself.md");
+    // a name that's in use again is that note's, and one that was deleted leads nowhere
+    await vault.write("shared/a.md", "another one\n", me);
+    expect(await vault.movedTo("shared/a.md")).toBeNull();
+    await vault.remove("shared/plans/d.md", me);
+    expect(await vault.movedTo("shared/b.md")).toBeNull();
+    expect(await vault.movedTo("shared/never.md")).toBeNull();
+  });
+
   it("two notes moved to one free name: one is refused, and no words are lost", async () => {
     await vault.write("shared/a.md", "AAA\n", ana);
     await vault.write("shared/b.md", "BBB\n", me);

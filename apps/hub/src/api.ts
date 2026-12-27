@@ -3055,6 +3055,15 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     return { path: vaultOf(c).resolveLink(q.target ?? "", q.from, readable(c)) };
   });
 
+  /** Where a note went that isn't there by this name any more: a page may still have it open, with words in it that aren't saved yet. */
+  app.get("/api/vault/moved", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    const p = noteFor(c, (req.query as { path?: string }).path ?? "", "read", reply);
+    if (!p) return;
+    return { path: await vaultOf(c).movedTo(p, readable(c)) };
+  });
+
   app.get("/api/vault/history", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;

@@ -301,3 +301,24 @@ describe("a note keeps the one name it has on disk", () => {
     expect((await api("DELETE", "/api/vault/note?path=shared/Ideas.md", undefined, owner)).status).toBe(200);
   });
 });
+
+describe("where a note went", () => {
+  const went = (p: string, token: string) => api("GET", `/api/vault/moved?path=${encodeURIComponent(p)}`, undefined, token);
+  it("is said to those who may open it there, and to others as if it had been deleted", async () => {
+    await api("PUT", "/api/vault/note", { path: "shared/Idea.md", content: "an idea\n" }, ana.token);
+    expect((await went("shared/Idea.md", ben.token)).data).toEqual({ path: null });
+    await api("POST", "/api/vault/move", { from: "shared/Idea.md", to: "shared/Plan.md" }, ana.token);
+    for (const who of [ana, ben]) expect((await went("shared/Idea.md", who.token)).data).toEqual({ path: "shared/Plan.md" });
+    const hers = `people/${ana.id}/Plan.md`;
+    await api("POST", "/api/vault/move", { from: "shared/Plan.md", to: hers }, ana.token);
+    expect((await went("shared/Idea.md", ana.token)).data).toEqual({ path: hers });
+    for (const p of ["shared/Idea.md", "shared/Plan.md", "shared/Never there.md"]) expect((await went(p, ben.token)).data, p).toEqual({ path: null });
+    // what a note of hers is called now is none of his business either, wherever it is
+    await api("POST", "/api/vault/move", { from: hers, to: "shared/Plan again.md" }, ana.token);
+    expect((await went(hers, ben.token)).status).toBe(403);
+    expect((await went("shared/Idea.md", ben.token)).data).toEqual({ path: null });
+    expect((await went("shared/Idea.md", ana.token)).data).toEqual({ path: "shared/Plan again.md" });
+    expect((await went("../outside", ana.token)).status).toBe(400);
+    expect((await went("shared/Idea.md", "")).status).toBe(401);
+  });
+});

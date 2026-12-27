@@ -921,6 +921,31 @@ export class Vault {
     return out;
   }
 
+  /**
+   * What a note is called now that was moved or renamed, here or outside. Null when it's still there by this name, when
+   * it was deleted, and when a name it got since is one `allow` doesn't show them.
+   */
+  async movedTo(rel: string, allow?: (path: string) => boolean): Promise<string | null> {
+    let name = notePath(rel);
+    for (let names = 0, waited = false; names < 20; ) {
+      if (existsSync(this.resolve(name))) return names ? name : null;
+      const [gone] = await this.log(["-n1", "--no-renames", "--diff-filter=D", "HEAD", "--", name]);
+      const [commit] = gone ? await this.log(["-n1", "-M", gone.hash]) : [];
+      // (a short note whose own links changed with it doesn't look like the same one to git: then the message says it)
+      const to = commit?.files.find((f) => f.from === name || (f.status === "A" && commit.message.startsWith(`Move ${name} -> ${f.path}`)))?.path;
+      if (!to && !waited) {
+        // a move that's being recorded right now, or one made outside that nobody looked at yet
+        waited = true;
+        await this.syncFromDisk();
+        continue;
+      }
+      if (!to || (allow && !allow(to))) return null;
+      [name, waited] = [to, false];
+      names++;
+    }
+    return null;
+  }
+
   /** What a note was called before this commit, when the commit moved it. */
   private async movedFrom(hash: string, name: string): Promise<string | null> {
     const [commit] = await this.log(["-n1", "-M", hash]);

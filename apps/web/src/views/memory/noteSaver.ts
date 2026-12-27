@@ -19,6 +19,8 @@ export interface NoteSaverOn<N> {
   settled?: SaverIo["settled"];
   /** the server no longer has this note */
   gone?(): void;
+  /** somebody moved or renamed it: it's read and saved by this name from now on */
+  moved?(to: string): void;
   /** whether what isn't saved yet could be kept on this device */
   persisted?(ok: boolean): void;
 }
@@ -34,23 +36,64 @@ export async function moveNote(from: string, to: string) {
   await api("POST", "/api/vault/move", { from, to });
 }
 
+const keyFor = (workspaceId: string | null, userId: string | null, path: string) => (userId && workspaceId ? draftKeyFor(userId, `note:${JSON.stringify([workspaceId, path])}`) : null);
+
+/** What was typed in this note on this device and never saved. */
+export const keptFor = (workspaceId: string | null, userId: string | null, path: string) => {
+  const key = keyFor(workspaceId, userId, path);
+  return key ? readDraft(key) : null;
+};
+
+/** Where the note went that had this name, or null when it's gone or nobody can say. What was typed in it and never saved goes along. */
+export async function follow(workspaceId: string | null, userId: string | null, path: string, headers?: Record<string, string>): Promise<string | null> {
+  const to = await api<{ path: string | null }>("GET", `/api/vault/moved?path=${encodeURIComponent(path)}`, undefined, { headers }).then((r) => r.path, () => null);
+  const kept = to && keptFor(workspaceId, userId, path);
+  if (kept && !keptFor(workspaceId, userId, to) && writeDraft(keyFor(workspaceId, userId, to)!, kept)) writeDraft(keyFor(workspaceId, userId, path)!, null);
+  return to;
+}
+
+/** Words kept on this device for notes that aren't in the list any more: those that were moved meanwhile get theirs. `open`: the one on show looks after itself. */
+export async function followKept(workspaceId: string, userId: string, notes: string[], open: string | null) {
+  const mine = draftKeyFor(userId, "note:");
+  for (const key of Object.keys(globalThis.localStorage ?? {})) {
+    if (!key.startsWith(`${mine}[`)) continue;
+    const [workspace, path] = JSON.parse(key.slice(mine.length)) as [string, string];
+    if (workspace === workspaceId && path !== open && !notes.includes(path)) await follow(workspaceId, userId, path);
+  }
+}
+
 /** `first`: the note as it was just read. Without a workspace and a person, nothing typed here is kept (read only). */
 export function noteSaver<N extends NoteText>(workspaceId: string | null, path: string, userId: string | null, first: N, on: NoteSaverOn<N>): Saver {
   // Every workspace can have a note by this name. So what's kept says whose it is, and it's saved with the sign-in it
   // was opened with: leaving for another workspace, here or in another window, replaces the one the page uses.
-  const key = userId && workspaceId ? draftKeyFor(userId, `note:${JSON.stringify([workspaceId, path])}`) : null;
+  let at = path;
+  let key = keyFor(workspaceId, userId, path);
   const token = getToken();
   const headers = token ? { authorization: `Bearer ${token}` } : undefined;
+  /** Ask for the note by the name it has, and once more by its new one when somebody moved it meanwhile. */
+  const asked = async <T>(ask: () => Promise<T>): Promise<T> => {
+    try {
+      return await ask();
+    } catch (e) {
+      const to = (e as { status?: number }).status === 404 ? await follow(workspaceId, userId, at, headers) : null;
+      if (!to) throw e;
+      // what's typed here is kept by the new name alone, whatever was there
+      if (key) writeDraft(key, null);
+      [at, key] = [to, keyFor(workspaceId, userId, to)];
+      on.moved?.(to);
+      return ask();
+    }
+  };
   return new Saver(
     {
       save: async (text, version) => {
         // a short save still arrives when the page is closed under it
-        const note = await api<{ version: number; updatedAt: number }>("PUT", "/api/vault/note", { path, content: text, version }, { keepalive: text.length < 20_000, headers });
+        const note = await asked(() => api<{ version: number; updatedAt: number }>("PUT", "/api/vault/note", { path: at, content: text, version }, { keepalive: text.length < 20_000, headers }));
         on.wrote();
         return { version: note.version, saved: note.updatedAt };
       },
       load: async () => {
-        const note = await api<N>("GET", url(path), undefined, { headers }).catch((e: { status?: number }) => {
+        const note = await asked(() => api<N>("GET", url(at), undefined, { headers })).catch((e: { status?: number }) => {
           if (e.status === 404) on.gone?.();
           throw e;
         });

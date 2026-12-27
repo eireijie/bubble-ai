@@ -8,7 +8,7 @@ import { RoundButton } from "../../components/kit.tsx";
 import { Button, cx, timeAgo } from "../../components/ui.tsx";
 import { saveWords } from "../files/doc/DocView.tsx";
 import { type Saver, type SaveState } from "../files/doc/saver.ts";
-import { followCaret, noteSaver, openNotes } from "./noteSaver.ts";
+import { follow, followCaret, keptFor, noteSaver, openNotes } from "./noteSaver.ts";
 import { RoundMenu } from "../vault/RoundMenu.tsx";
 import { fileName } from "./graphLayout.ts";
 import { obsidianLink, onHubMachine, useMemoryStorage } from "../../obsidian.ts";
@@ -21,6 +21,7 @@ import { handoffParty, linkText, openLink, suggestNotes, toggleTask } from "./va
 
 /** A note as the Memory page shows it, with what the panel beside it and the bar under it need. */
 export interface OpenNote extends Note {
+  version?: number;
   outgoing?: { target: string; path: string | null }[];
 }
 export interface NoteInfo {
@@ -96,6 +97,10 @@ export function NotePane({
   const meId = useStore((s) => s.me?.user.id);
   const saver = useRef<Saver | null>(null);
   const reload = useRef(() => {});
+  /** its new name, when somebody moved it while it's open here */
+  const [went, setWent] = useState<string | null>(null);
+  const editing = useRef(false);
+  editing.current = draft !== null;
   // pending while a word is half composed (accents, Japanese, phone keyboards)
   const composed = useRef(Promise.resolve());
 
@@ -114,42 +119,58 @@ export function NotePane({
       if (live && (!saver.current || e.status === 404)) setError(e.message);
       throw e;
     };
+    const opened = (n: OpenNote) => {
+      if (!live) return;
+      read(n);
+      const writable = !readOnly && (n.access === "edit" || n.access === "manage");
+      const sv = noteSaver<OpenNote>(workspaceId ?? null, path, writable && meId ? meId : null, n, {
+        read: (next) => live && read(next),
+        wrote: () => onChanged(),
+        // in the box at once: a key pressed before it got there would wipe the words that just arrived
+        apply: (text) =>
+          flushSync(() => {
+            setNote((was) => (was ? { ...was, content: text } : was));
+            setDraft((d) => (d === null ? null : text));
+          }),
+        settled: () => composed.current,
+        persisted: (ok) => setNoRoom(!ok),
+        // with nothing unsaved there is nothing to keep on screen
+        gone: () => live && !saver.current?.dirty && saver.current?.status !== "conflict" && setError("Note not found"),
+        moved: (to) => {
+          if (!live) return;
+          setWent(to);
+          // nobody is pulled out of a sentence: the page goes there when they're done
+          if (!editing.current) onMoved(path, to);
+        },
+        state: (state, message) => {
+          setSave({ state, message });
+          // what's waiting for a choice is on screen
+          if (state === "conflict" && saver.current) setDraft(saver.current.text);
+        },
+      });
+      saver.current = sv;
+      openNotes.add(sv);
+      // typed here last time and never saved
+      if (sv.dirty || sv.status === "conflict") {
+        setDraft(sv.text);
+        setSave({ state: sv.status });
+      }
+    };
+    const missing = async (e: Error & { status?: number }) => {
+      if (e.status !== 404 || !live) return failed(e);
+      const to = await follow(workspaceId ?? null, meId ?? null, path);
+      if (to) return void (live && onMoved(path, to));
+      // deleted, with words typed here that never got there: they're shown again, to be copied
+      const kept = readOnly ? null : keptFor(workspaceId ?? null, meId ?? null, path);
+      if (!kept) return failed(e);
+      opened({ path, title: noteName(path), tags: [], links: [], updatedAt: 0, content: kept.base, version: kept.version, frontmatter: {}, backlinks: [], access: "edit", editedBy: null, editedAt: null });
+    };
     reload.current = () => {
       if (saver.current) return void saver.current.remote();
       if (opening) return;
       opening = true;
       api<OpenNote>("GET", `/api/vault/note?path=${encodeURIComponent(path)}`)
-        .then((n) => {
-          if (!live) return;
-          read(n);
-          const writable = !readOnly && (n.access === "edit" || n.access === "manage");
-          const sv = noteSaver<OpenNote>(workspaceId ?? null, path, writable && meId ? meId : null, n, {
-            read: (next) => live && read(next),
-            wrote: () => onChanged(),
-            // in the box at once: a key pressed before it got there would wipe the words that just arrived
-            apply: (text) =>
-              flushSync(() => {
-                setNote((was) => (was ? { ...was, content: text } : was));
-                setDraft((d) => (d === null ? null : text));
-              }),
-            settled: () => composed.current,
-            persisted: (ok) => setNoRoom(!ok),
-            // with nothing unsaved there is nothing to keep on screen
-            gone: () => live && !saver.current?.dirty && saver.current?.status !== "conflict" && setError("Note not found"),
-            state: (state, message) => {
-              setSave({ state, message });
-              // what's waiting for a choice is on screen
-              if (state === "conflict" && saver.current) setDraft(saver.current.text);
-            },
-          });
-          saver.current = sv;
-          openNotes.add(sv);
-          // typed here last time and never saved
-          if (sv.dirty || sv.status === "conflict") {
-            setDraft(sv.text);
-            setSave({ state: sv.status });
-          }
-        }, failed)
+        .then(opened, missing)
         .catch(() => {})
         .finally(() => (opening = false));
     };
@@ -205,7 +226,9 @@ export function NotePane({
     const sv = saver.current;
     await sv?.flush();
     // text the server doesn't have stays in the editor
-    if (!sv?.dirty && sv?.status !== "conflict") setDraft(null);
+    if (sv?.dirty || sv?.status === "conflict") return;
+    setDraft(null);
+    if (went) onMoved(path, went);
   };
   const toggle = () => (draft === null ? startEditing() : stopEditing());
   const firstEdit = useRef(editFirst);
@@ -287,10 +310,11 @@ export function NotePane({
   if (!note) return null;
 
   const words = saveWords(save.state, save.message);
-  const dir = path.split("/").slice(0, -1).join("/");
+  const here = went ?? path;
+  const dir = here.split("/").slice(0, -1).join("/");
   const crumbs = dir ? folderSteps(dir).map((s, i) => (i === 0 ? label(s) : s)) : [];
   const openObsidian = () => {
-    if (storage?.path && onHubMachine()) window.location.href = obsidianLink(storage.path, path);
+    if (storage?.path && onHubMachine()) window.location.href = obsidianLink(storage.path, here);
     else onStorage();
   };
   const fm = note.frontmatter ?? {};
@@ -308,7 +332,7 @@ export function NotePane({
               <span aria-hidden>/</span>
             </span>
           ))}
-          <span className="truncate text-ink">{fileName(path)}</span>
+          <span className="truncate text-ink">{fileName(here)}</span>
         </nav>
         {tools}
         {canEdit && <RoundButton icon={draft === null ? <Pencil {...round} /> : <BookOpen {...round} />} label={draft === null ? "Edit" : "Read"} title={draft === null ? "Edit (⌘E)" : "Read (⌘E)"} onClick={toggle} />}
@@ -379,9 +403,9 @@ export function NotePane({
         </article>
       </div>
 
-      {dialog === "rename" && <RenameDialog path={path} onClose={() => setDialog(null)} onDone={(to) => (setDialog(null), onMoved(path, to))} />}
-      {dialog === "move" && <MoveDialog path={path} folders={[...new Set(notes.map((n) => n.path.split("/").slice(0, -1).join("/")).filter(Boolean))]} onClose={() => setDialog(null)} onDone={(to) => (setDialog(null), onMoved(path, to))} />}
-      {dialog === "delete" && <DeleteDialog path={path} onClose={() => setDialog(null)} onDone={() => (setDialog(null), onMoved(path, null))} />}
+      {dialog === "rename" && <RenameDialog path={here} onClose={() => setDialog(null)} onDone={(to) => (setDialog(null), onMoved(path, to))} />}
+      {dialog === "move" && <MoveDialog path={here} folders={[...new Set(notes.map((n) => n.path.split("/").slice(0, -1).join("/")).filter(Boolean))]} onClose={() => setDialog(null)} onDone={(to) => (setDialog(null), onMoved(path, to))} />}
+      {dialog === "delete" && <DeleteDialog path={here} onClose={() => setDialog(null)} onDone={() => (setDialog(null), onMoved(path, null))} />}
     </div>
   );
 }

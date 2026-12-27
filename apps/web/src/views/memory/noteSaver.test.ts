@@ -2,13 +2,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api.ts";
 import { draftKeyFor } from "../files/doc/drafts.ts";
-import { followCaret, moveCaret, moveNote, noteSaver, openNotes } from "./noteSaver.ts";
+import { followCaret, followKept, keptFor, moveCaret, moveNote, noteSaver, openNotes } from "./noteSaver.ts";
 
-const server = vi.hoisted(() => ({ content: "", version: 1, saves: 0, gone: false, token: "" }));
+const server = vi.hoisted(() => ({ content: "", version: 1, saves: 0, gone: false, token: "", away: false, name: "shared/Plans.md" }));
 vi.mock("../../api.ts", () => ({
   getToken: () => server.token,
-  api: vi.fn(async (method: string, _url: string, body?: { content: string; version?: number }) => {
-    if (server.gone) throw Object.assign(new Error("Note not found"), { status: 404 });
+  api: vi.fn(async (method: string, url: string, body?: { path: string; content: string; version?: number }) => {
+    if (server.away) throw new TypeError("Failed to fetch");
+    const path = body?.path ?? new URL(url, "http://x").searchParams.get("path");
+    if (url.startsWith("/api/vault/moved")) return { path: server.gone || path === server.name ? null : server.name };
+    if (server.gone || path !== server.name) throw Object.assign(new Error("Note not found"), { status: 404 });
     if (method === "GET") return { content: server.content, version: server.version };
     if (body!.version !== server.version) throw Object.assign(new Error("changed"), { status: 409 });
     server.content = body!.content;
@@ -19,8 +22,9 @@ vi.mock("../../api.ts", () => ({
 
 const kept = new Map<string, string>();
 beforeEach(() => {
-  vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
-  Object.assign(server, { content: "Monday\n\nFriday\n", version: 1, saves: 0, gone: false, token: "acme" });
+  // (its keys are its own properties, as in a browser)
+  vi.stubGlobal("localStorage", new Proxy({ getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) }, { ownKeys: () => [...kept.keys()], getOwnPropertyDescriptor: (_t, k) => (kept.has(String(k)) ? { value: kept.get(String(k)), enumerable: true, configurable: true } : undefined) }));
+  Object.assign(server, { content: "Monday\n\nFriday\n", version: 1, saves: 0, gone: false, token: "acme", away: false, name: "shared/Plans.md" });
   kept.clear();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -42,6 +46,61 @@ describe("renaming a note that's being written", () => {
     await moveNote("shared/Plans.md", "shared/Meals.md");
     expect(vi.mocked(api).mock.calls.map((c) => c.slice(0, 2))).toEqual([["PUT", "/api/vault/note"], ["POST", "/api/vault/move"]]);
     openNotes.delete(saver);
+  });
+});
+
+describe("a note somebody else moves while it's being written", () => {
+  const open = (path = "shared/Plans.md") => {
+    const moved = vi.fn();
+    const shown = { text: server.content, state: "saved", message: "" };
+    const saver = noteSaver("acme", path, "me", { content: server.content, version: server.version }, { read: () => {}, wrote: () => {}, apply: (t) => (shown.text = t), state: (s, m) => Object.assign(shown, { state: s, message: m ?? "" }), moved });
+    return { saver, shown, moved };
+  };
+
+  it("takes what's typed along, and what's typed after that", async () => {
+    const { saver, shown, moved } = open();
+    server.name = "shared/Meals.md";
+    // its own words changed with it
+    Object.assign(server, { content: "Monday\n\nFriday, see [[Meals]]\n", version: 2 });
+    saver.edit("Monday soup\n\nFriday\n");
+    await saver.flush();
+    expect(server.content).toBe("Monday soup\n\nFriday, see [[Meals]]\n");
+    expect(moved.mock.calls).toEqual([["shared/Meals.md"]]);
+    saver.edit(server.content + "Sunday\n");
+    await saver.flush();
+    expect([server.content, shown.state, kept.size]).toEqual(["Monday soup\n\nFriday, see [[Meals]]\nSunday\n", "saved", 0]);
+    await saver.close();
+  });
+
+  it("finds words again that were typed offline, by the note's new name", async () => {
+    const { saver } = open();
+    server.away = true;
+    saver.edit("Monday soup\n\nFriday\n");
+    await saver.close();
+    Object.assign(server, { away: false, name: "shared/food/Meals.md" });
+    // neither another workspace's words, nor somebody else's, nor a note's that's still there
+    const others = [["globex", "me", "shared/Plans.md"], ["acme", "you", "shared/Plans.md"], ["acme", "me", "shared/Here.md"]] as const;
+    for (const [w, u, p] of others) kept.set(draftKeyFor(u, `note:${JSON.stringify([w, p])}`), JSON.stringify({ text: "t", base: "b", version: 1 }));
+    await followKept("acme", "me", ["shared/food/Meals.md", "shared/Here.md"], null);
+    for (const [w, u, p] of others) expect(keptFor(w, u, p)?.text).toBe("t");
+    expect(keptFor("acme", "me", "shared/Plans.md")).toBeNull();
+    const again = open("shared/food/Meals.md");
+    expect(again.saver.text).toBe("Monday soup\n\nFriday\n");
+    await again.saver.flush();
+    expect(server.content).toBe("Monday soup\n\nFriday\n");
+    await again.saver.close();
+  });
+
+  it("keeps the words and says so when it was deleted", async () => {
+    const { saver, shown, moved } = open();
+    server.gone = true;
+    saver.edit("Monday soup\n\nFriday\n");
+    await saver.flush();
+    expect([shown.state, shown.message]).toEqual(["error", "This note was moved or deleted. Your text is still here: copy it before you leave."]);
+    expect(moved).not.toHaveBeenCalled();
+    await followKept("acme", "me", [], null);
+    expect(keptFor("acme", "me", "shared/Plans.md")?.text).toBe("Monday soup\n\nFriday\n");
+    await saver.close();
   });
 });
 
