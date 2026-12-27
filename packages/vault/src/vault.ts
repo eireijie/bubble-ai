@@ -71,6 +71,19 @@ const wordsAt = (abs: string): Buffer | undefined => {
   }
 };
 
+/** Write a file. When that fails half way (a full disk), what was there until then goes back. */
+function put(abs: string, content: string, before?: Buffer) {
+  try {
+    writeFileSync(abs, content, "utf8");
+  } catch (e) {
+    try {
+      if (before) writeFileSync(abs, before);
+      else if (statOf(abs)) unlinkSync(abs);
+    } catch {}
+    throw e;
+  }
+}
+
 /** The id git gives these words, where it takes them as they are. `like`: another id there (git has two kinds). */
 const idOf = (words: Buffer, like = "") => createHash(like.length === 64 ? "sha256" : "sha1").update(`blob ${words.length}\0`).update(words).digest("hex");
 
@@ -398,7 +411,7 @@ export class Vault {
       if (opts.ifVersion !== undefined) this.unchanged(p, abs, content, opts.ifVersion);
       const before = wordsAt(abs);
       mkdirSync(path.dirname(abs), { recursive: true });
-      writeFileSync(abs, content, "utf8");
+      put(abs, content, before);
       // the file's own time, as read() gives it: an open page tells by it whether the note was saved since
       const updatedAt = statSync(abs).mtimeMs;
       const meta = this.enlist(p, content, Date.now());
@@ -631,7 +644,7 @@ export class Vault {
         const content = relinkIn(words, from === to ? from : stored, to);
         if (content === words && !always) return null;
         if (from !== to) renameSync(this.resolve(from), this.resolve(to));
-        if (content !== words) writeFileSync(this.resolve(to), content, "utf8");
+        if (content !== words) put(this.resolve(to), content, before);
         for (const p of from === to ? [] : new Set([stored, was])) this.unindex(p);
         const meta = this.enlist(to, content, now);
         // (the words of the moved note were there by its old name)
@@ -1175,14 +1188,25 @@ export class Vault {
   /**
    * Files git sees as changed or new in the working folder, and those that were only taken out of git: by a save that
    * didn't get to its end, or by somebody who doesn't want them in there any more.
+   *
+   * A conflict that somebody has to settle is theirs, with everything else that's staged in it, so none of that is among
+   * them. It's settled once its marks are gone from the note. (One in a hidden file, which nobody sees here, holds up nothing.)
    */
   private async dirtyPaths(): Promise<{ changed: string[]; takenOut: string[] }> {
     const { stdout } = await this.git(["status", "--porcelain=v1", "-z", "--no-renames", "-uall"]);
-    const changed: string[] = [];
-    const takenOut: string[] = [];
     // (a repository inside the vault is written with a slash at the end)
-    for (const e of stdout.split("\0")) if (e.length > 3) (e.startsWith("D ") ? takenOut : changed).push(e.slice(3).replace(/\/$/, ""));
-    return { changed, takenOut };
+    const all = stdout.split("\0").filter((e) => e.length > 3).map((e) => ({ how: e.slice(0, 2), path: e.slice(3).replace(/\/$/, "") }));
+    const open = new Set(all.filter((e) => /U|AA|DD/.test(e.how) && !isHiddenPath(e.path) && !this.settled(e.how, e.path)).map((e) => e.path));
+    const ours = open.size ? all.filter((e) => !open.has(e.path) && !e.how.endsWith(" ")) : all;
+    const taken = (e: { how: string }) => e.how === "D ";
+    return { changed: ours.filter((e) => !taken(e)).map((e) => e.path), takenOut: ours.filter(taken).map((e) => e.path) };
+  }
+
+  /** Whether the two sides of a conflict were made one in the note itself. */
+  private settled(how: string, p: string): boolean {
+    if (how !== "UU" && how !== "AA") return false; // one side deleted it: git leaves no marks, so only they can say
+    const words = wordsAt(path.join(this.root, p));
+    return !words || (isNote(p) && !/^<{7} /m.test(words.toString("utf8")));
   }
 
   private async changedPaths(from: string, to: string): Promise<{ path: string; gone: boolean }[]> {

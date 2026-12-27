@@ -951,6 +951,65 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
     await agree();
   });
 
+  it("a conflict in a note stays open until its marks are gone", async () => {
+    for (const how of ["merge", "stash"]) {
+      await vault.write("shared/plan.md", "first\n", me);
+      await vault.write("shared/other.md", "first\n", me);
+      await fs.writeFile(abs("shared/pic.png"), `first\0${how}`);
+      await vault.syncFromDisk();
+      const theirs = async () => {
+        await fs.writeFile(abs("shared/plan.md"), "phone\n");
+        await fs.writeFile(abs("shared/other.md"), "phone\n");
+        await fs.writeFile(abs("shared/pic.png"), `phone\0${how}`);
+      };
+      const here = async () => {
+        await fs.writeFile(abs("shared/plan.md"), "desk\n");
+        await fs.writeFile(abs("shared/pic.png"), `desk\0${how}`);
+        git("commit", "-qam", "desk");
+      };
+      if (how === "merge") {
+        git("checkout", "-q", "-b", "phone");
+        await theirs();
+        git("commit", "-qam", "phone");
+        git("checkout", "-q", "-");
+        await here();
+        expect(() => git("merge", "-q", "phone")).toThrow();
+      } else {
+        await theirs();
+        git("stash", "-q");
+        await here();
+        expect(() => git("stash", "pop")).toThrow();
+      }
+      const at = git("rev-parse", "HEAD");
+      await vault.syncFromDisk();
+      expect(git("rev-parse", "HEAD")).toBe(at);
+      expect(git("status", "--porcelain").trim().split("\n").map((l) => l.trim()).sort()).toEqual(["M  shared/other.md", "UU shared/pic.png", "UU shared/plan.md"]);
+      // what has nothing to do with it goes on
+      await fs.writeFile(abs("shared/outside.md"), `from Obsidian ${how}\n`);
+      await vault.syncFromDisk();
+      expect((await vault.changes(1))[0]).toMatchObject({ author: OUTSIDE_AUTHOR.name, files: [{ path: "shared/outside.md" }] });
+      // settled in the note, the picture by hand
+      await fs.writeFile(abs("shared/plan.md"), "desk and phone\n");
+      git("add", "shared/pic.png");
+      await vault.syncFromDisk();
+      await agree();
+      expect(git("log", "-1", "--format=%p").trim().split(" ")).toHaveLength(how === "merge" ? 2 : 1);
+      expect(git("show", "HEAD:shared/plan.md")).toBe("desk and phone\n");
+      expect(git("log", "-p", "--all")).not.toContain("+<<<<<<<");
+    }
+  });
+
+  it("a save that doesn't fit on the disk leaves the note as it was", async () => {
+    if (process.platform === "win32") return;
+    await vault.write("shared/a.md", "one\n", me);
+    // (a limit on the size of files stands for the full disk)
+    const code = `import { Vault } from ${JSON.stringify(path.resolve(import.meta.dirname, "../src/index.ts"))}; import Database from "better-sqlite3"; process.on("SIGXFSZ", () => {}); const v = new Vault(process.argv[1], new Database(":memory:")); await v.init(); await v.write("shared/a.md", "x".repeat(300_000), { name: "Ana", email: "a@x" }).then(() => console.log("saved"), (e) => console.log(e.code));`;
+    const out = execFileSync("sh", ["-c", 'ulimit -f 200; exec "$0" "$@"', process.execPath, "--import", "tsx", "--input-type=module", "-e", code, dir], { cwd: path.resolve(import.meta.dirname, "../../.."), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    expect(out.trim()).toBe("EFBIG");
+    expect(await fs.readFile(abs("shared/a.md"), "utf8")).toBe("one\n");
+    await agree();
+  });
+
   it("a link in the folder is only itself, and nobody else's words", async () => {
     if (process.platform === "win32") return; // making links there takes extra rights
     const secret = path.join(dir, "..", `secret-${path.basename(dir)}.md`);
