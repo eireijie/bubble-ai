@@ -769,6 +769,104 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
     await agree();
   });
 
+  it("words typed outside a moment ago stay in History, whatever the app does with their note", async () => {
+    const outside = [OUTSIDE_AUTHOR.name, "typed in Obsidian\n"];
+    /** Who wrote what in a file, by any name it had, newest first. */
+    const told = async (...names: string[]) => {
+      const out: string[][] = [];
+      for (const h of git("log", "--format=%H %an", "--", ...names).trim().split("\n")) {
+        const [hash, ...author] = h.split(" ");
+        for (const p of names) try { out.push([author.join(" "), git("show", `${hash}:${p}`)]); } catch {}
+      }
+      return out;
+    };
+    for (const n of ["over", "gone", "from", "linking", "new"]) if (n !== "new") await vault.write(`shared/${n}.md`, "one\n", me);
+    for (const n of ["over", "gone", "from", "new", "new gone"]) await fs.writeFile(abs(`shared/${n}.md`), "typed in Obsidian\n");
+    await fs.writeFile(abs("shared/linking.md"), "typed in Obsidian, see [[from]]\n");
+    await vault.write("shared/over.md", "by Ana\n", ana);
+    expect(await told("shared/over.md")).toEqual([["Ana", "by Ana\n"], outside, [me.name, "one\n"]]);
+    await vault.write("shared/new.md", "by Ana\n", ana);
+    expect(await told("shared/new.md")).toEqual([["Ana", "by Ana\n"], outside]);
+    for (const n of ["gone", "new gone"]) await vault.remove(`shared/${n}.md`, ana);
+    expect(await told("shared/gone.md")).toEqual([outside, [me.name, "one\n"]]);
+    expect(await told("shared/new gone.md")).toEqual([outside]);
+    expect((await vault.changes(1))[0]).toMatchObject({ author: "Ana", message: "Delete shared/new gone.md" });
+    // also when somebody stages everything in between: then git has the deletion already
+    await vault.write("shared/gone too.md", "one\n", me);
+    await fs.writeFile(abs("shared/gone too.md"), "typed in Obsidian\n");
+    const removing = vault.remove("shared/gone too.md", ana);
+    git("add", "-A");
+    await removing;
+    expect(await told("shared/gone too.md")).toEqual([outside, [me.name, "one\n"]]);
+    // (looked at first, so the move knows of the link)
+    await vault.syncFromDisk();
+    await fs.writeFile(abs("shared/from.md"), "typed again in Obsidian\n");
+    await fs.appendFile(abs("shared/linking.md"), "and more\n");
+    await vault.move("shared/from.md", "shared/to.md", ana);
+    expect(await told("shared/from.md", "shared/to.md")).toEqual([["Ana", "typed again in Obsidian\n"], [OUTSIDE_AUTHOR.name, "typed again in Obsidian\n"], outside, [me.name, "one\n"]]);
+    expect((await told("shared/linking.md")).map(([who]) => who)).toEqual(["Ana", OUTSIDE_AUTHOR.name, OUTSIDE_AUTHOR.name, me.name]);
+    expect((await vault.history("shared/to.md")).map((h) => h.author)).toEqual(["Ana", OUTSIDE_AUTHOR.name, OUTSIDE_AUTHOR.name, me.name]);
+    // quick saves in the app are nobody else's words
+    await Promise.all(["a", "b", "c"].map((w) => vault.write("shared/quick.md", `${w}\n`, ana)));
+    expect((await vault.history("shared/quick.md")).map((h) => h.author)).toEqual(["Ana", "Ana", "Ana"]);
+    await agree();
+  });
+
+  it("opens after a forced stop or a power cut, with what's there", async () => {
+    await vault.write("shared/a.md", "one\n", me);
+    await fs.writeFile(abs("shared/outside.md"), "from Obsidian\n");
+    // left by a start that was cut off, and an index that never got to the disk
+    await fs.writeFile(abs(".git/config.lock"), "");
+    await fs.writeFile(abs(".git/index"), "");
+    vault = new Vault(dir, new Database(":memory:"));
+    await vault.init();
+    await agree();
+    expect((await vault.append("shared/a.md", "two", ana)).path).toBe("shared/a.md");
+    expect((await vault.history("shared/a.md")).map((h) => h.author)).toEqual(["Ana", me.name]);
+    // no other repository is taken for it: this one is inside another
+    await fs.mkdir(abs("inner/.git"), { recursive: true });
+    await fs.writeFile(abs("inner/.git/config.lock"), "");
+    await expect(new Vault(abs("inner"), new Database(":memory:")).init()).rejects.toThrow();
+    await fs.rm(abs("inner"), { recursive: true });
+    await agree();
+  });
+
+  it("a save is only itself, at whatever moment somebody else stages everything", async () => {
+    const inside = vault as unknown as { runGit(args: string[], opts: object): Promise<unknown> };
+    const run = inside.runGit.bind(vault);
+    for (const what of ["write", "move"]) for (let at = 1, more = true; more; at++) {
+      const [note, next, theirs] = ["note", "next", "theirs"].map((n) => `shared/${what} ${n} ${at}.md`);
+      for (const p of [note, theirs]) await vault.write(p, `${p}\n`, me);
+      await fs.appendFile(abs(theirs), "from Obsidian\n");
+      // as Obsidian's Git plugin does, right before one of the commands this save is made with
+      let n = 0;
+      inside.runGit = (args, opts) => {
+        if (++n === at) git("add", "-A");
+        return run(args, opts);
+      };
+      if (what === "write") await vault.write(note, "by Ana\n", ana);
+      else await vault.move(note, next, ana);
+      inside.runGit = run;
+      more = n >= at;
+      const last = (await vault.changes(3)).find((c) => c.author === "Ana");
+      expect(last?.files.map((f) => f.path), `${what}, before command ${at} of ${n}`).toEqual([what === "write" ? note : next]);
+      await agree();
+      expect((await vault.history(theirs)).map((h) => h.author), `${what}, before command ${at} of ${n}`).toEqual([OUTSIDE_AUTHOR.name, me.name]);
+      expect((await vault.history(what === "write" ? note : next)).map((h) => h.author), `${what}, before command ${at} of ${n}`).toEqual(["Ana", me.name]);
+    }
+  });
+
+  it("a save that went in isn't called failed when its scratch folder can't go", async () => {
+    await vault.write("shared/a.md", "one\n", me);
+    await fs.writeFile(abs("shared/theirs.md"), "staged outside\n");
+    git("add", "shared/theirs.md");
+    const rm = vi.spyOn(fs, "rm").mockRejectedValueOnce(new Error("a virus scanner has it open"));
+    await vault.write("shared/a.md", "two\n", ana);
+    expect(rm).toHaveBeenCalledOnce();
+    rm.mockRestore();
+    expect((await vault.history("shared/a.md"))[0].author).toBe("Ana");
+  });
+
   it("the list puts itself right at the next look at the disk", async () => {
     const db = new Database(":memory:");
     vault = new Vault(dir, db);
@@ -846,6 +944,33 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
     expect(vault.list().map((n) => n.path)).toContain("local/diary.md");
   });
 
+  it("on Windows, somebody's own repository keeps its line ends, and a vault made here gets plain ones", async () => {
+    const settings = path.join(dir, "gitconfig");
+    await fs.writeFile(settings, "[core]\n\tautocrlf = true\n");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", settings);
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      const made = path.join(dir, "made");
+      await new Vault(made, new Database(":memory:")).init();
+      expect(execFileSync("git", ["config", "--local", "core.autocrlf"], { cwd: made, encoding: "utf8" })).toBe("false\n");
+      dir = path.join(dir, "own");
+      await fs.mkdir(abs("shared"), { recursive: true });
+      git("init", "-q");
+      await fs.writeFile(abs("shared/a.md"), "one\r\ntwo\r\nthree\r\n");
+      git("add", ".");
+      git("commit", "-qm", "theirs");
+      vault = new Vault(dir, new Database(":memory:"));
+      await vault.init();
+      expect(await vault.syncFromDisk()).toBe(0);
+      await vault.write("shared/a.md", "one\r\n2\r\nthree\r\n", ana);
+      expect((await vault.blame("shared/a.md")).map((b) => b.author)).toEqual(["Hand", "Ana", "Hand"]);
+      await agree();
+    } finally {
+      platform.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("an open conflict keeps nothing else out, and stays theirs to settle", async () => {
     dir = path.join(dir, "own");
     await fs.mkdir(abs(".obsidian"), { recursive: true });
@@ -914,6 +1039,14 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
 
   it("a file or folder that can't be read keeps the others from nothing", async () => {
     if (process.platform === "win32" || process.getuid?.() === 0) return;
+    // however many there are, and whatever comes after them
+    await fs.mkdir(abs("shared/Archive"), { recursive: true });
+    for (let i = 0; i < 25; i++) await fs.writeFile(abs(`shared/Archive/scan ${i}.pdf`), "scan", { mode: 0 });
+    await fs.writeFile(abs("shared/new.md"), "from Obsidian\n");
+    await vault.syncFromDisk();
+    expect((await vault.history("shared/new.md")).map((h) => h.author)).toEqual([OUTSIDE_AUTHOR.name]);
+    await vault.remove("shared/new.md", me);
+    await fs.rm(abs("shared/Archive"), { recursive: true });
     // a note that links to a moved one, and can't be changed: the mover is told
     await vault.write("shared/old.md", "one\n", me);
     await vault.write("shared/fixed.md", "see [[old]]\n", me);
