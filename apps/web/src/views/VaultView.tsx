@@ -11,8 +11,8 @@ import { type Change } from "./MemoryHome.tsx";
 import { StorageDialog } from "./memory/Storage.tsx";
 import { DeleteFolderDialog, NewNoteDialog, RenameFolderDialog } from "./memory/NoteDialogs.tsx";
 import { Workspace } from "./memory/Workspace.tsx";
-import { PhoneFiles, PhoneGraph, PhoneNote } from "./memory/PhoneVault.tsx";
-import { GRAPH_TAB } from "./memory/vaultLogic.ts";
+import { PhoneFiles, PhoneGraph, PhoneItem, PhoneNote } from "./memory/PhoneVault.tsx";
+import { GRAPH_TAB, isItemTab } from "./memory/vaultLogic.ts";
 import { type NoteMeta } from "./memory/Sidebar.tsx";
 import { MemoryDialog, Cards, folderSteps, isNotePath, keepMine, useIsPhone } from "./memory/parts.tsx";
 
@@ -136,6 +136,8 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
           />
         ) : path === GRAPH_TAB ? (
           <PhoneGraph graph={graph} onWrite={viewAs ? undefined : writeMissing} />
+        ) : path && isItemTab(path) ? (
+          <PhoneItem tab={path} />
         ) : isNote ? (
           <PhoneNote
             path={path!}

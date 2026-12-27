@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { watch as watchDir, type FSWatcher } from "node:fs";
+import { lstatSync, realpathSync, watch as watchDir, type FSWatcher } from "node:fs";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -102,14 +102,17 @@ export class Vault {
    * `.trash/` are kept out of git and out of the index.
    */
   async init(): Promise<void> {
-    await fs.mkdir(this.root, { recursive: true });
-    await fs.mkdir(path.join(this.root, "shared"), { recursive: true });
+    // modes only apply to folders made here; an existing folder (an Obsidian vault) keeps its own
+    await fs.mkdir(this.root, { recursive: true, mode: 0o700 });
+    await fs.mkdir(path.join(this.root, "shared"), { recursive: true, mode: 0o700 });
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS vault_notes (path TEXT PRIMARY KEY, title TEXT, tags TEXT, updated_at INTEGER);
       CREATE TABLE IF NOT EXISTS vault_links (src TEXT, target TEXT);
       CREATE INDEX IF NOT EXISTS vault_links_target ON vault_links(target);
       CREATE VIRTUAL TABLE IF NOT EXISTS vault_fts USING fts5(path UNINDEXED, title, body);
       CREATE TABLE IF NOT EXISTS vault_authors (hash TEXT PRIMARY KEY, name TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS vault_refs (src TEXT NOT NULL, ref TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS vault_refs_ref ON vault_refs(ref);
     `);
     // front matter `type:` (person, project, decision…), added after the first release
     const cols = this.db.prepare("PRAGMA table_info(vault_notes)").all() as { name: string }[];
@@ -145,13 +148,74 @@ export class Vault {
     return true;
   }
 
-  /** Resolve a vault-relative path safely, refusing anything that escapes the root. */
+  private realRootCache: string | null = null;
+
+  /** The root's canonical path (symlinks resolved), cached; recomputed when it can't be read. */
+  private realRoot(): string {
+    if (this.realRootCache) {
+      try {
+        lstatSync(this.realRootCache);
+        return this.realRootCache;
+      } catch {
+        this.realRootCache = null;
+      }
+    }
+    try {
+      this.realRootCache = realpathSync(this.root);
+    } catch {
+      throw new VaultError("invalid path", 400);
+    }
+    return this.realRootCache;
+  }
+
+  /** Resolve a vault-relative path safely, refusing anything that escapes the root, also through symlinks. */
   resolve(rel: string): string {
+    if (/[\u0000-\u001f\u007f]/.test(rel)) throw new VaultError("invalid path", 400);
     const clean = rel.replace(/\\/g, "/").replace(/^\/+/, "");
     // dot folders (.git, .obsidian, .trash) belong to tools, not notes
     if (!clean || clean.split("/").some((p) => !p || p.startsWith("."))) throw new VaultError("invalid path", 400);
     const abs = path.resolve(this.root, clean);
     if (!abs.startsWith(path.resolve(this.root) + path.sep)) throw new VaultError("invalid path", 400);
+    const real = this.realRoot();
+    const inside = (p: string) => {
+      const r = path.relative(real, p);
+      return r === "" || (!r.startsWith("..") && !path.isAbsolute(r));
+    };
+    // the target itself, when it is a link: it must resolve (not dangle) to somewhere inside the vault
+    let isLink = false;
+    try {
+      isLink = lstatSync(abs).isSymbolicLink();
+    } catch {}
+    if (isLink) {
+      let target: string;
+      try {
+        target = realpathSync(abs);
+      } catch {
+        throw new VaultError("invalid path", 400);
+      }
+      if (!inside(target)) throw new VaultError("invalid path", 400);
+    }
+    // the deepest folder that exists above it: a linked folder must not lead outside
+    let up = path.dirname(abs);
+    for (;;) {
+      try {
+        if (!inside(realpathSync(up))) throw new VaultError("invalid path", 400);
+        break;
+      } catch (e) {
+        if (e instanceof VaultError) throw e;
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT" && code !== "ENOTDIR") throw new VaultError("invalid path", 400);
+        // a dangling link in the chain makes realpath fail with ENOENT too: refuse it
+        try {
+          if (lstatSync(up).isSymbolicLink()) throw new VaultError("invalid path", 400);
+        } catch (e2) {
+          if (e2 instanceof VaultError) throw e2;
+        }
+        const next = path.dirname(up);
+        if (next === up) throw new VaultError("invalid path", 400);
+        up = next;
+      }
+    }
     return abs;
   }
 
@@ -177,8 +241,8 @@ export class Vault {
     const p = notePath(rel);
     const abs = this.resolve(p);
     return this.saving([p], async () => {
-      await fs.mkdir(path.dirname(abs), { recursive: true });
-      await fs.writeFile(abs, content, "utf8");
+      await fs.mkdir(path.dirname(abs), { recursive: true, mode: 0o700 });
+      await fs.writeFile(abs, content, { encoding: "utf8", mode: 0o600 });
       const meta = this.indexNote(p, content, Date.now());
       await this.commit([p], author, message ?? `Update ${p}`);
       return meta;
@@ -352,7 +416,7 @@ export class Vault {
     }
     const moved = relinkIn(note.content, stored, b);
     return this.saving([a, b, ...edits.map((e) => e.path)], async () => {
-      await fs.mkdir(path.dirname(this.resolve(b)), { recursive: true });
+      await fs.mkdir(path.dirname(this.resolve(b)), { recursive: true, mode: 0o700 });
       await fs.rename(this.resolve(a), this.resolve(b));
       if (moved !== note.content) await fs.writeFile(this.resolve(b), moved, "utf8");
       for (const e of edits) await fs.writeFile(this.resolve(e.path), e.content, "utf8");
@@ -364,6 +428,18 @@ export class Vault {
       await this.commit([stored, b, ...relinked], author, `Move ${a} -> ${b}${relinked.length ? ` and update links in ${relinked.length} note${relinked.length === 1 ? "" : "s"}` : ""}`);
       return { ...meta, relinked, notRelinked };
     });
+  }
+
+  /** The `vault://note|file|password/…` addresses written in a note's text, as written (a link to a file or password; see core's vault-refs). */
+  refsFrom(rel: string): string[] {
+    const rows = this.db.prepare("SELECT ref FROM vault_refs WHERE src = ? COLLATE NOCASE ORDER BY rowid").all(notePath(rel)) as { ref: string }[];
+    return rows.map((r) => r.ref);
+  }
+
+  /** The notes whose text holds this exact `vault://…` address, oldest path first; `allow` leaves out the ones the asker can't read. */
+  referencing(ref: string, allow?: (path: string) => boolean): string[] {
+    const rows = this.db.prepare("SELECT DISTINCT src FROM vault_refs WHERE ref = ? ORDER BY src").all(ref) as { src: string }[];
+    return rows.map((r) => r.src).filter((s) => !allow || allow(s));
   }
 
   /** All notes, optionally only those `allow` accepts (used to apply access rules). */
@@ -665,7 +741,7 @@ export class Vault {
   async reindex(alone = false): Promise<number> {
     const files = await walk(this.root);
     this.db.transaction(() => {
-      this.db.exec("DELETE FROM vault_notes; DELETE FROM vault_links; DELETE FROM vault_fts;");
+      this.db.exec("DELETE FROM vault_notes; DELETE FROM vault_links; DELETE FROM vault_fts; DELETE FROM vault_refs;");
     })();
     const batch: [string, string, number][] = [];
     let size = 0;
@@ -904,6 +980,8 @@ export class Vault {
       const ins = this.db.prepare("INSERT INTO vault_links (src, target) VALUES (?, ?)");
       for (const l of parsed.links) ins.run(p, l);
       this.db.prepare("INSERT INTO vault_fts (path, title, body) VALUES (?, ?, ?)").run(p, parsed.title, parsed.body);
+      const refs = this.db.prepare("INSERT INTO vault_refs (src, ref) VALUES (?, ?)");
+      for (const r of vaultRefsIn(raw)) refs.run(p, r);
     });
     tx();
     return { path: p, title: parsed.title, tags: parsed.tags, links: parsed.links, updatedAt };
@@ -917,6 +995,7 @@ export class Vault {
     this.db.prepare("DELETE FROM vault_notes WHERE path = ?").run(p);
     this.db.prepare("DELETE FROM vault_links WHERE src = ?").run(p);
     this.db.prepare("DELETE FROM vault_fts WHERE path = ?").run(p);
+    this.db.prepare("DELETE FROM vault_refs WHERE src = ?").run(p);
   }
 
   private commit(paths: string[], author: CommitAuthor, message: string) {
@@ -1146,6 +1225,13 @@ const isAttachment = (target: string) => /\.(png|jpe?g|gif|svg|webp|pdf|mp[34]|m
 
 /** Notes that run agents rather than hold knowledge (skills, souls): never suggested as links or merges. */
 const isMachinery = (p: string) => /(^|\/)skills\/[^/]+\/SKILL\.md$/i.test(p) || /(^|\/)SOUL\.md$/i.test(p);
+
+/** The `vault://note|file|password/…` addresses in a note's text, unique, without trailing sentence punctuation. */
+function vaultRefsIn(raw: string): string[] {
+  const out = new Set<string>();
+  for (const m of raw.matchAll(/vault:\/\/(?:note|file|password)\/[^\s)\]>"'`|]+/g)) out.add(m[0].replace(/[.,;:!?]+$/, ""));
+  return [...out];
+}
 
 /** A note's vault path: forward slashes, no leading slash, ending in .md. */
 export function notePath(rel: string): string {

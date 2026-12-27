@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
-import { Clock, ExternalLink, FilePlus, FileText, Folder, Hash, PanelLeft, PanelRight, Plus, Search, Send, Settings2, Share2, X, ChevronLeft, ChevronRight } from "lucide-react";
+import { Clock, ExternalLink, FilePlus, FileText, Folder, Hash, KeyRound, Paperclip, PanelLeft, PanelRight, Plus, Search, Send, Settings2, Share2, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { api } from "../../api.ts";
 import { useStore } from "../../store.ts";
 import { go, href } from "../../router.ts";
@@ -17,9 +17,12 @@ import { type NoteMeta } from "./Sidebar.tsx";
 import { MemoryDialog, field, isNotePath, pillPrimary, whoIs } from "./parts.tsx";
 import { DeleteDialog, MoveDialog, RenameDialog } from "./NoteDialogs.tsx";
 import { type Agent } from "@bubble-ai/core";
-import { GRAPH_TAB, closeTab, openInTabs, retab, wordCount, type Tabs } from "./vaultLogic.ts";
+import { FileItem, FilesPane, PasswordItem, PasswordsPane } from "./ItemPanes.tsx";
+import { FILES_TAB, GRAPH_TAB, PASSWORDS_TAB, closeTab, isItemTab, openInTabs, retab, wordCount, type Tabs } from "./vaultLogic.ts";
 
-type Side = "files" | "search" | "handoffs" | "tags" | "recent";
+type Side = "files" | "attachments" | "passwords" | "search" | "handoffs" | "tags" | "recent";
+/** the tabs that aren't notes: they have no links panel */
+const notNote = (p: string | null) => p === GRAPH_TAB || (!!p && isItemTab(p));
 const LAYOUT_KEY = "wisp.memory.layout";
 const [RIBBON_W, LEFT_W, RIGHT_W] = [52, 264, 300];
 /** the narrowest a note gets beside both panels, and beside the left one alone */
@@ -122,7 +125,7 @@ export function Workspace({
   }, [tabs]);
 
   // the address says what's open: a note (or the graph) comes forward in the tabs
-  const isItem = (p: string | null): p is string => !!p && (isNotePath(p) || p === GRAPH_TAB);
+  const isItem = (p: string | null): p is string => !!p && (isNotePath(p) || p === GRAPH_TAB || isItemTab(p));
   useEffect(() => {
     if (isItem(path)) {
       setTabs((t) => openInTabs(t, path, fresh.current));
@@ -137,7 +140,7 @@ export function Workspace({
   useEffect(() => {
     if (pendingEdit.current === current) pendingEdit.current = null;
   }, [current, pendingEdit]);
-  if (current && current !== GRAPH_TAB) lastNote.current = current;
+  if (current && !notNote(current)) lastNote.current = current;
   const open = useCallback((p: string, inNewTab = false) => {
     fresh.current = inNewTab;
     go({ view: "vault", path: p });
@@ -186,7 +189,7 @@ export function Workspace({
   const room = width ? width - RIBBON_W : Infinity;
   const bothFit = room - LEFT_W - RIGHT_W >= NOTE_MIN;
   const showLeft = layout.left && room - LEFT_W >= NOTE_MIN_SIDE;
-  const showRight = layout.right && !!current && current !== GRAPH_TAB && room - (showLeft ? LEFT_W : 0) - RIGHT_W >= NOTE_MIN;
+  const showRight = layout.right && !!current && !notNote(current) && room - (showLeft ? LEFT_W : 0) - RIGHT_W >= NOTE_MIN;
   const openLeft = (p: Partial<Layout> = {}) => setLayout({ ...p, left: true, ...(bothFit ? {} : { right: false }) });
   const search = (q: string) => {
     setQuery(q);
@@ -225,7 +228,9 @@ export function Workspace({
   const handoffDot = useHandoffDot();
   const ribbonBtn = "relative grid size-9 place-items-center rounded-[8px] text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40";
   const sides: { side: Side; label: string; icon: ReactNode; dot?: boolean }[] = [
-    { side: "files", label: "Files", icon: <Folder size={18} /> },
+    { side: "files", label: "Notes", icon: <Folder size={18} /> },
+    { side: "attachments", label: "Files", icon: <Paperclip size={18} /> },
+    { side: "passwords", label: "Passwords", icon: <KeyRound size={18} /> },
     { side: "search", label: "Search (⌘⇧F)", icon: <Search size={18} /> },
     { side: "handoffs", label: "Handoffs", icon: <Send size={18} />, dot: handoffDot },
     { side: "tags", label: "Tags", icon: <Hash size={18} /> },
@@ -281,12 +286,12 @@ export function Workspace({
     </PaneHead>
   );
   const left = showLeft && (
-    <aside aria-label="Files" className="flex w-[264px] shrink-0 flex-col border-r border-line">
+    <aside aria-label="Memory side panel" className="flex w-[264px] shrink-0 flex-col border-r border-line">
       {layout.side === "files" && (
         <>
           <FileTree
             notes={notes}
-            active={current !== GRAPH_TAB ? current : null}
+            active={!notNote(current) ? current : null}
             reveal={path && !isItem(path) ? path : null}
             readOnly={readOnly}
             header={(tools) => (
@@ -320,6 +325,8 @@ export function Workspace({
           </div>
         </>
       )}
+      {layout.side === "attachments" && <FilesPane active={current} onOpen={open} />}
+      {layout.side === "passwords" && <PasswordsPane active={current} onOpen={open} />}
       {layout.side === "search" && <SearchPane notes={notes} query={query} setQuery={setQuery} onOpen={open} />}
       {layout.side === "handoffs" && <HandoffsPane active={current} onOpen={open} />}
       {layout.side === "tags" && <TagsPane notes={notes} onTag={(t) => search(`tag:${t}`)} />}
@@ -327,7 +334,29 @@ export function Workspace({
     </aside>
   );
 
-  const tabTitle = (item: string) => (item === GRAPH_TAB ? "Graph" : (all.find((n) => n.path === item)?.title ?? item.split("/").pop()!.replace(/\.md$/i, "")));
+  const [names, setNames] = useState<Record<string, string>>({});
+  // a file's or password's tab shows its name; looked up once per tab
+  useEffect(() => {
+    const want = tabs.list.filter((t) => (t.startsWith("@file/") || t.startsWith("@password/")) && !(t in names));
+    if (!want.length) return;
+    let on = true;
+    Promise.all([
+      want.some((t) => t.startsWith("@file/")) ? api<{ id: string; name: string }[]>("GET", "/api/files").catch(() => []) : [],
+      want.some((t) => t.startsWith("@password/")) ? api<{ items?: { id: string; name: string }[] }>("GET", "/api/vault/items").then((r) => r.items ?? [], () => []) : [],
+    ]).then(([files, pw]) => {
+      if (!on) return;
+      const found: Record<string, string> = {};
+      for (const t of want) {
+        const hit = t.startsWith("@file/") ? files.find((f) => `@file/${f.id}` === t) : pw.find((i) => `@password/${i.id}` === t);
+        found[t] = hit?.name ?? (t.startsWith("@file/") ? "File" : "Password");
+      }
+      setNames((n) => ({ ...n, ...found }));
+    });
+    return () => {
+      on = false;
+    };
+  }, [tabs.list]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tabTitle = (item: string) => (item === GRAPH_TAB ? "Graph" : item === FILES_TAB ? "Files" : item === PASSWORDS_TAB ? "Passwords" : item.startsWith("@file/") || item.startsWith("@password/") ? (names[item] ?? (item.startsWith("@file/") ? "File" : "Password")) : (all.find((n) => n.path === item)?.title ?? item.split("/").pop()!.replace(/\.md$/i, "")));
   const toggleBtn = "grid size-7 shrink-0 place-items-center rounded-[6px] text-muted hover:bg-hover hover:text-ink";
   const tabBar = (
     <div role="tablist" aria-label="Open notes" className="flex h-11 shrink-0 items-center gap-0.5 border-b border-line px-2">
@@ -345,7 +374,7 @@ export function Workspace({
           const on = i === tabs.active;
           return (
             <div key={item} role="tab" aria-selected={on} className={cx("group flex h-8 min-w-[90px] max-w-[200px] shrink items-center gap-1.5 rounded-[8px] pl-3 pr-1.5 text-[13px]", on ? "bg-chip text-ink" : "text-muted hover:bg-hover/60 hover:text-ink")}>
-              <button className="min-w-0 flex-1 truncate text-left outline-none" onClick={() => activate(i)} onAuxClick={(e) => e.button === 1 && close(i)} title={item === GRAPH_TAB ? "Graph" : item}>
+              <button className="min-w-0 flex-1 truncate text-left outline-none" onClick={() => activate(i)} onAuxClick={(e) => e.button === 1 && close(i)} title={isItemTab(item) || item === GRAPH_TAB ? tabTitle(item) : item}>
                 {item === GRAPH_TAB && <Share2 size={12} className="mr-1.5 inline -translate-y-px" />}
                 {tabTitle(item)}
               </button>
@@ -359,7 +388,7 @@ export function Workspace({
           <Plus size={15} />
         </button>
       </div>
-      {current !== GRAPH_TAB && (
+      {!notNote(current) && (
         <button className={toggleBtn} onClick={() => (showRight ? setLayout({ right: false }) : setLayout({ right: true, ...(bothFit ? {} : { left: false }) }))} aria-label={showRight ? "Hide links and outline" : "Show links and outline"} title={showRight ? "Hide links and outline" : "Show links and outline"}>
           <PanelRight size={15} />
         </button>
@@ -399,6 +428,14 @@ export function Workspace({
     </div>
   ) : current === GRAPH_TAB ? (
     <GraphPane graph={graph} around={lastNote.current} where={where} onOpen={open} onWrite={onWrite} />
+  ) : current === FILES_TAB ? (
+    <FilesPane active={null} onOpen={open} />
+  ) : current === PASSWORDS_TAB ? (
+    <PasswordsPane active={null} onOpen={open} />
+  ) : current.startsWith("@file/") ? (
+    <FileItem key={current} id={current.slice(6)} onOpen={open} />
+  ) : current.startsWith("@password/") ? (
+    <PasswordItem key={current} id={current.slice(10)} onOpen={open} />
   ) : (
     <NotePane
       key={current}
@@ -433,7 +470,7 @@ export function Workspace({
         </span>
       ) : (
         author &&
-        current !== GRAPH_TAB && (
+        !notNote(current) && (
           <span className="flex items-center gap-1.5">
             {author.avatar}
             {author.name} edited {info?.note.editedAt ? timeAgo(info.note.editedAt) : ""}
@@ -441,7 +478,7 @@ export function Workspace({
         )
       )}
       <span className="flex-1" />
-      {info && current !== GRAPH_TAB && (
+      {info && !notNote(current) && (
         <>
           <button className="hover:text-ink" onClick={() => setLayout({ right: true, rightTab: "links", ...(bothFit ? {} : { left: false }) })}>
             {info.note.backlinks.length} {info.note.backlinks.length === 1 ? "backlink" : "backlinks"}

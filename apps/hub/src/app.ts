@@ -56,6 +56,8 @@ export function lockDataDir(dataDir: string) {
   // SQLite gives -wal and -shm the database's own mode, so a new one needs it from the start
   fs.closeSync(fs.openSync(path.join(dataDir, "wisp.db"), "a", 0o600));
   for (const f of ["wisp.db", "wisp.db-wal", "wisp.db-shm"]) if (fs.existsSync(path.join(dataDir, f))) chmod(path.join(dataDir, f), 0o600);
+  for (const d of ["files", "orgs"]) if (fs.existsSync(path.join(dataDir, d))) chmod(path.join(dataDir, d), 0o700);
+  for (const f of ["storage.key", "vault-location.json"]) if (fs.existsSync(path.join(dataDir, f))) chmod(path.join(dataDir, f), 0o600);
 }
 
 /** Query values that are secrets, and paths that carry one, kept out of the log. */
@@ -94,6 +96,8 @@ export async function buildHub(opts: HubOptions) {
   hub.logins.sealSaved();
   hub.connectors.auth.sealSaved();
   hub.connectors.sealSaved();
+  hub.vaultItems.sealSaved();
+  hub.vaultItems.scrubSaved();
   // "always use this login" lists from before the Vault become its grants
   hub.vaultItems.adoptOldGrants();
   await hub.foldTeams();

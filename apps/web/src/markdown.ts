@@ -1,5 +1,6 @@
 import { Marked } from "marked";
 import DOMPurify from "dompurify";
+import { formatVaultRef, parseVaultRef } from "@bubble-ai/core";
 
 const marked = new Marked({ gfm: true, breaks: true });
 
@@ -69,6 +70,29 @@ marked.use({
 const BOT_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/></svg>';
 
+const KIND_LABEL = { note: "Note", file: "File", password: "Password" } as const;
+
+/**
+ * Vault links ([label](vault://…), [[vault://…|label]], <vault://…> and bare ones) as chips the page
+ * can follow. The ref is rewritten to its canonical form; anything that isn't a valid ref stays plain
+ * text, so no `vault:` address ever becomes a real href. Each chip is handed to `keep` (the code
+ * stash) so later rewrites (wikilinks, #tags) never reach inside it.
+ */
+function vaultLinks(text: string, keep: (html: string) => string): string {
+  const chip = (m: string, raw: string, label?: string) => {
+    const ref = parseVaultRef(raw);
+    // not a valid ref: plain text, also kept from later rewrites (a wikilink or a bare-ref chip inside it)
+    if (!ref) return keep(escape(m));
+    const shown = label?.trim() || (ref.kind === "note" ? ref.id.split("/").pop()!.replace(/\.md$/i, "") : `${KIND_LABEL[ref.kind]} ${ref.id}`);
+    return keep(`<a class="vaultlink" data-vaultref="${escape(formatVaultRef(ref.kind, ref.id))}">${escape(shown)}</a>`);
+  };
+  return text
+    .replace(/!?\[\[\s*(vault:\/\/[^\]|\n]*?)\s*(?:\|([^\]\n]*))?\]\]/g, (m, raw: string, alias?: string) => chip(m, raw, alias))
+    .replace(/\[([^\]\n]*)\]\((vault:\/\/[^\s)]*)\)|<(vault:\/\/[^\s<>]*)>|vault:\/\/(?:note|file|password)\/[^\s)\]>"'`<]*/g, (m, label?: string, inLink?: string, auto?: string) =>
+      chip(m, inLink ?? auto ?? m, label),
+    );
+}
+
 /**
  * Markdown -> sanitized HTML, with Obsidian [[wikilinks]], @mentions and #tags.
  * `known` decides whether a wikilink target exists (rendered differently if missing).
@@ -92,6 +116,8 @@ export function renderMarkdown(
   // Protect code before rewriting links and mentions.
   const stash: string[] = [];
   text = text.replace(/```[\s\S]*?```|`[^`\n]*`/g, (m) => `\u0000${stash.push(m) - 1}\u0000`);
+  // vault:// links first, so a [[vault://…]] is a vault link rather than a note name
+  text = vaultLinks(text, (html) => `\u0000${stash.push(html) - 1}\u0000`);
 
   text = text.replace(/(!?)\[\[([^\]|#]+)(#[^\]|]*)?(?:\|([^\]]*))?\]\]/g, (_m, embed: string, target: string, _h, alias?: string) => {
     const t = target.trim();
@@ -122,7 +148,7 @@ export function renderMarkdown(
     let n = 0;
     html = html.replace(/<input([^>]*?)type="checkbox"([^>]*)>/g, (_m, a: string, b: string) => `<input${a.replace(/\sdisabled(="")?/, "")}type="checkbox"${b.replace(/\sdisabled(="")?/, "")} data-task="${n++}">`);
   }
-  return DOMPurify.sanitize(html, { ADD_ATTR: ["data-wikilink", "target", "data-embed", "data-task", "data-callout"], ADD_TAGS: ["svg", "path", "rect", "circle"] });
+  return DOMPurify.sanitize(html, { ADD_ATTR: ["data-wikilink", "data-vaultref", "target", "data-embed", "data-task", "data-callout"], ADD_TAGS: ["svg", "path", "rect", "circle"] });
 }
 
 const CALLOUT_ICONS: Record<string, string> = {

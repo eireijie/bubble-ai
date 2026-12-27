@@ -63,10 +63,13 @@ export class Vaults {
     if (!p) {
       p = (async () => {
         const dir = this.orgDir(workspaceId);
-        fs.mkdirSync(dir, { recursive: true });
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
         // the index is a cache of the notes on disk; one file per organization keeps paths from colliding
         const db = new Database(path.join(dir, "vault-index.db"));
         db.pragma("journal_mode = WAL");
+        try {
+          fs.chmodSync(path.join(dir, "vault-index.db"), 0o600);
+        } catch {}
         const vault = new Vault(path.join(dir, "vault"), db);
         vault.redact = (t) => this.redact(workspaceId, t);
         try {

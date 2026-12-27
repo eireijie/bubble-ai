@@ -58,6 +58,7 @@ import {
   isStartKind,
   WATCH_SERVICES,
 } from "@bubble-ai/core";
+import { formatVaultRef } from "@bubble-ai/core";
 import { HOOK_MAX_BODY, newHookToken } from "./team-starts.ts";
 import { HOOK_PATH } from "./reach.ts";
 import { VaultError, mentions as namesIn, notePath } from "@bubble-ai/vault";
@@ -86,6 +87,8 @@ import { registerPairingApi } from "./pairing.ts";
 import { registerReachApi } from "./api-reach.ts";
 import { registerLoginsApi } from "./api-logins.ts";
 import { registerVaultItemsApi } from "./api-vault-items.ts";
+import { registerVaultLinksApi } from "./api-vault-links.ts";
+import { registerVaultTransferApi } from "./api-vault-transfer.ts";
 import { registerStorageApi } from "./api-storage.ts";
 import { registerAppleApi } from "./api-apple.ts";
 import { registerDeviceAppsApi } from "./api-device-apps.ts";
@@ -202,6 +205,13 @@ export function fileName(header: unknown): string {
     name = decodeURIComponent(raw);
   } catch {}
   return name.replace(/[/\\]/g, "_").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 200) || "file";
+}
+
+/** An upload's type from its `x-mime-type` header: `type/subtype` in lower case with no parameters; anything odd is plain bytes. */
+export function fileMime(header: unknown): string {
+  const raw = typeof header === "string" ? header : "";
+  const m = raw.split(";")[0].trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/.test(m) ? m : "application/octet-stream";
 }
 
 /** A `?limit=` query value as a whole number within [1, max]; anything else (missing, "abc", 0, -5) means the default. */
@@ -2763,6 +2773,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // links to it are updated in the notes the mover may edit; the rest are named (if they can see them)
     const check = memory(c);
     const moved = await vaultOf(c).move(from, to, commitAuthor(c), { relink: (p) => atLeast(check(p).level, "edit") && mayShape(c, p) });
+    hub.vaultLinks.rename(c.workspaceId, formatVaultRef("note", from), formatVaultRef("note", moved.path));
     const canRead = readable(c);
     return { ...moved, notRelinked: moved.notRelinked.filter(canRead) };
   });
@@ -2876,6 +2887,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const p = noteFor(c, (req.query as { path?: string }).path ?? "", "edit", reply);
     if (!p) return;
     await vaultOf(c).remove(p, commitAuthor(c));
+    hub.vaultLinks.forget(c.workspaceId, formatVaultRef("note", p));
     return { ok: true };
   });
 
@@ -3167,14 +3179,15 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const buf = req.body as Buffer;
     if (!Buffer.isBuffer(buf) || !buf.length) return reply.code(400).send({ error: "send the file as application/octet-stream" });
     const name = fileName(req.headers["x-filename"]);
-    const mime = String(req.headers["x-mime-type"] ?? "application/octet-stream");
+    const mime = fileMime(req.headers["x-mime-type"]);
     const channelId = typeof req.headers["x-channel-id"] === "string" ? req.headers["x-channel-id"] : null;
     if (channelId && !channelVisible(c, channelId)) return reply.code(404).send({ error: "channel not found" });
     const sha = crypto.createHash("sha256").update(buf).digest("hex");
     const dest = path.join(opts.filesDir, sha.slice(0, 2), sha);
     if (!fs.existsSync(dest)) {
-      await fsp.mkdir(path.dirname(dest), { recursive: true });
-      await fsp.writeFile(dest, buf);
+      await fsp.mkdir(opts.filesDir, { recursive: true, mode: 0o700 });
+      await fsp.mkdir(path.dirname(dest), { recursive: true, mode: 0o700 });
+      await fsp.writeFile(dest, buf, { mode: 0o600 });
     }
     const file = store.insertFile({ workspaceId: c.workspaceId, sha256: sha, name, mime, size: buf.length, uploader: c.actor, channelId });
     // an agent sending a file while it answers: the file goes with its reply in that chat
@@ -3208,7 +3221,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     reply
       .header("content-type", inline ? f.mime : "application/octet-stream")
       .header("content-disposition", contentDisposition(inline ? "inline" : "attachment", f.name))
-      .header("x-content-type-options", "nosniff");
+      .header("x-content-type-options", "nosniff")
+      .header("cross-origin-resource-policy", "same-origin")
+      .header("x-download-options", "noopen");
     if (f.mime !== "application/pdf") reply.header("content-security-policy", "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'self'");
     return reply.send(fs.createReadStream(path.join(opts.filesDir, f.sha256.slice(0, 2), f.sha256)));
   });
@@ -3232,6 +3247,19 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   registerReachApi(app, hub, { need, parse });
   registerLoginsApi(app, hub, { need, parse, requesterOf });
   registerVaultItemsApi(app, hub, { need, parse, requesterOf });
+  registerVaultTransferApi(app, hub, { need, parse });
+  registerVaultLinksApi(app, hub, {
+    need,
+    parse,
+    readable,
+    editable: (c) => {
+      const check = memory(c);
+      return (p) => atLeast(check(p).level, "edit") && mayShape(c, p);
+    },
+    vaultOf,
+    channelVisible,
+    backgroundIds: (ws) => backgroundFileIds(store, ws),
+  });
   registerStorageApi(app, hub, { need, parse, requesterOf, channelVisible, dataDir: opts.dataDir, filesDir: opts.filesDir });
   registerAppleApi(app, hub, { need, parse, requesterOf, dataDir: opts.dataDir });
   registerDeviceAppsApi(app, hub, { need, parse, requesterOf });

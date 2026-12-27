@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { formatVaultRef } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
 import { ComputerError } from "./computers.ts";
 import type { Hub } from "./hub.ts";
@@ -13,10 +14,12 @@ interface Helpers {
 
 const NAME = z.string().trim().min(1).max(200);
 const SECRET = z.string().max(20_000);
+const URL_FIELD = z.string().trim().min(1).max(2000);
+const TAGS = z.array(z.string().max(40)).max(20);
 const ITEM = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("login"), name: NAME, site: z.string().trim().min(1).max(500), username: z.string().trim().max(500).optional(), password: SECRET.min(1), totp: z.string().trim().max(2000).optional() }),
-  z.object({ type: z.literal("credential"), name: NAME, values: z.record(z.string().max(200), SECRET).refine((o) => Object.keys(o).length > 0 && Object.keys(o).length <= 50, "1–50 values"), hosts: z.array(z.string().max(300)).max(20).optional() }),
-  z.object({ type: z.literal("note"), name: NAME, body: SECRET.min(1) }),
+  z.object({ type: z.literal("login"), name: NAME, site: z.string().trim().min(1).max(500).optional(), url: URL_FIELD.optional(), username: z.string().trim().max(500).optional(), password: SECRET.min(1), totp: z.string().trim().max(2000).optional(), notes: SECRET.optional(), tags: TAGS.optional() }),
+  z.object({ type: z.literal("credential"), name: NAME, values: z.record(z.string().max(200), SECRET).refine((o) => Object.keys(o).length > 0 && Object.keys(o).length <= 50, "1–50 values"), hosts: z.array(z.string().max(300)).max(20).optional(), tags: TAGS.optional() }),
+  z.object({ type: z.literal("note"), name: NAME, body: SECRET.min(1), tags: TAGS.optional() }),
 ]);
 const PATCH = z.object({
   name: NAME.optional(),
@@ -27,12 +30,15 @@ const PATCH = z.object({
   values: z.record(z.string().max(200), SECRET).optional(),
   hosts: z.array(z.string().max(300)).max(20).optional(),
   body: SECRET.optional(),
+  url: URL_FIELD.nullable().optional(),
+  notes: SECRET.nullable().optional(),
+  tags: TAGS.optional(),
 });
 
 /**
  * The Vault for people (owners add, change and give out items; members see what there is, never a
- * value) and its tools for agents (vault_list, vault_fetch, vault_run, vault_read). No route ever
- * returns a password, key or one-time-code secret.
+ * value) and its tools for agents (vault_list, vault_fetch, vault_run, vault_read). Only the owner-only,
+ * audited reveal route ever returns a password, key or one-time-code secret.
  */
 export function registerVaultItemsApi(app: FastifyInstance, hub: Hub, h: Helpers) {
   const { need, parse } = h;
@@ -46,6 +52,7 @@ export function registerVaultItemsApi(app: FastifyInstance, hub: Hub, h: Helpers
   app.get("/api/vault/items", async (req, reply) => {
     const c = need(req, reply, { member: true });
     if (!c) return;
+    reply.header("cache-control", "no-store");
     const logins = hub.logins.status(c.workspaceId) ? await hub.logins.list(c.workspaceId).catch(() => []) : [];
     return {
       items: v.list(c.workspaceId),
@@ -57,6 +64,7 @@ export function registerVaultItemsApi(app: FastifyInstance, hub: Hub, h: Helpers
   app.post("/api/vault/items", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
+    reply.header("cache-control", "no-store");
     const body = parse(ITEM, req.body, reply);
     if (!body) return;
     try {
@@ -66,9 +74,24 @@ export function registerVaultItemsApi(app: FastifyInstance, hub: Hub, h: Helpers
     }
   });
 
+  app.post("/api/vault/items/:id/reveal", async (req, reply) => {
+    const c = need(req, reply, { owner: true });
+    if (!c) return;
+    reply.header("cache-control", "no-store");
+    // an optional { why: "edit" } says the owner is opening it to edit (the audit line then says so)
+    const body = parse(z.object({ why: z.literal("edit").optional() }).nullish(), req.body, reply);
+    if (body === null && req.body !== null && req.body !== undefined) return;
+    try {
+      return v.reveal(c.workspaceId, c.actor.id, (req.params as { id: string }).id, body?.why);
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
   app.patch("/api/vault/items/:id", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
+    reply.header("cache-control", "no-store");
     const body = parse(PATCH, req.body, reply);
     if (!body) return;
     try {
@@ -81,7 +104,10 @@ export function registerVaultItemsApi(app: FastifyInstance, hub: Hub, h: Helpers
   app.delete("/api/vault/items/:id", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
-    v.remove(c.workspaceId, c.actor.id, (req.params as { id: string }).id);
+    // another workspace's item (or a made-up id) is simply not here
+    const itemId = (req.params as { id: string }).id;
+    if (!v.remove(c.workspaceId, c.actor.id, itemId)) return reply.code(404).send({ error: "no such item" });
+    hub.vaultLinks.forget(c.workspaceId, formatVaultRef("password", itemId));
     return { ok: true };
   });
 
