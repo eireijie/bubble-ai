@@ -89,6 +89,9 @@ function hookImages() {
       const real = drawing && href ? opensElsewhere(words.replace(/^Image: /, ""), href) : null;
       if (real?.alone) node.textContent = real.url;
       else if (real) node.append(` (${real.site})`);
+      // what shows when the pointer rests on it can't name another site either
+      const title = drawing && node.getAttribute("title");
+      if (title && opensElsewhere(title, href)) node.removeAttribute("title");
       // ("//host/x" is another site too, and without this it would load over the app)
       if (/^(https?:\/\/|[\\/]{2})/i.test(href)) {
         node.setAttribute("target", "_blank");

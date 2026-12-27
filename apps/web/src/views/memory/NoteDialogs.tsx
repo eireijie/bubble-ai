@@ -196,7 +196,7 @@ export function RenameDialog({ path, onClose, onDone }: { path: string; onClose:
         }}
       >
         <input value={name} onChange={(e) => setName(e.target.value)} aria-label="New name" required autoFocus className={field} />
-        <p className="mt-2 px-1 text-xs text-muted">Links written as [[{noteName(path)}]] keep the old name.</p>
+        <p className="mt-2 px-1 text-xs text-muted">Links to it in other notes change with it.</p>
         {error && <p className="mt-3 text-sm text-bad">{error}</p>}
       </form>
     </MemoryDialog>
