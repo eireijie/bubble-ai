@@ -164,7 +164,7 @@ describe("what the lock leaves out", () => {
   });
 
   it("Linux's: other programs' sockets elsewhere are covered, even in a folder it may change", () => {
-    const own = path.join(dir, "own"), theirs = [path.join(own, "tmux.sock"), path.join(dir, "person", "docker.sock")];
+    const own = path.join(dir, "own"), theirs = [path.join(own, "tmux.sock"), "/srv/person/docker.sock"]; // not in /tmp, where the test's own folder is on Linux: the app sees none of that one
     const args = bwrapArgs({ writable: [own], temp: "/tmp/bbl-1/t", sockets: [path.join(dir, "sockets")] }, () => "dir", undefined, () => [...theirs, path.join(dir, "sockets", "0"), "/run/docker.sock", "/tmp/tmux-501/default", "/var/lib/sss/pipes/nss"]);
     for (const p of theirs) expect(mount(args, p), p).toEqual(["--ro-bind", "/dev/null"]);
     // its own tools', what's gone already, and looking names up
