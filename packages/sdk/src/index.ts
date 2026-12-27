@@ -334,6 +334,10 @@ export class WispClient {
   requestFullAccess(say: string, task: string) {
     return this.request<{ text: string }>("POST", "/api/full-access", { say, task });
   }
+  /** Ask the person to let this problem in Bubble AI go to its developer: a card with all that would be sent. */
+  askToReport(report: { title: string; what: string; error?: string }) {
+    return this.request<{ approvalId: string; message: string }>("POST", "/api/reports/ask", report);
+  }
   /** Write to the person this agent works for, in their DM; it reaches their phone by push. */
   messagePerson(text: string, fileIds: string[] = [], replies: string[] = [], about?: string, due?: string) {
     return this.request<{ messageId: string; channelId: string }>("POST", "/api/message-person", { text, fileIds, replies, ...(about ? { about } : {}), ...(due ? { due } : {}) });

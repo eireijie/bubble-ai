@@ -41,5 +41,7 @@ describe("what agents may do, on a computer's page", () => {
 
   it("isn't answered with a yes out loud in a call", () => {
     expect(plainAsk({ fullAccess: { nodeId: "mac", deviceName: "MacBook Air", ownerId: "u", platform: "darwin" } } as never)).toBe(false);
+    // a report is read on its card before it's sent
+    expect(plainAsk({ report: { title: "drive_read fails" } } as never)).toBe(false);
   });
 });

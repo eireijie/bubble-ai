@@ -50,6 +50,7 @@ import { adoptShared, mayShareOnDemand, placeWaitingAgents } from "./shared-comp
 import { defaultDeviceUse } from "./device-defaults.ts";
 import { DeviceUse } from "./device-use.ts";
 import { FullAccess } from "./full-access.ts";
+import { Reports } from "./reports.ts";
 import { MacWork } from "./mac-work.ts";
 import { ChatPlacements } from "./chat-placement.ts";
 import { Sessions, type SessionKey } from "./sessions.ts";
@@ -149,6 +150,7 @@ export class Hub {
   readonly terminals: Terminals;
   readonly deviceUse: DeviceUse;
   readonly fullAccess: FullAccess;
+  readonly reports: Reports;
   readonly macWork: MacWork;
   /** chats moved to another device ("Move this chat?") */
   readonly placements: ChatPlacements;
@@ -240,6 +242,7 @@ export class Hub {
     this.terminals = new Terminals(this);
     this.deviceUse = new DeviceUse(this);
     this.fullAccess = new FullAccess(this);
+    this.reports = new Reports(this);
     this.macWork = new MacWork(this);
     this.placements = new ChatPlacements(this);
     this.logins = new Logins(this);

@@ -600,6 +600,8 @@ export interface Approval {
   move?: ChatMoveRequest | null;
   /** set when an agent asks to add or update a community mod it wrote: an owner decides */
   mod?: import("./mods.ts").ModProposal | null;
+  /** set when an agent asks to report a problem to Bubble AI's developer: `details` is all of what a yes sends */
+  report?: { title: string } | null;
 }
 
 /** An agent asking to run this chat on another device; only that device's owner answers. */

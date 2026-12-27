@@ -812,6 +812,20 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     }),
   );
 
+  server.registerTool(
+    "problem_report",
+    {
+      description:
+        "Tell Bubble AI's developer about a fault in Bubble AI itself: one of its tools keeps failing, or a feature doesn't do what it should. Not for problems in the person's own work or in other apps. The person sees exactly what would be sent and it only goes if they say yes. End your turn after calling it: you'll be woken with the answer.",
+      inputSchema: {
+        title: z.string().min(1).max(200).describe('the problem in one line, e.g. "drive_read fails on a file with an accent in its name"'),
+        what: z.string().min(1).max(4000).describe("what you did, what should have happened, and what happened instead. Leave out what people wrote, names, and what's in their files"),
+        error: z.string().max(20_000).optional().describe("the error, word for word"),
+      },
+    },
+    safe(async (report: { title: string; what: string; error?: string }) => text((await client.askToReport(report)).message)),
+  );
+
   // only for an agent whose own shell is limited on the computer it runs on
   if (opts.askFull)
     server.registerTool(
