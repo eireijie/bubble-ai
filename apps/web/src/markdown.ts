@@ -1,5 +1,6 @@
-import { Marked } from "marked";
+import { Marked, Tokenizer } from "marked";
 import DOMPurify from "dompurify";
+import { fileAddress, isAddress, type FileOwners } from "./fileLinks.ts";
 
 const marked = new Marked({ gfm: true, breaks: true });
 
@@ -88,7 +89,8 @@ function hookImages() {
       const real = drawing && href ? opensElsewhere(words.replace(/^Image: /, ""), href) : null;
       if (real?.alone) node.textContent = real.url;
       else if (real) node.append(` (${real.site})`);
-      if (/^https?:\/\//i.test(href)) {
+      // ("//host/x" is another site too, and without this it would load over the app)
+      if (/^(https?:\/\/|[\\/]{2})/i.test(href)) {
         node.setAttribute("target", "_blank");
         node.setAttribute("rel", "noopener noreferrer");
       }
@@ -123,13 +125,67 @@ function remoteImageLink(src: string, alt: string): string {
   return `<a class="remote-image" href="${escape(src)}" target="_blank" rel="noopener noreferrer">Image: ${escape(alt.trim() || host || "link")}</a>`;
 }
 
+/** set while a chat message is drawn: its links that are paths open inside the app (see fileLinks.ts) */
+let linking: FileOwners | null = null;
+/** "[words](shared/My File.pdf)": Markdown wants no spaces in an address, and agents write them anyway */
+const SPACED = /^!?\[((?:\\.|[^[\]\\\n]|\[[^[\]\n]{0,200}\]){0,500})\]\(((?:[^()<>\n]|\([^()<>\n]{0,200}\)){1,500})\)/;
+// with spaces in it, only what is plainly a path: anything else in brackets is somebody's words, and must stay on screen
+const FILE_START = /^(\/|\.\/|~\/|(bubble-file|file|sandbox):|(files\/)?(shared|person|me|people|agents|teams)\/)(?!\s)/i;
+const FILE_END = /(\.(?=\d{0,7}[a-z])[a-z0-9]{1,8}((:\d+){1,2}|#L\d+(-L?\d+)?|#[^./]*)?|\/)$/i;
+/** the "[words](" a link starts with */
+const LINK_START = /^!?\[(?:\[(?:\\.|[^[\]\\])*\]|\\.|`[^`]*`|[^[\]\\`])*?\]\(\s*/;
+/** Whether nothing ends the address that starts here, so it's no link: neither a ")" in it, nor a title or a ")" after it. */
+function unended(src: string): boolean {
+  const start = LINK_START.exec(src);
+  if (!start) return false;
+  const rest = src.slice(start[0].length);
+  // (the two ways marked reads an address; other kinds of space are part of one)
+  return ![/^[^ \x00-\x1f]*/, /^<(?:\\.|[^\n<>\\])+>/].some((way) => {
+    const address = way.exec(rest)?.[0];
+    return address !== undefined && (address.includes(")") || /^\s*["'()]/.test(rest.slice(address.length)));
+  });
+}
+/** "[My File](out/My File.pdf)", or a file on the message itself: plainly that file, so no words are lost */
+function named(words: string, to: string): boolean {
+  const name = to.split("/").pop()!;
+  return [name, name.replace(/\.[a-z0-9]{1,8}$/i, "")].includes(words.trim()) || !!linking?.attached?.includes(name);
+}
+
+/** Whether "[[x]]" in a chat names a note: lists, tables and tests in code are written the same way ("[[0, 1]]", "df[[x]]", "[[ -z $a ]]"). */
+const namesNote = (x: string, before = "") => !/[\p{L}\p{N}_)\]]/u.test(before) && !/^[\s"'$-]|\s$|^[\d\s.,]*$/.test(x);
+
+/** How many "*" and "_" a text has: counted once, as marked asks about every one of them. */
+let counted = { text: "", marks: 0 };
+function marksIn(text: string): number {
+  if (counted.text !== text) counted = { text, marks: text.split(/[*_]/).length - 1 };
+  return counted.marks;
+}
+
+/** `words` (HTML) as a link that opens the file or note at `path` inside the app. */
+function pathLink(path: string, words: string, title?: string | null): string {
+  return `<a href="${escape(fileAddress(path, linking!))}" data-file="${escape(path)}"${title ? ` title="${escape(title)}"` : ""}>${words}</a>`;
+}
+
 marked.use({
   renderer: {
+    link(token) {
+      if (!linking) return false;
+      // "www.example.com" without its https:// is a web address all the same
+      if (/^www\./i.test(token.href.trim())) token.href = `https://${token.href.trim()}`;
+      if (isAddress(token.href)) {
+        // written as it was judged: a leading space or a backslash would be encoded into a page of this server
+        token.href = token.href.replace(/[\t\n\r]/g, "").trim().replace(/^[\\/]{2,}/, "//").replace(/^\/#/, "#");
+        return false;
+      }
+      return pathLink(token.href, this.parser.parseInline(token.tokens), token.title);
+    },
     image({ href, title, text, tokens }) {
       if (isRemoteImage(href)) return remoteImageLink(href, text);
       // marked's own leaves the picture's words unescaped, so HTML written there would get through
       const alt = tokens ? this.parser.parseInline(tokens, this.parser.textRenderer) : text;
       const safe = alt.replace(/[<>"]|&(?!(?:#\d+|#x[\da-f]+|\w+);)/gi, escape);
+      // in a chat the page can't fetch a picture in Files by its path: its words link to it
+      if (linking && !isAddress(href) && !/^(data|blob):/i.test(href.trim())) return pathLink(href, safe || "Image", title);
       let to: string;
       // an address with a broken character can't be encoded: just the words, as marked does
       try { to = encodeURI(href).replace(/%25/g, "%"); } catch { return safe; }
@@ -145,6 +201,25 @@ marked.use({
     },
   },
   tokenizer: {
+    // marked reads the rest of the text for every "*" that nothing closes: a long message of nothing but "*a " held
+    // the page for many seconds, so in a text with that many, bold and italic words end within 2,000 characters
+    emStrong(src, masked, prev) {
+      const far = src.length - 2000;
+      return far > 0 && marksIn(masked) > 400 ? Tokenizer.prototype.emStrong.call(this, src.slice(0, -far), masked.slice(0, -far), prev) : false;
+    },
+    link(src) {
+      const m = linking && SPACED.exec(src);
+      const to = m ? m[2]!.trim() : "";
+      // (one with a "title" is Markdown's own to read)
+      if (!m || !/\s/.test(to) || /["']$/.test(to) || isAddress(to) || !(FILE_END.test(to) && (FILE_START.test(to) || named(m[1]!, to))))
+        // (as with "*", and many times over, marked reads the rest of the text for every "[a](")
+        return unended(src) ? undefined : false;
+      const was = this.lexer.state.inLink;
+      this.lexer.state.inLink = true;
+      const tokens = this.lexer.inlineTokens(m[1]!);
+      this.lexer.state.inLink = was;
+      return { type: "link", raw: m[0], href: to, title: null, text: m[1]!, tokens };
+    },
     // after a typed <pre> or <kbd>, marked would pass the words that follow through unescaped
     inlineText() {
       this.lexer.state.inRawBlock = false;
@@ -180,6 +255,8 @@ function draw(
     stripFrontmatter?: boolean;
     /** a memory note: callouts, ticking tasks, and ![[embeds]] as blocks to fill in */
     note?: boolean;
+    /** a chat message: links to files and notes open inside the app */
+    files?: FileOwners;
   },
 ): string {
   // a typed NUL would be taken for the marker that protects code, below
@@ -203,14 +280,16 @@ function draw(
 
   // Protect code before rewriting links and mentions.
   const stash: string[] = [];
-  text = text.replace(/```[\s\S]*?```|`[^`\n]*`/g, (m) => `\u0000${stash.push(m) - 1}\u0000`);
+  // in a chat, where a link goes is a path too: "Report #final.pdf" or "@kai.md" there is no tag or mention
+  // (and "[[1]](https://…)", as agents write their sources, is a link and no note's name)
+  text = text.replace(opts.files ? /```[\s\S]*?```|`[^`\n]*`|(?<!\])\]\((?:[^()\n]|\([^()\n]*\))*\)|\]\]\((?=[^\s()]*[:/])(?:[^\s()]|\([^\s()]*\))+\)/g : /```[\s\S]*?```|`[^`\n]*`/g, (m) => `\u0000${stash.push(m) - 1}\u0000`);
   const withCode = (s: string) => s.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => stash[Number(i)]!);
 
   // (names have an end, so a message of nothing but "[[" isn't read over and over)
   text = text.replace(/(!?)\[\[([^\]|#]{1,500})(#[^\]|]{0,500})?(?:\|([^\]]{0,500}))?\]\]/g, (m, embed: string, target: string, _h, alias: string | undefined, at: number, all: string) => {
     // ("\![[page]]" escapes only the "!": the link after it still works)
     const bang = escaped(all, at);
-    if (bang && !embed) return m;
+    if ((bang && !embed) || (opts.files && !namesNote(target, all[at - 1]))) return m;
     const t = withCode(target.trim());
     // its words may be bold or `code`, but not another link
     const words = (marked.parseInline(withCode(alias?.trim() || t), { async: false }) as string).replace(/<\/?a\b[^>]*>/g, "");
@@ -218,7 +297,8 @@ function draw(
     // a note embedded in a note: a box the page fills with that note's text
     if (opts.note && embed && !bang && !/\.(png|jpe?g|gif|webp|svg|pdf)$/i.test(t) && cls === "wikilink")
       return hold(`<span class="note-embed" data-embed="${escape(t)}"><a class="wikilink" data-wikilink="${escape(t)}">${words}</a></span>`, withCode(m));
-    const link = hold(`<a class="${cls}" data-wikilink="${escape(t)}">${words}</a>`, withCode(m).slice(bang ? 1 : 0));
+    // (in a chat the click finds the note: useFileLinks.tsx)
+    const link = hold(`<a class="${cls}"${opts.files ? ' href="#/vault"' : ""} data-wikilink="${escape(t)}">${words}</a>`, withCode(m).slice(bang ? 1 : 0));
     return bang ? `!${link}` : link;
   });
   if (opts.handles) {
@@ -237,7 +317,13 @@ function draw(
 
   hookImages();
   nowhere = !opts.note;
-  let html = opts.note ? noteBlocks(text) : (marked.parse(text, { async: false }) as string);
+  let html: string;
+  linking = opts.files ?? null;
+  try {
+    html = opts.note ? noteBlocks(text) : (marked.parse(text, { async: false }) as string);
+  } finally {
+    linking = null;
+  }
   html = html
     .replace(new RegExp(`<${MADE}-(\\d+)></${MADE}-\\1>`, "g"), (_m, i: string) => made[Number(i)]!.html)
     // (as an address, marked takes its outer < > for the ones addresses may stand in)
@@ -307,14 +393,16 @@ function noteBlocks(text: string): string {
  * is opened, so the most recent ones are remembered instead of parsed and sanitized again.
  * (Not for text that's still being written: every word would be a new entry.)
  */
-const recent = new Map<string, { handles: unknown; colors: unknown; html: string }>();
+const recent = new Map<string, { handles: unknown; colors: unknown; files: string | undefined; html: string }>();
 const RECENT = 2000;
-export function renderMessage(src: string, opts: { handles?: Set<string> | Map<string, string>; colors?: Map<string, string> }): string {
+export function renderMessage(src: string, opts: { handles?: Set<string> | Map<string, string>; colors?: Map<string, string>; files?: FileOwners }): string {
   const hit = recent.get(src);
-  if (hit && hit.handles === opts.handles && hit.colors === opts.colors) return hit.html;
+  // the same words from someone else may link to another folder
+  const files = JSON.stringify(opts.files);
+  if (hit && hit.handles === opts.handles && hit.colors === opts.colors && hit.files === files) return hit.html;
   const html = renderMarkdown(src, opts);
   recent.delete(src);
-  recent.set(src, { handles: opts.handles, colors: opts.colors, html });
+  recent.set(src, { handles: opts.handles, colors: opts.colors, files, html });
   // the oldest goes first (a Map keeps the order things were added)
   if (recent.size > RECENT) recent.delete(recent.keys().next().value!);
   return html;

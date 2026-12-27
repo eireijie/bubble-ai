@@ -15,6 +15,8 @@ import { sessionTitle, startSession, useSessionAt } from "../sessions.ts";
 import { NewSessionIntro, SessionRead, SessionsButton, SessionsPage, SessionsPanel, StepsCard } from "../components/Sessions.tsx";
 import type { TaskRow } from "./TasksView.tsx";
 import { renderMarkdown, renderMessage } from "../markdown.ts";
+import { useFileLinks } from "../useFileLinks.tsx";
+import { Notices } from "./files/notice.tsx";
 import { lazyView } from "../lazy.tsx";
 import { ChannelSettings, landingChannel, setArchived, type ChannelSettingsTab } from "../components/Channels.tsx";
 import { ChatSearch } from "../components/ChatSearch.tsx";
@@ -271,6 +273,8 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
         </div>
       )}
       {settings && <ChannelSettings key={settings} channel={channel} tab={settings} onClose={() => setSettings(null)} />}
+      {/* a file link that leads nowhere says so */}
+      <Notices />
     </div>
   );
 }
@@ -1124,7 +1128,8 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
   const names = useNames();
   const handles = useHandleNames();
   const colors = useHandleColors();
-  const rendered = useMemo(() => (m.body ? renderMessage(m.body, { handles, colors }) : ""), [m.body, handles, colors]);
+  const links = useFileLinks(m.channelId, m.author, m.parts);
+  const rendered = useMemo(() => (m.body ? renderMessage(m.body, { handles, colors, files: links.owners }) : ""), [m.body, handles, colors, links.owners]);
   // a first chat's hello types in once and underlines what it already knows
   const html = useFirstHelloHtml(m, rendered);
   const cards = useMemo(() => linkCards(m.body), [m.body]);
@@ -1175,6 +1180,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
       data-message-id={m.id}
       data-chat={m.conversationId}
       {...touch}
+      onClick={links.onClick}
       onContextMenu={(e) => {
         press.onContextMenu?.(e);
         if (e.defaultPrevented || window.matchMedia("(hover: none)").matches) return;
@@ -1316,6 +1322,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
       )}
       {editing && <EditMessageDialog m={m} onClose={() => setEditing(false)} />}
       {deleting && <DeleteMessageDialog m={m} onClose={() => setDeleting(false)} />}
+      {links.preview}
     </div>
   );
 }
@@ -1562,7 +1569,8 @@ function StreamingItem({ run }: { run: LiveRun }) {
   const handles = useHandleNames();
   const colors = useHandleColors();
   const agent = names.agent(run.agentId);
-  const html = useMemo(() => (run.text ? renderMarkdown(run.text, { handles, colors }) : ""), [run.text, handles, colors]);
+  const links = useFileLinks(run.channelId, { kind: "agent", id: run.agentId });
+  const html = useMemo(() => (run.text ? renderMarkdown(run.text, { handles, colors, files: links.owners }) : ""), [run.text, handles, colors, links.owners]);
   const computerId = agent?.computerId;
   const home = useContext(SoloAgent) === run.agentId;
   const screen = run.usedComputer && !!computerId;
@@ -1571,7 +1579,7 @@ function StreamingItem({ run }: { run: LiveRun }) {
     <div className="px-(--chat-gutter) pt-1 pb-1.5 flex items-end">
       <div className="min-w-0 flex flex-col items-start gap-[3px] max-w-[90%] md:max-w-[82%]">
         {!home && <div className="px-3.5 pb-0.5 text-[12px] text-muted">{agent?.name ?? "Agent"}</div>}
-        {html && <div className="bubble them text-[14.5px]"><div className="prose-w" dangerouslySetInnerHTML={{ __html: html }} /></div>}
+        {html && <div className="bubble them text-[14.5px]" onClick={links.onClick}><div className="prose-w" dangerouslySetInnerHTML={{ __html: html }} /></div>}
         {screen && <ComputerPart computerId={computerId} agentId={run.agentId} />}
       </div>
     </div>

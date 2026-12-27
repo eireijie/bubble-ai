@@ -70,6 +70,9 @@ export function cleanPreview(text: string, max = 140): string {
     .join("\n");
   let t = kept
     .replace(/<[^>]+>/g, " ")
+    // a source, "[[1]](https://…)", then a note's name, "[[House rules]]" (as a chat reads them)
+    .replace(/\[\[([^[\]\n]{1,500})\]\]\((?=[^\s()]*[:/])(?:[^\s()]|\([^\s()]*\))+\)/g, "[$1]")
+    .replace(/(?<![\\\p{L}\p{N}_)\]])\[\[(?![\s"'$-]|[\d\s.,]*\])(?:[^[\]|\n]{0,500}\|)?([^[\]|\n]{1,500})\]\]/gu, "$1")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/^\s{0,3}#{1,6}\s+/gm, "")
