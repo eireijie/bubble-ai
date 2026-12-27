@@ -44,6 +44,14 @@ interface Entry {
   left?: boolean;
 }
 
+/** What git's index keeps of a note in conflict: how it was (stage 1), and how each side has it (2 and 3). */
+interface Side {
+  path: string;
+  mode: string;
+  id: string;
+  stage: string;
+}
+
 /** What the folders are called that hold a copy of git's index while a commit is made, beside git's own. */
 const COPY = "bubble-";
 
@@ -84,8 +92,12 @@ function put(abs: string, content: string, before?: Buffer) {
   }
 }
 
-/** Whether git's marks of a conflict are still in these words. */
-const marked = (words: string | Buffer) => /^<{7} /m.test(words.toString("utf8"));
+/** How many of git's marks of a conflict are in these words. (They're longer than usual where both sides renamed the note.) */
+const marksIn = (words: string | Buffer) => words.toString("utf8").match(/^<{7,} /gm)?.length ?? 0;
+const marked = (words: string | Buffer) => marksIn(words) > 0;
+
+/** What each side wrote in the places git marked (with three-way marks, what was there before is left out). */
+const sidesIn = (words: string) => [...words.replace(/\r\n/g, "\n").matchAll(/^<{7,} .*\n([\s\S]*?)^(?:\|{7,}.*\n[\s\S]*?^)?={7,}\n([\s\S]*?)^>{7,} /gm)].flatMap((m) => [m[1], m[2]]).filter((side) => side.trim());
 
 /** The id git gives these words, where it takes them as they are. `like`: another id there (git has two kinds). */
 const idOf = (words: Buffer, like = "") => createHash(like.length === 64 ? "sha256" : "sha1").update(`blob ${words.length}\0`).update(words).digest("hex");
@@ -1202,28 +1214,83 @@ export class Vault {
     // (a repository inside the vault is written with a slash at the end)
     const all = stdout.split("\0").filter((e) => e.length > 3).map((e) => ({ how: e.slice(0, 2), path: e.slice(3).replace(/\/$/, "") }));
     const conflicts = all.filter((e) => /U|AA|DD/.test(e.how) && !isHiddenPath(e.path));
-    // one that was renamed, marks and all, is as open as before under both names: git doesn't know the new one yet
-    const inConflict = conflicts.map((e) => e.path);
-    const renamed = inConflict.length ? all.filter((e) => e.how === "??" && isNote(e.path) && this.renamedFrom(e.path, inConflict) && marked(wordsAt(path.join(this.root, e.path)) ?? "")) : [];
-    const open = new Set([...conflicts.filter((e) => !this.settled(e.how, e.path) || (renamed.length && !statOf(path.join(this.root, e.path)))), ...renamed].map((e) => e.path));
+    const open = new Set<string>();
+    if (conflicts.length) {
+      const unknown = all.filter((e) => e.how === "??" && isNote(e.path)).map((e) => [e.path, wordsAt(path.join(this.root, e.path))] as const);
+      if (await this.renamedInConflict(conflicts.filter((e) => e.how !== "DD").map((e) => e.path), unknown)) return this.dirtyPaths();
+      const kept = await this.unmerged();
+      for (const { how, path: p } of conflicts) if (!(await this.settled(how, p, kept.filter((e) => e.path === p)))) open.add(p);
+    }
     const ours = open.size ? all.filter((e) => !open.has(e.path) && !e.how.endsWith(" ")) : all;
     const taken = (e: { how: string }) => e.how === "D ";
     return { changed: ours.filter((e) => !taken(e)).map((e) => e.path), takenOut: ours.filter(taken).map((e) => e.path) };
   }
 
-  /** Whether a note git doesn't know can be one of these by another name: one of them isn't there any more, or is this very file. */
-  private renamedFrom(p: string, names: string[]): boolean {
-    return names.some((q) => !statOf(path.join(this.root, q)) || (fold(q) === fold(p) && this.onDisk(q) === this.onDisk(p)));
+  /**
+   * Notes in conflict that were renamed outside, marks and all, take their conflict along. `unknown`: notes git doesn't
+   * know, and the words they have, or had until this save. Returns whether there were any.
+   */
+  private async renamedInConflict(conflicts: string[], unknown: (readonly [string, string | Buffer | undefined])[]): Promise<boolean> {
+    const torn = new Map(unknown.flatMap(([p, words]) => (words && marked(words) ? [[p, sidesIn(words.toString("utf8"))] as const] : [])));
+    let any = false;
+    for (const p of conflicts) {
+      const abs = path.join(this.root, p);
+      let to: string | undefined;
+      if (statOf(abs)) to = marked(wordsAt(abs) ?? "") ? this.spelled(p) : p; // (by its capitals)
+      else if (torn.size) {
+        // a note about git can have such marks too: this one has the words that met in the conflict
+        const both = await inTurn(3, await this.unmerged(p), async (e) => (await this.git(["cat-file", "blob", e.id])).stdout.replace(/\r\n/g, "\n"));
+        to = [...torn].find(([, sides]) => sides.some((side) => both.some((b) => b.includes(side))))?.[0];
+      }
+      if (!to || to === p) continue;
+      torn.delete(to);
+      any = (await this.follow(p, to)) || any;
+    }
+    return any;
+  }
+
+  /** What git keeps for notes in conflict: how each was, and how each side has it. */
+  private async unmerged(p?: string): Promise<Side[]> {
+    const key = this.folds() ? fold : (s: string) => s;
+    const { stdout } = await this.git(["ls-files", "-u", "-z"]);
+    return stdout.split("\0").filter(Boolean).flatMap((line) => {
+      const [mode, id, stage] = line.slice(0, line.indexOf("\t")).split(" ");
+      const name = line.slice(line.indexOf("\t") + 1);
+      return p === undefined || key(name) === key(p) ? [{ path: name, mode, id, stage }] : [];
+    });
+  }
+
+  /** A note in conflict has another name now: git's index gets it by that name, as unsettled as it is. Returns whether it's in conflict there. */
+  private async follow(from: string, to: string): Promise<boolean> {
+    const was = (await this.unmerged(from)).filter((e) => e.path !== to);
+    if (!was.length) return (await this.unmerged(to)).length > 0;
+    const none = "0".repeat(was[0].id.length);
+    const lines = [...new Set(was.map((e) => `0 ${none}\t${e.path}`)), ...was.map((e) => `${e.mode} ${e.id} ${e.stage}\t${to}`)];
+    await this.git(["update-index", "-z", "--index-info"], { input: lines.join("\0") + "\0" });
+    return true;
   }
 
   /** Whether the two sides of a conflict were made one in the note itself. */
-  private settled(how: string, p: string): boolean {
+  private async settled(how: string, p: string, kept: Side[]): Promise<boolean> {
     const abs = path.join(this.root, p);
     if (!statOf(abs)) return true; // deleted, whatever the other side did with it
-    // where one side deleted it, and in a picture or a note git can't read, git leaves no marks: then only they can say
-    const words = how === "UU" || how === "AA" ? wordsAt(abs) : undefined;
-    return !!words && isNote(p) && !words.includes(0) && !marked(words);
+    const words = wordsAt(abs);
+    if (!words || (await this.torn(words, kept))) return false;
+    // one side deleted or moved it: what's there has every word there is, and stays. In a picture, or a note git can't
+    // read, that both changed, it shows only this side's and leaves no marks: then only they can say
+    return (how !== "UU" && how !== "AA") || (isNote(p) && !words.includes(0));
   }
+
+  /** Whether the marks git put into a note in conflict are still in it. One about git can have some of its own: each side has those too. */
+  private async torn(words: string | Buffer, kept: Side[]): Promise<boolean> {
+    if (!marked(words)) return false;
+    const sides = kept.filter((e) => e.stage !== "1");
+    if (sides.length < 2) return true; // (where both sides renamed it, what git keeps has the marks too)
+    for (const { id } of sides) if (!this.ownMarks.has(id)) this.ownMarks.set(id, marksIn((await this.git(["cat-file", "blob", id])).stdout));
+    return marksIn(words) > Math.max(...sides.map((e) => this.ownMarks.get(e.id)!));
+  }
+  /** How many such marks the words with this id have themselves. */
+  private ownMarks = new Map<string, number>();
 
   private async changedPaths(from: string, to: string): Promise<{ path: string; gone: boolean }[]> {
     const parts = (await this.git(["diff", "--name-status", "-z", "--no-renames", from, to])).stdout.split("\0");
@@ -1479,13 +1546,20 @@ export class Vault {
   }
 
   private async recordSave(notes: Saved[], author: CommitAuthor, message: string, gone?: { path: string; before?: Buffer }) {
+    // a note in conflict takes it along to its new name, and nothing of it goes in before it's settled
+    if (gone && notes[0] && marked(notes[0].content) && (await this.follow(gone.path, notes[0].path))) [notes, gone] = [notes.slice(1), undefined];
+    if (!notes.length && !gone) return;
+    // renamed outside a moment ago, before anybody looked
+    const withMarks = [...notes.map((n) => [n.path, marked(n.content) ? n.content : n.before] as const), ...(gone ? [[gone.path, gone.before] as const] : [])].filter(([, words]) => words && marked(words));
+    if (withMarks.length) {
+      const [known, conflicts] = [await this.known(withMarks.map(([p]) => p)), (await this.unmerged()).filter((e) => e.stage !== "1" && !isHiddenPath(e.path)).map((e) => e.path)];
+      await this.renamedInConflict([...new Set(conflicts)], withMarks.filter(([p]) => !known.has(p)));
+    }
     const names = [...notes.map((n) => n.path), ...(gone ? [gone.path] : [])];
     const ids = await inTurn(8, notes, (n) => this.blob(n.path, n.content));
     this.listedTo(await this.onTop(async (head, copy) => {
       const [index, staged] = await Promise.all([this.known(names, copy), this.staged(head, copy)]);
       const conflicts = [...staged].flatMap(([q, s]) => (s.open ? [q] : []));
-      /** Whether these are the words of a note in conflict, by its own name or by one it got since. */
-      const torn = (p: string, words: string | Buffer) => conflicts.length > 0 && marked(words) && (conflicts.includes(p) || (!index.has(p) && this.renamedFrom(p, conflicts)));
       // new to git, or known to it by the name it had before its capitals changed outside
       const [all, takes] = await Promise.all([
         this.folds() && names.some((p) => !index.has(p)) ? this.known([], copy) : index,
@@ -1500,7 +1574,7 @@ export class Vault {
       const had = async (name: string, was: Entry | undefined, before?: Buffer) => {
         // (the index may have this save's words already, from a try that somebody's commit came before)
         const known = [was?.id, staged.get(name)?.last?.id];
-        if (!before || staged.get(name)?.open || torn(name, before) || known.includes(idOf(before, known.find(Boolean)))) return;
+        if (!before || staged.get(name)?.open || known.includes(idOf(before, known.find(Boolean)))) return;
         const id = await this.blob(name, before);
         if (!known.includes(id)) typed.set(name, { mode: was?.mode ?? "100644", id });
       };
@@ -1511,7 +1585,8 @@ export class Vault {
         const was = index.get(p) ?? all.get(same[0]);
         const mode = was?.mode ?? (takes[i] ? "100644" : "");
         if (was?.left || !mode.startsWith("100")) continue; // a link, or a note git is told to leave alone
-        if (torn(same[0] ?? p, notes[i].content)) continue; // neither a line more in it nor another name settles a conflict
+        const at = same[0] ?? p;
+        if (staged.get(at)?.open && marked(notes[i].content) && (await this.torn(notes[i].content, await this.unmerged(at)))) continue; // a line more in it doesn't settle its conflict
         for (const q of same) if (q !== name) out.add(q);
         into.set(name, { mode, id });
         here.push(name);
@@ -1526,7 +1601,7 @@ export class Vault {
         await had(gone.path, undefined, gone.before);
         was = gone.path;
       }
-      if (was && !here.includes(was) && !(staged.get(was)?.open && notes[0] && marked(notes[0].content))) out.add(was);
+      if (was && !here.includes(was)) out.add(was);
       const files = [...out, ...into.keys()];
       // what somebody staged outside in one of these notes is theirs and goes in first, under their own name. (Not this save's
       // own words, staged by somebody who stages whatever is there.) Whatever else they staged stays as it is

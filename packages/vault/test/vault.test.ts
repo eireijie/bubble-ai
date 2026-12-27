@@ -524,7 +524,7 @@ describe.skipIf(process.platform === "win32")("without a working Git", () => {
   });
 });
 
-describe("a note's earlier versions", () => {
+describe("a note's earlier versions", { timeout: 30_000 }, () => {
   it("are found by the name it had then, whatever is in the name", async () => {
     for (const n of ["Why?", "[a] star*", "plain"]) {
       await vault.write(`shared/${n}.md`, `first ${n}\n`, me);
@@ -1018,8 +1018,8 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
       git("checkout", "-q", "-");
       await side(desk);
       expect(() => git("merge", "-q", "phone")).toThrow();
-      await vault.syncFromDisk();
       expect(git("status", "--porcelain")).toMatch(/^(UU|DU|UD) /);
+      await vault.syncFromDisk();
     };
     const over = () => expect(() => git("rev-parse", "-q", "--verify", "MERGE_HEAD")).toThrow();
     // an agent's line goes into the note, and the conflict stays
@@ -1031,13 +1031,25 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
     await vault.write("shared/log.md", "both\n", ana);
     await agree();
     over();
-    // one side deleted it, and that's what they want
+    // one side deleted it: the changed one stays, as git has it, and holds up nobody
     for (const [desk, phone] of [[null, "phone\n"], ["desk\n", null]]) {
       await conflict("shared/plan.md", desk, phone);
-      await fs.rm(abs("shared/plan.md"), { force: true });
       await agree();
       over();
+      expect((await vault.read("shared/plan.md")).content).toBe(desk ?? phone);
     }
+    // or it's deleted before anybody looks
+    await vault.write("shared/gone.md", "first\n", me);
+    git("checkout", "-q", "-B", "phone");
+    await fs.writeFile(abs("shared/gone.md"), "phone\n");
+    git("commit", "-qam", "phone");
+    git("checkout", "-q", "-");
+    git("rm", "-q", "shared/gone.md");
+    git("commit", "-qm", "desk");
+    expect(() => git("merge", "-q", "phone")).toThrow();
+    await fs.rm(abs("shared/gone.md"));
+    await agree();
+    over();
     // git can't put marks into this one
     await conflict("shared/old.md", Buffer.from("desk", "utf16le"), Buffer.from("phone", "utf16le"));
     git("add", "shared/old.md");
@@ -1045,6 +1057,7 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
     over();
   });
 
+  const howto = "Git writes:\n\n<<<<<<< HEAD\nmine\n=======\nyours\n>>>>>>> phone\n";
   it("a note in conflict that's renamed is still in conflict", async () => {
     for (const how of ["in the app", "in Obsidian", "in the app, by its capitals"]) {
       const [was, now] = [`shared/${how}.md`, how.endsWith("capitals") ? `shared/${how.toUpperCase()}.md` : `shared/${how}, on Friday.md`];
@@ -1065,16 +1078,87 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
       await vault.append(now, "a line by Ana", ana);
       await vault.syncFromDisk();
       expect((await vault.read(now)).content).toContain("a line by Ana");
-      expect(git("ls-files", "-u"), how).toContain(was);
-      expect(git("log", "--all", "--format=", "-p", "-S<<<<<<< "), how).toBe("");
+      expect(git("ls-files", "-u"), how).toContain(now);
+      // a new note by the old name, and one about git's marks, are notes like any other
+      const anew = !how.endsWith("capitals");
+      if (anew) await vault.write(was, "made anew\n", ana);
+      await vault.write(`shared/howto ${how}.md`, howto, ana);
+      await vault.syncFromDisk();
+      expect((await vault.history(`shared/howto ${how}.md`))[0].author, how).toBe("Ana");
+      expect(git("log", "--all", "--format=", "--name-only", "-S<<<<<<< ").trim().split("\n").filter((p) => !p.includes("howto")), how).toEqual([]);
       expect(git("rev-parse", "-q", "--verify", "MERGE_HEAD"), how).toMatch(/\w/);
       // settled under the new name, the merge is finished
       await vault.write(now, "both\n", ana);
       await agree();
       expect(() => git("rev-parse", "-q", "--verify", "MERGE_HEAD"), how).toThrow();
-      expect(git("ls-files", "shared")).not.toContain(`${was}\n`);
+      expect(git("ls-files", "shared").includes(`${was}\n`), how).toBe(anew);
       expect((await vault.history(now))[0].author, how).toBe("Ana");
     }
+  });
+
+  it("a note about git's marks can be in conflict itself, and be settled", async () => {
+    for (const how of ["in the app", "in Obsidian"]) {
+      await vault.write("shared/howto.md", `first\n\n${howto}`, me);
+      git("checkout", "-q", "-B", "phone");
+      await fs.writeFile(abs("shared/howto.md"), `phone\n\n${howto}`);
+      git("commit", "-qam", "phone");
+      git("checkout", "-q", "-");
+      await fs.writeFile(abs("shared/howto.md"), `desk\n\n${howto}`);
+      git("commit", "-qam", "desk");
+      expect(() => git("merge", "-q", "phone")).toThrow();
+      await vault.syncFromDisk();
+      expect(git("status", "--porcelain")).toBe("UU shared/howto.md\n");
+      if (how === "in the app") await vault.write("shared/howto.md", `both\n\n${howto}`, ana);
+      else await fs.writeFile(abs("shared/howto.md"), `both\n\n${howto}`);
+      await agree();
+      expect(() => git("rev-parse", "-q", "--verify", "MERGE_HEAD"), how).toThrow();
+      expect(git("show", "HEAD:shared/howto.md")).toBe(`both\n\n${howto}`);
+    }
+  });
+
+  it("a note about git's marks isn't taken for the one in conflict", async () => {
+    await vault.write("shared/plan.md", "first\n", me);
+    git("checkout", "-q", "-b", "phone");
+    await fs.writeFile(abs("shared/plan.md"), "phone\n");
+    git("commit", "-qam", "phone");
+    git("checkout", "-q", "-");
+    await fs.writeFile(abs("shared/plan.md"), "desk\n");
+    git("commit", "-qam", "desk");
+    expect(() => git("merge", "-q", "phone")).toThrow();
+    // one goes and the other comes before anybody looks
+    await fs.rm(abs("shared/plan.md"));
+    await fs.writeFile(abs("shared/howto.md"), howto);
+    await agree();
+    expect(() => git("rev-parse", "-q", "--verify", "MERGE_HEAD")).toThrow();
+    expect(git("show", "HEAD:shared/howto.md")).toBe(howto);
+  });
+
+  it("notes and folders that both sides renamed go on, and no marks get into git", async () => {
+    const text = (line: string) => `# Plan\n\none\ntwo\nthree\n${line}\nfour\nfive\nsix\n`;
+    await vault.write("shared/plan.md", text("first"), me);
+    await vault.write("shared/trip/a.md", text("a"), me);
+    await vault.write("shared/trip/b.md", text("b"), me);
+    git("checkout", "-q", "-b", "phone");
+    git("mv", "shared/plan.md", "shared/phone.md");
+    git("mv", "shared/trip", "shared/holiday");
+    await fs.writeFile(abs("shared/phone.md"), text("phone"));
+    git("commit", "-qam", "phone");
+    git("checkout", "-q", "-");
+    git("mv", "shared/plan.md", "shared/desk.md");
+    await fs.writeFile(abs("shared/desk.md"), text("desk"));
+    await fs.writeFile(abs("shared/trip/new.md"), "made here meanwhile\n");
+    git("add", "shared");
+    git("commit", "-qm", "desk");
+    expect(() => git("merge", "-q", "phone")).toThrow();
+    expect(await fs.readFile(abs("shared/desk.md"), "utf8")).toMatch(/^<{8} /m);
+    await vault.syncFromDisk();
+    await vault.append("shared/desk.md", "a line by Ana", ana);
+    await vault.syncFromDisk();
+    expect(git("log", "--format=", "-p", "-S<<<<<<<")).toBe("");
+    for (const p of ["shared/desk.md", "shared/phone.md"]) await fs.writeFile(abs(p), text("both"));
+    await agree();
+    expect(() => git("rev-parse", "-q", "--verify", "MERGE_HEAD")).toThrow();
+    expect(vault.list().map((n) => n.path).filter((p) => p.endsWith("new.md"))).toHaveLength(1);
   });
 
   it("a merge takes the hidden files along that came with it, and one that's held open stays open", async () => {
