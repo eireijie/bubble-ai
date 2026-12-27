@@ -1,6 +1,7 @@
 import { harnessLabel, levelOn, type Agent, type Approval, type ComputerLevel, type DeviceCapabilities, type LevelHere } from "@bubble-ai/core";
 import { ComputerError } from "./computers.ts";
 import { settleHarnessChoices } from "./harness-choices.ts";
+import { noteRaised } from "./spawn.ts";
 import type { Hub } from "./hub.ts";
 
 type Given = NonNullable<DeviceCapabilities["fullAccessAgents"]>;
@@ -165,6 +166,7 @@ export class FullAccess {
       const how = level === "none" ? undefined : (was ?? "tell");
       store.updateAgent(agent.id, { settings: { ...agent.settings, useDevices: how ? { ...others, [nodeId]: how } : others, deviceLevels: level === "read-only" || level === "edit" ? { ...levels, [nodeId]: level } : levels } });
       if (was !== how) this.hub.deviceUse.ownerSet(agent.id, nodeId, was, how);
+      noteRaised(this.hub, agent);
     }
     this.hub.broadcast(agent.workspaceId, { type: "agents_changed" });
   }
@@ -188,5 +190,6 @@ export class FullAccess {
     const settled = settleHarnessChoices(agent.settings, { access }, this.hub.catalogFor(agent));
     if ("error" in settled) throw new ComputerError(settled.error, 400);
     this.hub.store.updateAgent(agent.id, { settings: { ...agent.settings, access, ...settled.settings } });
+    noteRaised(this.hub, agent);
   }
 }

@@ -40,6 +40,8 @@ export interface Viewer {
   teams?: string[]; // agents: names of the channels whose teams they're on
   teamRoles?: { team: string; role: string }[]; // agents: their role on each team, when they have one
   soulLocked?: boolean; // agents
+  /** the agent that made this one: it gets no further into notes than that one, unless a rule names it */
+  maker?: Viewer;
   /**
    * An agent from another workspace, let in by an owner of both (a cross-workspace grant): it reaches
    * only this workspace's shared/ notes, at most as far as its grant says, whatever else the rules give.
@@ -86,8 +88,17 @@ export function cleanRulePath(p: string): string {
   return p.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
 }
 
-/** Paths compare case-insensitively: macOS and Windows file systems do. */
-const pathKey = (p: string) => cleanRulePath(p).toLowerCase();
+/**
+ * A path the way Mac and Windows disks compare it. One file answers to more than one spelling there:
+ * other capitals, accents written apart, "ſ" for "s", "ﬁ" for "fi". A rule is about the file, so it
+ * covers them all.
+ */
+export function pathKey(p: string): string {
+  const clean = cleanRulePath(p);
+  if (/^[\x00-\x7f]*$/.test(clean)) return clean.toLowerCase();
+  // down, up and down again folds letters that grow or have two small forms (ß, ς); a Mac keeps "ı" apart from "i"
+  return Array.from(clean.normalize("NFD"), (ch) => (ch === "ı" ? ch : ch.toLowerCase().toUpperCase().toLowerCase())).join("").normalize("NFC");
+}
 const depth = (key: string) => (key ? key.split("/").length : 0);
 
 /** Does a rule on `rulePath` cover `path` (the same note/folder or something inside it)? */
@@ -169,7 +180,10 @@ export function accessChecker(v: Viewer, rules: AccessRule[]): (path: string) =>
     .map((rule) => ({ rule, key: pathKey(rule.path), spec: specificity(v, rule.subject) }))
     .filter((r) => r.spec > 0)
     .sort((a, b) => depth(b.key) - depth(a.key) || b.spec - a.spec || Number(!!a.rule.builtin) - Number(!!b.rule.builtin) || MEMORY_LEVELS.indexOf(b.rule.level) - MEMORY_LEVELS.indexOf(a.rule.level));
-  const soul = v.actor.kind === "agent" && v.soulLocked ? soulPath(v.actor.id).toLowerCase() : null;
+  const soul = v.actor.kind === "agent" && v.soulLocked ? pathKey(soulPath(v.actor.id)) : null;
+  // the one that made it, the one that made that, and so on, each by its own rules
+  const above: ((path: string) => Decision)[] = [];
+  for (let m = v.maker; m; m = m.maker) above.push(accessChecker({ ...m, maker: undefined }, rules));
   return (path) => {
     const p = pathKey(path);
     // a visitor: shared/ only, never more than its grant
@@ -182,6 +196,15 @@ export function accessChecker(v: Viewer, rules: AccessRule[]): (path: string) =>
     if (v.actor.kind === "agent" && level === "manage") level = "edit";
     if (v.role === "guest" && atLeast(level, "edit")) level = "read";
     if (soul && p === soul && atLeast(level, "edit")) level = "read";
+    // what a rule for all agents opens to it goes no further than its maker, and where a person named its
+    // maker that holds for it too. A rule naming the agent itself, and its own teams' folders, stand.
+    if (hit.rule.subject.kind !== "agent")
+      for (const maker of above) {
+        const cap = maker(path);
+        const named = cap.rule?.subject.kind === "agent";
+        if ((named || hit.rule.subject.kind === "all_agents") && atLeast(level, cap.level)) level = cap.level;
+        if (named) break;
+      }
     return { level, rule: hit.rule };
   };
 }

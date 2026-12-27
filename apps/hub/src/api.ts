@@ -1,6 +1,6 @@
 import { registerModApi } from "./api-mods.ts";
 import { registerAgentShareApi } from "./api-agent-share.ts";
-import { DEVICE_KINDS, HOST_CONTROL_REMOVED, effectiveDeviceKind, roleChangeDenial, type DeviceKind } from "@bubble-ai/core";
+import { runsInVm, DEVICE_KINDS, HOST_CONTROL_REMOVED, effectiveDeviceKind, roleChangeDenial, type DeviceKind } from "@bubble-ai/core";
 import crypto from "node:crypto";
 import { currentMode, settleHarnessChoices } from "./harness-choices.ts";
 import fs from "node:fs";
@@ -19,6 +19,7 @@ import {
   accessChecker,
   atLeast,
   cleanRulePath,
+  pathKey,
   covers,
   soulPath,
   soulTemplate,
@@ -64,7 +65,7 @@ import {
 } from "@bubble-ai/core";
 import { HOOK_MAX_BODY, newHookToken } from "./team-starts.ts";
 import { HOOK_PATH } from "./reach.ts";
-import { VaultError, mentions as namesIn, notePath } from "@bubble-ai/vault";
+import { VaultError, mentions as namesIn, notePath, noteVersion } from "@bubble-ai/vault";
 import { handedTo } from "./memory.ts";
 import { MEMORY_KINDS } from "./profile.ts";
 import { MAX_ROUNDS } from "./discussions.ts";
@@ -105,10 +106,11 @@ import { registerRemoteMcp } from "./remote-mcp.ts";
 import { agentPolicy } from "./policy.ts";
 import { FEATURE_PRESET, createOrganization, registerOrgApi } from "./api-orgs.ts";
 import { agentDefaults, newAgentComputer, savedAgentDefaults } from "./agent-defaults.ts";
-import { HOME_KEY, homeDevice, simplePlacement, thinBlockers, thinDeviceProblem } from "./shared-computer.ts";
+import { HOME_KEY, homeDevice, sharedComputers, simplePlacement, thinBlockers, thinDeviceProblem } from "./shared-computer.ts";
 import { setAgentComputer } from "./agent-computer.ts";
 import { newAgentDeviceUse } from "./device-defaults.ts";
-import { askedByMaker, spawnRight } from "./spawn.ts";
+import { NoteReads } from "./note-reads.ts";
+import { askedByMaker, lowerAccess, noteRaised, passOnMade, spawnRight } from "./spawn.ts";
 import { greetNewAgent, registerSetupApi } from "./greeting.ts";
 import { registerSetupPicksApi } from "./setup-picks.ts";
 import { registerOnboardingApi } from "./api-onboarding.ts";
@@ -395,23 +397,29 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     return (p: string) => atLeast(check(p).level, "read");
   };
 
+  const noteReads = new NoteReads();
+
   /** Notes with a format of their own (souls, skills, what's remembered about people): no front matter is added. */
   const ownFormat = (p: string) => /^people\//i.test(p) || /(^|\/)SOUL\.md$/i.test(p) || /(^|\/)skills\/[^/]+\/SKILL\.md$/i.test(p);
 
   /** An agent's folder is its soul and skills, so one on someone's own device only takes changes from them (or itself). */
   const mayShape = (c: Caller, p: string) => {
-    const agent = store.agent(/^agents\/([^/]+)/.exec(p)?.[1] ?? "");
-    if (!agent || agent.workspaceId !== c.workspaceId || (c.actor.kind === "agent" && c.actor.id === agent.id)) return true;
+    const agent = covers("agents", p) ? store.agents(c.workspaceId).find((a) => covers(`agents/${a.id}`, p)) : undefined;
+    if (!agent || (c.actor.kind === "agent" && c.actor.id === agent.id)) return true;
     const owner = deviceOwnerOf(agent);
     return !owner || owner === requesterOf(c);
   };
 
-  /** Validate a note path and require at least `need` on it. Returns the normalized path. */
-  function noteFor(c: Caller, raw: string, need: MemoryLevel, reply: FastifyReply): string | null {
+  /**
+   * Validate a note path and require at least `need` on it. Returns the path as it is on disk.
+   * `rename`: a new name for a note, which stays as typed (it may only change capitals).
+   */
+  function noteFor(c: Caller, raw: string, need: MemoryLevel, reply: FastifyReply, rename = false): string | null {
     let p: string;
     try {
-      p = notePath(raw);
-      vaultOf(c).resolve(p);
+      const typed = notePath(raw);
+      p = vaultOf(c).onDisk(typed);
+      if (rename) p = [...p.split("/").slice(0, -1), typed.split("/").pop()].join("/");
     } catch {
       reply.code(400).send({ error: "invalid path" });
       return null;
@@ -427,11 +435,10 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   }
 
   /** A folder or note path for an access rule ("" is the whole vault). */
-  function rulePathFor(raw: string, reply: FastifyReply): string | null {
+  function rulePathFor(c: Caller, raw: string, reply: FastifyReply): string | null {
     const p = cleanRulePath(raw);
     try {
-      if (p) hub.vaults.primary.resolve(p);
-      return p;
+      return p && vaultOf(c).onDisk(p);
     } catch {
       reply.code(400).send({ error: "invalid path" });
       return null;
@@ -529,7 +536,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   };
 
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
-    if (err instanceof VaultError) return reply.code(err.status).send({ error: err.message });
+    if (err instanceof VaultError) return reply.code(err.status).send({ error: err.message, ...(err.details ? { details: err.details } : {}) });
     const status = err.statusCode ?? 500;
     if (status >= 500) app.log.error(err);
     reply.code(status).send({ error: status >= 500 ? "internal error" : err.message });
@@ -1441,7 +1448,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
    * An agent makes an agent: a lead creating someone its team needs, or an agent a lead made
    * making a sub-agent (Settings → Agents switches both on; spawnRight says who may). The new agent
    * uses the organization's defaults, answers the person its maker works for, and joins the chart
-   * of the channel its maker is working in, under its maker.
+   * of the channel its maker is working in, under its maker. It never does more than its maker:
+   * no higher access, the same computer and app settings, no screen or notes its maker doesn't have.
    */
   app.post("/api/agents/spawn", async (req, reply) => {
     const c = need(req, reply);
@@ -1457,32 +1465,48 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!/^[a-z]/.test(handle)) handle = `a-${handle}`.slice(0, 32);
     for (let n = 2; store.agentByHandle(c.workspaceId, handle); n++) handle = `${handle.replace(/-\d+$/, "")}-${n}`;
     const defaults = agentDefaults(store, c.workspaceId);
-    const harness = defaults.harness ?? maker.harness;
-    // a person's device only when it's shared, or theirs and this is their work; else where its maker runs
     const requester = requesterOf(c) ?? maker.settings.createdBy ?? null;
-    const node = defaults.nodeId ? store.node(defaults.nodeId) : undefined;
-    let nodeId = node && (node.shared || !node.ownerId || node.ownerId === requester) ? node.id : maker.nodeId;
+    // where its maker runs, whatever the default says: another device is more than its maker reaches
+    const nodeId = maker.nodeId;
+    const boxed = hub.runsInComputer(maker);
+    // what a person set on the maker's app (no network, no web search) holds for the new one, so it uses that app
+    const { mode, harnessSettings } = maker.settings;
+    const picked = !!(mode || harnessSettings);
+    let harness = defaults.harness ?? maker.harness;
+    if (picked || (defaults.nodeId && defaults.nodeId !== nodeId) || (boxed && !runsInVm(harness))) harness = maker.harness;
     const policy = agentPolicy(hub, c.workspaceId);
     let settings: Record<string, unknown> = {
       respondTo: "me",
-      access: policy.defaultAccess,
+      access: lowerAccess(policy.defaultAccess, maker.settings.access ?? "edit"),
+      ...(maker.settings.subAgents === false ? { subAgents: false } : {}),
+      ...(maker.settings.soulLocked ? { soulLocked: true } : {}),
+      ...(maker.settings.waitsForDevice ? { waitsForDevice: true } : {}),
       ...(requester ? { createdBy: requester } : {}),
       parentAgentId: maker.id,
       madeDepth: right.depth,
       appearance: freshBubbleLook(store.agents(c.workspaceId).map((a) => a.settings.appearance ?? {})),
       ...(body.role.trim() ? { role: body.role.trim() } : {}),
     };
+    if (picked) {
+      // less access than its maker drops a mode that counted as more
+      const access = settings.access as AgentSettings["access"];
+      const settled = access === (maker.settings.access ?? "edit") ? null : settleHarnessChoices(maker.settings, { access }, hub.catalogFor(maker));
+      settings = { ...settings, mode, harnessSettings, ...(settled && !("error" in settled) ? settled.settings : {}) };
+    }
     let computerId: string | null = null;
     // what the defaults say (its device directly, unless an owner picked otherwise); the shared
     // computer only for an owner's work, a member's gets its own
     const forOwner = !!requester && store.role(c.workspaceId, requester) === "owner";
-    const choice = newAgentComputer(defaults.computer, forOwner);
-    if (choice === "shared") {
+    const choice = maker.settings.headless ? "none" : newAgentComputer(defaults.computer, forOwner);
+    const shared = sharedComputers(store, c.workspaceId).some((x) => x.id === maker.computerId) ? maker.computerId : null;
+    if (shared && (choice === "shared" || boxed)) {
+      computerId = shared;
+      if (boxed) settings = { runIn: "computer", ...settings };
+    } else if (choice === "shared" && !boxed) {
+      // where any new agent works; one on another device would bring its AI there, which its maker can't reach
       const placed = simplePlacement(hub, c.workspaceId, requester);
-      if (placed.computerId) {
-        nodeId = placed.nodeId;
-        computerId = placed.computerId;
-      } else settings = { ...settings, waitsForShared: true };
+      if (placed.computerId && placed.nodeId === nodeId) computerId = placed.computerId;
+      else if (maker.settings.waitsForShared) settings = { ...settings, waitsForShared: true };
     }
     // never on a thin device, whatever the defaults or its maker's device say: checked here, before
     // a VM or the agent is made (nothing below waits, so nothing can change in between)
@@ -1491,16 +1515,24 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const caps = nodeId ? store.nodeCapabilities(nodeId) : null;
     if (computerId) {
       // placed on the shared computer above
-    } else if (choice === "own-vm" && nodeId && caps?.vm.ok) {
+    } else if ((choice === "own-vm" || boxed) && nodeId && caps?.vm.ok) {
       const size = VM_SIZES[computerDefaults(hub, c.workspaceId).vmSize];
       const comp = store.createComputer({ workspaceId: c.workspaceId, name: `${body.name}'s computer`.slice(0, 80), kind: "vm", nodeId, config: { cpus: size.cpus, memoryGb: size.memoryGb }, status: "starting" });
       hub.computers.startInBackground(comp);
       computerId = comp.id;
       settings = { runIn: "computer", ...settings };
+    } else if (boxed) {
+      // no computer of its own to be had: it works in its maker's, never loose on the device
+      computerId = maker.computerId;
+      settings = { runIn: "computer", ...settings };
     } else if (choice === "none") settings = { headless: true, ...settings };
     else if (choice === "device" && savedAgentDefaults(store, c.workspaceId).computer === "device") settings = { noShared: true, ...settings };
     const created = store.createAgent({ workspaceId: c.workspaceId, handle, name: body.name, harness, model: harness === defaults.harness ? defaults.model : maker.model, nodeId: nodeId ?? null, computerId, instructions: body.instructions });
     const agent = store.updateAgent(created.id, { settings: settings as never })!;
+    // a password its maker was told No about is a No for it too, shown to the person like any other
+    hub.vaultItems.inheritBlocks(c.workspaceId, maker.id, agent.id);
+    // an app switched off for its maker is off for it
+    if (hub.apple.settings(c.workspaceId).offAgentIds.includes(maker.id)) hub.apple.setAgent(c.workspaceId, agent.id, false);
     const general = store.channelByName(c.workspaceId, "general");
     if (general) store.addChannelMember(general.id, { kind: "agent", id: agent.id });
     await vaultOf(c).write(soulPath(agent.id), soulTemplate(agent.name, agent.handle), commitAuthor(c), `Create soul for @${agent.handle}`);
@@ -1528,7 +1560,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // it says hello to the person it works for, with its role on the chart known by now
     greetNewAgent(hub, agent, requester);
     hub.broadcast(c.workspaceId, { type: "agents_changed" });
-    return agentView(store.agent(agent.id)!);
+    // told to its maker, so it doesn't count on the new one for what it can't do itself
+    const note = agent.settings.access === "read-only" && maker.settings.access === "read-only" ? "It has the same limits as you: it's Read only, so it can't change files either. Only a person can give it more." : "It has the same limits as you, or tighter ones: it can't do anything you can't. Only a person can give it more.";
+    return { ...agentView(store.agent(agent.id)!), note };
   });
 
   /**
@@ -1783,6 +1817,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const updated = store.updateAgent(agent.id, body as Parameters<typeof store.updateAgent>[1])!;
     // set lower, or moved away: the device doesn't keep full access for it
     hub.fullAccess.settle(agent, updated);
+    if (c.actor.kind === "user") noteRaised(hub, agent);
     // set by hand: back to "ask" keeps asking after a yes (asked once per device otherwise)
     if (c.actor.kind === "user") for (const [nodeId, was, how] of devicesSet) hub.deviceUse.ownerSet(agent.id, nodeId, was, how);
     hub.broadcast(c.workspaceId, { type: "agents_changed" });
@@ -1809,6 +1844,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       if (failed) hub.flows.taskFinished(failed, null);
     }
     revokeSubjectTokens(db, "agent", agent.id);
+    passOnMade(hub, agent);
     store.removeRulesFor(c.workspaceId, { kind: "agent", id: agent.id });
     store.deleteAgent(agent.id);
     hub.fullAccess.settle(agent, null);
@@ -2810,19 +2846,23 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // a handoff (memory_handoff) leaves the reader's "Handed to you" list once it's opened
     if (c.actor.kind === "agent" && !c.visit && note.frontmatter.type === "handoff") store.markHandoffRead(c.actor.id, note.path);
     const canRead = readable(c);
-    return { ...note, access: memory(c)(p).level, backlinks: vaultOf(c).backlinks(note.path, canRead), outgoing: vaultOf(c).linksOut(note.path, canRead), editedBy: last?.author ?? null, editedAt: last?.date ?? null };
+    const version = noteVersion(note.content);
+    if (c.actor.kind === "agent") noteReads.saw(c.actor.id, runOf(c, req)?.id, p, version);
+    return { ...note, version, access: memory(c)(p).level, backlinks: vaultOf(c).backlinks(note.path, canRead), outgoing: vaultOf(c).linksOut(note.path, canRead), editedBy: last?.author ?? null, editedAt: last?.date ?? null };
   });
 
   app.put("/api/vault/note", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
-    const body = parse(z.object({ path: z.string().min(1), content: z.string().max(2_000_000), message: z.string().max(200).optional() }), req.body, reply);
+    const body = parse(z.object({ path: z.string().min(1), content: z.string().max(2_000_000), message: z.string().max(200).optional(), version: z.number().int().min(0).optional() }), req.body, reply);
     const p = body && noteFor(c, body.path, "edit", reply);
     if (!body || !p) return;
     // agents get front matter filled in, a link when the note links nothing, and hints back (similar notes, names to link);
     // a new note repeating one, or one holding a secret, is refused. People's edits are saved as typed
     if (c.actor.kind === "agent") return agentSave(c, req, reply, p, body.content, { message: body.message });
-    return vaultOf(c).write(p, body.content, commitAuthor(c), body.message);
+    // the iPhone app and pages opened before an update say they're making a note only in the message
+    const ifVersion = body.version ?? (body.message === `Create ${body.path}` ? 0 : undefined);
+    return vaultOf(c).write(p, body.content, commitAuthor(c), body.message, { ifVersion });
   });
 
   app.post("/api/vault/append", async (req, reply) => {
@@ -2838,11 +2878,22 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   /** An agent's memory_write or memory_append: no secrets, guarded against duplicates and islands, noted for its run. */
   async function agentSave(c: Caller, req: FastifyRequest, reply: FastifyReply, p: string, text: string, opts: { append?: boolean; message?: string }) {
     if (holdsSecret(text)) return reply.code(400).send({ error: NO_SECRETS });
-    // a visiting agent's run belongs to its own workspace, so it isn't credited with notes saved here
-    const run = c.visit ? undefined : hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
-    const saved = await vaultOf(c).save(p, text, commitAuthor(c), { ...opts, message: hub.autoMemory.commitMessage(run, p, opts.message), fill: !ownFormat(p), allow: readable(c), guard: true });
+    const run = runOf(c, req);
+    // written from what it read last: whatever somebody added since would be gone
+    const ifVersion = opts.append ? undefined : noteReads.last(c.actor.id, run?.id, p);
+    const saved = await vaultOf(c)
+      .save(p, text, commitAuthor(c), { ...opts, message: hub.autoMemory.commitMessage(run, p, opts.message), fill: !ownFormat(p), allow: readable(c), guard: true, ifVersion })
+      .catch((e) => {
+        throw e instanceof VaultError && e.status === 409 && e.changed ? new VaultError("This note changed since you read it, so nothing was saved. memory_read it again, then memory_write it with your change and theirs (or add yours with memory_append).", 409) : e;
+      });
+    if (!opts.append) noteReads.saw(c.actor.id, run?.id, p, saved.version);
     hub.autoMemory.saved(run?.id, saved.path);
     return saved;
+  }
+
+  /** The run an agent's request belongs to. A visiting agent's belongs to its own workspace, so it isn't credited with notes here. */
+  function runOf(c: Caller, req: FastifyRequest) {
+    return c.visit ? undefined : hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
   }
 
   app.post("/api/vault/move", async (req, reply) => {
@@ -2850,7 +2901,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const body = parse(z.object({ from: z.string().min(1), to: z.string().min(1) }), req.body, reply);
     const from = body && noteFor(c, body.from, "edit", reply);
-    const to = from && noteFor(c, body.to, "edit", reply);
+    const to = from && noteFor(c, body.to, "edit", reply, true);
     if (!from || !to) return;
     // links to it are updated in the notes the mover may edit; the rest are named (if they can see them)
     const check = memory(c);
@@ -3121,7 +3172,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.get("/api/access", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
-    const path = rulePathFor((req.query as { path?: string }).path ?? "", reply);
+    const path = rulePathFor(c, (req.query as { path?: string }).path ?? "", reply);
     if (path === null) return;
     const rules = hub.access.rules(c.workspaceId);
     const mine = accessChecker(c.viewer, rules)(path).level;
@@ -3150,7 +3201,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
         const via = applying.filter((r) => subjectKey(r.subject) === subjectKey(s)).sort((a, b) => depth(b) - depth(a) || Number(!!a.builtin) - Number(!!b.builtin))[0] ?? null;
         return { subject: s, level: via?.level ?? "none", via };
       }),
-      rules: applying.filter((r) => !r.builtin && cleanRulePath(r.path).toLowerCase() === path.toLowerCase()),
+      rules: applying.filter((r) => !r.builtin && pathKey(r.path) === pathKey(path)),
     };
   });
 
@@ -3160,7 +3211,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const body = parse(z.object({ path: z.string().max(500), subject: SUBJECT, level: LEVEL, startup: z.boolean().default(false) }), req.body, reply);
     if (!body) return;
-    const path = rulePathFor(body.path, reply);
+    const path = rulePathFor(c, body.path, reply);
     if (path === null) return;
     if (!atLeast(memory(c)(path).level, "manage")) return reply.code(403).send({ error: `you can't change who has access to ${path || "the vault"}` });
     // a team is named by its channel: "#web" and "web" are the same
@@ -3208,7 +3259,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const body = parse(z.object({ path: z.string().max(500), with: z.string().trim().min(1).max(100) }), req.body, reply);
     if (!body) return;
-    const path = rulePathFor(body.path, reply);
+    const path = rulePathFor(c, body.path, reply);
     if (path === null) return;
     const shared = shareWith(c, path, body.with);
     return "error" in shared ? reply.code(shared.status).send({ error: shared.error }) : shared.rule;
@@ -3351,8 +3402,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     hub.computers.trackSession(socket, ticket);
     socket.on("close", () => hub.computers.viewerGone(comp, ticket));
     if (transport !== "vnc") hub.computers.addFrameViewer(comp, socket, ticket.userId);
-    else if (comp.kind === "orgo") hub.computers.openOrgoRelay(comp, socket);
-    else hub.computers.openTunnel(comp, socket, ticket.code, ticket.screen);
+    else if (comp.kind === "orgo") hub.computers.openOrgoRelay(comp, socket, ticket.userId);
+    else hub.computers.openTunnel(comp, socket, ticket.userId, ticket.code, ticket.screen);
   });
 
   /** A terminal (the Code mod): a one-time ticket from POST /api/computers/:id/terminal; the pane's size rides along. */

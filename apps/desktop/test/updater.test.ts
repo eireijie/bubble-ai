@@ -440,6 +440,7 @@ describe("update request deadlines", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "wisp-updater-"));
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => [] })));
     vi.stubEnv("APPIMAGE", "/Bubble AI.AppImage");
+    vi.stubGlobal("process", { ...process, platform: "linux" });
     try {
       const notify = vi.fn();
       const app = { isPackaged: true, getPath: () => root, getVersion: () => "0.0.1" };
@@ -466,6 +467,7 @@ describe("update request deadlines", () => {
     vi.stubGlobal("fetch", fetch);
     // on Linux the updater only runs for AppImage builds, so CI needs to look like one
     vi.stubEnv("APPIMAGE", "/Bubble AI.AppImage");
+    vi.stubGlobal("process", { ...process, platform: "linux" });
     try {
       const app = { isPackaged: true, getPath: () => root, getVersion: () => "0.0.1" };
       const u = updater.createUpdater({ app, refresh: vi.fn(), log: vi.fn(), notify: vi.fn() });
@@ -475,5 +477,27 @@ describe("update request deadlines", () => {
       await u.check();
       expect(fetch).toHaveBeenCalledTimes(2);
     } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+
+describe("Linux package-managed updates", () => {
+  it("reports unsupported before and after a check without making a release request", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    vi.stubEnv("APPIMAGE", "");
+    vi.stubGlobal("process", { ...process, platform: "linux" });
+    try {
+      const notify = vi.fn();
+      const u = updater.createUpdater({ app: { isPackaged: true, getPath: () => os.tmpdir(), getVersion: () => "0.2.0-beta.7" }, refresh: vi.fn(), log: vi.fn(), notify });
+      const initial = u.status();
+      expect(initial.state).toBe("unsupported");
+      expect(initial.detail).toContain("package manager");
+      expect(initial.detail).toContain("only the AppImage can update itself");
+      expect(initial.detail).toContain(".deb installs do not update themselves");
+      expect(await u.checkQuietly()).toEqual(initial);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
   });
 });

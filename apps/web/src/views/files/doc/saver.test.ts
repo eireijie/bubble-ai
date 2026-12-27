@@ -220,3 +220,137 @@ describe("drafts on this device", () => {
     expect(readDraft("k", { getItem: () => '{"text":1}' })).toBeNull();
   });
 });
+
+describe("nothing lost or scrambled", () => {
+  const draftOf = (t: ReturnType<typeof setup>) => structuredClone(t.kept());
+  /** open again on this device, on what the server has now */
+  const reopen = (t: ReturnType<typeof setup>, draft: Draft | null, states: SaveState[] = []) => {
+    let kept = draft;
+    const s = new Saver({ save: t.save, load: async () => ({ ...t.server }), keep: (d) => (kept = d), apply: () => {}, state: (x) => states.push(x) }, { ...t.server }, draft);
+    return { s, kept: () => kept };
+  };
+  const mine = start.replace("Two.", "Mine.");
+  const theirs = start.replace("Two.", "Theirs.");
+
+  it("keeps the draft's own version with a waiting choice, so a reload asks again", async () => {
+    const t = setup();
+    t.theirs(theirs);
+    const first = reopen(t, { text: mine, base: start, version: 1 });
+    expect(first.s.status).toBe("conflict");
+    first.s.edit(`${mine}!`);
+    expect(first.kept()).toMatchObject({ base: start, version: 1 });
+    const again = reopen(t, structuredClone(first.kept()));
+    await wait(5000);
+    expect(again.s.status).toBe("conflict");
+    expect(t.server.text).toBe(theirs);
+  });
+
+  it("notes what's being sent before it goes, and drops the time when it fails", async () => {
+    const t = setup();
+    const s = t.make();
+    let during: Draft | null = null;
+    t.save.mockImplementationOnce(async () => {
+      during = draftOf(t);
+      throw Object.assign(new Error("no"), { status: 0 });
+    });
+    vi.setSystemTime(5_000_000);
+    s.edit(`${start}x`);
+    await wait(1100);
+    expect(during).toMatchObject({ sent: `${start}x`, sentAt: expect.any(Number) });
+    expect(t.kept()).toMatchObject({ sent: `${start}x` });
+    expect(t.kept()?.sentAt).toBeUndefined();
+  });
+
+  it("knows its own save when the page closed while it was on its way", async () => {
+    const t = setup();
+    t.server.text = `${start}one two`;
+    t.server.version = 2;
+    const { s } = reopen(t, { text: `${start}one two three`, base: start, version: 1, sent: `${start}one two`, sentAt: Date.now() });
+    expect(s.status).not.toBe("conflict");
+    await wait(10);
+    expect(t.server.text).toBe(`${start}one two three`);
+  });
+
+  it("drops a draft the server already has all of", async () => {
+    const t = setup();
+    t.theirs(mine.replace("One.", "Theirs."));
+    const { s, kept } = reopen(t, { text: mine, base: start, version: 1 });
+    await wait(10);
+    expect([s.status, s.dirty, kept()]).toEqual(["saved", false, null]);
+    expect(t.save).not.toHaveBeenCalled();
+  });
+
+  it("asks before putting back words sent long ago that someone took out", async () => {
+    const t = setup();
+    t.server.version = 3;
+    const draft = { text: `${start}secret`, base: start, version: 1, sent: `${start}secret`, sentAt: Date.now() - 61_000 };
+    const { s, kept } = reopen(t, draft);
+    await s.remote();
+    await s.retry();
+    await wait(5000);
+    expect(s.status).toBe("conflict");
+    expect(t.server.text).toBe(start);
+    // and again after another reload, whatever the versions say
+    expect(reopen(t, structuredClone(kept())).s.status).toBe("conflict");
+    await s.resolve("mine");
+    expect(t.server.text).toBe(`${start}secret`);
+  });
+
+  it("just saves words sent a moment ago that haven't arrived", async () => {
+    const t = setup();
+    const { s } = reopen(t, { text: `${start}x`, base: start, version: 1, sent: `${start}x`, sentAt: Date.now() - 2000 });
+    await wait(10);
+    expect([s.status, t.server.text]).toEqual(["saved", `${start}x`]);
+  });
+
+  it.each([
+    ["the next try gets through", false],
+    ["the next try can't get through either", true],
+  ])("never asks about your own words after a lost answer, when %s", async (_, down) => {
+    const t = setup();
+    const s = t.make();
+    t.save.mockImplementationOnce(async (text) => {
+      t.theirs(text);
+      throw Object.assign(new Error("lost"), { status: 0 });
+    });
+    s.edit(start.replace("Two.", "Two. one"));
+    await wait(1100);
+    if (down) t.offline(true);
+    s.edit(start.replace("Two.", "Two. one two"));
+    await wait(3000);
+    t.offline(false);
+    await wait(61_000);
+    expect(t.states).not.toContain("conflict");
+    expect(t.server.text).toBe(start.replace("Two.", "Two. one two"));
+    expect(t.kept()).toBeNull();
+  });
+
+  it.each(["mine", "theirs", "both"] as const)("keeps what is typed while 'keep %s' is being saved", async (choice) => {
+    const t = setup();
+    const s = t.make();
+    s.edit(mine);
+    t.theirs(theirs);
+    await wait(1100);
+    t.save.mockImplementationOnce(async (text) => {
+      s.edit(`${mine}\nTyped meanwhile.\n`);
+      t.theirs(text);
+      return { version: t.server.version };
+    });
+    await s.resolve(choice);
+    expect(s.text).toContain("Typed meanwhile.");
+    await wait(1100);
+    expect(t.server.text).toBe(s.text);
+    expect([s.status, t.kept()]).toEqual(["saved", null]);
+  });
+
+  it("says note for a note", async () => {
+    for (const status of [404, 403]) {
+      const messages: (string | undefined)[] = [];
+      const s = new Saver({ noun: "note", save: async () => Promise.reject(Object.assign(new Error("no"), { status })), load: async () => ({ text: "", version: 1 }), keep: () => {}, apply: () => {}, state: (_, m) => messages.push(m) }, { text: "", version: 1 });
+      s.edit("x");
+      await s.flush();
+      expect(messages.at(-1)).toContain("note");
+      expect(messages.at(-1)).not.toContain("doc");
+    }
+  });
+});

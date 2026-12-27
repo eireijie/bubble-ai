@@ -2,6 +2,7 @@ import type { Agent, Computer } from "@bubble-ai/core";
 import { ComputerError } from "./computers.ts";
 import { filesOpen } from "./device-use.ts";
 import type { Hub } from "./hub.ts";
+import { noteRaised } from "./spawn.ts";
 import { homeDevice, mayShareOnDemand, sharedComputer, sharedComputers, sharedHost, sharedPrincipal } from "./shared-computer.ts";
 
 /**
@@ -270,6 +271,7 @@ export function setAgentComputer(hub: Hub, agentId: string, pick: ComputerPick, 
     // no screen at all: not its own, and none of a person's computers either
     store.updateAgent(a.id, { computerId: null, settings: { ...base, useDevices: undefined, headless: true } });
   }
+  noteRaised(hub, a);
   hub.broadcast(ws, { type: "agents_changed" });
   return store.agent(a.id)!;
 }

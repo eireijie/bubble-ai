@@ -27,6 +27,7 @@ const { Discovery, JoinClient } = require("./join.cjs");
 const { createRemoval, WORD: REMOVAL_WORD } = require("./removal.cjs");
 const { onOrigin, isPage, mainFrameUrl, isRemoteDesktopLink, isObsidianLink } = require("./trust.cjs");
 const downloads = require("./downloads.cjs");
+const { createQuitSave } = require("./quit-save.cjs");
 const { createListenBridge, helperPath } = require("./listen.cjs");
 const { handsPath } = require("./hands.cjs");
 
@@ -197,6 +198,8 @@ function createWindow() {
     e.preventDefault();
     win.setTitle(title.replaceAll("Bubble AI", identity.name));
   });
+  // already given time to save (quit-save.cjs): what's left is kept on this device, so don't stay open for it
+  win.webContents.on("will-prevent-unload", (e) => { if (quitting) e.preventDefault(); });
   // closing the window keeps Bubble AI (and its hub and device) running from the menu bar
   win.on("close", (e) => {
     if (quitting) return;
@@ -1386,8 +1389,13 @@ app.whenReady().then(async () => {
 
 app.on("activate", () => { if (startupComplete) showWindow(); });
 app.on("window-all-closed", () => {}); // stays in the menu bar
+const holdQuit = createQuitSave({
+  page: () => (mainWin() && onOrigin(win.webContents.getURL(), hubOrigin) ? win.webContents : null),
+  quit: () => app.quit(),
+});
 app.on("before-quit", (event) => {
   if (removalRunning) return event.preventDefault();
+  if (!removing && holdQuit(event)) return;
   if (!removing && updater.installOnQuit(event)) return;
   quitting = true;
   discovery.cancel();

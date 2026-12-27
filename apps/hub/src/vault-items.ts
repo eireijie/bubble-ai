@@ -4,6 +4,7 @@ import type { Hub } from "./hub.ts";
 import { LoginError } from "./logins.ts";
 import { Redactor, hostAllowed, hostOf, totpCode, totpSecretOf } from "./redact.ts";
 import { shareOnDemand } from "./shared-computer.ts";
+import { madeBy } from "./spawn.ts";
 
 /**
  * Bubble AI's own Vault: logins, app keys and settings, and private notes, sealed on the server with
@@ -252,10 +253,23 @@ export class VaultItems {
     return !!this.db.prepare("SELECT 1 FROM vault_blocks WHERE workspace_id = ? AND item_ref = ? AND agent_id = ?").get(workspaceId, ref, agentId);
   }
 
-  /** A person says this agent may never use the item: any grant goes, and it can't ask. */
+  /**
+   * A person says this agent may never use the item: any grant goes, and it can't ask. The same for
+   * the agents it made, except one a person gave the item to.
+   */
   block(workspaceId: string, ref: string, name: string, agentId: string, by: { kind: "user"; id: string }) {
     const agent = this.hub.store.agent(agentId);
     if (!agent || agent.workspaceId !== workspaceId) throw new VaultError("no such agent", 404);
+    this.deny(workspaceId, ref, name, agentId, by);
+    for (const kid of madeBy(this.hub, workspaceId, agentId)) if (!this.allowed(workspaceId, ref, kid)) this.deny(workspaceId, ref, name, kid, by);
+  }
+
+  /** A new agent starts with the No's of the one that made it. */
+  inheritBlocks(workspaceId: string, makerId: string, agentId: string) {
+    this.db.prepare("INSERT OR IGNORE INTO vault_blocks (workspace_id, item_ref, agent_id, blocked_by, blocked_at) SELECT workspace_id, item_ref, ?, blocked_by, blocked_at FROM vault_blocks WHERE workspace_id = ? AND agent_id = ?").run(agentId, workspaceId, makerId);
+  }
+
+  private deny(workspaceId: string, ref: string, name: string, agentId: string, by: { kind: "user"; id: string }) {
     this.revoke(workspaceId, ref, name, agentId, by);
     const added = this.db.prepare("INSERT OR IGNORE INTO vault_blocks (workspace_id, item_ref, agent_id, blocked_by, blocked_at) VALUES (?, ?, ?, ?, ?)").run(workspaceId, ref, agentId, by.id, now());
     if (added.changes) this.audit(workspaceId, ref, name, "denied", agentId, by, "set to No");

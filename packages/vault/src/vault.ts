@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { watch as watchDir, type FSWatcher } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, realpathSync, watch as watchDir, writeFileSync, type FSWatcher } from "node:fs";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -12,6 +13,9 @@ const exec = promisify(execFile);
 /** Who edits made outside Bubble AI (in Obsidian, an editor, a git pull on the hub's machine) are credited to. */
 export const OUTSIDE_AUTHOR: CommitAuthor = { name: "Edited in Obsidian", email: "obsidian@localhost" };
 const BUBBLE_AUTHOR: CommitAuthor = { name: "Bubble AI", email: "wisp@localhost" };
+
+/** Which text of a note this is: a save names the one it started from, so it can't drop what was written since. */
+export const noteVersion = (content: string) => parseInt(createHash("sha256").update(content).digest("hex").slice(0, 13), 16);
 
 /** Folders that belong to tools (.git, .obsidian, .trash), never notes. */
 export const isHiddenPath = (p: string) => p.replace(/\\/g, "/").split("/").some((s) => s.startsWith("."));
@@ -90,6 +94,8 @@ export class Vault {
   /** the commit the search index is up to date with */
   private indexedHead: string | null = null;
   private authored = new Map<string, string>();
+  /** notes being added to, each with the last one waiting its turn */
+  private turns = new Map<string, Promise<void>>();
 
   constructor(
     readonly root: string,
@@ -155,6 +161,27 @@ export class Vault {
     return abs;
   }
 
+  /**
+   * The path of a note or folder as the disk spells it. On a Mac or Windows one file answers to many
+   * spellings (other capitals, accents written apart, SECRET~1.md); who may open it, its place in the
+   * index and its history all go by this one. What isn't there yet keeps the name it was given.
+   */
+  onDisk(rel: string): string {
+    const typed = path.relative(path.resolve(this.root), this.resolve(rel)).split(path.sep);
+    for (let n = typed.length; n > 0; n--) {
+      let there: string;
+      try {
+        there = path.relative(realpathSync.native(this.root), realpathSync.native(path.join(this.root, ...typed.slice(0, n))));
+      } catch {
+        continue; // not there: its folder may be
+      }
+      // a link that leads out of the vault keeps the name it has here
+      if (there.startsWith("..") || path.isAbsolute(there)) break;
+      return [...there.split(path.sep).filter(Boolean), ...typed.slice(n)].join("/");
+    }
+    return typed.join("/");
+  }
+
   async read(rel: string): Promise<Note> {
     const p = notePath(rel);
     let raw: string;
@@ -172,28 +199,68 @@ export class Vault {
   /** Applied to every note before it's saved (the hub hides known secrets with it); by default nothing changes. */
   redact: (text: string) => string = (t) => t;
 
-  async write(rel: string, content: string, author: CommitAuthor, message?: string): Promise<NoteMeta> {
+  /**
+   * `ifVersion` is the noteVersion() of the text the writer started from (0: it's a new note and must
+   * not replace one). Left out, the text is saved over whatever is there.
+   */
+  async write(rel: string, content: string, author: CommitAuthor, message?: string, opts: { ifVersion?: number } = {}): Promise<NoteMeta & { version: number }> {
     content = this.redact(content);
     const p = notePath(rel);
     const abs = this.resolve(p);
     return this.saving([p], async () => {
       await fs.mkdir(path.dirname(abs), { recursive: true });
-      await fs.writeFile(abs, content, "utf8");
+      // checked and written without a pause, so two writers can't both win
+      if (opts.ifVersion !== undefined) this.unchanged(p, abs, content, opts.ifVersion);
+      writeFileSync(abs, content, "utf8");
       const meta = this.indexNote(p, content, Date.now());
       await this.commit([p], author, message ?? `Update ${p}`);
-      return meta;
+      return { ...meta, version: noteVersion(content) };
     });
   }
 
-  async append(rel: string, text: string, author: CommitAuthor): Promise<NoteMeta> {
-    let existing = "";
+  private unchanged(p: string, abs: string, content: string, ifVersion: number) {
+    let now: string | null = null;
     try {
-      existing = (await this.read(rel)).content;
-    } catch (e) {
-      if (!(e instanceof VaultError && e.status === 404)) throw e;
+      now = readFileSync(abs, "utf8");
+    } catch {}
+    if (ifVersion === 0) {
+      // "plans" is "Plans" too: on a Mac they are one file
+      const there = this.list().find((n) => n.path.toLowerCase() === p.toLowerCase())?.path ?? (now === null ? null : p);
+      if (there) throw new VaultError(`There's already a note called ${basename(there)} in this folder.`, 409, there, there === p);
+    } else if (now !== null && now !== content && noteVersion(now) !== ifVersion) {
+      throw new VaultError("This note changed since you opened it. Load it again, then save.", 409, undefined, true);
     }
-    const sep = existing && !existing.endsWith("\n") ? "\n" : "";
-    return this.write(rel, existing + sep + text + (text.endsWith("\n") ? "" : "\n"), author, `Append to ${notePath(rel)}`);
+  }
+
+  async append(rel: string, text: string, author: CommitAuthor): Promise<NoteMeta> {
+    return this.adding(rel, async () => {
+      const old = await this.existing(rel);
+      const sep = old && !old.content.endsWith("\n") ? "\n" : "";
+      return this.write(rel, (old?.content ?? "") + sep + text + (text.endsWith("\n") ? "" : "\n"), author, `Append to ${notePath(rel)}`, { ifVersion: old ? noteVersion(old.content) : 0 });
+    });
+  }
+
+  private existing(rel: string): Promise<Note | null> {
+    return this.read(rel).catch((e) => {
+      if (e instanceof VaultError && e.status === 404) return null;
+      throw e;
+    });
+  }
+
+  /** Several may add to one note at the same moment: each waits its turn, and if it's saved over in between adds to what's there then. */
+  private adding<T>(rel: string, add: () => Promise<T>): Promise<T> {
+    const key = notePath(rel).toLowerCase();
+    const attempt = (left: number): Promise<T> =>
+      add().catch((e) => {
+        if (left && e instanceof VaultError && e.changed) return attempt(left - 1);
+        throw e;
+      });
+    const mine = (this.turns.get(key) ?? Promise.resolve()).then(() => attempt(10));
+    const over: Promise<void> = mine.then(() => {}, () => {}).then(() => {
+      if (this.turns.get(key) === over) this.turns.delete(key);
+    });
+    this.turns.set(key, over);
+    return mine;
   }
 
   /**
@@ -202,18 +269,21 @@ export class Vault {
    * saves the text as given; `allow` limits the hints to notes the writer can read. `guard`
    * keeps the graph tidy: a new note that repeats an existing one is refused (409, naming the
    * note to update), and a note that links to nothing gets a "Related:" line to its closest notes.
+   * `ifVersion`: as in write(); left out, only a save made while this one was being prepared is refused.
    */
   async save(
     rel: string,
     text: string,
     author: CommitAuthor,
-    opts: { append?: boolean; message?: string; fill?: boolean; allow?: (path: string) => boolean; today?: string; guard?: boolean } = {},
-  ): Promise<NoteMeta & SaveHints> {
+    opts: { append?: boolean; message?: string; fill?: boolean; allow?: (path: string) => boolean; today?: string; guard?: boolean; ifVersion?: number } = {},
+  ): Promise<NoteMeta & SaveHints & { version: number }> {
+    if (opts.append) return this.adding(rel, () => this.saveOnce(rel, text, author, opts));
+    return this.saveOnce(rel, text, author, opts);
+  }
+
+  private async saveOnce(rel: string, text: string, author: CommitAuthor, opts: NonNullable<Parameters<Vault["save"]>[3]>): Promise<NoteMeta & SaveHints & { version: number }> {
     const p = notePath(rel);
-    const old = await this.read(p).catch((e) => {
-      if (e instanceof VaultError && e.status === 404) return null;
-      throw e;
-    });
+    const old = await this.existing(p);
     let content = text;
     if (opts.append && old) content = old.content + (old.content.endsWith("\n") ? "" : "\n") + text;
     if (opts.append && !content.endsWith("\n")) content += "\n";
@@ -233,7 +303,7 @@ export class Vault {
       linked = [...new Set([...found.linkable, ...found.similar.map((s) => s.link)])].slice(0, AUTO_LINKS);
       if (linked.length) content = `${content.replace(/\s+$/, "")}\n\nRelated: ${linked.join(", ")}\n`;
     }
-    const meta = await this.write(p, content, author, opts.message ?? (opts.append ? `Append to ${p}` : undefined));
+    const meta = await this.write(p, content, author, opts.message ?? (opts.append ? `Append to ${p}` : undefined), { ifVersion: opts.ifVersion ?? (old ? noteVersion(old.content) : 0) });
     const hints: SaveHints = { similar: found.similar.slice(0, 3).map(({ path, title }) => ({ path, title })), linkable: found.linkable.filter((l) => !linked.includes(l)) };
     return { ...meta, ...hints, ...(linked.length ? { linked } : {}) };
   }
@@ -997,6 +1067,10 @@ export class VaultError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** the note in the way, for the page to offer */
+    readonly details?: string,
+    /** somebody saved it in the meantime: with what's there now it may go through */
+    readonly changed = false,
   ) {
     super(message);
   }

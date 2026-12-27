@@ -560,6 +560,27 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     }
   });
 
+  /**
+   * May this agent act on its computer now? Its browser tools run inside the VM, where Bubble AI doesn't
+   * see each click, so they ask first (browser-proxy.ts): refused while a person has its screen, in the
+   * same words as its other computer tools.
+   */
+  app.get("/api/computers/mine/free", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    if (c.actor.kind !== "agent") return reply.code(403).send({ error: "agents only" });
+    const comp = myComputer(c, reply);
+    if (!comp) return;
+    try {
+      computers.checkFree(comp, c.actor.id);
+    } catch (err) {
+      return fail(reply, err);
+    }
+    // it's working on it again, so a hand it asked for isn't needed any more
+    computers.dropHelp(comp.id, c.actor.id);
+    return { ok: true };
+  });
+
   /** The person's own computers this agent may use, and how (Use my computers). */
   app.get("/api/computers/mine/devices", async (req, reply) => {
     const c = need(req, reply);

@@ -63,7 +63,9 @@ export function ComputerView({ place, id, onBack }: { place: DrivePlace | undefi
     <section aria-label={name} className="flex flex-1 flex-col min-w-0 min-h-0">
       <Bar crumbs={[{ name, path: null }]} onBack={onBack} />
       <div className="min-h-0 flex-1 overflow-y-auto safe-bottom">
-        {offline ? (
+        {computer?.kind === "device" ? (
+          <Blank text="File browsing and uploads are no longer available for personal computers." />
+        ) : offline ? (
           <Blank text={`${name} is offline. Its files show once it’s back on.`} />
         ) : !computer ? (
           place ? (

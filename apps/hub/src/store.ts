@@ -1,4 +1,4 @@
-import { channelTeams, chartFromSteps, cleanRulePath, hasSteps, isGraphTeam, migrateTeam, parseSubjectKey, subjectKey, teamOf, type AccessRule, type Actor, type Agent, type AgentSettings, type Approval, type Channel, type ChannelNotify, type ChannelSettings, DEFAULT_CHANNEL_SETTINGS, type Computer, type ComputerConfig, type ComputerKind, type ComputerStatus, type ContextUsage, type DeviceCapabilities, type Discussion, type DiscoveredAgent, type HarnessCatalog, type Team, type HarnessId, type MemoryLevel, type Message, type MessagePart, type Reaction, type Role, type Routine, type Section, type Subject, type User, type UserPrefs, type DeviceRole, type DeviceKind, type WorkspaceKind, type AgentWorkspaceGrant, type OwnRemoteDesktop, type BackgroundWork, type Followup, type Change, type ChatLoop, conversationFor, CACHED_INPUT_WEIGHT, spentTokens } from "@bubble-ai/core";
+import { channelTeams, chartFromSteps, cleanRulePath, hasSteps, isGraphTeam, migrateTeam, parseSubjectKey, pathKey, subjectKey, teamOf, type AccessRule, type Actor, type Agent, type AgentSettings, type Approval, type Channel, type ChannelNotify, type ChannelSettings, DEFAULT_CHANNEL_SETTINGS, type Computer, type ComputerConfig, type ComputerKind, type ComputerStatus, type ContextUsage, type DeviceCapabilities, type Discussion, type DiscoveredAgent, type HarnessCatalog, type Team, type HarnessId, type MemoryLevel, type Message, type MessagePart, type Reaction, type Role, type Routine, type Section, type Subject, type User, type UserPrefs, type DeviceRole, type DeviceKind, type WorkspaceKind, type AgentWorkspaceGrant, type OwnRemoteDesktop, type BackgroundWork, type Followup, type Change, type ChatLoop, conversationFor, CACHED_INPUT_WEIGHT, spentTokens } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
 import type { Db } from "./db.ts";
 
@@ -427,10 +427,14 @@ export class Store {
     return this.agent(agentId)!;
   }
 
+  /** Told after every change to an agent, with the agent as it was (the hub: agents it made follow). */
+  onAgentChange?: (before: Agent) => void;
+
   /** `settings` is merged key by key, so callers can change one setting at a time. */
   updateAgent(agentId: string, patch: Partial<{ name: string; handle: string; model: string | null; nodeId: string | null; computerId: string | null; instructions: string; harness: HarnessId; settings: AgentSettings }>) {
     const cur = this.agentRow(agentId);
     if (!cur) return undefined;
+    const before = this.onAgentChange && this.agent(agentId);
     this.db
       .prepare("UPDATE agents SET name = ?, handle = ?, model = ?, node_id = ?, computer_id = ?, instructions = ?, harness = ?, settings_json = ? WHERE id = ?")
       .run(
@@ -444,6 +448,7 @@ export class Store {
         JSON.stringify({ ...JSON.parse(cur.settings_json), ...patch.settings }),
         agentId,
       );
+    if (before) this.onAgentChange!(before);
     return this.agent(agentId);
   }
 
@@ -1525,7 +1530,7 @@ export class Store {
 
   /** The stored rule for exactly this path and subject, if any. */
   accessRuleAt(workspaceId: string, path: string, subject: Subject): AccessRule | undefined {
-    const r = this.db.prepare("SELECT * FROM access_rules WHERE workspace_id = ? AND path_key = ? AND subject = ?").get(workspaceId, cleanRulePath(path).toLowerCase(), subjectKey(subject)) as RuleRow | undefined;
+    const r = this.db.prepare("SELECT * FROM access_rules WHERE workspace_id = ? AND path_key = ? AND subject = ?").get(workspaceId, pathKey(path), subjectKey(subject)) as RuleRow | undefined;
     return r && toRule(r)[0];
   }
 
@@ -1537,7 +1542,7 @@ export class Store {
         `INSERT INTO access_rules (id, workspace_id, path, path_key, subject, level, startup, created_by_kind, created_by_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (workspace_id, path_key, subject) DO UPDATE SET path = excluded.path, level = excluded.level, startup = excluded.startup, created_by_kind = excluded.created_by_kind, created_by_id = excluded.created_by_id`,
       )
-      .run(id("rule"), workspaceId, path, path.toLowerCase(), subjectKey(r.subject), r.level, r.startup ? 1 : 0, r.createdBy.kind, r.createdBy.id, now());
+      .run(id("rule"), workspaceId, path, pathKey(path), subjectKey(r.subject), r.level, r.startup ? 1 : 0, r.createdBy.kind, r.createdBy.id, now());
     return this.accessRuleAt(workspaceId, path, r.subject)!;
   }
 
