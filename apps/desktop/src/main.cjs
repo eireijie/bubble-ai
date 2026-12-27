@@ -423,6 +423,11 @@ async function startDeviceIfWanted() {
   if (!config.device || !hubOrigin) return;
   const cfg = engine.readNodeConfig();
   if (cfg.hub && cfg.token && sameOrigin(cfg.hub, hubOrigin)) return startDevice({ quiet: true });
+  // on this server before: the same computer again, without anybody signing in
+  const origin = hubOrigin;
+  const back = await engine.restoreSignIn(origin, { still: () => hubOrigin === origin }).catch(() => null);
+  if (!config.device || hubOrigin !== origin) return;
+  if (back) return startDevice({ quiet: true, restored: true });
   waitForSignIn();
 }
 
@@ -447,7 +452,7 @@ function stopWaiting() {
   refresh();
 }
 
-async function startDevice({ quiet = false, confirmed = false, claim = null } = {}) {
+async function startDevice({ quiet = false, confirmed = false, claim = null, restored = false } = {}) {
   deviceError = "";
   if (!hubOrigin) return;
   const service = await engine.serviceRunning("node");
@@ -462,10 +467,12 @@ async function startDevice({ quiet = false, confirmed = false, claim = null } = 
   // forgotten in Bubble AI since it was last connected: its old token never works again, so add it as a new device
   if (sameHub && !claim && !quiet && (await engine.tokenRejected(hubOrigin, cfg.token))) {
     if (device.running()) await stopAndWait();
-    cfg = engine.writeNodeConfig({ token: undefined, nodeId: undefined });
+    // kept: another server answering at this address turns it down too
+    cfg = engine.writeNodeConfig({ token: undefined, nodeId: undefined }, { keep: true });
     sameHub = false;
   }
-  if (service && sameHub && !claim && quiet) {
+  // a service already running for this server is left alone; a sign-in just brought back needs it restarted
+  if (service && sameHub && !claim && quiet && !restored) {
     deviceBy = "service";
     config.device = true;
     save();
@@ -485,6 +492,25 @@ async function startDevice({ quiet = false, confirmed = false, claim = null } = 
     });
     if (response !== 0) return;
   }
+  if (!sameHub) {
+    const origin = hubOrigin;
+    try {
+      // for whoever is signed in: a computer of the workspace they're in, not of another one on that server
+      const signedIn = await sessionToken();
+      const among = async () => {
+        const nodes = await hubGet(signedIn, "/api/nodes");
+        if (!Array.isArray(nodes)) throw new Error("it didn't answer");
+        return nodes.map((n) => n.id);
+      };
+      const back = await engine.restoreSignIn(origin, { ...(signedIn ? { among } : {}), still: () => hubOrigin === origin });
+      if (back) [cfg, sameHub, restored] = [back, true, true];
+    } catch (err) {
+      return fail(`Couldn't reach the hub: ${err.message}`);
+    }
+    if (hubOrigin !== origin) return;
+  }
+  // the app's own may still be running on the sign-in of the server left behind
+  if (restored && !service && device.running()) await stopAndWait();
   if (!sameHub) {
     const token = await sessionToken();
     if (!token) return fail("Sign in to Bubble AI first, then connect this computer.");
@@ -584,15 +610,22 @@ function deviceForgotten() {
   stopDevice();
 }
 
+let rejectedAt = 0;
 /**
- * The hub turned this computer's device token down (it's from an old setup, say): forget it and
- * add this computer again for whoever is signed in, instead of staying dead.
+ * The hub turned this computer's device token down (it's from an old setup, or another server answered
+ * at that address): use the one kept for this server, or add this computer again for whoever is signed
+ * in, instead of staying dead.
  */
 function deviceRejected() {
   device.state = "stopped";
   deviceBy = "";
-  engine.writeNodeConfig({ token: undefined });
-  if (config.device && hubOrigin) waitForSignIn();
+  engine.writeNodeConfig({ token: undefined }, { keep: true });
+  // once a minute at most, so one that's turned down however often it comes back can't loop
+  const again = Date.now() - rejectedAt < 60_000;
+  rejectedAt = Date.now();
+  if (!config.device || !hubOrigin) return;
+  if (again) waitForSignIn();
+  else void startDeviceIfWanted();
 }
 
 async function readDeviceStatus() {
@@ -640,16 +673,7 @@ function deviceName() {
   }
   return (os.hostname() || "This computer").split(".")[0];
 }
-const sameOrigin = (a, b) => {
-  try {
-    const x = new URL(a);
-    const y = new URL(b);
-    const host = (h) => (h === "127.0.0.1" ? "localhost" : h);
-    return x.protocol === y.protocol && host(x.hostname) === host(y.hostname) && x.port === y.port;
-  } catch {
-    return false;
-  }
-};
+const sameOrigin = (a, b) => engine.sameOrigin(a, b);
 
 /**
  * This computer is a device of the Bubble AI in the window: chosen here, with a token for it in
@@ -1089,11 +1113,18 @@ setup("setup:poll-join", () => {
     try {
       const result = await joinClient.poll();
       if (result.status !== "approved") return { ok: true, status: result.status };
-      switchTo({ mode: "remote", hubUrl: result.hubUrl, cloud: sameOrigin(result.hubUrl, config.hubUrl ?? "") ? config.cloud : undefined, device: true });
       // hubId lets this computer find its Bubble AI again if the address changes; undefined clears one from an earlier Bubble AI
-      engine.writeNodeConfig({ hub: result.hubUrl, token: result.nodeToken, nodeId: result.nodeId, name: deviceName(), hubId: typeof result.hubId === "string" ? result.hubId : undefined });
+      const hubId = typeof result.hubId === "string" ? result.hubId : undefined;
+      // Joined before: the same computer there as then, so the agents on it answer again. When that can't
+      // be asked, nothing changes: the approval is still held, and the next look tries again.
+      const asked = joinClient.generation;
+      const back = await engine.restoreSignIn(result.hubUrl, { hubId, beside: result.nodeId, still: () => joinClient.generation === asked });
+      if (joinClient.generation !== asked) return { ok: true, status: "expired" };
+      switchTo({ mode: "remote", hubUrl: result.hubUrl, cloud: sameOrigin(result.hubUrl, config.hubUrl ?? "") ? config.cloud : undefined, device: true });
+      if (!back) engine.writeNodeConfig({ hub: result.hubUrl, token: result.nodeToken, nodeId: result.nodeId, name: deviceName(), hubId });
       joinClient.cancel();
       await connect(true);
+      if (back && back.nodeId !== result.nodeId) void engine.dropUnused(result.hubUrl, result.nodeToken);
       return { ok: true, status: "approved" };
     } catch (err) { return { ok: false, error: "Couldn't check approval; trying again…" }; }
     finally { joining = null; }

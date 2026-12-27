@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import os from "node:os";
 import path from "node:path";
-import { findMovedWisp, joinTarget, joinWisp, type JoinDependencies } from "./join.ts";
+import { findMovedWisp, joinTarget, joinWisp, keepSignIns, type JoinDependencies } from "./join.ts";
 import { discoverWisps, nearbyWisp, type Advertisement, type DiscoveryClient } from "./join-discovery.ts";
 
 const temporary: string[] = [];
@@ -203,5 +203,82 @@ describe("a Bubble AI that moved", () => {
     expect(discover).not.toHaveBeenCalled();
     expect(await findMovedWisp(me, "http://192.168.1.31:4747", discover, prover(hash))).toBeNull();
     expect(await findMovedWisp(me, "http://192.168.1.20:4747", async () => { throw new Error("no multicast"); }, prover(hash))).toBeNull();
+  });
+});
+
+describe("coming back to a server", () => {
+  const old = { hub: "http://192.168.1.5:4747", token: "old-key", nodeId: "n0", name: "Laptop", hubId: "w1" };
+  const other = { hub: "https://bubble.example.com", token: "other-key", nodeId: "o1", name: "Laptop" };
+  const approved = { status: "approved", nodeId: "n1", nodeToken: "private-key", hubUrl: "http://192.168.1.5:4747", workspaceName: "Home", hubId: "w1" };
+  const dropped: string[] = [];
+  /** The join replies, with `known` as the token the server still holds for n0; `beside`: what it says of the workspace that approved n1. */
+  async function joined(saved: object, known: string | null, beside: string | undefined = "n1") {
+    const f = fixture([approved]);
+    f.install.mockImplementation(() => {});
+    fs.writeFileSync(path.join(f.dir, "node.json"), JSON.stringify(saved));
+    const http = f.deps.fetch!;
+    const asked: string[] = [];
+    f.deps.fetch = (async (url: string, init: RequestInit) => {
+      if (String(url).endsWith("/api/join/unused")) return dropped.push((init.headers as Record<string, string>).authorization!), new Response("{}");
+      if (!String(url).endsWith("/api/join/prove")) return http(url, init);
+      asked.push(String(init.body));
+      const { nonce, beside: made } = JSON.parse(String(init.body));
+      expect(made).toBe("n1");
+      const macs = known ? [crypto.createHmac("sha256", crypto.createHash("sha256").update(known).digest("hex")).update(`wisp-relocate:${nonce}`).digest("hex")] : [];
+      return new Response(JSON.stringify({ macs, beside }));
+    }) as typeof fetch;
+    await joinWisp({ dir: f.dir, name: "Laptop" }, f.deps);
+    expect(asked.join()).not.toContain("-key");
+    return JSON.parse(fs.readFileSync(path.join(f.dir, "node.json"), "utf8"));
+  }
+
+  it("is the same computer there again, keeps the other server's sign-in and takes a new yes", async () => {
+    const saved = await joined({ ...other, allowFullAccess: true, ownCommands: true, servers: [old] }, "old-key");
+    expect(saved).toMatchObject({ ...old, servers: [other] });
+    expect(saved).not.toHaveProperty("allowFullAccess");
+    expect(saved).not.toHaveProperty("ownCommands");
+    // and again while it's still the current one
+    expect(await joined(old, "old-key")).toMatchObject({ token: "old-key", nodeId: "n0" });
+    // the computers those approvals made aren't left there
+    expect(dropped.splice(0)).toEqual(["Bearer private-key", "Bearer private-key"]);
+  });
+
+  it("is the approved computer when an older server can't say whether both are in one workspace", async () => {
+    const saved = await joined({ ...other, servers: [old] }, "old-key", "");
+    expect(saved).toMatchObject({ token: "private-key", nodeId: "n1" });
+    expect(saved.servers).toContainEqual(old);
+    expect(dropped).toEqual([]);
+  });
+
+  it("is a new computer where the old one was forgotten", async () => {
+    const saved = await joined({ ...other, servers: [old] }, null);
+    expect(saved).toMatchObject({ token: "private-key", nodeId: "n1", hubId: "w1" });
+    expect(saved.servers).toContainEqual(other);
+  });
+
+  it("keeps the old sign-in when the server can't be asked, rather than writing a new one over it", async () => {
+    const f = fixture([approved]);
+    const before = JSON.stringify(old);
+    fs.writeFileSync(path.join(f.dir, "node.json"), before);
+    const http = f.deps.fetch!;
+    let asked = 0;
+    f.deps.fetch = (async (url: string, init: RequestInit) => (String(url).endsWith("/api/join/prove") ? (asked++, new Response("{}", { status: 502 })) : http(url, init))) as typeof fetch;
+    await expect(joinWisp({ dir: f.dir, name: "Laptop" }, f.deps)).rejects.toThrow(/run bubble-ai join again/);
+    expect(asked).toBe(3);
+    expect(fs.readFileSync(path.join(f.dir, "node.json"), "utf8")).toBe(before);
+    expect(f.install).not.toHaveBeenCalled();
+  });
+
+  it("gives a saved sign-in to its own address only, and keeps it", async () => {
+    const elsewhere = { ...old, hub: "http://192.168.1.77:4747" };
+    const saved = await joined({ ...other, servers: [elsewhere] }, "old-key");
+    expect(saved).toMatchObject({ token: "private-key", nodeId: "n1" });
+    expect(saved.servers).toContainEqual(elsewhere);
+  });
+
+  it("keeps only what signs in", () => {
+    expect(keepSignIns({ ...old, allowFullAccess: true, fullAccess: {} }, other)).toEqual([old]);
+    expect(keepSignIns({ ...other, servers: [old] }, { ...old, token: "newer" })).toEqual([other]);
+    expect(keepSignIns(old, old)).toBeUndefined();
   });
 });

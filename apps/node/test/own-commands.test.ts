@@ -47,6 +47,21 @@ describe("a terminal on the device itself", () => {
     expect(await open(setup)).toMatchObject({ type: "term_closed" });
   });
 
+  it("a yes given for another server doesn't count for a process still running for this one", async () => {
+    // d runs for the server that gave "t"; this computer has since joined another, and someone allowed things there
+    const full = { agt_1: { until: "off", at: new Date().toISOString() } };
+    for (const yes of [{ ownCommands: true }, { allowFullAccess: true }]) {
+      node({ token: "another", ...yes, fullAccess: full });
+      expect(await open(setup)).toMatchObject({ type: "term_closed" });
+    }
+    expect(d.givenFor("agt_1", { runId: "r" })).toBeNull();
+    expect(d.readLocal()).toMatchObject({ onForAll: false, ownCommands: false, fullAccess: {} });
+    // back on this one, a yes for it counts
+    node({ token: "t", ownCommands: true, fullAccess: full });
+    expect(await open(setup)).toMatchObject({ type: "term_ready" });
+    expect(d.givenFor("agt_1", { runId: "r" })).toMatchObject({ until: "off" });
+  });
+
   it("the yes opens no shell, and nobody takes an agent's keyboard", async () => {
     node({ ownCommands: true, allowFullAccess: true });
     for (const over of [{}, { launch: "claude-code" }, { settings: true }, { takeover }, { ...setup, takeover }, { takeover, computer: { id: "v", kind: "vm", name: "vm", config: {} } }]) expect(await open(over)).toMatchObject({ type: "term_closed", error: HOST_CONTROL_REMOVED });

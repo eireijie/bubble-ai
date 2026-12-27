@@ -324,9 +324,18 @@ export class NodeDaemon {
     return path.join(this.cfg.dir, "node.json");
   }
 
+  /**
+   * node.json, without what was allowed for another server: once this computer has joined another one, the file is
+   * about that sign-in, and a process still running for the one before mustn't act on its yes.
+   */
+  private savedHere(): Partial<NodeConfig> {
+    const file = readJson<Partial<NodeConfig>>(this.configFile, {});
+    return !file.token || file.token === this.cfg.token ? file : { ...file, allowFullAccess: undefined, ownCommands: undefined, fullAccess: undefined };
+  }
+
   /** The switches people flip at the device: node.json wins over what this process started with. */
   private readLocal() {
-    const file = readJson<Partial<NodeConfig>>(this.configFile, {});
+    const file = this.savedHere();
     return {
       shareScreen: false,
       shareFiles: (file.shareFiles ?? this.cfg.shareFiles) !== false,
@@ -349,7 +358,7 @@ export class NodeDaemon {
    * whether it uses it), or for the one job that answers the card it was asked on.
    */
   private givenFor(agentId: string, run: Pick<RunRequest, "runId" | "answers">): FullAccessGiven | null {
-    const g = givenIn(readJson<Partial<NodeConfig>>(this.configFile, {}).fullAccess)[agentId];
+    const g = givenIn(this.savedHere().fullAccess)[agentId];
     if (!g) return null;
     if (g.until === "off") return g;
     return g.runId ? (g.runId === run.runId ? g : null) : run.answers === g.approvalId ? g : null;

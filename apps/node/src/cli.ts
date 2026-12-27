@@ -25,7 +25,7 @@ import { REPO_ROOT, RESTART_CODE, checkForUpdate, runUpdate, underKeeper, versio
 
 import { migrateHomes, defaultHubDataDir } from "./migrate-home.ts";
 import { migrateServices } from "./migrate-services.ts";
-import { findMovedWisp, joinTarget, joinWisp } from "./join.ts";
+import { findMovedWisp, joinTarget, joinWisp, keepSignIns } from "./join.ts";
 import { doctor } from "./doctor.ts";
 import { Reach } from "../../hub/src/reach.ts";
 
@@ -161,7 +161,9 @@ if (values.help || !cmd) {
   if (hubId && nodeId)
     daemon.relocate = async () => {
       const url = await findMovedWisp({ hubId, nodeId, token: cfg.token }, cfg.hub);
-      if (url) fs.writeFileSync(configFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(configFile, "utf8")), hub: url }, null, 2), { mode: 0o600 });
+      const now = url ? JSON.parse(fs.readFileSync(configFile, "utf8")) : null;
+      // left for another server meanwhile: its address isn't this one's
+      if (now?.token === cfg.token) fs.writeFileSync(configFile, JSON.stringify({ ...now, hub: url }, null, 2), { mode: 0o600 });
       return url;
     };
   // the desktop app asks for this, so it can add this computer again instead of leaving a dead device running
@@ -435,7 +437,13 @@ function saveNodeConfig(): NodeConfig {
     process.exit(1);
   }
   fs.mkdirSync(dir, { recursive: true });
-  const { dir: _dir, ...keep } = cfg;
+  const { dir: _dir, ...keep } = cfg as NodeConfig & { nodeId?: string; servers?: Parameters<typeof keepSignIns>[0]["servers"] };
+  if (saved.token && cfg.token !== saved.token) {
+    // which computer it was on one server says nothing about this sign-in; the old one is kept for coming back
+    delete keep.nodeId;
+    delete keep.hubId;
+    keep.servers = keepSignIns(saved as Parameters<typeof keepSignIns>[0], keep);
+  }
   fs.writeFileSync(configFile, JSON.stringify(keep, null, 2), { mode: 0o600 });
   return cfg;
 }

@@ -4,6 +4,7 @@ const { envVar } = require("./env.cjs");
 // Bubble AI (scripts/bundle-bubble-ai.mjs) and runs it with the app itself as Node, so it needs nothing
 // else installed; run from source, it uses this repo and the person's own Node.js 22+.
 const { spawn, execFile, execFileSync } = require("node:child_process");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -88,14 +89,106 @@ function readNodeConfig() {
   }
 }
 
-/** Another token (or none) is another device: what was allowed on the last one (for one agent, for all, for commands) ends with it. */
-function writeNodeConfig(patch) {
+/** The same server address; this computer by its number or by name is one. */
+function sameOrigin(a, b) {
+  try {
+    const x = new URL(a);
+    const y = new URL(b);
+    const host = (h) => (h === "127.0.0.1" ? "localhost" : h);
+    return x.protocol === y.protocol && host(x.hostname) === host(y.hostname) && x.port === y.port;
+  } catch {
+    return false;
+  }
+}
+
+/** One computer sign-in, as kept for a server this computer left. Nothing a person allowed is part of it. */
+const signInOf = ({ hub, token, nodeId, name, hubId }) => ({ hub, token, nodeId, name, hubId });
+/** node.json's `servers`: the sign-ins of the other servers. */
+const savedSignIns = (cfg) => (Array.isArray(cfg.servers) ? cfg.servers.filter((s) => s?.hub && s.token && s.nodeId) : []);
+/**
+ * The same computer, so the newer sign-in takes the older one's place. Not merely the same address or
+ * hubId: another server can have either, and a sign-in dropped for it can never be had again.
+ */
+const replaces = (a, b) => !!a.nodeId && a.nodeId === b.nodeId;
+
+/**
+ * Another token (or none) is another device: what was allowed on the last one (for one agent, for all, for commands) ends with it.
+ * The sign-in left behind for another server is kept, so this computer is the same one when it comes back there.
+ * Taking the token away forgets it, unless `keep`: a server turned it down, which may not be the one that gave it.
+ */
+function writeNodeConfig(patch, { keep = false } = {}) {
   const now = readNodeConfig();
-  const next = { ...now, ...("token" in patch && patch.token !== now.token ? { fullAccess: undefined, allowFullAccess: undefined, fullAccessOff: undefined, ownCommands: undefined } : {}), ...patch };
+  const other = "token" in patch && patch.token !== now.token;
+  const next = { ...now, ...(other ? { fullAccess: undefined, allowFullAccess: undefined, fullAccessOff: undefined, ownCommands: undefined } : {}), ...patch };
+  // which computer it was on one server says nothing about another
+  if (other && patch.token && !sameOrigin(now.hub, next.hub)) for (const key of ["nodeId", "hubId"]) if (!(key in patch)) next[key] = undefined;
+  let servers = savedSignIns(now);
+  if (patch.token) servers = servers.filter((s) => !replaces(s, next));
+  if (other && now.token && now.hub && now.nodeId && !(patch.token && replaces(now, next))) {
+    servers = servers.filter((s) => !replaces(s, now));
+    if (patch.token || keep) servers = [signInOf(now), ...servers];
+  }
+  next.servers = servers.length ? servers : undefined;
   for (const [k, v] of Object.entries(next)) if (v === undefined) delete next[k];
   fs.mkdirSync(NODE_DIR, { recursive: true });
   fs.writeFileSync(NODE_CONFIG, JSON.stringify(next, null, 2), { mode: 0o600 });
+  // it holds sign-ins: its owner's alone, however it was first made
+  fs.chmodSync(NODE_CONFIG, 0o600);
   return next;
+}
+
+/**
+ * Whether the server at `origin` is the one that gave this sign-in, asked without sending the token:
+ * only that server holds its hash (apps/hub/src/join.ts). `beside`: only when it's in the same workspace as
+ * that computer, which an older server can't say. Throws when it can't be asked right now.
+ */
+async function serverKnows(origin, { nodeId, token }, { beside, fetchImpl = fetch } = {}) {
+  const nonce = crypto.randomBytes(24).toString("base64url");
+  const expected = Buffer.from(crypto.createHmac("sha256", crypto.createHash("sha256").update(token).digest("hex")).update(`wisp-relocate:${nonce}`).digest("hex"));
+  const res = await fetchImpl(new URL("/api/join/prove", origin), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId, nonce, beside }), redirect: "error", signal: AbortSignal.timeout(5000) });
+  if (res.status >= 500 || res.status === 429) throw new Error(`the server said ${res.status}`);
+  const body = res.ok ? await res.json().catch(() => null) : null;
+  if (beside && body?.beside !== beside) return false;
+  return Array.isArray(body?.macs) && body.macs.some((m) => typeof m === "string" && m.length === expected.length && crypto.timingSafeEqual(Buffer.from(m), expected));
+}
+
+/**
+ * Be the same computer again on a server this one was on before: its saved sign-in, once the server
+ * shows it still knows it. What was allowed then takes a new yes. Null when there's none, it was
+ * forgotten there, or `still` says the person has moved on; throws when the server can't be asked.
+ *
+ * Only for the address it was saved for: a server elsewhere that claims the same hubId could pass the
+ * question on to the real one. A server can hold several workspaces, each with this computer as another one:
+ * `beside` (the computer an approval just made) or `among` (asks for the ids of the computers in the workspace
+ * someone here is signed in to) says which is meant. With neither, it's the one it was last.
+ */
+async function restoreSignIn(origin, { hubId, beside, among, still = () => true, fetchImpl = fetch } = {}) {
+  const now = readNodeConfig();
+  let mine = [now, ...savedSignIns(now)].filter((s) => s.hub && s.token && s.nodeId && sameOrigin(s.hub, origin));
+  if (among && mine.length) {
+    const ids = await among();
+    mine = mine.filter((s) => ids.includes(s.nodeId));
+  }
+  const unknown = [];
+  for (const s of mine) {
+    // not known any more where it was last: it mustn't go back to an earlier workspace there by itself, only to
+    // another server that has this address too
+    if (!beside && !among && unknown.some((u) => !u.hubId || !s.hubId || u.hubId === s.hubId)) continue;
+    if (!(await serverKnows(origin, s, { beside, fetchImpl }))) {
+      unknown.push(s);
+      continue;
+    }
+    // a slow answer mustn't undo what was written meanwhile
+    const { token } = readNodeConfig();
+    if (!still() || (token !== now.token && token !== s.token)) return null;
+    return writeNodeConfig({ ...signInOf(s), hub: origin, hubId: hubId ?? s.hubId, fullAccess: undefined, allowFullAccess: undefined, fullAccessOff: undefined, ownCommands: undefined });
+  }
+  return null;
+}
+
+/** The computer an approval just made, when this one turned out to be there already: its unused card goes (one that's left does no harm). */
+async function dropUnused(origin, token, { fetchImpl = fetch } = {}) {
+  await fetchImpl(new URL("/api/join/unused", origin), { method: "POST", headers: { authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(8000) }).catch(() => {});
 }
 
 /** The copy of Bubble AI inside a built app ($BUBBLE_RUNTIME points a source run at a staged one). */
@@ -586,4 +679,4 @@ class Child {
   }
 }
 
-module.exports = { env, Child, deviceProcesses, otherDevices, stopProcesses, findNode, findWisp, isWisp, cliOf, runtime, localSetupCode, hubUp, deviceConnected, tokenRejected, deviceLogConnected, testHub, restartService, candidates, lanAddresses, serviceRunning, readNodeConfig, writeNodeConfig, NODE_CONFIG };
+module.exports = { env, Child, deviceProcesses, otherDevices, stopProcesses, findNode, findWisp, isWisp, cliOf, runtime, localSetupCode, hubUp, deviceConnected, tokenRejected, deviceLogConnected, testHub, restartService, sameOrigin, restoreSignIn, dropUnused, candidates, lanAddresses, serviceRunning, readNodeConfig, writeNodeConfig, NODE_CONFIG };
