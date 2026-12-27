@@ -3,7 +3,8 @@ import Database from "better-sqlite3";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { OUTSIDE_AUTHOR, Vault, fillFrontmatter, guessType, linkResolver, parseNote, parseSearch, rewriteLinks } from "../src/index.ts";
 
 const me = { name: "Tester", email: "t@example.com" };
@@ -606,6 +607,8 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
     expect(notes(vault.list().map((n) => n.path))).toEqual(disk);
     expect(notes(git("ls-tree", "-r", "-z", "--name-only", "HEAD").split("\0"))).toEqual(disk);
     expect(git("status", "--porcelain", "-uall")).toBe("");
+    // and no entry in History about nothing
+    expect(git("log", "--no-merges", "--name-only", "--format=@%an: %s").split("@").slice(1).filter((c) => c.trim().split("\n").length < 2)).toEqual([]);
   }
 
   it("a note moved, and moved again or deleted at once, is saved each time, and nothing stays half done", async () => {
@@ -879,6 +882,132 @@ describe("saves and changes outside that meet", { timeout: 60_000 }, () => {
       expect((await vault.history(theirs)).map((h) => h.author), `${what}, before command ${at} of ${n}`).toEqual([OUTSIDE_AUTHOR.name, me.name]);
       expect((await vault.history(what === "write" ? note : next)).map((h) => h.author), `${what}, before command ${at} of ${n}`).toEqual(["Ana", me.name]);
     }
+  });
+
+  it("takes back nothing that somebody commits by hand in the same moment", async () => {
+    const inside = vault as unknown as { runGit(args: string[], opts: object): Promise<unknown> };
+    const run = inside.runGit.bind(vault);
+    for (const what of ["write", "move", "remove"]) for (let at = 1, more = true; more; at++) {
+      const [note, next, theirs] = ["note", "next", "theirs"].map((n) => `shared/${what} ${n} ${at}.md`);
+      for (const p of [note, theirs]) await vault.write(p, `${p}\n`, me);
+      let n = 0;
+      inside.runGit = async (args, opts) => {
+        if (++n === at) {
+          await fs.writeFile(abs(theirs), "by hand\n");
+          // (git lets nobody in while the save writes its index: then again, as one does)
+          for (let tries = 0; ; tries++) {
+            const refused = await promisify(execFile)("git", ["-c", "user.name=Hand", "-c", "user.email=h@example.com", "commit", "-q", "-m", "by hand", "--", theirs], { cwd: dir }).then(() => null, (e) => e);
+            if (!refused) break;
+            if (tries === 50) throw refused;
+            await wait(10);
+          }
+        }
+        return run(args, opts);
+      };
+      if (what === "write") await vault.write(note, "by Ana\n", ana);
+      else if (what === "move") await vault.move(note, next, ana);
+      else await vault.remove(note, ana);
+      inside.runGit = run;
+      more = n >= at;
+      const where = `${what}, before command ${at} of ${n}`;
+      const hers = (await vault.changes(4)).filter((c) => c.author === "Ana" && c.files.some((f) => f.path.includes(`${what} `) && f.path.endsWith(` ${at}.md`)));
+      expect(hers.map((c) => c.files.map((f) => f.path)), where).toEqual([[what === "move" ? next : note]]);
+      if (more) expect(git("show", `HEAD:${theirs}`), where).toBe("by hand\n");
+      expect((await vault.history(theirs)).map((h) => h.author), where).toEqual([...(more ? ["Hand"] : []), me.name]);
+      await agree();
+    }
+  });
+
+  it("while somebody keeps git to themselves, saves are done, and get their place in History afterwards", async () => {
+    await vault.write("shared/a.md", "one\n", me);
+    // as a commit by hand does while its editor is open
+    await fs.writeFile(abs(".git/index.lock"), "");
+    await vault.write("shared/a.md", "two\n", ana);
+    await vault.move("shared/a.md", "shared/b.md", me);
+    await vault.write("shared/b.md", "three\n", ana);
+    await expect(vault.syncFromDisk()).rejects.toThrow();
+    expect((await vault.read("shared/b.md")).content).toBe("three\n");
+    await fs.rm(abs(".git/index.lock"));
+    await agree();
+    expect((await vault.history("shared/b.md")).map((h) => [h.author, h.message])).toEqual([["Ana", "Update shared/b.md"], [me.name, "Move shared/a.md -> shared/b.md"], ["Ana", "Update shared/a.md"], [me.name, "Update shared/a.md"]]);
+  });
+
+  it("leaves somebody's unfinished merge to them", async () => {
+    await vault.write("shared/x.md", "first\n", me);
+    git("checkout", "-q", "-b", "phone");
+    await fs.writeFile(abs("shared/x.md"), "phone\n");
+    git("commit", "-qam", "phone");
+    git("checkout", "-q", "-");
+    await fs.writeFile(abs("shared/x.md"), "desk\n");
+    git("commit", "-qam", "desk");
+    expect(() => git("merge", "-q", "phone")).toThrow();
+    // settled with their own words, and not committed yet
+    await fs.writeFile(abs("shared/x.md"), "desk\n");
+    git("add", "shared/x.md");
+    await vault.write("shared/y.md", "by Ana\n", ana);
+    expect(git("log", "-1", "--format=%an %p").trim().split(" ")).toHaveLength(2);
+    git("commit", "-q", "-m", "merged");
+    expect(git("log", "-1", "--format=%p").trim().split(" ")).toHaveLength(2);
+    await agree();
+  });
+
+  it("a link in the folder is only itself, and nobody else's words", async () => {
+    if (process.platform === "win32") return; // making links there takes extra rights
+    const secret = path.join(dir, "..", `secret-${path.basename(dir)}.md`);
+    await fs.writeFile(secret, "not a note\n");
+    try {
+      await vault.write("shared/real.md", "one\n", me);
+      await fs.symlink(secret, abs("shared/out.md"));
+      await vault.remove("shared/out.md", ana);
+      await fs.symlink(abs("shared/real.md"), abs("shared/in.md"));
+      await vault.syncFromDisk();
+      await vault.remove("shared/in.md", ana);
+      expect(git("log", "-p", "--all")).not.toContain("not a note");
+      expect((await vault.changes(1))[0].files.map((f) => f.path)).toEqual(["shared/in.md"]);
+      expect((await vault.read("shared/real.md")).content).toBe("one\n");
+      expect(await fs.readFile(secret, "utf8")).toBe("not a note\n");
+      await agree();
+    } finally {
+      await fs.rm(secret);
+    }
+  });
+
+  it("notes from before UTF-8 keep every letter", async () => {
+    const old = (words: string) => Buffer.from(words, "latin1");
+    await vault.write("shared/soup.md", "one\n", me);
+    await fs.writeFile(abs("shared/linking.md"), old("Café crème, see [[soup]]\n"));
+    await fs.writeFile(abs("shared/alone.md"), old("naïve\n"));
+    await vault.syncFromDisk();
+    expect(await vault.move("shared/soup.md", "shared/stew.md", ana)).toMatchObject({ relinked: [], notRelinked: ["shared/linking.md"] });
+    await vault.move("shared/alone.md", "shared/moved.md", ana);
+    expect(await fs.readFile(abs("shared/linking.md"))).toEqual(old("Café crème, see [[soup]]\n"));
+    expect(execFileSync("git", ["show", "HEAD:shared/moved.md"], { cwd: dir })).toEqual(old("naïve\n"));
+    await agree();
+  });
+
+  it("opens a folder whatever is in it, and stays in it", async () => {
+    const other = path.join(dir, "other");
+    await fs.mkdir(path.join(other, "in"), { recursive: true });
+    execFileSync("git", ["init", "-q"], { cwd: other });
+    // started from a hook of another repository, with no place for scratch files
+    vi.stubEnv("GIT_DIR", path.join(other, ".git"));
+    vi.stubEnv("TMPDIR", path.join(dir, "gone"));
+    try {
+      dir = path.join(dir, "own");
+      await fs.mkdir(abs("project"), { recursive: true });
+      execFileSync("git", ["init", "-q", abs("project")], { env: { PATH: process.env.PATH } });
+      await fs.writeFile(abs("mine.md"), "mine\n");
+      await fs.writeFile(abs("locked.md"), "nobody reads this\n", { mode: 0 });
+      vault = new Vault(dir, new Database(":memory:"));
+      await vault.init();
+      await vault.write("shared/a.md", "one\n", ana);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect((await vault.history("shared/a.md")).map((h) => h.author)).toEqual(["Ana"]);
+    expect(vault.list().map((n) => n.path)).toContain("mine.md");
+    expect(() => execFileSync("git", ["log"], { cwd: other, stdio: "pipe" })).toThrow();
+    await fs.chmod(abs("locked.md"), 0o644);
   });
 
   it("a save that went in isn't called failed when its scratch folder can't go", async () => {
