@@ -107,6 +107,7 @@ export async function buildHub(opts: HubOptions) {
   hub.background.start();
   hub.watches.start();
   hub.autoMemory.start();
+  hub.apns.relay.start();
   // edits made in Obsidian on this machine show up in Bubble AI
   const stopWatching = vault.watch({
     onChange: () => {

@@ -31,4 +31,4 @@ export const DOC_ORDER = [
   { slug: "adapters", title: "Adding a harness", blurb: "Bring any agent: MCP, the Agent Client Protocol, or an adapter." },
 ] as const;
 
-export const LAST_UPDATED_LEGAL = "October 17, 2026";
+export const LAST_UPDATED_LEGAL = "December 28, 2026";

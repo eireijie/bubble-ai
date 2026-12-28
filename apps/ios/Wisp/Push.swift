@@ -54,9 +54,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     return true
   }
 
-  /** A silent push: the hub asking where this phone is for an agent (Apple). */
+  /** A silent push: the hub asking where this phone is for an agent (Apple), or the push relay's code. */
   func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
-    guard let w = Route.payload(userInfo), w["kind"] as? String == "apple_location" else { return completionHandler(.noData) }
+    let w = Route.payload(userInfo)
+    if w?["kind"] as? String == "push_code", let waiting = w?["waiting"] as? String, let code = w?["code"] as? String {
+      Task { @MainActor in completionHandler(await store.pushCodeReceived(PushCode(waiting: waiting, code: code)) ? .newData : .noData) }
+      return
+    }
+    guard let w, w["kind"] as? String == "apple_location" else { return completionHandler(.noData) }
     let request = w["requestId"] as? String
     // not the `async` form: that calls the handler from any thread (see didReceive below)
     Task { @MainActor in completionHandler(await AppleLocation.shared.report(requestId: request) ? .newData : .failed) }
@@ -110,20 +115,130 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
   }
 }
 
+/**
+ * Bubble AI's push relay (docs/push-relay.md): how a hub without an Apple key of its own notifies this phone.
+ * The phone signs up there itself, proves it's this phone with a code Apple brings it, and gives the
+ * hub only a handle: no use to any other server, and the phone can take it back.
+ */
+struct PushRelay: Decodable, Equatable {
+  var url: String
+  /** who the hub is at the relay */
+  var server: String
+
+  /** The relay this app signs up with. Built in, so a hub can't have the phone's Apple token sent somewhere else. */
+  static let home = "https://bubble-ai.pages.dev"
+
+  enum Answer: Equatable { case handle(String), waiting(String) }
+
+  /** Say the hub may notify this phone. With the handle from last time, that's all; without, a code follows as a silent push. */
+  func register(token: String, handle: String?, bundleId: String?, environment: String, session: URLSession) async throws -> Answer {
+    struct Body: Encodable { var server: String?; var token: String; var handle: String?; var bundleId: String?; var environment: String }
+    struct Reply: Decodable { var handle: String?; var waiting: String? }
+    let reply = try JSONDecoder().decode(Reply.self, from: try await Self.post(url, "register", Body(server: handle == nil ? nil : server, token: token, handle: handle, bundleId: bundleId, environment: environment), session))
+    if let handle = reply.handle { return .handle(handle) }
+    if let waiting = reply.waiting { return .waiting(waiting) }
+    throw API.Failure(status: 0, message: "The push relay didn't take this phone")
+  }
+
+  func confirm(_ code: PushCode, token: String, session: URLSession) async throws -> String {
+    struct Reply: Decodable { var handle: String }
+    return try JSONDecoder().decode(Reply.self, from: try await Self.post(url, "confirm", ["waiting": code.waiting, "code": code.code, "token": token, "server": server], session)).handle
+  }
+
+  static func post<B: Encodable>(_ url: String, _ action: String, _ body: B, _ session: URLSession) async throws -> Data {
+    guard let address = URL(string: "\(url)/push/\(action)"), address.scheme == "https" else { throw API.Failure(status: 0, message: "The push relay's address isn't secure") }
+    var request = URLRequest(url: address, timeoutInterval: 20)
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.httpBody = try JSONEncoder().encode(body)
+    let (data, response) = try await session.data(for: request)
+    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+    guard status == 200 else { throw API.Failure(status: status, message: "The push relay didn't take this phone") }
+    return data
+  }
+}
+
+/** A code the relay sent this phone through Apple. Any that got here proves it's this phone, for an hour. */
+struct PushCode: Equatable {
+  var waiting: String
+  var code: String
+  var at = Date()
+  var fresh: Bool { at.timeIntervalSinceNow > -50 * 60 }
+}
+
+/** This phone's place at the relay, kept between launches: the hub it's for, and the handle that hub uses. */
+struct PushSignUp: Codable, Equatable {
+  var url: String
+  var server: String
+  var token: String
+  var handle: String
+
+  @MainActor static var saved: PushSignUp? {
+    get { read("wisp.push.relay") }
+    set { write(newValue, "wisp.push.relay") }
+  }
+  /** the ones the relay still has to be told to forget: signing out may have happened offline */
+  @MainActor static var leaving: [PushSignUp] {
+    get { read("wisp.push.relay.leaving") ?? [] }
+    set { write(newValue.isEmpty ? nil : Array(newValue.suffix(20)), "wisp.push.relay.leaving") }
+  }
+
+  /** Have the relay forget it, whatever the hub does. Kept until the relay has heard. */
+  @MainActor func leave(session: URLSession) {
+    Self.leaving.append(self)
+    Task { await Self.tellRelay(session: session) }
+  }
+
+  @MainActor static func tellRelay(session: URLSession) async {
+    for gone in leaving {
+      guard (try? await PushRelay.post(gone.url, "forget", ["handle": gone.handle, "token": gone.token], session)) != nil else { continue }
+      leaving.removeAll { $0 == gone }
+    }
+  }
+
+  @MainActor private static func read<T: Decodable>(_ key: String) -> T? {
+    WispPreferences.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+  }
+  @MainActor private static func write<T: Encodable>(_ value: T?, _ key: String) {
+    WispPreferences.standard.set(value.flatMap { try? JSONEncoder().encode($0) }, forKey: key)
+  }
+}
+
 extension Store {
   /** After sign-in: if you already allowed notifications, make sure the hub has this phone. */
   func setUpPush() async {
-    struct Status: Decodable { var available: Bool }
     let gen = session
-    let status: Status? = try? await fetch { try await $0.get("/api/me/push") }
+    await loadPushStatus()
     guard gen == session else { return }
-    pushAvailable = status?.available ?? false
     let settings = await UNUserNotificationCenter.current().notificationSettings()
     guard gen == session else { return }
     notificationStatus = settings.authorizationStatus
+    await PushSignUp.tellRelay(session: api?.session ?? .shared)
+    guard gen == session else { return }
     if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
       retryPushRegistration()
+    } else if settings.authorizationStatus == .denied {
+      await stopPush()
     }
+  }
+
+  /** Whether the hub can notify this phone, and who it is at the relay when it goes through that. */
+  func loadPushStatus() async {
+    struct Status: Decodable { var available: Bool; var relay: PushRelay? }
+    let gen = session
+    let status: Status? = try? await fetch { try await $0.get("/api/me/push", ["relay": "1"]) }
+    guard gen == session else { return }
+    // a hub on another relay needs an app built for that one
+    let ours = status?.relay == nil || status?.relay?.url == pushRelayHome
+    pushAvailable = (status?.available ?? false) && ours
+    pushRelay = ours ? status?.relay : nil
+  }
+
+  /** Notifications were turned off in iPhone settings: nothing should be sent through the relay for nobody to see. */
+  func stopPush() async {
+    guard PushSignUp.saved != nil else { return }
+    leavePushRelay(session: api?.session ?? .shared)
+    _ = try? await fetch { try await $0.delete("/api/me/push") }
   }
 
   /**
@@ -181,14 +296,106 @@ extension Store {
     }
   }
 
-  func uploadPushToken(_ hex: String) async throws {
-    struct Body: Encodable { var token: String; var bundleId: String?; var environment: String }
+  static var pushEnvironment: String {
     #if DEBUG
-      let env = "sandbox" // development builds get tokens from APNs' sandbox
+      "sandbox" // development builds get tokens from APNs' sandbox
     #else
-      let env = "production"
+      "production"
     #endif
-    try await fetch { try await $0.post("/api/me/push", Body(token: hex, bundleId: Bundle.main.bundleIdentifier, environment: env)) }
+  }
+
+  func uploadPushToken(_ hex: String) async throws {
+    // a hub that can't notify phones has no use for the token
+    guard pushAvailable else { return }
+    let bundle = Bundle.main.bundleIdentifier
+    guard let relay = pushRelay else {
+      struct Body: Encodable { var token: String; var bundleId: String?; var environment: String }
+      try await fetch { try await $0.post("/api/me/push", Body(token: hex, bundleId: bundle, environment: Self.pushEnvironment)) }
+      return
+    }
+    let last = PushSignUp.saved.flatMap { $0.url == relay.url && $0.server == relay.server && $0.token == hex ? $0.handle : nil }
+    if last == nil, let code = pushCode, code.fresh, try await usePushCode(code, relay: relay, token: hex) { return }
+    // one is on its way: asking for more would only use up how often we may
+    if last == nil, let pushAsked, pushAsked.timeIntervalSinceNow > -60 { return }
+    let gen = session
+    let answer = try await relay.register(token: hex, handle: last, bundleId: bundle, environment: Self.pushEnvironment, session: api?.session ?? .shared)
+    guard gen == session else { return }
+    switch answer {
+    case .handle(let handle): try await givePushHandle(handle, relay: relay, token: hex)
+    case .waiting:
+      if last != nil { PushSignUp.saved = nil } // the relay didn't know that handle any more
+      let asked = Date()
+      pushAsked = asked
+      // Apple can be quicker than the relay's answer
+      if let code = pushCode, code.fresh, try await usePushCode(code, relay: relay, token: hex) { return }
+      expectPushCode(asked)
+    }
+  }
+
+  /** A code from the relay, brought by Apple as a silent push. Answering with one is what lets the hub notify this phone. */
+  func pushCodeReceived(_ code: PushCode) async -> Bool {
+    pushCode = code
+    // only when this phone wants to sign up; otherwise it's kept in case it does
+    guard pushAvailable, let relay = pushRelay, let pushToken, pushAsked != nil else { return false }
+    do {
+      guard try await usePushCode(code, relay: relay, token: pushToken) else { return false }
+      pushRegistrationError = nil
+      return true
+    } catch {
+      pushRegistrationFailed(error)
+      return false
+    }
+  }
+
+  /** False when the relay doesn't take this code, so another is needed. */
+  private func usePushCode(_ code: PushCode, relay: PushRelay, token: String) async throws -> Bool {
+    pushCode = nil
+    let gen = session
+    let http = api?.session ?? .shared
+    let handle: String
+    do { handle = try await relay.confirm(code, token: token, session: http) } catch let error as API.Failure where error.status == 404 {
+      // the code is spent, or the relay no longer knows the hub, which then has a new name there
+      if gen == session { await loadPushStatus() }
+      return false
+    }
+    // signed out meanwhile: take it straight back
+    guard gen == session else {
+      PushSignUp(url: relay.url, server: relay.server, token: token, handle: handle).leave(session: http)
+      return true
+    }
+    pushAsked = nil
+    try await givePushHandle(handle, relay: relay, token: token)
+    return true
+  }
+
+  private func givePushHandle(_ handle: String, relay: PushRelay, token: String) async throws {
+    struct Handle: Encodable { var server: String; var handle: String }
+    struct Body: Encodable { var relay: Handle; var bundleId: String?; var environment: String }
+    // another hub's from before isn't wanted any more
+    if let old = PushSignUp.saved, old.handle != handle { old.leave(session: api?.session ?? .shared) }
+    PushSignUp.saved = PushSignUp(url: relay.url, server: relay.server, token: token, handle: handle)
+    do {
+      try await fetch { try await $0.post("/api/me/push", Body(relay: Handle(server: relay.server, handle: handle), bundleId: Bundle.main.bundleIdentifier, environment: Self.pushEnvironment)) }
+    } catch let error as API.Failure where error.status == 409 {
+      // the hub is someone else at the relay now, or has its own key: the next try goes by what it says today
+      leavePushRelay(session: api?.session ?? .shared)
+      await loadPushStatus()
+      throw error
+    }
+  }
+
+  /** Say so when the code never comes, so there's a Try again. One that comes later still counts. */
+  private func expectPushCode(_ asked: Date) {
+    Task {
+      try? await Task.sleep(for: .seconds(60))
+      if pushAsked == asked { pushRegistrationFailed(API.Failure(status: 0, message: "The push relay's code didn't arrive")) }
+    }
+  }
+
+  /** Signed out: the relay forgets this phone, even when the hub can't be reached to say so. */
+  func leavePushRelay(session: URLSession) {
+    PushSignUp.saved?.leave(session: session)
+    PushSignUp.saved = nil
   }
 
   /** The app icon's badge: unread messages, the same count the hub puts on pushes. */

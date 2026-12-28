@@ -469,6 +469,8 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["skills", "learned_by", "TEXT"],
   ["skills", "uses", "INTEGER NOT NULL DEFAULT 0"],
   ["skills", "last_used_at", "TEXT"],
+  // "relay": `token` is a handle at Bubble AI's push relay (push-relay.ts), not the phone's Apple token
+  ["push_devices", "via", "TEXT"],
 ];
 
 /** How long a connection token for an agent lasts (POST /api/agents/:id/token). */
@@ -485,6 +487,12 @@ export function openDb(file: string): Database.Database {
       added.add(`${table}.${column}`);
     }
   }
+  // however a phone goes (signed out, removed, its organization deleted), the relay still has to hear about it,
+  // from whoever this workspace was there at the time (push-relay.ts)
+  db.exec(`CREATE TABLE IF NOT EXISTS push_relay_gone (handle TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, server TEXT, at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TRIGGER IF NOT EXISTS push_devices_relay_gone AFTER DELETE ON push_devices WHEN OLD.via = 'relay'
+    BEGIN INSERT OR REPLACE INTO push_relay_gone (handle, workspace_id, server) VALUES (OLD.token, OLD.workspace_id,
+      (SELECT value FROM workspace_settings WHERE workspace_id = OLD.workspace_id AND key = 'push.relay')); END;`);
   db.exec("CREATE INDEX IF NOT EXISTS messages_conversation ON messages(conversation_id, created_at)");
   // run again until every top-level message has its chat (an upgrade cut short picks up where it stopped)
   if (db.prepare("SELECT 1 FROM messages WHERE thread_id IS NULL AND conversation_id IS NULL LIMIT 1").get()) migrateConversations(db);

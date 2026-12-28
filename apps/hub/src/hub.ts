@@ -361,6 +361,7 @@ export class Hub {
     this.background.stop();
     this.watches.stop();
     this.autoMemory.stop();
+    this.apns.relay.stop();
     for (const c of this.clients) c.socket.terminate();
     for (const n of this.nodes.values()) n.socket.terminate();
     this.clients.clear();

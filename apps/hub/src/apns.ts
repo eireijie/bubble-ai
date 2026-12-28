@@ -4,14 +4,16 @@ import fs from "node:fs";
 import http2 from "node:http2";
 import { parseMentions, type ClientEvent, type Message } from "@bubble-ai/core";
 import type { Hub } from "./hub.ts";
+import { PushRelay } from "./push-relay.ts";
 
 /**
  * Push notifications to Bubble AI's iOS app through Apple's push service (APNs), so people hear about
  * agent replies, @mentions, approvals and "needs you on its computer" while the app is closed.
  *
- * Optional: a hub without an APNs key keeps device tokens but sends nothing. The key is the
- * self-hoster's own (Apple Developer → Keys → a .p8 with Apple Push Notifications), from env vars
- * (BUBBLE_APNS_*) or, if those aren't set, from Settings (an owner's PUT /api/settings/push).
+ * A hub without an APNs key sends through Bubble AI's push relay (push-relay.ts), unless that's off. One
+ * with its own app and key (Apple Developer → Keys → a .p8 with Apple Push Notifications) sends
+ * straight to Apple; the key comes from env vars (BUBBLE_APNS_*) or, if those aren't set, from
+ * Settings (an owner's PUT /api/settings/push).
  */
 export interface ApnsConfig {
   keyId: string;
@@ -25,12 +27,14 @@ export interface ApnsConfig {
 }
 
 export interface PushDevice {
+  /** the phone's APNs or FCM token, or its handle at the relay */
   token: string;
   userId: string;
   workspaceId: string;
   bundleId: string | null;
   environment: "production" | "sandbox" | null;
   platform: "ios" | "android";
+  via: "relay" | null;
 }
 
 export interface PushPayload {
@@ -64,8 +68,12 @@ export class Apns {
   private jwt: { key: string; value: string; at: number } | null = null;
   /** approvals and help requests already pushed, so a re-broadcast doesn't push twice */
   private seen = new Set<string>();
+  /** Bubble AI's push relay, for workspaces without a key of their own */
+  readonly relay: PushRelay;
 
-  constructor(private hub: Hub) {}
+  constructor(private hub: Hub) {
+    this.relay = new PushRelay(hub.store, (workspaceId) => !!this.config(workspaceId));
+  }
 
   private get db() {
     return this.hub.store.db;
@@ -101,22 +109,38 @@ export class Apns {
     if (cfg) validKey(cfg.key);
     this.hub.store.setSetting(workspaceId, SETTING, cfg ? JSON.stringify(cfg) : null);
     this.jwt = null;
+    this.relay.settle();
+  }
+
+  /**
+   * Whether iPhones can be notified from here, and what one needs to sign up with the relay when that's
+   * how. Only an app that can do that asks with `relay`; for anything else nothing is asked of the relay.
+   */
+  async reach(workspaceId: string, relay: boolean): Promise<{ available: boolean; relay: { url: string; server: string } | null }> {
+    if (this.config(workspaceId)) return { available: true, relay: null };
+    const through = relay ? await this.relay.forPhone(workspaceId) : null;
+    return { available: !!through, relay: through };
   }
 
   // --- devices ----------------------------------------------------------------------------------
 
   /** Remember a phone for this sign-in. Signing out deletes the sign-in, and the phone with it. */
-  register(sessionHash: string, userId: string, workspaceId: string, d: { token: string; bundleId?: string | null; environment?: "production" | "sandbox" | null; platform?: "ios" | "android" }) {
+  register(sessionHash: string, userId: string, workspaceId: string, d: { token: string; bundleId?: string | null; environment?: "production" | "sandbox" | null; platform?: "ios" | "android"; via?: "relay" | null }) {
     const platform = d.platform ?? "ios";
+    const token = platform === "ios" && !d.via ? d.token.toLowerCase() : d.token;
+    // one iPhone per sign-in: a new handle takes over from what the same phone had before, and so does its token once there's a key here to use it
+    if (platform === "ios" && (d.via || this.config(workspaceId))) this.db.prepare("DELETE FROM push_devices WHERE session_hash = ? AND platform = 'ios' AND token != ? AND (via = 'relay' OR ? = 'relay')").run(sessionHash, token, d.via ?? null);
+    // signed out and in again before the relay heard: it's wanted after all
+    if (d.via === "relay") this.db.prepare("DELETE FROM push_relay_gone WHERE handle = ?").run(token);
     const at = new Date().toISOString();
     this.db
       .prepare(
-        `INSERT INTO push_devices (token, session_hash, user_id, workspace_id, platform, bundle_id, environment, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO push_devices (token, session_hash, user_id, workspace_id, platform, bundle_id, environment, via, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (token) DO UPDATE SET session_hash = excluded.session_hash, user_id = excluded.user_id, workspace_id = excluded.workspace_id, platform = excluded.platform,
-           bundle_id = excluded.bundle_id, environment = excluded.environment, updated_at = excluded.updated_at`,
+           bundle_id = excluded.bundle_id, environment = excluded.environment, via = excluded.via, updated_at = excluded.updated_at`,
       )
-      // APNs tokens are hex (case doesn't matter); FCM tokens are case-sensitive
-      .run(platform === "ios" ? d.token.toLowerCase() : d.token, sessionHash, userId, workspaceId, platform, d.bundleId ?? null, d.environment ?? null, at, at);
+      // APNs tokens are hex (case doesn't matter); FCM tokens and the relay's handles are case-sensitive
+      .run(token, sessionHash, userId, workspaceId, platform, d.bundleId ?? null, d.environment ?? null, d.via ?? null, at, at);
   }
 
   /** Forget one phone, or every phone on this sign-in. */
@@ -127,7 +151,7 @@ export class Apns {
 
   devices(userId: string): PushDevice[] {
     return this.db
-      .prepare("SELECT token, user_id AS userId, workspace_id AS workspaceId, bundle_id AS bundleId, environment, platform FROM push_devices WHERE user_id = ?")
+      .prepare("SELECT token, user_id AS userId, workspace_id AS workspaceId, bundle_id AS bundleId, environment, platform, via FROM push_devices WHERE user_id = ?")
       .all(userId) as PushDevice[];
   }
 
@@ -215,9 +239,16 @@ export class Apns {
     }
     const devices = all.filter((d) => d.platform !== "android");
     const cfg = devices.length ? this.config(workspaceId) : null;
-    if (!cfg) return result;
-    const body = JSON.stringify({ ...payload, aps: { sound: "default", badge, ...payload.aps } });
+    const full = { ...payload, aps: { sound: "default", badge, ...payload.aps } };
+    const body = JSON.stringify(full);
     for (const d of devices) {
+      if (d.via === "relay") {
+        const r = await this.throughRelay(d, full);
+        if (r.status === 200) result.sent++;
+        else result.failed.push(r);
+        continue;
+      }
+      if (!cfg) continue;
       const env = d.environment ?? cfg.environment;
       let r = await this.post(cfg, env, d, body).catch((err: Error) => ({ status: 0, reason: err.message }) as PushResult);
       if (r.status === 403 && r.reason === "ExpiredProviderToken") {
@@ -227,11 +258,17 @@ export class Apns {
       if (r.status === 200) result.sent++;
       else {
         result.failed.push(r);
-        // APNs says this phone is gone (the app was deleted, or the token is for another app or server)
-        if (r.status === 410 || (r.status === 400 && DEAD.has(r.reason ?? ""))) this.db.prepare("DELETE FROM push_devices WHERE token = ?").run(d.token);
+        if (goneForGood(r)) this.db.prepare("DELETE FROM push_devices WHERE token = ?").run(d.token);
       }
     }
     return result;
+  }
+
+  /** One notification by way of the relay. A phone it says is gone goes here too. */
+  private async throughRelay(d: PushDevice, payload: object, background = false): Promise<PushResult> {
+    const r = await this.relay.send(d.workspaceId, d.token, payload, background).catch((err: Error) => ({ status: 0, reason: err.message }) as PushResult);
+    if (goneForGood(r)) this.db.prepare("DELETE FROM push_devices WHERE token = ?").run(d.token);
+    return r;
   }
 
   /**
@@ -241,10 +278,15 @@ export class Apns {
   async sendSilent(workspaceId: string, userId: string, wisp: Record<string, string>): Promise<{ sent: number }> {
     const devices = this.devices(userId).filter((d) => d.workspaceId === workspaceId && d.platform !== "android");
     const cfg = devices.length ? this.config(workspaceId) : null;
-    if (!cfg) return { sent: 0 };
-    const body = JSON.stringify({ aps: { "content-available": 1 }, wisp });
+    const payload = { aps: { "content-available": 1 }, wisp };
+    const body = JSON.stringify(payload);
     let sent = 0;
     for (const d of devices) {
+      if (d.via === "relay") {
+        if ((await this.throughRelay(d, payload, true)).status === 200) sent++;
+        continue;
+      }
+      if (!cfg) continue;
       const r = await this.post(cfg, d.environment ?? cfg.environment, d, body, true).catch((err: Error) => ({ status: 0, reason: err.message }) as PushResult);
       if (r.status === 200) sent++;
     }
@@ -302,6 +344,9 @@ export class Apns {
     return Object.values(store.readState(userId, ids)).reduce((n, r) => n + r.unread, 0);
   }
 }
+
+/** Apple says this phone is gone: the app was deleted, or the token is for another app or server. */
+const goneForGood = (r: PushResult) => r.status === 410 || (r.status === 400 && DEAD.has(r.reason ?? ""));
 
 /** "@alex", "@alexandra": what people are @mentioned as (their preferred name and first name). */
 function handlesOf(p: { name: string; preferredName: string | null }) {
