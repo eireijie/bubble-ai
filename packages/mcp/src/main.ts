@@ -1,4 +1,3 @@
-#!/usr/bin/env -S npx tsx
 import { readFileSync } from "node:fs";
 import { envVar } from "@bubble-ai/core";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
