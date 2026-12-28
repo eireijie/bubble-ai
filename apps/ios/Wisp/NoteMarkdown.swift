@@ -474,7 +474,10 @@ private struct Down: Layout {
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat?: [CGSize]]) -> CGSize {
     let sizes = sizes(proposal.width, subviews, &cache)
-    return CGSize(width: sizes.map(\.width).max() ?? 0, height: sizes.reduce(0) { $0 + $1.height })
+    // Never wider than the room there is. A list's indent is a fraction of a point and the words beside it are rounded
+    // up, so the whole came out 0.3 too wide, and the page with its message box was laid out anew, up to four times.
+    let width = min(sizes.map(\.width).max() ?? 0, proposal.width ?? .infinity)
+    return CGSize(width: width, height: sizes.reduce(0) { $0 + $1.height })
   }
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat?: [CGSize]]) {

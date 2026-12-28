@@ -263,6 +263,39 @@ final class LongMessageTests: XCTestCase {
       }
     }
   }
+
+  /**
+   * A message is never wider than its room, not by a fraction of a point either: 0.3 too wide, and the page lays itself
+   * out anew at 310.3, 310.33 and 310.63, with every message on it and the message box (leaving a chat took twice as long).
+   */
+  @MainActor func testBlocksStayWithinTheirRoom() {
+    let words = "The venue has a **step-free entrance**, a room for thirty, and `catering` from [next door](https://example.com/menu). "
+    let samples = ["- \(words)\n  - \(words)\n- short", "1. \(words)\n10. \(words)", "> \(words)\n> - \(words)", "## \(words)\n\n\(words)\n\n- \(words)"]
+    for text in samples {
+      for width in stride(from: 280.0, through: 340.0, by: 5.0) {
+        let asked = Asked()
+        let host = UIHostingController(rootView: Ask(width: width, asked: asked) { MarkdownText(text, selectable: false).environment(\.inBubble, true) })
+        _ = host.sizeThatFits(in: CGSize(width: 1000, height: 100_000))
+        XCTAssertGreaterThan(asked.width, 200)
+        XCTAssertLessThanOrEqual(asked.width, width, "\(text.prefix(12))… in \(width)")
+      }
+    }
+  }
+
+  private final class Asked { var width: CGFloat = 0 }
+  /** what a view says it needs in a room this wide (a hosting controller cuts that to the room before anyone sees it) */
+  private struct Ask: Layout {
+    var width: CGFloat
+    var asked: Asked
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+      let size = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
+      asked.width = max(asked.width, size.width)
+      return size
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+      subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: width, height: nil))
+    }
+  }
 }
 
 /** A message's headings, lists, tables and code are drawn, not shown as signs. */
