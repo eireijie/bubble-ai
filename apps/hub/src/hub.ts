@@ -39,7 +39,7 @@ import { AgentMemory } from "./memory.ts";
 import { settleDraftOfRun } from "./team-drafts.ts";
 import { failTaskOfRun, leadSection, taskInstructions } from "./lead.ts";
 import { reportTask, taskReportFor } from "./task-report.ts";
-import { askedByMaker, spawnSection } from "./spawn.ts";
+import { madeAgentsFollow, noteRaised, askedByMaker, spawnSection } from "./spawn.ts";
 import { greetingPrompt, greetingWritten, greetSignInFailed, recordSetupReply, setupChat, setupSection } from "./greeting.ts";
 import { picksRunEnded, picksSection } from "./setup-picks.ts";
 import { foldTeams } from "./fold-teams.ts";
@@ -232,6 +232,8 @@ export class Hub {
   ) {
     this.access = new MemoryAccess(store);
     this.memory = new AgentMemory(store, (wsId) => this.vault(wsId), this.access);
+    // every change to an agent goes through here: what was lowered is lowered in the agents it made too
+    store.onAgentChange = (before) => madeAgentsFollow(this, before);
     // before anything that starts or ends runs, so it hears about every one
     this.sessions = new Sessions(this);
     this.discussions = new Discussions(this);
@@ -1084,7 +1086,10 @@ export class Hub {
       if (paused && run.kind && run.kind !== "greet" && run.requestedBy) this.limits.say(ranAs, run.requestedBy, paused);
     } else if (ranAs) this.limits.runWorked(ranAs, cid ?? null);
     // a person's own computer it used on "tell me after": it says so now, after the reply
-    queueMicrotask(() => this.deviceUse.runEnded(run));
+    queueMicrotask(() => {
+      this.deviceUse.runEnded(run);
+      this.computers.runEnded(run.id);
+    });
     const live = this.live.get(run.id) ?? { parts: [], text: "" };
     this.live.delete(run.id);
     this.sentAt.delete(run.id);
@@ -1915,6 +1920,7 @@ export class Hub {
     const settled = settleHarnessChoices(agent.settings, { mode: pick?.id ?? null }, catalog);
     if ("error" in settled) return void this.postSystem(near, settled.error);
     this.store.updateAgent(agent.id, { settings: settled.settings });
+    noteRaised(this, agent);
     this.broadcast(agent.workspaceId, { type: "agents_changed" });
     const node = agent.nodeId ? this.store.node(agent.nodeId) : undefined;
     const full = pick?.access === "full" ? ` It only skips checks on ${node?.name ?? "its device"} if that device allows full access.` : "";
@@ -2881,7 +2887,7 @@ export class Hub {
       `Your memory: private notes in me/ (short for agents/${agent.id}/), notes for everyone in shared/, and any folder people gave you. Only a little of it is loaded here, so before you answer about past work, look: memory_search, then memory_read what fits (memory_tree shows what's there). Before you save, open memory_read({path: "me/skills/memory/SKILL.md"}) and follow it. These paths are on the Bubble server, not on this computer: never open them with a shell or file tools. memory_share lets someone read a note, and memory_handoff passes one on.`,
       background ? "" : `Your final reply is posted in the chat. Do the work first with your tools (run it, check it, look it up), then reply with what you did or found, briefly and plainly. Don't describe a plan you could just carry out.`,
       background ? "" : `For questions about how Bubble AI works, or to make a mod (a small tool inside Bubble AI), call bubble_guide first instead of guessing.`,
-      background ? "" : `Files people mention are in your working folder or in Bubble AI's Files, a place of its own apart from memory: shared/ (everyone's), person/ (what the person you're working for calls "my files") and me/ (yours). Look in both before you say a file isn't there or search the whole computer. drive_list finds one by name; drive_read (dest_dir copies a big one here to work on), drive_write, drive_edit, pdf_read and pdf_edit work on them. A doc, a report or a long table goes in Files as a .md file, with the short version in chat; but a path someone names ("save it as notes/x.md") is a file in your working folder. To send one here, call drive_share_to_chat (as_pdf sends a doc as a PDF; don't make the PDF yourself).`,
+      background ? "" : `Files people mention are in your working folder or in Bubble AI's Files, a place of its own apart from memory: shared/ (everyone's), person/ (what the person you're working for calls "my files") and me/ (yours). Look in both before you say a file isn't there or search the whole computer. drive_list finds one by name; drive_read (dest_dir copies a big one here to work on), drive_write, drive_edit, pdf_read and pdf_edit work on them. A doc, a report or a long table goes in Files as a .md file, with the short version in chat; but a path someone names ("save it as notes/x.md") is a file in your working folder. To send one here, call drive_share_to_chat (as_pdf sends a doc as a PDF; don't make the PDF yourself). Link one by its Files path: [Plan](shared/Plan.md).`,
       this.limitsSection(agent, run?.id),
       background ? "" : `To hand work to another agent, use task_delegate; its result comes back to you in this chat by itself, so end your turn instead of waiting. To run a team that works in steps, use team_run. To ask another agent a quick question, start a message with its @handle and ask ("@luna what number did you give?"). Mentioning agents anywhere else, or telling them things, wakes nobody: don't thank or acknowledge other agents.`,
       background ? "" : `To send a file you made (a report, an image, a spreadsheet), call file_upload with its path; it's attached to your reply. Only say a file is attached after file_upload succeeded.`,
@@ -2928,7 +2934,7 @@ export class Hub {
       background ? "" : trigger.replyTo ? `\nThis message replies to ${this.displayName(trigger.replyTo.author)}'s earlier message${trigger.replyTo.deleted ? " (since deleted)" : `: "${trigger.replyTo.snippet}"`}.` : "",
       background || !isVoiceMessage(trigger) ? ("id" in trigger && saysStop(trigger.body) ? stoppedWorkNote(store, agent.id, trigger) : "") : `\n${VOICE_CALL_NOTE}${"id" in trigger ? stoppedWorkNote(store, agent.id, trigger) : ""}`,
       run?.extra?.resumed && !background ? `\n${RESUMED_NOTE}` : "",
-      background ? "" : newMessages(this.displayName(trigger.author), folded, { ...trigger, body: command?.via === "prompt" && !folded.length ? skillRequest(command.name, command.args) : trigger.body }, edits) + taskInstructions(store, agent.id, trigger) + taskReportFor(this, agent.id, trigger),
+      background ? "" : newMessages(this.displayName(trigger.author), folded, { ...trigger, body: command?.via === "prompt" && !folded.length ? skillRequest(command.name, command.args) : trigger.body }, edits) + taskInstructions(store, agent.id, trigger) + taskReportFor(this, agent.id, trigger) + freedNote(trigger),
     ]
       .filter(Boolean)
       .join("\n");
@@ -2954,6 +2960,12 @@ export function newMessages(name: string, folded: Said[], trigger: Said, edits: 
 }
 
 const clip = (s: string, n = 600) => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+/** What an agent that was refused reads when the computer is free again (computers.ts). */
+function freedNote(trigger: { parts: Message["parts"] }): string {
+  const line = trigger.parts.find((p) => p.type === "status" && p.freed);
+  return line?.type === "status" ? `\n${line.text} You were refused while they had it, so nothing was done then. Look at the screen first, since it may have changed, then carry on with what you were asked here, unless it was called off since.` : "";
+}
 
 /** A message spoken on a voice call; the hub marks it with a "Voice message" status. */
 export const isVoiceMessage = (m: { parts: Message["parts"] }) => m.parts.some((p) => p.type === "status" && p.text === "Voice message");

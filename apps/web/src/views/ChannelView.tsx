@@ -15,6 +15,8 @@ import { sessionTitle, startSession, useSessionAt } from "../sessions.ts";
 import { NewSessionIntro, SessionRead, SessionsButton, SessionsPage, SessionsPanel, StepsCard } from "../components/Sessions.tsx";
 import type { TaskRow } from "./TasksView.tsx";
 import { renderMarkdown, renderMessage } from "../markdown.ts";
+import { useFileLinks } from "../useFileLinks.tsx";
+import { Notices } from "./files/notice.tsx";
 import { lazyView } from "../lazy.tsx";
 import { ChannelSettings, landingChannel, setArchived, type ChannelSettingsTab } from "../components/Channels.tsx";
 import { ChatSearch } from "../components/ChatSearch.tsx";
@@ -30,6 +32,7 @@ import { AgentAvatar, Menu, Pill, Popover, StatusDot, UserAvatar, agentColor, cl
 import { AgentHead, ChatHead } from "../components/AgentPill.tsx";
 import { HelpersCard, useChatSessions, useHelperSpots } from "../components/Helpers.tsx";
 import { RoundButton } from "../components/kit.tsx";
+import { ModelChip } from "../components/ModelMenu.tsx";
 import { usePageBackground } from "../chatBackground.ts";
 import { BannerSlot } from "../components/SuggestionBanner.tsx";
 import { linkPreviews, type LinkPreview } from "../linkPreview.ts";
@@ -255,7 +258,7 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
         </SoloAgent.Provider>
         {!channel.archivedAt && dmFull && <AgentChatSetup agent={dmFull} channelId={channel.id} workspaceId={channel.workspaceId} />}
         {callRecord && callee && <CallRecordCard agent={callee} record={callRecord} onHide={() => useLive.setState({ record: null })} />}
-        {channel.archivedAt ? <ArchivedBar channel={channel} /> : <div data-tour="composer" className="contents"><Composer channelId={channel.id} agentId={dmAgent?.id} placeholder={`Message ${dmAgent ? dmAgent.name : channel.name}`} onDetails={openAgent} onCall={callee && !onCall ? () => go({ view: "chat", channelId: channel.id, threadId: null, call: true }) : undefined} callName={callee?.name} /></div>}
+        {channel.archivedAt ? <ArchivedBar channel={channel} /> : <div data-tour="composer" className="contents"><Composer models channelId={channel.id} agentId={dmAgent?.id} placeholder={`Message ${dmAgent ? dmAgent.name : channel.name}`} onDetails={openAgent} onCall={callee && !onCall ? () => go({ view: "chat", channelId: channel.id, threadId: null, call: true }) : undefined} callName={callee?.name} /></div>}
           </>
         )}
         </BannerSlot.Provider>
@@ -270,6 +273,8 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
         </div>
       )}
       {settings && <ChannelSettings key={settings} channel={channel} tab={settings} onClose={() => setSettings(null)} />}
+      {/* a file link that leads nowhere says so */}
+      <Notices />
     </div>
   );
 }
@@ -289,7 +294,7 @@ function SessionBody({ channel, agent, route, onDetails, topRoom }: { channel: C
   return (
     <SoloAgent.Provider value={agent.id}>
       {threadId ? <MessageList messageId={route.messageId} onDetails={onDetails} channel={channel} threadId={threadId} readMark={null} topRoom={topRoom} onAddAgent={() => {}} onMembers={() => {}} /> : <NewSessionIntro agent={agent} />}
-      {channel.archivedAt ? <ArchivedBar channel={channel} /> : <Composer channelId={channel.id} threadId={threadId} agentId={agent.id} quiet placeholder={`Message ${agent.name}`} onDetails={onDetails} onSend={threadId ? undefined : start} />}
+      {channel.archivedAt ? <ArchivedBar channel={channel} /> : <Composer models channelId={channel.id} threadId={threadId} agentId={agent.id} quiet placeholder={`Message ${agent.name}`} onDetails={onDetails} onSend={threadId ? undefined : start} />}
     </SoloAgent.Provider>
   );
 }
@@ -1123,7 +1128,8 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
   const names = useNames();
   const handles = useHandleNames();
   const colors = useHandleColors();
-  const rendered = useMemo(() => (m.body ? renderMessage(m.body, { handles, colors }) : ""), [m.body, handles, colors]);
+  const links = useFileLinks(m.channelId, m.author, m.parts);
+  const rendered = useMemo(() => (m.body ? renderMessage(m.body, { handles, colors, files: links.owners }) : ""), [m.body, handles, colors, links.owners]);
   // a first chat's hello types in once and underlines what it already knows
   const html = useFirstHelloHtml(m, rendered);
   const cards = useMemo(() => linkCards(m.body), [m.body]);
@@ -1174,6 +1180,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
       data-message-id={m.id}
       data-chat={m.conversationId}
       {...touch}
+      onClick={links.onClick}
       onContextMenu={(e) => {
         press.onContextMenu?.(e);
         if (e.defaultPrevented || window.matchMedia("(hover: none)").matches) return;
@@ -1315,6 +1322,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
       )}
       {editing && <EditMessageDialog m={m} onClose={() => setEditing(false)} />}
       {deleting && <DeleteMessageDialog m={m} onClose={() => setDeleting(false)} />}
+      {links.preview}
     </div>
   );
 }
@@ -1561,7 +1569,8 @@ function StreamingItem({ run }: { run: LiveRun }) {
   const handles = useHandleNames();
   const colors = useHandleColors();
   const agent = names.agent(run.agentId);
-  const html = useMemo(() => (run.text ? renderMarkdown(run.text, { handles, colors }) : ""), [run.text, handles, colors]);
+  const links = useFileLinks(run.channelId, { kind: "agent", id: run.agentId });
+  const html = useMemo(() => (run.text ? renderMarkdown(run.text, { handles, colors, files: links.owners }) : ""), [run.text, handles, colors, links.owners]);
   const computerId = agent?.computerId;
   const home = useContext(SoloAgent) === run.agentId;
   const screen = run.usedComputer && !!computerId;
@@ -1570,7 +1579,7 @@ function StreamingItem({ run }: { run: LiveRun }) {
     <div className="px-(--chat-gutter) pt-1 pb-1.5 flex items-end">
       <div className="min-w-0 flex flex-col items-start gap-[3px] max-w-[90%] md:max-w-[82%]">
         {!home && <div className="px-3.5 pb-0.5 text-[12px] text-muted">{agent?.name ?? "Agent"}</div>}
-        {html && <div className="bubble them text-[14.5px]"><div className="prose-w" dangerouslySetInnerHTML={{ __html: html }} /></div>}
+        {html && <div className="bubble them text-[14.5px]" onClick={links.onClick}><div className="prose-w" dangerouslySetInnerHTML={{ __html: html }} /></div>}
         {screen && <ComputerPart computerId={computerId} agentId={run.agentId} />}
       </div>
     </div>
@@ -1974,7 +1983,7 @@ function agentInk(agent: Parameters<typeof agentColor>[0]) {
   return { "--agent": c, "--agent-ink": lum > 0.62 ? "#121212" : "#ffffff" } as CSSProperties;
 }
 
-export function Composer({ channelId, threadId, agentId, placeholder, onDetails, onCall, callName, quiet, onSend }: { channelId: string; threadId?: string; agentId?: string; placeholder: string; onDetails?: (agentId: string) => void; onCall?: () => void; callName?: string; /** the chat shows what its agent is doing: no line for that here */ quiet?: boolean; /** what Send does instead of posting here (a new session's first message); it throws to keep the words */ onSend?: (body: string, fileIds: string[]) => Promise<void> }) {
+export function Composer({ channelId, threadId, agentId, placeholder, onDetails, onCall, callName, quiet, onSend, models = false }: { channelId: string; threadId?: string; agentId?: string; placeholder: string; onDetails?: (agentId: string) => void; onCall?: () => void; callName?: string; /** the chat shows what its agent is doing: no line for that here */ quiet?: boolean; /** what Send does instead of posting here (a new session's first message); it throws to keep the words */ onSend?: (body: string, fileIds: string[]) => Promise<void>; /** its agent's model and effort sit in the box, to change here */ models?: boolean }) {
   const { sendWith } = usePrefs();
   const agents = useStore((s) => s.agents);
   const canEdit = useStore((s) => s.me?.role !== "guest");
@@ -2251,7 +2260,7 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
         )}
         {/* one glass bar (board "Chat and sidebar"): + · the text · dictate · the round call or send button.
             Past one line the text takes the top row and the buttons move under it, in the same bar */}
-        <div data-tour="input" className={cx("composer-box", tall && "is-tall")} style={dmAgent ? agentInk(dmAgent) : undefined}>
+        <div data-tour="input" className={cx("composer-box", tall && "is-tall", !!text && "has-words")} style={dmAgent ? agentInk(dmAgent) : undefined}>
           <span className="composer-plus-slot">
             <Popover
               className="w-max min-w-[168px] p-[5px]"
@@ -2320,6 +2329,7 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
             className="composer-text"
           />
           <span className="composer-gap" aria-hidden />
+          {models && dmAgent && <ModelChip agent={dmAgent} />}
           {dictation.supported && action !== "dictate" && action !== "listening" && (
             <button type="button" onClick={() => dictation.toggle()} aria-label="Dictate" title="Dictate" className="composer-btn composer-mic">
               <Mic size={18} strokeWidth={1.8} />

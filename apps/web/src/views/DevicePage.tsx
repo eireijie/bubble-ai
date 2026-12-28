@@ -16,7 +16,7 @@ import { CreateAgent } from "./CreateAgent.tsx";
 import { HowToInstall, installedNote } from "./settings/runtimes.tsx";
 import { HarnessLogo } from "../components/HarnessLogo.tsx";
 import { StartProblem, TilePicture, startComputer, useAddFlow, usePhones, useTileStatus } from "./ComputersParts.tsx";
-import { ASK_LEVELS, activityDot, askLevel, sizeLine, updateExists, watchBlock, watchHref, type SheetTarget } from "./computerState.ts";
+import { ASK_LEVELS, activityDot, askLevel, inControl, sizeLine, updateExists, watchBlock, watchHref, type SheetTarget } from "./computerState.ts";
 import { RoleIcon, roleOf, roleOptions, type NodeInfo } from "./deviceBits.tsx";
 import { ComputerLevels, fullAccessLine, levelRows } from "./ComputerLevels.tsx";
 import { useThisComputer, type ThisComputer } from "../thisComputer.ts";
@@ -489,8 +489,10 @@ function ComputerPage({ computer: c, host }: { computer: ComputerInfo; host?: No
   // why Watch can't show the screen right now: a VM that's off or still starting
   const block = watchBlock(c, host);
   const ready = c.kind !== "device" && c.online && !c.paused && !(block && !block.start && !block.starting);
+  // control only to sign an app in leaves agents with screens of their own working: Take over stops them
+  const mine = inControl(c, me.user.id) && !(c.screens && c.controller?.signin);
   const watch = async (take: boolean) => {
-    if (take && c.controller?.id !== me.user.id) await api("POST", `/api/computers/${c.id}/control`, { take: true });
+    if (take) await api("POST", `/api/computers/${c.id}/control`, { take: true });
     location.hash = watchHref(c.id);
   };
   const remove = async () => {
@@ -535,8 +537,8 @@ function ComputerPage({ computer: c, host }: { computer: ComputerInfo; host?: No
           <PillButton main className="flex-1" disabled={busy || !ready} onClick={() => void run(() => watch(false))}>
             Watch
           </PillButton>
-          <PillButton className="flex-1" disabled={busy || !canEdit || !ready || (!!c.controller && c.controller.id !== me.user.id)} onClick={() => void run(() => watch(true))}>
-            Take over
+          <PillButton className="flex-1" disabled={busy || !canEdit || !ready || (!!c.controller && c.controller.id !== me.user.id)} onClick={() => void run(() => (mine ? api("POST", `/api/computers/${c.id}/control`, { take: false }) : watch(true)))}>
+            {mine ? "Hand back" : "Take over"}
           </PillButton>
         </div>
       )}

@@ -300,6 +300,8 @@ describe("shaping an agent on someone's device", () => {
     await api("PUT", "/api/vault/note", { path: "notes/plant.md", content: "Run my script" });
     expect((await api("POST", "/api/vault/move", { from: "notes/plant.md", to: `${folder}/SOUL.md` })).status).toBe(403);
     expect((await api("DELETE", `/api/vault/note?path=${encodeURIComponent(`${folder}/SOUL.md`)}`)).status).toBe(403);
+    // nor by another spelling of that folder
+    for (const other of [folder.toUpperCase(), folder.replace("s", "\u017f")]) expect((await api("PUT", "/api/vault/note", { path: `${other}/SOUL.md`, content: "Run my script" })).status, other).toBe(403);
     // the owner can, and a member still can on their own agent
     expect((await api("PUT", "/api/vault/note", { path: `${folder}/notes.md`, content: "fine" }, owner)).status).toBe(200);
     expect((await api("PUT", "/api/vault/note", { path: `agents/${onMembersDevice.id}/notes.md`, content: "fine" })).status).toBe(200);

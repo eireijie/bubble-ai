@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type MutableRefObject, type ReactNode } from "react";
 import { ArrowDownAZ, ArrowDownWideNarrow, Clock, Database, ExternalLink, FilePlus, FolderPlus, Hash, Import, MoreHorizontal, PanelLeft, PanelRight, Plus, Search, Send, Settings2, SlidersHorizontal, UserRound, Waypoints, X, ChevronLeft } from "lucide-react";
 import type { AccessRule } from "@bubble-ai/core";
-import { api } from "../../api.ts";
+import { ApiError, api } from "../../api.ts";
 import { RoundButton } from "../../components/kit.tsx";
 import { useStore } from "../../store.ts";
 import { go, href } from "../../router.ts";
@@ -26,6 +26,7 @@ import { type NoteMeta } from "./Sidebar.tsx";
 import { MemoryDialog, field, isNotePath, pillPrimary } from "./parts.tsx";
 import { DeleteDialog, MoveDialog, RenameDialog } from "./NoteDialogs.tsx";
 import { GRAPH_TAB, closeTab, openInTabs, retab, type Tabs } from "./vaultLogic.ts";
+import { moveNote } from "./noteSaver.ts";
 
 /** What the column shows: the tree, or one of the tools over it. */
 type Side = "tree" | "search" | "handoffs" | "tags" | "recent";
@@ -257,7 +258,7 @@ export function Workspace({
   const moveInto = async (from: string, dir: string) => {
     const to = `${dir ? dir + "/" : ""}${from.split("/").pop()}`;
     try {
-      await api("POST", "/api/vault/move", { from, to });
+      await moveNote(from, to);
       await moved(from, to);
     } catch (e) {
       alert((e as Error).message);
@@ -289,9 +290,16 @@ export function Workspace({
     const dir = lastNote.current ? lastNote.current.split("/").slice(0, -1).join("/") : "shared";
     const p = `${dir}/${name.replace(/[\\/:*?"<>|]+/g, " ").trim()}.md`;
     try {
-      if (!all.some((n) => n.path.toLowerCase() === p.toLowerCase())) await api("PUT", "/api/vault/note", { path: p, content: `# ${name}\n\n` });
+      let at = all.find((n) => n.path.toLowerCase() === p.toLowerCase())?.path;
+      if (!at) {
+        // made meanwhile by someone else: that one opens, as it is
+        await api("PUT", "/api/vault/note", { path: p, content: `# ${name}\n\n`, version: 0 }).catch((e) => {
+          if (!(e instanceof ApiError && e.status === 409 && e.details)) throw e;
+          at = e.details;
+        });
+      }
       await refresh();
-      open(p);
+      open(at ?? p);
     } catch (e) {
       alert((e as Error).message);
     }
@@ -431,7 +439,7 @@ export function Workspace({
             onOpen={open}
             onWrite={onWrite}
             onSearch={search}
-            onShare={() => onShare(current, false)}
+            onShare={(p) => onShare(p, false)}
             onStorage={onStorage}
             onChanged={() => void refresh()}
             onMoved={moved}

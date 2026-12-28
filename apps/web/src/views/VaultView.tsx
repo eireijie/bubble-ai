@@ -149,7 +149,7 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
             readOnly={readOnly}
             pendingEdit={pendingEdit}
             onWrite={readOnly ? undefined : writeMissing}
-            onShare={() => setSharing({ path: path!, folder: false })}
+            onShare={(p) => setSharing({ path: p, folder: false })}
             onStorage={() => setStorageOpen(true)}
             refresh={refresh}
           />

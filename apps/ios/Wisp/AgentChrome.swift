@@ -12,10 +12,16 @@ struct AgentFrame<Trailing: View, Content: View>: View {
   /** an X instead of a back arrow, for sheets */
   var close = false
   var scrolls = true
+  /** one tab of an agent's profile: only what scrolls, the profile has the top bar */
+  var inTab = false
   @ViewBuilder var trailing: Trailing
   @ViewBuilder var content: Content
 
   var body: some View {
+    if inTab { AgentTabScroll(spacing: 14) { content } } else { page }
+  }
+
+  private var page: some View {
     VStack(spacing: 0) {
       ZStack {
         VStack(spacing: 1) {
@@ -52,8 +58,8 @@ struct AgentFrame<Trailing: View, Content: View>: View {
 }
 
 extension AgentFrame where Trailing == EmptyView {
-  init(title: String, subtitle: String? = nil, close: Bool = false, scrolls: Bool = true, @ViewBuilder content: () -> Content) {
-    self.init(title: title, subtitle: subtitle, close: close, scrolls: scrolls, trailing: { EmptyView() }, content: content)
+  init(title: String, subtitle: String? = nil, close: Bool = false, scrolls: Bool = true, inTab: Bool = false, @ViewBuilder content: () -> Content) {
+    self.init(title: title, subtitle: subtitle, close: close, scrolls: scrolls, inTab: inTab, trailing: { EmptyView() }, content: content)
   }
 }
 
@@ -305,6 +311,8 @@ struct Segments<Value: Hashable>: View {
 /** Chips that wrap onto more lines. */
 struct FlowLayout: Layout {
   var spacing: CGFloat = 8
+  /** between lines, when it isn't the same as between chips */
+  var lineSpacing: CGFloat? = nil
   /** each line in the middle instead of from the left */
   var centered = false
 
@@ -331,7 +339,7 @@ struct FlowLayout: Layout {
     }
     for subview in subviews {
       let size = subview.sizeThatFits(.unspecified)
-      if x > 0, x + size.width > width { center(); x = 0; y += rowHeight + spacing; rowHeight = 0 }
+      if x > 0, x + size.width > width { center(); x = 0; y += rowHeight + (lineSpacing ?? spacing); rowHeight = 0 }
       frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
       x += size.width + spacing
       rowHeight = max(rowHeight, size.height)

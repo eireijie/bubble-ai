@@ -4,7 +4,7 @@ import { ChevronLeft } from "lucide-react";
 import { api, connectEvents, getToken, setToken } from "./api.ts";
 import { useStore } from "./store.ts";
 import { BackButton } from "./components/BackButton.tsx";
-import { closePopup, go, goBack, href, isAgentSettings, isDialogRoute, parseRoute, popupKey, popupSize, profileUnder, routeForRole, appHashBeforeSettings, useRoute, type Route } from "./router.ts";
+import { closePopup, go, goBack, href, isAgentApp, isDialogRoute, parseRoute, popupKey, popupSize, profileUnder, routeForRole, appHashBeforeSettings, useRoute, type Route } from "./router.ts";
 import { useAppearance, type ModeChoice } from "./theme.ts";
 import { ChatList, NewChatPicker } from "./components/ChatList.tsx";
 import { Rail, homeChat, rememberChat } from "./components/Rail.tsx";
@@ -27,7 +27,6 @@ import { enterDeskPane, enterPane, staggerRows, usePresence } from "./motion.ts"
 import { noteAppPage, setupProgress, useDismissed, useOnboarding } from "./onboarding.ts";
 import { firstRunOpen } from "./onboardingV3.ts";
 import { useFeatures } from "./features.ts";
-import { useNoteTracker } from "./noteStatus.ts";
 import { usePageBackground } from "./chatBackground.ts";
 import { useDesktopAgents } from "./desktop.ts";
 import { LensFilters } from "./components/LensFilters.tsx";
@@ -38,6 +37,7 @@ import { lazyView, preloadViews, type LazyView } from "./lazy.tsx";
 // fetched in the background once the app is up (lazy.tsx), so the first file stays small.
 const VaultView = lazyView(() => import("./views/VaultView.tsx").then((m) => m.VaultView));
 const AgentsView = lazyView(() => import("./views/AgentsView.tsx").then((m) => m.AgentsView));
+const ExplorePage = lazyView(() => import("./views/ExplorePage.tsx").then((m) => m.ExplorePage));
 const YouPage = lazyView(() => import("./views/YouPage.tsx").then((m) => m.YouPage));
 const SettingsView = lazyView(() => import("./views/SettingsView.tsx").then((m) => m.SettingsView));
 const AuthScreen = lazyView(() => import("./views/AuthScreen.tsx").then((m) => m.AuthScreen));
@@ -64,7 +64,7 @@ const SignInApprovalView = lazyView(() => import("./views/SignInApprovalView.tsx
 export const preloadRoute = (route: Route): Promise<void> => viewFor(route)?.preload() ?? Promise.resolve();
 function viewFor(route: Route): Pick<LazyView<object>, "preload"> | null {
   const views: Partial<Record<Route["view"], Pick<LazyView<object>, "preload">>> = {
-    more: YouPage, vault: VaultView, agents: AgentsView, you: YouPage, settings: SettingsView, welcome: WelcomeView, here: HereView, about: AboutView,
+    more: YouPage, vault: VaultView, agents: AgentsView, you: YouPage, explore: ExplorePage, settings: SettingsView, welcome: WelcomeView, here: HereView, about: AboutView,
     computers: ComputersView, tasks: TasksView, code: CodeView, marketplace: MarketplaceView, connectors: MarketplaceView, skills: MarketplaceView,
     help: HelpView, files: FilesView, passwords: PasswordsView, buddy: BuddyView, authorize: AuthorizeView, signin: SignInApprovalView,
   };
@@ -137,6 +137,7 @@ function tabGroup(route: Route): string {
       return "home";
     case "you":
     case "more":
+    case "explore":
       return "you";
     // the Vault's three pages are one place: switching between them is instant
     case "files":
@@ -174,18 +175,16 @@ function Workspace() {
   const asked = routeForRole(useRoute(), me?.role);
   const phone = useIsPhone();
   // desktops: an agent's profile opens as a panel beside the chat (board ProfileSide), which stays usable
-  const profiled = !phone && asked.view === "agents" && !!asked.agentId && !isAgentSettings(asked);
+  const profiled = !phone && asked.view === "agents" && !!asked.agentId && !isAgentApp(asked);
   // desktops: most other places pop up over the page you were on (the chat), which stays under them
   const popped = !phone && isDialogRoute(asked) && !profiled;
-  // its settings pop up over that; a profile they were opened from stays beside the chat under them
+  // the app it runs on opens in a pop-up over that; the profile it was opened from stays beside the chat under it
   const beneath = popped ? profileUnder() : null;
   const under = popped || profiled ? routeForRole(parseRoute(appHashBeforeSettings()), me?.role) : asked;
   // desktops open on the chat you were last in (#/), never on a list of places
   const home = useStore((s) => (phone ? null : homeChat(s.channels)));
   const route: Route = !phone && under.view === "chat" && !under.channelId && home ? { view: "chat", channelId: home, threadId: null } : under;
   const features = useFeatures();
-  // the Profile's Memory tile: how many notes, and how many came in since Memory was last open
-  useNoteTracker(me?.role === "guest", asked.view === "vault");
   const popPresence = usePresence(popped, 140);
   const heldPop = useRef<{ route: Route; node: ReactNode } | null>(null);
   const sidePresence = usePresence(profiled || !!beneath, 200);
@@ -267,6 +266,8 @@ function Workspace() {
     if (!phone && loaded && !popped && asked.view === "chat" && !asked.channelId && home) location.replace(href({ view: "chat", channelId: home, threadId: null }));
     // the phone's Profile addresses (and the old More tab) land on the Profile
     if (!phone && (asked.view === "you" || asked.view === "more")) location.replace(href({ view: "settings", page: null }));
+    // Explore is a menu on desktops, not a page
+    if (!phone && asked.view === "explore") location.replace("#/");
     // Tasks board is a Marketplace item: until it's added, its address (the desktop's Go › Tasks, an old link) shows its page there
     if (loaded && asked.view === "tasks" && !features.tasks) location.replace(href({ view: "marketplace", app: "m:tasks" }));
     if (phone && route.view === "chat" && !route.channelId) go({ view: "chats" });
@@ -297,9 +298,11 @@ function Workspace() {
   const vaultFront = (route.view === "files" && !route.path) || (route.view === "passwords" && !route.itemId);
   const tab = phone ? phoneTab(vaultFront ? { view: "vault", path: null } : route) : null;
   const toYouFn = () => goBack({ view: "you" });
-  const toYou = tab ? undefined : toYouFn;
+  // every page but your settings is opened from Explore
+  const toExploreFn = () => goBack({ view: "explore" });
+  const toExplore = tab ? undefined : toExploreFn;
   // phones have no tab bar: a page whose own header has no Back gets a slim bar with one
-  const backBar = (node: ReactNode, pull = true, to: Route = { view: "you" }) => (phone ? <PhoneBack to={to} pull={pull}>{node}</PhoneBack> : node);
+  const backBar = (node: ReactNode, pull = true, to: Route = { view: "explore" }) => (phone ? <PhoneBack to={to} pull={pull}>{node}</PhoneBack> : node);
   const viewFor = (route: Route): ReactNode => {
     switch (route.view) {
       case "chat":
@@ -316,44 +319,46 @@ function Workspace() {
       case "you":
       case "more":
         return <YouPage />;
+      case "explore":
+        return <ExplorePage />;
       case "dashboard":
-        return <DashboardView onBack={phone ? toChats : undefined} />;
+        return <DashboardView onBack={phone ? toExploreFn : undefined} />;
       case "marketplace":
         if (route.section === "mods") return <ModsView />;
-        return <MarketplaceView section={route.section ?? "all"} app={route.app ?? null} forAgent={route.forAgent ?? null} device={route.device ?? null} onBack={phone ? toYou : undefined} />;
+        return <MarketplaceView section={route.section ?? "all"} app={route.app ?? null} forAgent={route.forAgent ?? null} device={route.device ?? null} onBack={phone ? toExplore : undefined} />;
       // older addresses: a sign-in coming back lands on what's installed
       case "connectors":
-        return <MarketplaceView section={new URLSearchParams(location.search).has("signin") ? "installed" : "apps"} onBack={phone ? toYou : undefined} />;
+        return <MarketplaceView section={new URLSearchParams(location.search).has("signin") ? "installed" : "apps"} onBack={phone ? toExplore : undefined} />;
       case "skills":
-        return <MarketplaceView section="skills" onBack={phone ? toYou : undefined} />;
+        return <MarketplaceView section="skills" onBack={phone ? toExplore : undefined} />;
       case "vault":
         return (
           <div data-tour="vault-page" className="contents">
-            <VaultView path={route.path} onBack={phone ? toYou : undefined} />
+            <VaultView path={route.path} onBack={phone ? toExplore : undefined} />
           </div>
         );
       case "agents":
         // one agent's page has its own Back to the list
         return route.agentId ? <AgentsView agentId={route.agentId} tab={route.tab ?? null} /> : backBar(<AgentsView agentId={route.agentId} tab={route.tab ?? null} />);
       case "about":
-        return <AboutView onBack={phone ? toYou : undefined} />;
+        return <AboutView onBack={phone ? toExplore : undefined} />;
       case "tasks":
-        return <TasksView onBack={phone ? toYou : undefined} />;
+        return <TasksView onBack={phone ? toExplore : undefined} />;
       case "files":
-        return <FilesView path={route.path} onBack={phone ? toYou : undefined} />;
+        return <FilesView path={route.path} onBack={phone ? toExplore : undefined} />;
       case "passwords":
-        return <PasswordsView itemId={route.itemId} onBack={phone ? toYou : undefined} />;
+        return <PasswordsView itemId={route.itemId} onBack={phone ? toExplore : undefined} />;
       case "working":
-        return <WorkingView onBack={phone ? toYou : undefined} />;
+        return <WorkingView onBack={phone ? toExplore : undefined} />;
       case "shared":
-        return <SharedAgentView code={route.code} onBack={phone ? toYou : undefined} />;
+        return <SharedAgentView code={route.code} onBack={phone ? toExplore : undefined} />;
       case "code":
         // its Back sits in Code's own bar, beside the pill, so there is no empty row above it
-        return <CodeView back={phone ? href({ view: "you" }) : undefined} />;
+        return <CodeView back={phone ? href({ view: "explore" }) : undefined} />;
       case "computers": {
         const computers = (
           <div data-tour="computers-page" className="contents">
-            <ComputersView computerId={route.computerId} teach={route.teach ?? null} deviceId={route.deviceId ?? null} />
+            <ComputersView computerId={route.computerId} teach={route.teach ?? null} deviceId={route.deviceId ?? null} watch={route.watch} />
           </div>
         );
         // one computer or device has its own Back to the list; the list itself is a tab on phones
@@ -366,7 +371,7 @@ function Workspace() {
       case "here":
         return backBar(<HereView agentId={route.agentId} />, false, { view: "chats" });
       case "help":
-        return <HelpView onBack={phone ? toYou : undefined} />;
+        return <HelpView onBack={phone ? toExplore : undefined} />;
       case "buddy":
       case "authorize":
       case "signin":
@@ -464,7 +469,7 @@ function Workspace() {
 function popupLabel(r: Route): string {
   switch (r.view) {
     case "agents":
-      return r.agentId ? "Agent settings" : "Agents";
+      return r.agentId ? "The app it runs on" : "Agents";
     case "computers":
       return "Computers";
     case "tasks":

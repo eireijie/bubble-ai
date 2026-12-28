@@ -40,6 +40,8 @@ export interface Viewer {
   teams?: string[]; // agents: names of the channels whose teams they're on
   teamRoles?: { team: string; role: string }[]; // agents: their role on each team, when they have one
   soulLocked?: boolean; // agents
+  /** the agent that made this one: it gets no further into notes than that one, unless a rule names it */
+  maker?: Viewer;
   /**
    * An agent from another workspace, let in by an owner of both (a cross-workspace grant): it reaches
    * only this workspace's shared/ notes, at most as far as its grant says, whatever else the rules give.
@@ -86,8 +88,27 @@ export function cleanRulePath(p: string): string {
   return p.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
 }
 
-/** Paths compare case-insensitively: macOS and Windows file systems do. */
-const pathKey = (p: string) => cleanRulePath(p).toLowerCase();
+/**
+ * A path the way Mac and Windows disks compare it. One file answers to more than one spelling there:
+ * other capitals, accents written apart, "ſ" for "s", "ﬁ" for "fi", invisible characters in between.
+ * A rule is about the file, so it covers them all.
+ */
+export function pathKey(p: string): string {
+  const clean = cleanRulePath(p);
+  if (/^[\x00-\x7f]*$/.test(clean)) return clean.toLowerCase();
+  let key = keys.get(clean);
+  if (key === undefined) {
+    // down, up and down again folds letters that grow or have two small forms (ß, ς); a Mac keeps "ı" apart from "i"
+    key = Array.from(clean.normalize("NFD").replace(SKIPPED, ""), (ch) => (ch === "ı" ? ch : ch.toLowerCase().toUpperCase().toLowerCase())).join("").normalize("NFC");
+    if (keys.size >= 20_000) keys.clear();
+    keys.set(clean, key);
+  }
+  return key;
+}
+/** Names with accents take a moment each, and a list of notes asks for thousands of them at once. */
+const keys = new Map<string, string>();
+/** What a drive in the older Mac format (HFS+) skips when it compares names; exFAT skips the last at the start of one. */
+const SKIPPED = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g;
 const depth = (key: string) => (key ? key.split("/").length : 0);
 
 /** Does a rule on `rulePath` cover `path` (the same note/folder or something inside it)? */
@@ -169,7 +190,11 @@ export function accessChecker(v: Viewer, rules: AccessRule[]): (path: string) =>
     .map((rule) => ({ rule, key: pathKey(rule.path), spec: specificity(v, rule.subject) }))
     .filter((r) => r.spec > 0)
     .sort((a, b) => depth(b.key) - depth(a.key) || b.spec - a.spec || Number(!!a.rule.builtin) - Number(!!b.rule.builtin) || MEMORY_LEVELS.indexOf(b.rule.level) - MEMORY_LEVELS.indexOf(a.rule.level));
-  const soul = v.actor.kind === "agent" && v.soulLocked ? soulPath(v.actor.id).toLowerCase() : null;
+  const soul = v.actor.kind === "agent" && v.soulLocked ? pathKey(soulPath(v.actor.id)) : null;
+  // the one that made it, as far as that one gets, and every maker above it by its own rules alone
+  const maker = v.maker && accessChecker(v.maker, rules);
+  const above: ((path: string) => Decision)[] = [];
+  for (let m = v.maker; m; m = m.maker) above.push(accessChecker({ ...m, maker: undefined }, rules));
   return (path) => {
     const p = pathKey(path);
     // a visitor: shared/ only, never more than its grant
@@ -182,6 +207,21 @@ export function accessChecker(v: Viewer, rules: AccessRule[]): (path: string) =>
     if (v.actor.kind === "agent" && level === "manage") level = "edit";
     if (v.role === "guest" && atLeast(level, "edit")) level = "read";
     if (soul && p === soul && atLeast(level, "edit")) level = "read";
+    // What a rule for all agents opens to it goes no further than its maker. Where a person named one of its
+    // makers, that holds for it too, and so does a role a maker has unless it has one of its own: the nearest
+    // of each. A rule naming the agent itself stands, and so do its own teams' folders.
+    const kind = hit.rule.subject.kind;
+    const cap = (d: Decision) => void (atLeast(level, d.level) && (level = d.level));
+    if (kind === "all_agents" && maker) cap(maker(path));
+    let role = kind === "role";
+    if (kind !== "agent")
+      for (const check of above) {
+        const d = check(path);
+        const by = d.rule?.subject.kind;
+        if (by === "agent" || (by === "role" && !role)) cap(d);
+        if (by === "agent") break;
+        role ||= by === "role";
+      }
     return { level, rule: hit.rule };
   };
 }

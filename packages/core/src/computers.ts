@@ -49,6 +49,10 @@ export interface ComputerController {
   kind: "user";
   id: string;
   since: string;
+  /** on the shared computer, the agent whose own screen they took; absent: the whole computer, every screen on it */
+  screen?: string;
+  /** taken only to sign an agent's app in, on the shared screen: agents with screens of their own go on */
+  signin?: boolean;
 }
 
 export interface Computer {
@@ -478,7 +482,8 @@ export function remoteDesktopLink(r: OwnRemoteDesktop): string | null {
     case "teamviewer":
       return /^\d+$/.test(v) ? `teamviewer10://control?device=${v}` : null;
     case "rdp":
-      return `rdp://full%20address=s:${v}`;
+      // Microsoft writes "s:host" with plain colons, which no browser takes for an address (the page went blank)
+      return `rdp://full%20address=s%3A${v.replace(":", "%3A")}`;
     case "screen-sharing":
     case "vnc":
       return `vnc://${v}`;

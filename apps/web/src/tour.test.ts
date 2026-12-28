@@ -142,7 +142,7 @@ describe("what the stops point at", () => {
     }
   });
 
-  it("keeps Computers and Memory findable in the sidebar's strip and in their pop-ups", () => {
-    for (const n of ["computers", "vault", "computers-page", "vault-page", "computers-list", "vault-list", "needs-you", "new", "yourturn"]) expect(names.has(n), n).toBe(true);
+  it("keeps Computers and Memory findable in their pop-ups", () => {
+    for (const n of ["computers-page", "vault-page", "computers-list", "vault-list", "needs-you", "new", "yourturn"]) expect(names.has(n), n).toBe(true);
   });
 });

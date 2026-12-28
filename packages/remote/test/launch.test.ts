@@ -27,7 +27,7 @@ describe("how each service opens", () => {
     expect(plan(rustdesk, m)).toEqual(["/usr/bin/open", "-a", "/Applications/RustDesk.app", "rustdesk://connect/123456789"]);
     expect(plan(anydesk, m)).toEqual(["/usr/bin/open", "-a", "/Applications/AnyDesk.app", "anydesk:987654321"]);
     expect(planLaunch(teamviewer, m)).toMatchObject({ args: ["-a", "/Applications/TeamViewer.app"], straight: false, copy: "1234567890" });
-    expect(plan(rdp, m)).toEqual(["/usr/bin/open", "-a", "/Applications/Windows App.app", "rdp://full%20address=s:office-pc:3389"]);
+    expect(plan(rdp, m)).toEqual(["/usr/bin/open", "-a", "/Applications/Windows App.app", "rdp://full%20address=s%3Aoffice-pc%3A3389"]);
     expect(plan(vnc, m)).toEqual(["/usr/bin/open", "vnc://[fe80::1]:5901"]);
   });
 

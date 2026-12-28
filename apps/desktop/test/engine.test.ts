@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -37,6 +38,194 @@ describe("this computer's settings", () => {
       else process.env.BUBBLE_NODE_DIR = before;
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("this computer's sign-in on each server", () => {
+  /** The engine reading a node.json of its own. */
+  function settings() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "engine-servers-"));
+    const file = fileURLToPath(new URL("../src/engine.cjs", import.meta.url));
+    const module = { exports: {} as any };
+    runInNewContext(readFileSync(file, "utf8"), { module, exports: module.exports, require: createRequire(file), __dirname: path.dirname(file), process: { ...process, env: { ...process.env, BUBBLE_NODE_DIR: dir } }, URL, AbortSignal, setTimeout, clearTimeout, setInterval, clearInterval, fetch, Buffer });
+    return { ...module.exports, file: path.join(dir, "node.json") };
+  }
+  /** Servers that answer the challenge only for the sign-ins they know (apps/hub/src/join.ts); `shop`: their computers in a second workspace. */
+  function servers(known: Record<string, Record<string, string>>, shop: string[] = [], old = false) {
+    const asked: string[] = [];
+    const fetchImpl = async (url: URL, init: RequestInit) => {
+      asked.push(`${url.origin} ${JSON.stringify(init.headers)} ${init.body}`);
+      const { nodeId, nonce, beside } = JSON.parse(String(init.body));
+      const token = beside && !old && shop.includes(beside) !== shop.includes(nodeId) ? undefined : known[url.origin]?.[nodeId];
+      const hash = token && crypto.createHash("sha256").update(token).digest("hex");
+      return json({ macs: hash ? [crypto.createHmac("sha256", hash).update(`wisp-relocate:${nonce}`).digest("hex")] : [], ...(beside && !old ? { beside } : {}) });
+    };
+    return { asked, options: { fetchImpl } };
+  }
+  const here = { hub: "http://localhost:4747", token: "token-here", nodeId: "mac-here", name: "Mac" };
+  const there = { hub: "https://bubble.example.com", token: "token-there", nodeId: "mac-there", name: "Mac", hubId: "hub-there" };
+
+  it("is the same computer again on each server it goes back to, and never sends a token to ask", async () => {
+    const e = settings();
+    const s = servers({ "http://127.0.0.1:4747": { "mac-here": "token-here" }, [there.hub]: { "mac-there": "token-there" } });
+    e.writeNodeConfig({ ...here, shareFiles: false });
+    e.writeNodeConfig(there);
+    expect(e.readNodeConfig().servers).toEqual([here]);
+    expect(await e.restoreSignIn("http://127.0.0.1:4747", s.options)).toMatchObject({ token: "token-here", nodeId: "mac-here", shareFiles: false });
+    expect(e.readNodeConfig()).not.toHaveProperty("hubId");
+    expect(e.readNodeConfig().servers).toEqual([there]);
+    expect(await e.restoreSignIn(there.hub, s.options)).toMatchObject(there);
+    expect(e.readNodeConfig().servers).toMatchObject([{ token: "token-here" }]);
+    expect(s.asked.join()).not.toMatch(/token-/);
+    // each server was asked about its own computer only
+    expect(s.asked.map((line) => [line.split(" ")[0], line.match(/mac-\w+/)![0]])).toEqual([["http://127.0.0.1:4747", "mac-here"], [there.hub, "mac-there"]]);
+    if (process.platform !== "win32") expect(fs.statSync(e.file).mode & 0o777).toBe(0o600);
+  });
+
+  it("takes a new yes for everything that was allowed, on this server or the other", async () => {
+    const e = settings();
+    const s = servers({ [here.hub]: { "mac-here": "token-here" } });
+    const allowed = { allowFullAccess: true, ownCommands: true, fullAccess: { agt_1: { until: "off" } } };
+    e.writeNodeConfig(here);
+    e.writeNodeConfig(allowed);
+    e.writeNodeConfig(there);
+    e.writeNodeConfig(allowed);
+    const back = await e.restoreSignIn(here.hub, s.options);
+    for (const key of Object.keys(allowed)) expect(back).not.toHaveProperty(key);
+    expect(JSON.stringify(back.servers)).not.toMatch(/allow|ownCommands|fullAccess/);
+  });
+
+  it("is added anew where it was forgotten, or where another server has taken the address", async () => {
+    const e = settings();
+    e.writeNodeConfig(here);
+    e.writeNodeConfig(there);
+    const before = fs.readFileSync(e.file, "utf8");
+    expect(await e.restoreSignIn(here.hub, servers({}).options)).toBeNull();
+    expect(await e.restoreSignIn("https://never.example.com", servers({}).options)).toBeNull();
+    expect(fs.readFileSync(e.file, "utf8")).toBe(before);
+    e.writeNodeConfig({ hub: here.hub, token: "new", nodeId: "mac-new", name: "Mac" });
+    expect(e.readNodeConfig()).not.toHaveProperty("hubId");
+  });
+
+  it("keeps the sign-in another server at the same address turned down, or was joined over", async () => {
+    const e = settings();
+    e.writeNodeConfig(here);
+    // a different server answers there and turns it down, then this computer is added to that one
+    e.writeNodeConfig({ token: undefined }, { keep: true });
+    expect(e.readNodeConfig()).not.toHaveProperty("token");
+    e.writeNodeConfig({ hub: here.hub, token: "other", nodeId: "mac-other", name: "Mac" });
+    expect(e.readNodeConfig().servers).toMatchObject([{ token: "token-here" }]);
+    // the first one is back at that address: for whoever signs in there, its computer is there
+    const back = servers({ [here.hub]: { "mac-here": "token-here" } });
+    expect(await e.restoreSignIn(here.hub, { ...back.options, among: async () => ["mac-here", "mac-of-someone"] })).toMatchObject({ token: "token-here", nodeId: "mac-here" });
+  });
+
+  it("goes by itself to another server with the same address, not to another workspace of one that dropped it", async () => {
+    const e = settings();
+    const home = { ...there, hub: "http://192.168.1.5:4747", token: "home", nodeId: "mac-home", hubId: "hub-home" };
+    const office = { ...home, token: "office", nodeId: "mac-office", hubId: "hub-office" };
+    const s = servers({ [home.hub]: { "mac-home": "home" } });
+    e.writeNodeConfig(home);
+    e.writeNodeConfig(office);
+    expect(await e.restoreSignIn(home.hub, s.options)).toMatchObject({ token: "home" });
+    // the same server, where its computer in the workspace it was last in is gone
+    for (const last of [{ ...home, token: "shop", nodeId: "mac-shop" }, { ...home, token: "shop", nodeId: "mac-shop", hubId: undefined }]) {
+      e.writeNodeConfig({ token: undefined, nodeId: undefined, servers: undefined });
+      fs.writeFileSync(e.file, JSON.stringify({ ...last, servers: [home] }));
+      expect(await e.restoreSignIn(home.hub, s.options)).toBeNull();
+    }
+  });
+
+  it("is the computer of the workspace that's meant, when a server has several", async () => {
+    const e = settings();
+    const first = { ...there, token: "first", nodeId: "mac-first" };
+    const shop = { ...there, token: "shop", nodeId: "mac-shop" };
+    const known = { [there.hub]: { "mac-first": "first", "mac-shop": "shop" } };
+    const s = servers(known, ["mac-shop", "just-made-in-shop"]);
+    e.writeNodeConfig(first);
+    // the shop approves this computer: it isn't the first workspace's again
+    expect(await e.restoreSignIn(there.hub, { ...s.options, beside: "just-made-in-shop" })).toBeNull();
+    expect(e.readNodeConfig()).toMatchObject(first);
+    e.writeNodeConfig(shop);
+    expect(await e.restoreSignIn(there.hub, { ...s.options, beside: "just-made-in-first" })).toMatchObject(first);
+    expect(await e.restoreSignIn(there.hub, { ...s.options, beside: "just-made-in-shop" })).toMatchObject(shop);
+    // someone signed in there means the workspace they're in
+    expect(await e.restoreSignIn(there.hub, { ...s.options, among: async () => ["mac-first"] })).toMatchObject(first);
+    expect(await e.restoreSignIn(there.hub, { ...s.options, among: async () => ["mac-other"] })).toBeNull();
+    // nobody to say which: where it was last
+    expect(await e.restoreSignIn(there.hub, s.options)).toMatchObject(first);
+    // an older server can't say whether they're in one workspace, so the approval counts
+    expect(await e.restoreSignIn(there.hub, { ...servers(known, [], true).options, beside: "just-made-in-first" })).toBeNull();
+    // with none kept for that server there's nothing to ask
+    const among = vi.fn(async () => ["mac-first"]);
+    expect(await e.restoreSignIn("https://never.example.com", { ...s.options, among })).toBeNull();
+    expect(among).not.toHaveBeenCalled();
+  });
+
+  it("finds it on a server erased and set up again, whatever id it had before", async () => {
+    const e = settings();
+    e.writeNodeConfig({ ...there, token: "after-erase", nodeId: "mac-2", hubId: "hub-before" });
+    e.writeNodeConfig(here);
+    expect(await e.restoreSignIn(there.hub, { ...servers({ [there.hub]: { "mac-2": "after-erase" } }).options, hubId: "hub-after" })).toMatchObject({ nodeId: "mac-2", hubId: "hub-after" });
+  });
+
+  it("writes nothing when the person or another write moved on while the server was answering", async () => {
+    const e = settings();
+    const s = servers({ [here.hub]: { "mac-here": "token-here" } });
+    e.writeNodeConfig(here);
+    e.writeNodeConfig(there);
+    expect(await e.restoreSignIn(here.hub, { ...s.options, still: () => false })).toBeNull();
+    expect(e.readNodeConfig()).toMatchObject(there);
+    const late = async (url: URL, init: RequestInit) => {
+      e.writeNodeConfig({ hub: "https://third.example.com", token: "token-third", nodeId: "mac-third" });
+      return s.options.fetchImpl(url, init);
+    };
+    expect(await e.restoreSignIn(here.hub, { fetchImpl: late })).toBeNull();
+    expect(e.readNodeConfig().token).toBe("token-third");
+  });
+
+  it("says when the server can't be asked, rather than adding a second computer", async () => {
+    const e = settings();
+    e.writeNodeConfig(here);
+    e.writeNodeConfig(there);
+    await expect(e.restoreSignIn(here.hub, { fetchImpl: async () => { throw refused(); } })).rejects.toThrow();
+    await expect(e.restoreSignIn(here.hub, { fetchImpl: async () => json({}, 502) })).rejects.toThrow(/502/);
+    // an older server without the question
+    expect(await e.restoreSignIn(here.hub, { fetchImpl: async () => json({}, 404) })).toBeNull();
+  });
+
+  it("never gives a saved sign-in to another address, whatever id it claims", async () => {
+    const e = settings();
+    e.writeNodeConfig({ ...there, hub: "http://192.168.1.5:4747" });
+    e.writeNodeConfig(here);
+    // a server that copied the id and passes the question on to the real one
+    const s = servers({ "http://192.168.1.9:4747": { "mac-there": "token-there" } });
+    expect(await e.restoreSignIn("http://192.168.1.9:4747", { ...s.options, hubId: "hub-there" })).toBeNull();
+    expect(s.asked).toEqual([]);
+    // nor does joining it throw the real one's away
+    e.writeNodeConfig({ hub: "http://192.168.1.9:4747", token: "evil", nodeId: "mac-evil", hubId: "hub-there" });
+    expect(e.readNodeConfig().servers).toContainEqual({ ...there, hub: "http://192.168.1.5:4747" });
+  });
+
+  it("drops only the sign-in that was forgotten", () => {
+    const e = settings();
+    e.writeNodeConfig(there);
+    e.writeNodeConfig(here);
+    e.writeNodeConfig({ token: undefined, nodeId: undefined });
+    expect(e.readNodeConfig()).not.toHaveProperty("token");
+    expect(e.readNodeConfig().servers).toEqual([there]);
+    expect(fs.readFileSync(e.file, "utf8")).not.toContain("token-here");
+  });
+
+  it("reads a file from before it kept them, or one an older version wrote over", async () => {
+    const e = settings();
+    fs.writeFileSync(e.file, JSON.stringify(here), { mode: 0o644 });
+    e.writeNodeConfig({ paused: true });
+    expect(e.readNodeConfig()).not.toHaveProperty("servers");
+    if (process.platform !== "win32") expect(fs.statSync(e.file).mode & 0o777).toBe(0o600);
+    // an older version changes the top and leaves the rest
+    fs.writeFileSync(e.file, JSON.stringify({ ...there, servers: [here] }));
+    expect(await e.restoreSignIn(here.hub, servers({ [here.hub]: { "mac-here": "token-here" } }).options)).toMatchObject({ token: "token-here" });
   });
 });
 

@@ -4,7 +4,8 @@ import { api } from "../api.ts";
 import { useStore } from "../store.ts";
 import { liveShape } from "../liveShape.ts";
 import { href, type AgentTab } from "../router.ts";
-import { AgentDetail, type NodeInfo } from "./AgentSettings.tsx";
+import { AgentAppPop, AgentDetail, type NodeInfo } from "./AgentSettings.tsx";
+import { useInPopup } from "../components/SettingsDialog.tsx";
 import { agentReadiness, useDevices, type DeviceInfo } from "../devices.ts";
 import { workingLine } from "../components/agentActivity.ts";
 import { AgentAvatar, StatusDot, harnessLabel, cx } from "../components/ui.tsx";
@@ -52,6 +53,8 @@ export function AgentsView({ agentId, tab }: { agentId: string | null; tab: Agen
     api<NodeInfo[]>("GET", "/api/nodes").then(setNodes);
   }, [agents]);
   const selected = agents.find((a) => a.id === agentId);
+  // desktops: one agent is the panel beside the chat; only the app it runs on is a pop-up
+  const popup = !!useInPopup();
   const canEdit = me?.role !== "guest";
 
   const newSheets = (
@@ -63,7 +66,7 @@ export function AgentsView({ agentId, tab }: { agentId: string | null; tab: Agen
   if (selected)
     return (
       <>
-        <AgentDetail key={selected.id} agent={selected} nodes={nodes} tab={tab} />
+        {popup ? <AgentAppPop agent={selected} nodes={nodes} /> : <AgentDetail key={selected.id} agent={selected} nodes={nodes} tab={tab} />}
         {newSheets}
       </>
     );

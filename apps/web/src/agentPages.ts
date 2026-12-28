@@ -1,76 +1,83 @@
-import { currentHarnessMode, friendlyModel, harnessInfo, harnessLabel, runsInVm, type AccessLevel, type Agent, type AgentWatching, type HarnessCatalog, type HarnessMode, type ModelOption } from "@bubble-ai/core";
+import { currentHarnessMode, friendlyModel, harnessInfo, harnessLabel, runsInVm, type AccessLevel, type Agent, type HarnessCatalog, type HarnessMode, type ModelOption } from "@bubble-ai/core";
 import { meantModel, type AgentModels } from "./models.ts";
 import type { DeviceInfo } from "./devices.ts";
 import type { AgentTab } from "./router.ts";
 import { effortName, prettyModel } from "./components/EffortSlider.tsx";
 
 /**
- * An agent's pages (boards Profile and Settings, 2026-12-23): its profile beside the chat, and its
- * settings, a pop-up with six places and the app it runs on. Which address is which, and what the
- * app it runs on really offers it, worked out from what its computer reports (never guessed).
+ * An agent's profile (board "A. Tabs, like Messages", 2026-12-26): one panel beside the chat with ten
+ * tabs, each holding its own settings, and a few pages one step inside a tab. Which address is which,
+ * and what the app it runs on really offers it, worked out from what its computer reports (never guessed).
  */
 
-/** The places down the left of an agent's settings, by the address each one has. */
-export const SECTIONS = ["settings", "model", "permissions", "knowledge", "computer", "notifications", "harness"] as const satisfies readonly AgentTab[];
-export type AgentSection = (typeof SECTIONS)[number];
+/** The tabs, in order, by the name each shows. */
+export const PROFILE_TABS = [
+  ["info", "Info"],
+  ["model", "Model"],
+  ["computer", "Computer"],
+  ["permissions", "Permissions"],
+  ["memory", "Memory"],
+  ["apps", "Apps"],
+  ["routines", "Routines"],
+  ["files", "Files"],
+  ["look", "Look"],
+  ["activity", "Activity"],
+] as const;
+export type ProfileTab = (typeof PROFILE_TABS)[number][0];
 
-/** Pages one step inside a place, and the two that hang off the "…" by its name (null). */
-const PAGE_OF: Partial<Record<AgentTab, AgentSection | null>> = {
-  look: "settings",
-  wallpaper: "settings",
-  instructions: "settings",
-  soul: "settings",
-  voice: "settings",
+/** Each tab's own address. */
+export const TAB_ROUTE: Record<ProfileTab, AgentTab> = { info: "overview", model: "model", computer: "computer", permissions: "permissions", memory: "notes", apps: "apps", routines: "routines", files: "library", look: "look", activity: "runs" };
+
+/** Every address but its computer's screen, and the tab that has what it shows (older ones land on what replaced them). */
+const TAB_OF: Record<Exclude<AgentTab, "screen">, ProfileTab> = {
+  overview: "info",
+  settings: "info",
+  more: "info",
+  remove: "info",
+  role: "info",
+  notifications: "info",
+  instructions: "info",
+  soul: "info",
+  access: "info",
+  connect: "info",
+  model: "model",
+  effort: "model",
+  harness: "model",
   app: "model",
-  access: "permissions",
-  notes: "knowledge",
-  library: "knowledge",
-  apps: "knowledge",
-  routines: "knowledge",
-  watches: "knowledge",
-  connect: null,
-  runs: null,
+  computer: "computer",
+  device: "computer",
+  permissions: "permissions",
+  notes: "memory",
+  memory: "memory",
+  knowledge: "memory",
+  apps: "apps",
+  skills: "apps",
+  routines: "routines",
+  watches: "routines",
+  background: "routines",
+  library: "files",
+  look: "look",
+  wallpaper: "look",
+  voice: "look",
+  runs: "activity",
 };
-/** Older addresses, and the place or page that has what they showed. */
-const MOVED: Partial<Record<AgentTab, AgentTab>> = { role: "settings", effort: "model", device: "computer", background: "notifications", memory: "notes", skills: "apps" };
+
+/** The pages one step inside a tab, and what each is called at its top. The app's own (harness, app) go by the app's name. */
+export const PAGE_TITLE = { instructions: "Instructions", soul: "SOUL.md", access: "Who it answers", connect: "Connect another app", harness: null, app: null, wallpaper: "Chat background", voice: "Voice" } as const satisfies Partial<Record<AgentTab, string | null>>;
+export type AgentPage = keyof typeof PAGE_TITLE;
 
 export type AgentPlace =
-  /** the profile, or its computer's screen: beside the chat */
-  | { at: "profile" }
+  /** its computer's screen, in the panel's place */
   | { at: "screen" }
-  /** the list of places: the first page of its settings on phones */
-  | { at: "list"; removing: boolean }
-  /** a place in its settings (null: off the "…"), and the page open in it */
-  | { at: "settings"; section: AgentSection | null; page: AgentTab | null };
+  /** a tab, and the page open inside it. `removing`: the address that asks whether to remove it */
+  | { at: "tab"; tab: ProfileTab; page: AgentPage | null; removing: boolean };
 
-/** Where an address lands. `off`: pages for something that isn't added land on their place. */
-export function agentPlace(tab: AgentTab | null | undefined, off: readonly AgentTab[] = []): AgentPlace {
-  if (!tab || tab === "overview") return { at: "profile" };
+/** Where an address lands. */
+export function agentPlace(tab: AgentTab | null | undefined): AgentPlace {
   if (tab === "screen") return { at: "screen" };
-  if (tab === "more" || tab === "remove") return { at: "list", removing: tab === "remove" };
-  const t = MOVED[tab] ?? tab;
-  const section = SECTIONS.find((s) => s === t);
-  if (section) return { at: "settings", section, page: null };
-  const parent = PAGE_OF[t] ?? null;
-  return { at: "settings", section: parent, page: off.includes(t) ? null : t };
+  const t = tab ?? "overview";
+  return { at: "tab", tab: TAB_OF[t], page: t in PAGE_TITLE ? (t as AgentPage) : null, removing: t === "remove" };
 }
-
-/** What a page is called over its content. A place's own name is on its row (AgentSettings NAV). */
-export const PAGE_TITLE: Partial<Record<AgentTab, string>> = {
-  look: "Bubble",
-  wallpaper: "Chat background",
-  instructions: "Instructions",
-  soul: "SOUL.md",
-  voice: "Voice",
-  access: "Who it answers",
-  notes: "Memory",
-  library: "Files",
-  apps: "Apps and skills",
-  routines: "Routines",
-  watches: "Watching",
-  connect: "Connect another app",
-  runs: "Recent work",
-};
 
 // --- the app it runs on ---------------------------------------------------------------------------
 
@@ -111,9 +118,6 @@ export function offered(info: Pick<AgentModels, "catalog" | "models"> | null | u
 
 /** "Extra" for xhigh: the switch has room for a word. */
 export const effortWord = (e: string) => (e === "xhigh" ? "Extra" : effortName(e));
-
-/** The most effort levels a 440px panel shows side by side. */
-export const EFFORTS_IN_PANEL = 5;
 
 /** A model by name: as its list calls it, else read from its id. */
 export function modelWord(info: Pick<AgentModels, "catalog" | "models"> | null | undefined, id: string): string {
@@ -181,15 +185,10 @@ export function fileReach(access: AccessLevel, p: AccessPlace): { value: string;
   return { value: "Its own folder", where: p.computer === "shared" ? `~/files/${p.handle} on the shared computer` : `~/.bubble-ai/agents/${p.handle} on ${p.device}` };
 }
 
-// --- values -----------------------------------------------------------------------------------------
-
-export const count = (n: number | null | undefined, one: string, many = `${one}s`): string | undefined => (n ? `${n} ${n === 1 ? one : many}` : undefined);
+// --- small things -----------------------------------------------------------------------------------
 
 /** Its own notes: its folder, without who it is (SOUL.md, About.md). */
 export const ownNote = (agentId: string, path: string): boolean => path.startsWith(`agents/${agentId}/`) && !/\/(SOUL|About)\.md$/.test(path);
-
-/** "2 apps": the ones it keeps an eye on now. */
-export const watchingCount = (w: AgentWatching | null): string | undefined => count(new Set((w?.watching ?? []).filter((x) => !x.paused).map((x) => x.app)).size, "app");
 
 /** Icons for rows of one list, only when no two of them share one: rows that look alike get none. */
 export const distinct = <T,>(icons: T[]): boolean => new Set(icons).size === icons.length;

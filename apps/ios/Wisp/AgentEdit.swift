@@ -58,7 +58,7 @@ struct AgentEditSheet: View {
     .task {
       guard !loaded else { return }
       name = current.name; handle = current.handle; loaded = true
-      if let text = try? await store.personality(current.id) { soul = AgentEditText.firstLine(text) }
+      if let written = try? await store.personality(current.id) { soul = AgentEditText.firstLine(written.content) }
     }
   }
 
@@ -116,6 +116,8 @@ struct AgentPersonalityPage: View {
   var agent: Agent
   @State private var text = ""
   @State private var savedText = ""
+  /** the version `savedText` was read at */
+  @State private var version: Int?
   @State private var preview = false
   @State private var loaded = false
   @State private var loadError: String?
@@ -154,22 +156,24 @@ struct AgentPersonalityPage: View {
       AgentError(text: loadError ?? action.error)
       if store.canManage {
         PillButton(title: "Save", busy: action.busy, id: "personality-save") {
-          action.run { try await store.savePersonality(current, content: text); savedText = text; dismiss() }
+          action.run { try await store.savePersonality(current, content: text, version: version); savedText = text; dismiss() }
         }.disabled(!loaded || action.busy || text == savedText)
       }
     }
     .task { await load() }
     .task(id: store.memoryVersion) {
       guard loaded, text == savedText else { return }
-      if let fresh = try? await store.personality(agent.id) { text = fresh; savedText = fresh }
+      if let fresh = try? await store.personality(agent.id) { show(fresh) }
     }
   }
 
   private func load() async {
     guard !loaded else { return }
-    do { text = try await store.personality(current.id); savedText = text; loaded = true; loadError = nil }
+    do { show(try await store.personality(current.id)); loaded = true; loadError = nil }
     catch { loadError = error.localizedDescription }
   }
+
+  private func show(_ read: Store.Personality) { text = read.content; savedText = read.content; version = read.version }
 }
 
 // MARK: instructions

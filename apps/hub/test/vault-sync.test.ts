@@ -209,6 +209,18 @@ describe("memory over git", () => {
     expect((await api("GET", "/api/vault/note?path=team/charter.md")).data.content).not.toContain("Sam changed");
     await git(mine, "reset", "-q", "--hard", "HEAD~1");
 
+    // nor put a note in someone's private folder, whichever way its name is written
+    const blob = await git(mine, "hash-object", "-w", "team/charter.md");
+    for (const folder of [ownerId, ownerId.replace("s", "\u017f"), ownerId.toUpperCase(), `${ownerId}\u200d`]) {
+      await git(mine, "update-index", "--add", "--cacheinfo", `100644,${blob},people/${folder}/planted.md`);
+      await git(mine, "commit", "-q", "-m", "plant");
+      const planted = await tryGit(mine, "push", "origin", "HEAD");
+      expect(planted.ok, folder).toBe(false);
+      expect(planted.out, folder).toMatch(/you can't edit/);
+      await git(mine, "reset", "-q", "--hard", "HEAD~1");
+    }
+    expect((await api<any[]>("GET", "/api/vault/notes")).data.filter((n) => /planted/.test(n.path))).toEqual([]);
+
     // somewhere he can edit works, and Activity says Sam
     fs.writeFileSync(path.join(mine, "shared/sam.md"), "# Sam\nhi from Sam\n");
     await git(mine, "add", "-A");

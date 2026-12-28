@@ -52,6 +52,16 @@ final class TextBoxTests: XCTestCase {
     XCTAssertLessThan(elapsed, 1.0, "41 measurements of a 200k-character draft took \(elapsed) s")
   }
 
+  /** One layout pass asks for the same box at 272, 272.3 and 272.33: that's one answer, not three layouts. */
+  func testAFractionOfAPointIsTheSameBox() {
+    let measure = TextBoxMeasure()
+    let heights = [272.0, 272.3, 272.3333333333333, 272.0].map { measure.height(essay, font: font, width: $0, lines: 1...8) }
+    XCTAssertEqual(Set(heights).count, 1)
+    XCTAssertEqual(measure.layouts, 1)
+    _ = measure.height(essay, font: font, width: 200, lines: 1...8)
+    XCTAssertEqual(measure.layouts, 2, "another width is laid out")
+  }
+
   /** SwiftUI asks with no width, zero, infinity: none of them lays the text out one character per line. */
   func testWidthsThatCannotBeLaidOutGiveTheSmallestBox() {
     let measure = TextBoxMeasure()

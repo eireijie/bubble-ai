@@ -97,7 +97,7 @@ export class AcpLiveSession implements LiveSession {
   }
 
   static async start(label: string, command: AcpCommand, keep: AcpKeep, input: RunInput, opts: AcpLiveOptions = {}): Promise<AcpLiveSession> {
-    const files = new RunFiles("wisp-acp-live-");
+    const files = new RunFiles("wisp-acp-live-", input.lock?.temp);
     try {
       const runFile = input.mcp || input.browser ? (await files.add("run", "")).path : null;
       const live = new AcpLiveSession(label, keep, files, runFile, opts, input);

@@ -16,7 +16,7 @@ beforeEach(async () => {
   await vault.init();
   await vault.write("shared/topics/cloudflare-pages.md", "# Cloudflare Pages\nWhere the site is hosted.\n", me);
 });
-afterEach(() => fs.rm(dir, { recursive: true, force: true }));
+afterEach(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
 describe("mentions", () => {
   it("lists notes linking a note, with the lines holding the links", async () => {

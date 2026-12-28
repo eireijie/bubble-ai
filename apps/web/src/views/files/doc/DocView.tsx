@@ -130,6 +130,7 @@ export function DocView({ entry, who, version, onBack, changed }: DocViewProps) 
           setMark({ ranges: s.ranges(theirs.before, theirs.after), agentId: by.id });
         },
         state: (next, message) => setState({ state: next, message }),
+        settled: () => s.settled(),
       },
       { text: first.data.text, version: first.data.entry.version! },
       readOnly ? null : readDraft(key),

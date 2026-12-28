@@ -25,7 +25,7 @@ import { ModelLogins } from "./model-login.ts";
 import { importCodexSignin, SharedSignins } from "./shared-signin.ts";
 import { recipeTag, type DockerVm } from "./computers/docker.ts";
 import { screenSlug } from "./computers/agent-screens.ts";
-import { mcpBundle } from "./vm-tools.ts";
+import { browserProxyBundle, mcpBundle } from "./vm-tools.ts";
 import { NO_NODE, findNpmDir, harnessPrefix, npmInstall, prefixBin, withDir, withHarnessBin } from "./npm.ts";
 import { HERMES_PIN, hermesBinDir, installHermes } from "./hermes-install.ts";
 import { CURSOR_RELEASE, GOOSE_RELEASE, installRelease, type PinnedRelease } from "./release-install.ts";
@@ -40,7 +40,8 @@ import { runFailed, withReason } from "./run-failure.ts";
 import { JOB_MAX_MS, changeGiven, givenIn, type FullAccessGiven } from "./full-access.ts";
 import { OutsideTools } from "./outside.ts";
 import { loadedLater, ownParts, prepareParts, SignIns } from "./own-folder.ts";
-import { bringBack, mergeBranch, prepareCheckout, prepareClone } from "./git.ts";
+import { mergeBranch, prepareCheckout } from "./git.ts";
+import { bringBack, prepareClone } from "./vm-git.ts";
 import { AppleBridge } from "./apple/index.ts";
 import { DeviceMcp } from "./device-mcp.ts";
 
@@ -323,9 +324,18 @@ export class NodeDaemon {
     return path.join(this.cfg.dir, "node.json");
   }
 
+  /**
+   * node.json, without what was allowed for another server: once this computer has joined another one, the file is
+   * about that sign-in, and a process still running for the one before mustn't act on its yes.
+   */
+  private savedHere(): Partial<NodeConfig> {
+    const file = readJson<Partial<NodeConfig>>(this.configFile, {});
+    return !file.token || file.token === this.cfg.token ? file : { ...file, allowFullAccess: undefined, ownCommands: undefined, fullAccess: undefined };
+  }
+
   /** The switches people flip at the device: node.json wins over what this process started with. */
   private readLocal() {
-    const file = readJson<Partial<NodeConfig>>(this.configFile, {});
+    const file = this.savedHere();
     return {
       shareScreen: false,
       shareFiles: (file.shareFiles ?? this.cfg.shareFiles) !== false,
@@ -348,7 +358,7 @@ export class NodeDaemon {
    * whether it uses it), or for the one job that answers the card it was asked on.
    */
   private givenFor(agentId: string, run: Pick<RunRequest, "runId" | "answers">): FullAccessGiven | null {
-    const g = givenIn(readJson<Partial<NodeConfig>>(this.configFile, {}).fullAccess)[agentId];
+    const g = givenIn(this.savedHere().fullAccess)[agentId];
     if (!g) return null;
     if (g.until === "off") return g;
     return g.runId ? (g.runId === run.runId ? g : null) : run.answers === g.approvalId ? g : null;
@@ -413,7 +423,8 @@ export class NodeDaemon {
     const own = [...homes, at(`.${name}`), at(".local", "share", name), at(".local", "state", name), at("Library", "Application Support", name)].filter((d) => homes.includes(d) || fs.existsSync(d));
     const saves = ownParts(name);
     if (saves) for (const d of own) prepareParts(name, d);
-    const scratch = [os.tmpdir(), "/tmp", ...(process.platform === "darwin" ? [at("Library", "Logs")] : [])].filter((d) => fs.existsSync(d));
+    // Linux gives it a temp folder of its own instead (LockedTo.temp)
+    const scratch = process.platform === "linux" ? [] : [os.tmpdir(), "/tmp", ...(process.platform === "darwin" ? [at("Library", "Logs")] : [])].filter((d) => fs.existsSync(d));
     // a team repo's checkout commits into the copy it came from
     const repos = folders.length ? readDirs(path.join(this.cfg.dir, "repos")) : [];
     return {
@@ -423,6 +434,9 @@ export class NodeDaemon {
       keep: [...own.flatMap((d) => loadedLater(name).map((n) => path.join(d, n))), ...repos.flatMap((d) => ["hooks", "config", ".git/hooks", ".git/config"].map((n) => path.join(d, n)))],
       hidden: [this.configFile, this.tokensFile, path.join(this.cfg.dir, "data"), path.join(this.cfg.dir, "connections")].filter((p) => !homes.some((h) => h === p || h.startsWith(p + path.sep))),
       sockets: [tools.dir],
+      temp: tools.scratch,
+      // what its tools are started with, and an AppImage's own folder: that one is in /tmp
+      shown: [process.execPath, path.resolve(MCP_BIN, "../.."), ...(process.env.APPDIR ? [process.env.APPDIR] : [])],
     };
   }
 
@@ -1180,11 +1194,17 @@ export class NodeDaemon {
     // on the shared computer each agent has its own working folder in the shared files, which the others can still open
     const vmFiles = run.computer ? this.computers.vmFiles(run.computer) : null;
     let cwd = vmFiles ? ((run.computer!.config as VmConfig).shared ? path.join(vmFiles, agentFolder(this.cfg.dir, agent)) : vmFiles) : path.join(this.cfg.dir, "agents", agentFolder(this.cfg.dir, agent));
-    fs.mkdirSync(cwd, { recursive: true });
+    try {
+      // inside its VM, made in there: the shared folder is the agent's to change, links included
+      if (inside) cwd !== vm!.filesDir && (await vm!.ownFolder(vm!.vmPath(cwd)));
+      else fs.mkdirSync(cwd, { recursive: true });
+    } catch (err) {
+      return this.send({ type: "run_failed", runId: run.runId, error: `couldn't make its working folder: ${(err as Error).message}` });
+    }
     // coding tasks run in their own checkout of the team repo, on the task's branch
     if (run.workspace) {
       try {
-        cwd = inside ? await prepareClone(this.cfg.dir, vm!.filesDir, run.workspace) : await prepareCheckout(this.cfg.dir, agentFolder(this.cfg.dir, agent), run.workspace);
+        cwd = inside ? await prepareClone(this.cfg.dir, vm!, run.workspace, (text) => this.send({ type: "run_event", runId: run.runId, event: { type: "notice", text } })) : await prepareCheckout(this.cfg.dir, agentFolder(this.cfg.dir, agent), run.workspace);
         this.send({ type: "run_event", runId: run.runId, event: { type: "status", text: `Working in ${run.workspace.mode === "work" ? "" : "a read-only checkout of "}branch ${run.workspace.branch}` } });
       } catch (err) {
         return this.send({ type: "run_failed", runId: run.runId, error: `couldn't set up the repo: ${(err as Error).message}` });
@@ -1239,7 +1259,7 @@ export class NodeDaemon {
       if (vm && !run.bare) {
         const browserBin = vm.user === "warren" ? "warren-browser-mcp" : "wisp-browser-mcp";
         // on the shared computer, on the agent's own screen with its own browser profile (an older image ignores it)
-        browser = inside ? { command: browserBin, args: [], env: vm.shared ? { WISP_AGENT: screenSlug(agent.id) } : {} } : await this.lazyBrowser(agent.id, run.runId, vm, browserBin);
+        browser = inside ? await this.vmBrowserSpec(agent.id, run.runId, vm, browserBin) : await this.lazyBrowser(agent.id, run.runId, vm, browserBin);
       }
     } catch (err) {
       this.aborts.delete(run.runId);
@@ -1409,7 +1429,11 @@ export class NodeDaemon {
       }
       if (adapter.systemPrompt !== true && !run.fresh && this.sessions[sessionKey]) this.toldRules.set(sessionKey, { session: this.sessions[sessionKey], rules, turns: known && this.sessions[sessionKey] === resumeId ? heard!.turns + 1 : 1 });
       // commits made inside the VM go to the device's copy of the repo, for reviews and merges
-      if (inside && run.workspace) await bringBack(this.cfg.dir, cwd, run.workspace).catch((err) => this.log(`couldn't bring ${run.workspace!.branch} back from ${run.computer!.name}: ${(err as Error).message}`));
+      if (inside && run.workspace) await bringBack(this.cfg.dir, vm!, run.workspace).catch((err) => {
+        const text = `Couldn't bring its commits on ${run.workspace!.branch} back from ${run.computer!.name}, so reviews don't see them yet: ${(err as Error).message.slice(0, 300)}. They're still there, and its next message tries again.`;
+        this.log(`@${agent.handle}: ${text}`);
+        this.send({ type: "run_event", runId: run.runId, event: { type: "notice", text } });
+      });
       await reportRenewal();
       if (!credential) this.signInWorked(agent, inside ? run.computer!.id : null);
       this.send({ type: "run_done", runId: run.runId, finalText: result.finalText });
@@ -1877,6 +1901,24 @@ export class NodeDaemon {
       this.vmTools.set(vm.name, bundle.hash);
     }
     return { command: "node", args: [file], env: { BUBBLE_URL: await vm.hubUrl(this.cfg.hub), BUBBLE_TOKEN: token, BUBBLE_RUN: runId } };
+  }
+
+  /**
+   * The VM's browser tools for a harness inside it: the same stand-in as outside (browser-proxy.ts),
+   * copied into the VM like Bubble AI's tools, so they wait while a person has the computer there too.
+   */
+  private async vmBrowserSpec(agentId: string, runId: string, vm: DockerVm, browserBin: string): Promise<McpServerSpec> {
+    const env: Record<string, string> = vm.shared ? { WISP_AGENT: screenSlug(agentId) } : {};
+    const token = await this.harnessToken(agentId);
+    // an older hub couldn't say who has the computer anyway: the tools as they are
+    if (!token) return { command: browserBin, args: [], env };
+    const bundle = await browserProxyBundle();
+    const file = `${vm.home}/.bubble-ai/bubble-ai-browser.mjs`;
+    if (this.vmTools.get(`${vm.name} browser`) !== bundle.hash) {
+      await vm.writeFile(file, bundle.code);
+      this.vmTools.set(`${vm.name} browser`, bundle.hash);
+    }
+    return { command: "node", args: [file], env: { ...env, BUBBLE_URL: await vm.hubUrl(this.cfg.hub), BUBBLE_TOKEN: token, BUBBLE_RUN: runId, BUBBLE_BROWSER_CMD: JSON.stringify([browserBin]), BUBBLE_BROWSER_UP: "1", BUBBLE_BROWSER_TOOLS: `${vm.home}/.bubble-ai/browser-tools-${recipeTag()}.json` } };
   }
 
   /**

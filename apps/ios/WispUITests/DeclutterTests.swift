@@ -31,9 +31,9 @@ final class DeclutterTests: XCTestCase {
     app.buttons["chat-back"].tap()
     settle()
 
-    app.buttons["home-initials"].tap(); tap("profile-agents")
+    app.buttons["home-explore"].tap(); tap("profile-agents")
     app.descendants(matching: .any).matching(identifier: "agent-tile").firstMatch.tap()
-    tap("agent-more"); tap("agent-background")
+    app.buttons["agent-tab-permissions"].tap(); settle(); app.buttons["agent-tab-apps"].tap(); settle(); tap("agent-tab-routines"); tap("agent-background")
     XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "background-sentence").firstMatch.waitForExistence(timeout: 10))
     settle()
     shot("background")
@@ -48,7 +48,7 @@ final class DeclutterTests: XCTestCase {
 
     app.swipeDown(); app.swipeDown(); settle()
     app.buttons["tab-chats"].tap()
-    app.buttons["home-initials"].tap()
+    app.buttons["home-explore"].tap()
     tap("you-usage")
     XCTAssertTrue(app.buttons["allowance-Medium"].waitForExistence(timeout: 10))
     settle()

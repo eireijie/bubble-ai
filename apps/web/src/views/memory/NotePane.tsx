@@ -1,10 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { BookOpen, Calendar, CircleDot, ExternalLink, FolderInput, Lock, MoreHorizontal, PencilLine, Plus, Send, Tag, Text, Trash2, User, Pencil } from "lucide-react";
 import { api } from "../../api.ts";
 import { useStore } from "../../store.ts";
 import { renderMarkdown } from "../../markdown.ts";
 import { RoundButton } from "../../components/kit.tsx";
-import { cx, timeAgo } from "../../components/ui.tsx";
+import { Button, cx, timeAgo } from "../../components/ui.tsx";
+import { saveWords } from "../files/doc/DocView.tsx";
+import { type Draft, type Saver, type SaveState } from "../files/doc/saver.ts";
+import { asItWas, follow, followCaret, followKept, keptFor, keptNow, noteSaver, openNotes } from "./noteSaver.ts";
 import { RoundMenu } from "../vault/RoundMenu.tsx";
 import { fileName } from "./graphLayout.ts";
 import { obsidianLink, onHubMachine, useMemoryStorage } from "../../obsidian.ts";
@@ -17,6 +21,7 @@ import { handoffParty, linkText, openLink, suggestNotes, toggleTask } from "./va
 
 /** A note as the Memory page shows it, with what the panel beside it and the bar under it need. */
 export interface OpenNote extends Note {
+  version?: number;
   outgoing?: { target: string; path: string | null }[];
 }
 export interface NoteInfo {
@@ -26,7 +31,6 @@ export interface NoteInfo {
   editing: boolean;
 }
 
-const SAVE_AFTER = 1200;
 type MenuItems = ComponentProps<typeof RoundMenu>["items"];
 const round = { size: 16, strokeWidth: 1.8, "aria-hidden": true } as const;
 
@@ -63,7 +67,7 @@ export function NotePane({
   onOpen: (path: string, fresh: boolean) => void;
   onWrite?: (title: string) => void;
   onSearch: (q: string) => void;
-  onShare: () => void;
+  onShare: (path: string) => void;
   onStorage: () => void;
   onChanged: () => void;
   onMoved: (from: string, to: string | null) => void;
@@ -78,8 +82,9 @@ export function NotePane({
 }) {
   const [note, setNote] = useState<OpenNote | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [noRoom, setNoRoom] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [save, setSave] = useState<{ state: SaveState; message?: string }>({ state: "saved" });
   const [dialog, setDialog] = useState<"rename" | "move" | "delete" | null>(null);
   const agents = useStore((s) => s.agents);
   const members = useStore((s) => s.members);
@@ -88,66 +93,155 @@ export function NotePane({
   const label = useFolderLabel();
   const handles = useMemo(() => new Set(agents.map((a) => a.handle)), [agents]);
   const textRef = useRef<HTMLDivElement>(null);
-  const saved = useRef<string | null>(null);
-  const draftRef = useRef<string | null>(null);
-  draftRef.current = draft;
+  const workspaceId = useStore((s) => s.me?.workspace.id);
+  const meId = useStore((s) => s.me?.user.id);
+  const saver = useRef<Saver | null>(null);
+  const reload = useRef(() => {});
+  /** its new name, when somebody moved it while it's open here */
+  const [went, setWent] = useState<string | null>(null);
+  const wentTo = useRef<string | null>(null);
+  const editing = useRef(false);
+  editing.current = draft !== null;
+  // pending while a word is half composed (accents, Japanese, phone keyboards)
+  const composed = useRef(Promise.resolve());
 
-  const load = () =>
-    api<OpenNote>("GET", `/api/vault/note?path=${encodeURIComponent(path)}`).then(
-      (n) => {
-        setError(null);
-        // while writing, what's typed wins over a reload
-        if (draftRef.current === null) {
-          setNote(n);
-          saved.current = n.content;
-        }
-      },
-      (e) => setError((e as Error).message),
-    );
+  // ---- reading and saving ----------------------------------------------------------------
   useEffect(() => {
-    load();
-  }, [path, memoryVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+    let live = true;
+    let opening = false;
+    const read = (n: OpenNote) => {
+      setError(null);
+      setNote(n);
+      // it came back
+      setSave((was) => (was.state === "error" && !saver.current?.dirty ? { state: "saved" } : was));
+    };
+    const failed = (e: Error & { status?: number }) => {
+      // a save that can't reach the server is said above the text, not instead of the note
+      if (live && (!saver.current || e.status === 404)) setError(e.message);
+      throw e;
+    };
+    const mayWrite = (n: OpenNote) => !readOnly && (n.access === "edit" || n.access === "manage");
+    const opened = async (n: OpenNote, before: Draft | null = null) => {
+      const writer = mayWrite(n) ? (meId ?? null) : null;
+      const kept = await keptFor(workspaceId ?? null, writer, path, before);
+      if (!live) return;
+      read(n);
+      const sv = noteSaver<OpenNote>(workspaceId ?? null, path, writer, n, {
+        read: (next) => {
+          if (!live) return;
+          if (writer || !meId || !mayWrite(next)) return read(next);
+          // they may write in it from now on: it's opened anew, with what this device still has for it
+          if (saver.current) openNotes.delete(saver.current);
+          saver.current = null;
+          opening = true;
+          void opened(next, keptNow(workspaceId ?? null, meId, path)).finally(() => (opening = false));
+        },
+        wrote: () => onChanged(),
+        // in the box at once: a key pressed before it got there would wipe the words that just arrived
+        apply: (text) =>
+          flushSync(() => {
+            setNote((was) => (was ? { ...was, content: text } : was));
+            setDraft((d) => (d === null ? null : text));
+          }),
+        settled: () => composed.current,
+        persisted: (ok) => setNoRoom(!ok),
+        // with nothing unsaved there is nothing to keep on screen
+        gone: () => live && !saver.current?.dirty && saver.current?.status !== "conflict" && setError("Note not found"),
+        moved: (to) => {
+          if (!live) return;
+          setWent((wentTo.current = to));
+          // nobody is pulled out of a sentence: the page goes there when they're done
+          if (!editing.current) onMoved(path, to);
+        },
+        state: (state, message) => {
+          setSave({ state, message });
+          // what's waiting for a choice is on screen
+          if (state === "conflict" && saver.current) setDraft(saver.current.text);
+        },
+      }, kept);
+      saver.current = sv;
+      openNotes.add(sv);
+      // typed here last time and never saved
+      if (sv.dirty || sv.status === "conflict") {
+        setDraft(sv.text);
+        setSave({ state: sv.status });
+      }
+    };
+    const missing = async (e: Error & { status?: number }) => {
+      if (e.status !== 404 || !live) return failed(e);
+      const to = await follow(workspaceId ?? null, meId ?? null, path);
+      if (to) return void (live && onMoved(path, to));
+      // deleted, with words typed here that never got there: they're shown again, to be copied
+      const kept = readOnly ? null : await keptFor(workspaceId ?? null, meId ?? null, path);
+      if (!kept) return failed(e);
+      await opened({ path, title: noteName(path), tags: [], links: [], ...asItWas(kept), frontmatter: {}, backlinks: [], access: "edit", editedBy: null, editedAt: null });
+    };
+    reload.current = () => {
+      if (saver.current) return void saver.current.remote();
+      if (opening) return;
+      opening = true;
+      const before = keptNow(workspaceId ?? null, meId ?? null, path);
+      const kept = readOnly ? undefined : followKept(workspaceId ?? null, meId ?? null, path).catch(() => {});
+      Promise.all([api<OpenNote>("GET", `/api/vault/note?path=${encodeURIComponent(path)}`), kept])
+        .then(([n]) => opened(n, before), missing)
+        .catch(() => {})
+        .finally(() => (opening = false));
+    };
+    // closing or hiding the page saves what was typed
+    const leave = () => void saver.current?.flush();
+    const hidden = () => document.visibilityState === "hidden" && leave();
+    const back = () => void saver.current?.retry();
+    const unload = (e: BeforeUnloadEvent) => {
+      if (!saver.current?.dirty) return;
+      leave();
+      e.preventDefault();
+    };
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("beforeunload", unload);
+    window.addEventListener("online", back);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      live = false;
+      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("beforeunload", unload);
+      window.removeEventListener("online", back);
+      document.removeEventListener("visibilitychange", hidden);
+      // leaving the note (another tab, another place) saves what was typed
+      if (saver.current) {
+        openNotes.delete(saver.current);
+        void saver.current.close();
+      }
+      saver.current = null;
+    };
+  }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => reload.current(), [path, memoryVersion]);
 
   const canEdit = !readOnly && !!note && (note.access === "edit" || note.access === "manage");
-  const content = draft ?? note?.content ?? "";
+  // what's on its way to the server too: a tick made while the one before it saves
+  const shown = saver.current?.text ?? note?.content ?? "";
+  const content = draft ?? shown;
 
   useEffect(() => {
     if (note) onInfo({ note, content, editing: draft !== null });
   }, [note, content, draft]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onInfo(null), []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ---- saving ----------------------------------------------------------------------------
-  const write = async (text: string) => {
-    if (text === saved.current) return;
-    saved.current = text;
-    try {
-      await api("PUT", "/api/vault/note", { path, content: text });
-      setSaveError(null);
-      setNote((n) => (n ? { ...n, content: text } : n));
-      onChanged();
-    } catch (e) {
-      saved.current = null;
-      setSaveError((e as Error).message);
-    }
+  const change = (text: string) => {
+    saver.current?.edit(text);
+    setDraft(text);
   };
-  useEffect(() => {
-    if (draft === null || draft === saved.current) return;
-    const t = setTimeout(() => write(draft), SAVE_AFTER);
-    return () => clearTimeout(t);
-  }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
-  // leaving the note (another tab, another place) saves what was typed
-  useEffect(
-    () => () => {
-      const d = draftRef.current;
-      if (d !== null && d !== saved.current) void api("PUT", "/api/vault/note", { path, content: d }).catch(() => {});
-    },
-    [path],
-  );
-
-  const startEditing = (text?: string) => canEdit && setDraft(text ?? note!.content);
+  const startEditing = (text?: string) => {
+    if (!canEdit) return;
+    if (text === undefined) setDraft(shown);
+    else change(text);
+  };
   const stopEditing = async () => {
-    if (draft !== null) await write(draft);
+    const sv = saver.current;
+    await sv?.flush();
+    // text the server doesn't have stays in the editor
+    if (sv?.dirty || sv?.status === "conflict") return;
     setDraft(null);
+    if (wentTo.current) onMoved(path, wentTo.current);
   };
   const toggle = () => (draft === null ? startEditing() : stopEditing());
   const firstEdit = useRef(editFirst);
@@ -166,9 +260,9 @@ export function NotePane({
       if (key === "e" && canEdit) {
         e.preventDefault();
         toggle();
-      } else if (key === "s" && draftRef.current !== null) {
+      } else if (key === "s" && draft !== null) {
         e.preventDefault();
-        void write(draftRef.current);
+        void saver.current?.flush();
       }
     };
     window.addEventListener("keydown", k);
@@ -177,7 +271,7 @@ export function NotePane({
 
   // ---- reading ---------------------------------------------------------------------------
   const title = note?.title || noteName(path);
-  const html = useMemo(() => renderMarkdown(bodyOnly(note?.content ?? "", title), { known: (t) => !!resolve(t, path), handles, stripFrontmatter: true, note: true }), [note, resolve, path, handles, title]);
+  const html = useMemo(() => renderMarkdown(bodyOnly(shown, title), { known: (t) => !!resolve(t, path), handles, stripFrontmatter: true, note: true }), [shown, resolve, path, handles, title]);
 
   // ![[notes]] embedded in this one: filled in with that note's text, one level deep
   useEffect(() => {
@@ -214,9 +308,10 @@ export function NotePane({
     const box = t.closest<HTMLInputElement>("input[data-task]");
     if (box) {
       if (!canEdit) return e.preventDefault();
-      const next = toggleTask(note!.content, Number(box.dataset.task));
+      const next = toggleTask(shown, Number(box.dataset.task));
       setNote({ ...note!, content: next });
-      void write(next);
+      saver.current?.edit(next);
+      void saver.current?.flush();
       return;
     }
     const tag = t.closest<HTMLElement>(".tag");
@@ -227,10 +322,12 @@ export function NotePane({
     return <p className="mx-auto max-w-[700px] px-8 pt-10 text-[14px] text-muted">{/not found/i.test(error) ? "This note was moved or deleted." : error}</p>;
   if (!note) return null;
 
-  const dir = path.split("/").slice(0, -1).join("/");
+  const words = saveWords(save.state, save.message);
+  const here = went ?? path;
+  const dir = here.split("/").slice(0, -1).join("/");
   const crumbs = dir ? folderSteps(dir).map((s, i) => (i === 0 ? label(s) : s)) : [];
   const openObsidian = () => {
-    if (storage?.path && onHubMachine()) window.location.href = obsidianLink(storage.path, path);
+    if (storage?.path && onHubMachine()) window.location.href = obsidianLink(storage.path, here);
     else onStorage();
   };
   const fm = note.frontmatter ?? {};
@@ -248,16 +345,15 @@ export function NotePane({
               <span aria-hidden>/</span>
             </span>
           ))}
-          <span className="truncate text-ink">{fileName(path)}</span>
+          <span className="truncate text-ink">{fileName(here)}</span>
         </nav>
-        {saveError && <span className="text-bad">Not saved: {saveError}</span>}
         {tools}
         {canEdit && <RoundButton icon={draft === null ? <Pencil {...round} /> : <BookOpen {...round} />} label={draft === null ? "Edit" : "Read"} title={draft === null ? "Edit (⌘E)" : "Read (⌘E)"} onClick={toggle} />}
         <RoundMenu
           icon={<MoreHorizontal {...round} />}
           label="More"
           items={[
-            { label: "Who can see it", icon: <Lock size={17} />, onSelect: onShare },
+            { label: "Who can see it", icon: <Lock size={17} />, onSelect: () => onShare(here) },
             ...(canEdit ? [{ label: "Rename", icon: <PencilLine size={17} />, onSelect: () => setDialog("rename") }, { label: "Move to…", icon: <FolderInput size={17} />, onSelect: () => setDialog("move") }] : []),
             ...extras,
             { label: "Open in Obsidian", icon: <ExternalLink size={17} />, onSelect: openObsidian },
@@ -266,17 +362,45 @@ export function NotePane({
         />
       </div>
 
+      {words.long && (save.state !== "offline" || saver.current?.dirty) && (
+        <div role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-card px-6 py-2 text-sm max-md:px-4">
+          <span className="mr-auto">{words.long}</span>
+          {save.state === "conflict" ? (
+            <>
+              <Button variant="ghost" onClick={() => void saver.current?.resolve("mine")} className="max-md:h-11">
+                Keep mine
+              </Button>
+              <Button variant="ghost" onClick={() => void saver.current?.resolve("theirs")} className="max-md:h-11">
+                Keep theirs
+              </Button>
+              <Button variant="primary" onClick={() => void saver.current?.resolve("both")} className="max-md:h-11">
+                Keep both
+              </Button>
+            </>
+          ) : (
+            <Button variant="ghost" onClick={() => void saver.current?.retry()} className="max-md:h-11">
+              Try again
+            </Button>
+          )}
+        </div>
+      )}
+      {noRoom && (
+        <p role="alert" className="shrink-0 border-b border-line px-6 py-2 text-sm text-bad max-md:px-4">
+          This device has no room to keep your text. Stay on this page until it says Saved.
+        </p>
+      )}
+
       <div className="min-h-0 flex-1 overflow-y-auto" data-note-scroll>
         <article className="mx-auto w-full max-w-[720px] px-8 max-md:px-5 pb-24 pt-4">
           {draft !== null ? (
-            <SourceEditor value={draft} onChange={setDraft} notes={notes} path={path} />
+            <SourceEditor value={draft} onChange={change} notes={notes} path={path} composed={composed} />
           ) : (
             <>
-              {handoff && <HandoffHead fm={fm} at={note.editedAt} onReply={canEdit ? () => startEditing(`${note.content.replace(/\s+$/, "")}\n\n## Reply\n`) : undefined} onShare={onShare} />}
+              {handoff && <HandoffHead fm={fm} at={note.editedAt} onReply={canEdit ? () => startEditing(`${shown.replace(/\s+$/, "")}\n\n## Reply\n`) : undefined} onShare={() => onShare(here)} />}
               <h1 className="mb-3 break-words text-[30px] font-bold leading-[38px] tracking-[-0.01em]">{title}</h1>
               <Properties fm={fm} tags={note.tags} resolve={(t) => resolve(t, path)} onOpen={onOpen} onSearch={onSearch} />
               <div ref={textRef} onClick={onText} onDoubleClick={() => canEdit && !window.getSelection()?.toString() && startEditing()} className={cx("prose-w vault-note pt-4", !readOnly && onWrite && "[&_.wikilink.missing]:cursor-pointer")} dangerouslySetInnerHTML={{ __html: html }} />
-              {!bodyOnly(note.content, title).trim() && canEdit && (
+              {!bodyOnly(shown, title).trim() && canEdit && (
                 <button onClick={() => startEditing()} className="mt-2 text-[15px] text-muted hover:text-ink">
                   Write something
                 </button>
@@ -292,9 +416,9 @@ export function NotePane({
         </article>
       </div>
 
-      {dialog === "rename" && <RenameDialog path={path} onClose={() => setDialog(null)} onDone={(to) => (setDialog(null), onMoved(path, to))} />}
-      {dialog === "move" && <MoveDialog path={path} folders={[...new Set(notes.map((n) => n.path.split("/").slice(0, -1).join("/")).filter(Boolean))]} onClose={() => setDialog(null)} onDone={(to) => (setDialog(null), onMoved(path, to))} />}
-      {dialog === "delete" && <DeleteDialog path={path} onClose={() => setDialog(null)} onDone={() => (setDialog(null), onMoved(path, null))} />}
+      {dialog === "rename" && <RenameDialog path={here} onClose={() => setDialog(null)} onDone={(to) => (setDialog(null), onMoved(path, to))} />}
+      {dialog === "move" && <MoveDialog path={here} folders={[...new Set(notes.map((n) => n.path.split("/").slice(0, -1).join("/")).filter(Boolean))]} onClose={() => setDialog(null)} onDone={(to) => (setDialog(null), onMoved(path, to))} />}
+      {dialog === "delete" && <DeleteDialog path={here} onClose={() => setDialog(null)} onDone={() => (setDialog(null), onMoved(path, null))} />}
     </div>
   );
 }
@@ -426,11 +550,15 @@ function caretPoint(el: HTMLTextAreaElement, pos: number): { x: number; y: numbe
 }
 
 /** The note's Markdown, as Obsidian's source mode: front matter and all, with [[ suggesting notes to link. */
-function SourceEditor({ value, onChange, notes, path }: { value: string; onChange: (v: string) => void; notes: NoteMeta[]; path: string }) {
+function SourceEditor({ value, onChange, notes, path, composed }: { value: string; onChange: (v: string) => void; notes: NoteMeta[]; path: string; composed: { current: Promise<void> } }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const [caret, setCaret] = useState<number | null>(null);
   const [pick, setPick] = useState(0);
   const [closed, setClosed] = useState<number | null>(null);
+  // the text in the box and where the cursor is in it
+  const box = useRef<{ text: string; at: [number, number] }>({ text: value, at: [value.length, value.length] });
+  const endWord = useRef(() => {});
+  useEffect(() => () => endWord.current(), []);
   const link = caret !== null ? openLink(value, caret) : null;
   const others = useMemo(() => notes.filter((n) => n.path !== path), [notes, path]);
   const options = link && closed !== link.start ? suggestNotes(others, link.query) : [];
@@ -442,6 +570,11 @@ function SourceEditor({ value, onChange, notes, path }: { value: string; onChang
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
+    // someone else's words arrived: the cursor stays where the person was writing
+    if (value !== box.current.text) {
+      const at = followCaret(box.current, value);
+      if (document.activeElement === el) el.setSelectionRange(...at);
+    }
   }, [value]);
   useEffect(() => {
     const el = ref.current;
@@ -479,10 +612,17 @@ function SourceEditor({ value, onChange, notes, path }: { value: string; onChang
         spellCheck
         aria-label="Note text"
         onChange={(e) => {
+          box.current = { text: e.target.value, at: [e.target.selectionStart, e.target.selectionEnd] };
           onChange(e.target.value);
           setCaret(e.target.selectionStart);
         }}
-        onSelect={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart)}
+        onSelect={(e) => {
+          const t = e.target as HTMLTextAreaElement;
+          box.current.at = [t.selectionStart, t.selectionEnd];
+          setCaret(t.selectionStart);
+        }}
+        onCompositionStart={() => (composed.current = new Promise((done) => (endWord.current = done)))}
+        onCompositionEnd={() => endWord.current()}
         onBlur={() => setTimeout(() => setCaret(null), 150)}
         onKeyDown={(e) => {
           if (!showing || !count) return;

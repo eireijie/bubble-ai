@@ -69,8 +69,17 @@ describe("a computer's page", () => {
     expect(html).toContain("Retry");
   });
 
+  const page = (more: Partial<ComputerInfo> = {}) => renderToStaticMarkup(createElement(ComputerSheet, { target: { key: "c:desk", kind: "computer", computer: { ...desk, ...more }, host: mac }, refresh: async () => {} }));
+
+  it("offers Hand back while you have the whole computer", () => {
+    const me = { kind: "user", id: useStore.getState().me!.user.id, since: "now" } as const;
+    expect(page({ controller: me })).toContain(">Hand back<");
+    // one agent's screen, or signing an app in, leaves the others working
+    for (const less of [{ screen: "scout" }, { signin: true }]) expect(page({ screens: [], controller: { ...me, ...less } })).toContain(">Take over<");
+  });
+
   it("keeps an agent's own computer's picture, Watch and Take over, then its rows", () => {
-    const html = renderToStaticMarkup(createElement(ComputerSheet, { target: { key: "c:desk", kind: "computer", computer: desk, host: mac }, refresh: async () => {} }));
+    const html = page();
     for (const words of ["Scout&#x27;s desk", ">Watch<", ">Take over<", "Runs on", "Used by", ">Stop<", "Activity", "2 CPUs, 4 GB"]) expect(html).toContain(words);
     expect(html).not.toContain("Ready");
   });

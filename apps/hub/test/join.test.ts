@@ -68,6 +68,30 @@ describe("asking to join", () => {
     expect(JSON.stringify(proof)).not.toContain(key);
     expect((await call("POST", "/api/join/prove", { nodeId: "node_nope", nonce }, "")).json()).toEqual({ macs: [] });
   });
+  it("proves an earlier computer beside a new one only in the workspace that approved it, and drops the new one while it's unused", async () => {
+    const { store } = built.hub;
+    const made = async () => { const r = (await ask()).json(); await approve(r); return (await poll(r)).json(); };
+    const prove = async (nodeId: string, beside: string) => (await call("POST", "/api/join/prove", { nodeId, nonce: "n".repeat(24), beside }, "")).json();
+    const unused = (token: string) => call("POST", "/api/join/unused", undefined, token);
+    const earlier = await made(), again = await made();
+    expect(await prove(earlier.nodeId, again.nodeId)).toEqual({ macs: [expect.any(String)], beside: again.nodeId });
+    const shop = store.createWorkspace("Shop");
+    const elsewhere = store.createNode(shop.id, "My laptop", resolveToken(store.db, owner)!.subjectId);
+    expect(await prove(earlier.nodeId, elsewhere.id)).toEqual({ macs: [], beside: elsewhere.id });
+    expect(await prove(earlier.nodeId, "node_nope")).toEqual({ macs: [], beside: "node_nope" });
+    // only with its own credential, and never one that has been here or has an agent
+    expect((await unused("")).statusCode).toBe(401);
+    expect((await unused(owner)).statusCode).toBe(401);
+    const agent = store.createAgent({ workspaceId, handle: "bolt", name: "Bolt", harness: "codex", nodeId: again.nodeId });
+    expect((await unused(again.nodeToken)).statusCode).toBe(409);
+    store.db.prepare("DELETE FROM agents WHERE id = ?").run(agent.id);
+    expect((await unused(again.nodeToken)).json()).toEqual({ ok: true });
+    expect(store.node(again.nodeId)).toBeUndefined();
+    expect(resolveToken(store.db, again.nodeToken)).toBeNull();
+    store.touchNode(earlier.nodeId);
+    expect((await unused(earlier.nodeToken)).statusCode).toBe(409);
+    expect(store.node(earlier.nodeId)).toBeTruthy();
+  });
   it("rejects invalid inputs, defaults the device name, and denies without creating a computer", async () => {
     expect((await ask({ ...device, name: " ", kind: "phone" })).statusCode).toBe(400);
     expect((await ask({ ...device, platform: "" })).statusCode).toBe(400);

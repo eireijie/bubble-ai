@@ -1,4 +1,4 @@
-import { channelTeams, chartFromSteps, cleanRulePath, hasSteps, isGraphTeam, migrateTeam, parseSubjectKey, subjectKey, teamOf, type AccessRule, type Actor, type Agent, type AgentSettings, type Approval, type Channel, type ChannelNotify, type ChannelSettings, DEFAULT_CHANNEL_SETTINGS, type Computer, type ComputerConfig, type ComputerKind, type ComputerStatus, type ContextUsage, type DeviceCapabilities, type Discussion, type DiscoveredAgent, type HarnessCatalog, type Team, type HarnessId, type MemoryLevel, type Message, type MessagePart, type Reaction, type Role, type Routine, type Section, type Subject, type User, type UserPrefs, type DeviceRole, type DeviceKind, type WorkspaceKind, type AgentWorkspaceGrant, type OwnRemoteDesktop, type BackgroundWork, type Followup, type Change, type ChatLoop, conversationFor, CACHED_INPUT_WEIGHT, spentTokens } from "@bubble-ai/core";
+import { channelTeams, chartFromSteps, cleanRulePath, hasSteps, isGraphTeam, migrateTeam, parseSubjectKey, pathKey, subjectKey, teamOf, type AccessRule, type Actor, type Agent, type AgentSettings, type Approval, type Channel, type ChannelNotify, type ChannelSettings, DEFAULT_CHANNEL_SETTINGS, type Computer, type ComputerConfig, type ComputerKind, type ComputerStatus, type ContextUsage, type DeviceCapabilities, type Discussion, type DiscoveredAgent, type HarnessCatalog, type Team, type HarnessId, type MemoryLevel, type Message, type MessagePart, type Reaction, type Role, type Routine, type Section, type Subject, type User, type UserPrefs, type DeviceRole, type DeviceKind, type WorkspaceKind, type AgentWorkspaceGrant, type OwnRemoteDesktop, type BackgroundWork, type Followup, type Change, type ChatLoop, conversationFor, CACHED_INPUT_WEIGHT, spentTokens } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
 import type { Db } from "./db.ts";
 
@@ -21,6 +21,16 @@ export interface PushPrefs {
   help?: boolean;
   tasks?: boolean;
 }
+
+/** Whether a run (`r`) said what it used, and spentTokens() in SQL: cache reads count at CACHED_INPUT_WEIGHT. */
+const SPENT_SQL = (() => {
+  const input = "COALESCE(json_extract(r.usage_json, '$.inputTokens'), 0)";
+  const cached = `MAX(0, MIN(${input}, COALESCE(json_extract(r.usage_json, '$.cachedInputTokens'), 0)))`;
+  return {
+    tokenSql: "(json_extract(r.usage_json, '$.inputTokens') IS NOT NULL OR json_extract(r.usage_json, '$.outputTokens') IS NOT NULL)",
+    spentSql: `CAST(ROUND(${input} - ${cached} + ${cached} * ${CACHED_INPUT_WEIGHT} + COALESCE(json_extract(r.usage_json, '$.outputTokens'), 0)) AS INTEGER)`,
+  };
+})();
 
 /** Typed data access. Keeps SQL in one place. */
 export class Store {
@@ -427,10 +437,14 @@ export class Store {
     return this.agent(agentId)!;
   }
 
+  /** Told after every change to an agent, with the agent as it was (the hub: agents it made follow). */
+  onAgentChange?: (before: Agent) => void;
+
   /** `settings` is merged key by key, so callers can change one setting at a time. */
   updateAgent(agentId: string, patch: Partial<{ name: string; handle: string; model: string | null; nodeId: string | null; computerId: string | null; instructions: string; harness: HarnessId; settings: AgentSettings }>) {
     const cur = this.agentRow(agentId);
     if (!cur) return undefined;
+    const before = this.onAgentChange && this.agent(agentId);
     this.db
       .prepare("UPDATE agents SET name = ?, handle = ?, model = ?, node_id = ?, computer_id = ?, instructions = ?, harness = ?, settings_json = ? WHERE id = ?")
       .run(
@@ -444,6 +458,7 @@ export class Store {
         JSON.stringify({ ...JSON.parse(cur.settings_json), ...patch.settings }),
         agentId,
       );
+    if (before) this.onAgentChange!(before);
     return this.agent(agentId);
   }
 
@@ -1036,6 +1051,21 @@ export class Store {
     return r && { id: r.id, createdAt: r.created_at, authorId: r.author_id, conversationId: r.conversation_id };
   }
 
+  /** What whoever asked for this run (anyone, when nobody in particular did) wrote since, in the chat or thread it answers in. */
+  saidSince(run: { channelId: string; threadId: string | null; triggerMessageId: string; requestedBy: string | null }): string[] {
+    const rows = this.db
+      .prepare("SELECT body FROM messages WHERE channel_id = ? AND thread_id IS ? AND author_kind = 'user' AND author_id != 'system' AND (? IS NULL OR author_id = ?) AND rowid > (SELECT rowid FROM messages WHERE id = ?)")
+      .all(run.channelId, run.threadId, run.requestedBy, run.requestedBy, run.triggerMessageId) as { body: string }[];
+    return rows.map((r) => r.body);
+  }
+
+  /** Has the agent since been asked, by the same person, for something else where this run answers (or for the same, reworded)? */
+  answeredSince(run: { id: string; agentId: string; channelId: string; threadId: string | null; requestedBy: string | null }): boolean {
+    return !!this.db
+      .prepare("SELECT 1 FROM runs WHERE agent_id = ? AND channel_id = ? AND thread_id IS ? AND requested_by IS ? AND kind IS NULL AND discussion_id IS NULL AND rowid > (SELECT rowid FROM runs WHERE id = ?) LIMIT 1")
+      .get(run.agentId, run.channelId, run.threadId, run.requestedBy, run.id);
+  }
+
   /** When a chat started: its first message that's still there (the very first may have been deleted). */
   chatStart(conversationId: string): string | undefined {
     return (this.db.prepare("SELECT MIN(created_at) AS at FROM messages WHERE conversation_id = ?").get(conversationId) as { at: string | null }).at ?? undefined;
@@ -1525,19 +1555,23 @@ export class Store {
 
   /** The stored rule for exactly this path and subject, if any. */
   accessRuleAt(workspaceId: string, path: string, subject: Subject): AccessRule | undefined {
-    const r = this.db.prepare("SELECT * FROM access_rules WHERE workspace_id = ? AND path_key = ? AND subject = ?").get(workspaceId, cleanRulePath(path).toLowerCase(), subjectKey(subject)) as RuleRow | undefined;
+    const r = this.db.prepare("SELECT * FROM access_rules WHERE workspace_id = ? AND path_key = ? AND subject = ?").get(workspaceId, pathKey(path), subjectKey(subject)) as RuleRow | undefined;
     return r && toRule(r)[0];
   }
 
-  /** One rule per path and subject: setting it again replaces the level and startup flag. */
+  /**
+   * One rule per path and subject: setting it again replaces the level and startup flag. It gets a new id
+   * each time, so whoever sets a renamed folder's rules on its new name and then removes the old ones by
+   * id doesn't remove these when both names are one path ("plans" and "Plans").
+   */
   setAccessRule(workspaceId: string, r: { path: string; subject: Subject; level: MemoryLevel; startup?: boolean; createdBy: Actor }): AccessRule {
     const path = cleanRulePath(r.path);
     this.db
       .prepare(
         `INSERT INTO access_rules (id, workspace_id, path, path_key, subject, level, startup, created_by_kind, created_by_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (workspace_id, path_key, subject) DO UPDATE SET path = excluded.path, level = excluded.level, startup = excluded.startup, created_by_kind = excluded.created_by_kind, created_by_id = excluded.created_by_id`,
+         ON CONFLICT (workspace_id, path_key, subject) DO UPDATE SET id = excluded.id, path = excluded.path, level = excluded.level, startup = excluded.startup, created_by_kind = excluded.created_by_kind, created_by_id = excluded.created_by_id`,
       )
-      .run(id("rule"), workspaceId, path, path.toLowerCase(), subjectKey(r.subject), r.level, r.startup ? 1 : 0, r.createdBy.kind, r.createdBy.id, now());
+      .run(id("rule"), workspaceId, path, pathKey(path), subjectKey(r.subject), r.level, r.startup ? 1 : 0, r.createdBy.kind, r.createdBy.id, now());
     return this.accessRuleAt(workspaceId, path, r.subject)!;
   }
 
@@ -1636,11 +1670,7 @@ export class Store {
    * adds runs nobody is recorded as having asked for (they belong to the workspace owner).
    */
   usageRows(workspaceId: string, userId: string, includeUnattributed: boolean, from: string, to: string, guess: number, sortGuess = guess) {
-    const tokenSql = "(json_extract(r.usage_json, '$.inputTokens') IS NOT NULL OR json_extract(r.usage_json, '$.outputTokens') IS NOT NULL)";
-    // spentTokens() in SQL: cache reads count at CACHED_INPUT_WEIGHT
-    const input = "COALESCE(json_extract(r.usage_json, '$.inputTokens'), 0)";
-    const cached = `MAX(0, MIN(${input}, COALESCE(json_extract(r.usage_json, '$.cachedInputTokens'), 0)))`;
-    const spentSql = `CAST(ROUND(${input} - ${cached} + ${cached} * ${CACHED_INPUT_WEIGHT} + COALESCE(json_extract(r.usage_json, '$.outputTokens'), 0)) AS INTEGER)`;
+    const { tokenSql, spentSql } = SPENT_SQL;
     return this.db
       .prepare(
         `SELECT substr(r.created_at, 1, 14) || printf('%02d', (CAST(substr(r.created_at, 15, 2) AS INTEGER) / 15) * 15) AS slot,
@@ -1654,6 +1684,25 @@ export class Store {
          GROUP BY slot, r.agent_id, background, model`,
       )
       .all(sortGuess, guess, workspaceId, userId, from, to) as { slot: string; agentId: string; background: number; model: string | null; runs: number; failed: number; tokens: number; guessed: number }[];
+  }
+
+  /**
+   * Tokens by agent and by what each run ran on, between `from` and `to`, whoever asked: a model
+   * connection, or (`own`) the app's own sign-in. A run that reported nothing says neither. Counted
+   * like usageRows.
+   */
+  planRows(workspaceId: string, from: string, to: string, guess: number, sortGuess = guess) {
+    const { tokenSql, spentSql } = SPENT_SQL;
+    return this.db
+      .prepare(
+        `SELECT r.agent_id AS agentId, json_extract(r.usage_json, '$.connectionId') AS connectionId,
+                COALESCE(json_type(r.usage_json, '$.connectionId') = 'null', 0) AS own, json_extract(r.usage_json, '$.harness') AS harness,
+                SUM(CASE WHEN ${tokenSql} THEN ${spentSql} WHEN r.kind = 'triage' THEN ? ELSE ? END) AS tokens
+         FROM runs r JOIN agents a ON a.id = r.agent_id
+         WHERE a.workspace_id = ? AND r.status != 'queued' AND r.created_at >= ? AND r.created_at < ?
+         GROUP BY r.agent_id, connectionId, own, harness`,
+      )
+      .all(sortGuess, guess, workspaceId, from, to) as { agentId: string; connectionId: string | null; own: number; harness: string | null; tokens: number }[];
   }
 
   private changeSql = "SELECT id, user_id AS userId, agent_id AS agentId, lines_json AS lines, undo_json AS undo, created_at AS createdAt, undone_at AS undoneAt FROM changes";

@@ -141,7 +141,7 @@ struct LaunchSplash: View {
   }
 }
 
-/** The four places on the bottom bar (MainBar.swift): Chats, Computers, Vault and Marketplace. Everything else is in your profile. */
+/** The four places on the bottom bar (MainBar.swift): Chats, Computers, Vault and Marketplace. Everything else is in Explore and your settings. */
 enum MainTab: Int, CaseIterable {
   case chats, computers, memory, marketplace
 
@@ -152,8 +152,8 @@ enum MainTab: Int, CaseIterable {
 struct MainTabs: View {
   @Environment(Store.self) private var store
   @State private var bar = MainBarModel()
-  /** your profile: a sheet from your initials at the top of Chats */
-  @State private var settings = false
+  /** your settings or Explore, from the top of Chats. One at a time: moving between them swaps the sheet */
+  @State private var sheet: HomeSheet?
   /** the first run, over everything, when nobody has made an agent on this Bubble AI yet */
   @State private var onboarding: String?
   /** tabs opened so far: each is built on its first visit and then kept, so it stays where you left it */
@@ -181,8 +181,17 @@ struct MainTabs: View {
     .environment(bar)
     .tint(Palette.accent)
     .onChange(of: bar.tab, initial: true) { _, t in visited.insert(t) }
-    .environment(\.openSettings, SheetOpener(open: { settings = true }))
-    .sheet(isPresented: $settings) { ProfileSheet().environment(store).environment(bar) }
+    .environment(\.openSettings, SheetOpener(open: { sheet = .settings }))
+    .environment(\.openExplore, SheetOpener(open: { sheet = .explore }))
+    .sheet(item: $sheet) { which in
+      Group {
+        switch which {
+        case .settings: ProfileSheet()
+        case .explore: ExploreSheet()
+        }
+      }
+      .environment(store).environment(bar)
+    }
     .fullScreenCover(item: Binding(get: { onboarding.map(OnboardingRun.init) }, set: { onboarding = $0?.id })) { run in
       OnboardingFlow(workspaceId: run.id) { channelId in
         onboarding = nil
@@ -199,17 +208,17 @@ struct MainTabs: View {
     .onChange(of: TourRun.shared.nav) {
       guard TourRun.shared.active, let place = TourRun.shared.place else { return }
       if MainTab.shown(guest: store.role == "guest").contains(place.tab) { bar.tab = place.tab }
-      settings = place.inSettings
+      sheet = HomeSheet(place)
     }
     .onChange(of: store.role) {
       if !MainTab.shown(guest: store.role == "guest").contains(bar.tab) { bar.tab = .chats }
     }
     .onChange(of: store.unreadTotal, initial: true) { store.updateBadge() }
-    // a tapped notification: go to its tab, whose own screen opens the chat or computer; the Inbox and approvals open in your profile
+    // a tapped notification: go to its tab, whose own screen opens the chat or computer; the Inbox and approvals open in Explore
     .onChange(of: store.route, initial: true) { _, route in
       guard let route else { return }
       if route.tab == .computers && !store.canViewComputers { store.route = nil; return }
-      settings = route.inProfile
+      sheet = route.inExplore ? .explore : nil
       bar.tab = route.tab
     }
   }
@@ -221,6 +230,17 @@ struct MainTabs: View {
     case .memory: MemoryTab()
     case .marketplace: if store.role != "guest" { MarketplaceTab() }
     }
+  }
+}
+
+/** The sheets over the home. */
+enum HomeSheet: String, Identifiable {
+  case settings, explore
+  var id: String { rawValue }
+
+  /** the sheet Show me around's stop is in, when it's in one */
+  init?(_ place: Tour.Place) {
+    if place.inExplore { self = .explore } else if place.inSettings { self = .settings } else { return nil }
   }
 }
 

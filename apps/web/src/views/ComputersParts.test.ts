@@ -5,7 +5,7 @@ import type { DeviceInfo } from "../devices.ts";
 
 vi.mock("../api.ts", () => ({ api: vi.fn() }));
 vi.mock("../theme.ts", () => ({ motionReduced: () => false }));
-const { computerTiles, tileStatus, sheetTarget, screenSwitch, askLevel, updateExists, sizeLine, isWatchHash, watchHref, PHONES } = await import("./computerState.ts");
+const { computerTiles, tileStatus, sheetTarget, screenSwitch, askLevel, updateExists, sizeLine, watchHref, PHONES } = await import("./computerState.ts");
 
 const now = new Date().toISOString();
 const device = (id: string, more: Partial<DeviceInfo> = {}): DeviceInfo => ({ id, name: id, online: true, agents: [], ...more });
@@ -83,10 +83,7 @@ describe("what an address opens", () => {
   });
   it("knows the live view's address", () => {
     expect(watchHref("vm")).toBe("#/computers/vm/watch");
-    expect(isWatchHash("#/computers/vm/watch")).toBe(true);
-    expect(isWatchHash("#/computers/vm")).toBe(false);
-    expect(isWatchHash("#/computers/vm/teach/atlas")).toBe(false);
-    expect(isWatchHash("#/computers/d/mac")).toBe(false);
+    expect(watchHref("vm", "atlas")).toBe("#/computers/vm/watch/atlas");
   });
 });
 

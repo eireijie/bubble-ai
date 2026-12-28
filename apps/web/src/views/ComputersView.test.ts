@@ -4,6 +4,8 @@ import { BackButton } from "../components/BackButton.tsx";
 import { useEffect } from "react";
 import { api } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
+import { ComputerMini } from "./ComputerMini.tsx";
+import { useGiveBack } from "./computerState.ts";
 import { ComputerLive, ComputersView, activityDot, computerState, stateColor } from "./ComputersView.tsx";
 
 vi.mock("react", async (original) => ({
@@ -34,11 +36,7 @@ afterEach(() => useStore.setState(initial, true));
 
 const computer = () => useStore.getState().computers[0];
 
-function mount() {
-  ComputerLive({ computer: computer(), devices: [], teach: null });
-  const effect = vi.mocked(useEffect).mock.calls.find(([, deps]) => deps?.[0] === "computer" && deps?.[1] === "me")![0];
-  return effect() as () => void;
-}
+const hold = (controller: object | null) => useStore.setState((s) => ({ computers: s.computers.map((c) => ({ ...c, controller: controller as ComputerInfo["controller"] })) }));
 
 /** An element tree without rendering components: every element, depth-first. */
 function walk(node: any, out: any[] = []): any[] {
@@ -51,7 +49,7 @@ function walk(node: any, out: any[] = []): any[] {
 }
 /** The live view's elements, watching or with `controller` in control. */
 function live(controller: unknown = null) {
-  useStore.setState((s) => ({ computers: s.computers.map((c) => ({ ...c, controller: controller as ComputerInfo["controller"] })) }));
+  hold(controller as object | null);
   return walk(ComputerLive({ computer: computer(), devices: [], teach: null }));
 }
 const byTestId = (nodes: any[], id: string) => nodes.find((n) => n.props?.["data-testid"] === id);
@@ -74,6 +72,13 @@ describe("the Computers page and a computer's page", () => {
     const page = ComputersView({ computerId: null, teach: null, deviceId: "mac" }) as any;
     expect(page.type.name).toBe("ComputerSheet");
     expect(page.props.target.kind).toBe("loading");
+  });
+
+  it("opens the live view at its address, and keeps the pop-up it came from as it was while that closes", () => {
+    expect((ComputersView({ computerId: "computer", teach: null, watch: true }) as any).type).toBe(ComputerLive);
+    vi.stubGlobal("location", { hash: "#/computers/computer/watch" });
+    expect((ComputersView({ computerId: "computer", teach: null }) as any).type.name).toBe("ComputerSheet");
+    vi.unstubAllGlobals();
   });
 
   it("gives teaching a task the live view", () => {
@@ -115,17 +120,96 @@ describe("a computer's live view", () => {
     button(nodes, "Hand back").props.onClick();
     expect(api).toHaveBeenCalledWith("POST", "/api/computers/computer/control", { take: false });
   });
+});
 
-  it("gives the computer back when you leave while in control", () => {
-    const leave = mount();
-    useStore.setState((s) => ({ computers: s.computers.map((c) => ({ ...c, controller: { kind: "user", id: "me", since: "now" } as ComputerInfo["controller"] })) }));
-    leave();
-    expect(api).toHaveBeenCalledWith("POST", "/api/computers/computer/control", { take: false });
+describe("leaving a computer's live view", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  const me = { kind: "user", id: "me", since: "now" };
+  /** Open one more view of it, in control or not. Returns how to leave it. */
+  const open = (mine: boolean) => {
+    vi.mocked(useEffect).mockClear();
+    useGiveBack("computer", mine);
+    const leave = vi.mocked(useEffect).mock.calls.map(([effect]) => effect());
+    return () => leave.forEach((end) => typeof end === "function" && end());
+  };
+  const givenBack = () => {
+    vi.runAllTimers();
+    return vi.mocked(api).mock.calls.some(([, path, body]) => path === "/api/computers/computer/control" && !(body as { take: boolean }).take);
+  };
+
+  it("gives the computer back when you had control", () => {
+    hold(me);
+    open(true)();
+    expect(givenBack()).toBe(true);
   });
 
-  it("leaves the computer alone when you leave without control", () => {
-    mount()();
-    expect(api).not.toHaveBeenCalledWith("POST", "/api/computers/computer/control", { take: false });
+  it("leaves it alone when you didn't", () => {
+    open(false)();
+    expect(givenBack()).toBe(false);
+    // you have it, from somewhere else
+    hold(me);
+    open(false)();
+    expect(givenBack()).toBe(false);
+  });
+
+  it("keeps it while another view of it is open here, or opens right after", () => {
+    hold(me);
+    const small = open(true);
+    const big = open(true);
+    big();
+    expect(givenBack()).toBe(false);
+    small();
+    const page = open(false);
+    expect(givenBack()).toBe(false);
+    page();
+    expect(givenBack()).toBe(true);
+  });
+});
+
+describe("the shared computer, where each agent has its own screen", () => {
+  beforeEach(() => useStore.setState((s) => ({ computers: s.computers.map((c) => ({ ...c, screens: ["atlas"] })) })));
+  const view = (controller: unknown = null) => {
+    hold(controller as object | null);
+    return walk(ComputerLive({ computer: computer(), devices: [], teach: null, screenOf: "atlas" }));
+  };
+  const screen = (nodes: any[]) => nodes.find((n) => typeof n.props?.onActivity === "function");
+
+  it("takes over the agent's screen you're watching, and keeps saying so as you use it", () => {
+    button(view(), "Take over").props.onClick();
+    expect(api).toHaveBeenLastCalledWith("POST", "/api/computers/computer/control", { take: true, agent: "atlas" });
+    screen(view({ kind: "user", id: "me", since: "now", screen: "atlas" })).props.onActivity();
+    expect(api).toHaveBeenLastCalledWith("POST", "/api/computers/computer/control", { take: true, agent: "atlas", still: true });
+  });
+
+  it("offers Take over again on a screen you don't have, though you have another", () => {
+    for (const other of [{ screen: "piper" }, { signin: true }]) {
+      const nodes = view({ kind: "user", id: "me", since: "now", ...other });
+      expect(button(nodes, "Hand back")).toBeUndefined();
+      expect(button(nodes, "Take over").props.disabled).toBe(false);
+    }
+  });
+
+  it("has every agent's screen once you take the whole computer", () => {
+    expect(button(view({ kind: "user", id: "me", since: "now" }), "Hand back")).toBeTruthy();
+  });
+});
+
+describe("an agent's screen card, while you're in control", () => {
+  const card = (screen: string | undefined) => {
+    useStore.setState((s) => ({ computers: s.computers.map((c) => ({ ...c, screens: ["atlas", "piper"] })) }));
+    hold({ kind: "user", id: "me", since: "now", ...(screen ? { screen } : {}) });
+    return walk(ComputerMini({ computer: computer(), agentId: "atlas" }));
+  };
+  const pill = (nodes: any[], text: string) => nodes.find((n) => n.props?.children === text && n.props?.onClick);
+
+  it("offers Take over when you have another agent's screen", () => {
+    expect(pill(card("piper"), "Hand back")).toBeUndefined();
+    expect(pill(card("piper"), "Take over")).toBeDefined();
+  });
+
+  it("offers Hand back on the screen you have, and on each when you have the whole computer", () => {
+    for (const mine of ["atlas", undefined]) expect(pill(card(mine), "Hand back")).toBeDefined();
   });
 });
 

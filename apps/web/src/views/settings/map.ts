@@ -5,7 +5,7 @@ import type { SettingsPage } from "../../router.ts";
  * Settings is five pages, and Learn Bubble AI, listed on the Profile (settings/home.tsx). Every
  * setting is one row on one of them, in small titled groups, all shown: two clicks (the Profile,
  * then the page) reach any of them, and search finds them by name. A few sheets are opened from
- * outside their page (`away`): from the Profile itself, or from Memory's View menu. The old routes
+ * outside their page (`away`): from your settings' first page, Memory's View menu or Explore. The old routes
  * (SETTINGS_PAGES) still open: each lands on the row that holds its content now. This file is the
  * whole map, with no React in it, so it can be tested.
  */
@@ -34,8 +34,8 @@ export interface SettingRow {
   feature?: FeatureKey;
   /** the mod this row is (or holds the settings of): always listed; its sheet offers to turn it on while it's off */
   mod?: FeatureKey;
-  /** a sheet opened from outside its page: from the Profile, or from Memory's View menu. Its Back goes there */
-  away?: "profile" | "memory";
+  /** a sheet opened from outside its page: beside the pages in your settings, from Memory's View menu, or from Explore. Its Back goes there */
+  away?: "profile" | "memory" | "explore";
 }
 
 type Opts = Pick<SettingRow, "sheet" | "opens" | "noGuests" | "feature" | "mod" | "away">;
@@ -67,7 +67,8 @@ export const ROWS: SettingRow[] = [
   row("agents", "asks", "Ask me before", "agents", "approvals asks first permissions allow rules sending paying deleting posting sign up sharing", { ...A, sheet: true }),
   row("agents", "learn", "Learn skills on their own", "agents", "learned skill teach", A),
   // chats, follow-ups and check-backs use tokens whatever is added, and Bubble AI's own usage warnings link here
-  row("agents", "usage", "Usage and daily limit", "usage", "limits cost spend tokens budget allowance", { ...A, sheet: true }),
+  // it's a page of its own in Explore, not a row on this one
+  row("agents", "usage", "Usage", "usage", "daily limit limits cost spend tokens budget allowance plan subscription claude chatgpt left resets", { ...A, sheet: true, away: "explore" }),
   row("agents", "accounts", "AI accounts and keys", "harnesses", "api key keys model models provider subscription plan sign in claude chatgpt openai anthropic", { ...A, sheet: true }),
   row("agents", "tools", "AI on each computer", "harnesses", "harness harnesses install claude code codex hermes gemini kimi config setup acp", { ...A, sheet: true }),
   row("agents", "skills", "Skills", "skills", "learned teach built in import", { ...A, sheet: true }),
@@ -104,13 +105,12 @@ export const ROWS: SettingRow[] = [
   row("privacy", "import", "Import memory", "memory", "import from another ai chatgpt claude gemini bring memory", { ...A, sheet: true, away: "memory" }),
 
   row("about", "version", "Version", "updates", "update updates release check now"),
-  // the Profile's Help card opens it
-  row("about", "news", "What's new", "updates", "changes changelog", { sheet: true, away: "profile" }),
+  row("about", "news", "What's new", "updates", "changes changelog", { sheet: true }),
   row("about", "source", "Open source, Apache-2.0", "updates", "source code github license"),
   row("about", "hub", "Hub address", "updates", "url server", A),
   row("about", "remove", "Remove Bubble AI from this computer", "updates", "uninstall delete app", A),
 
-  // what setup left to do; Show me around itself starts from the Profile and Help
+  // what setup left to do (Explore's Finish setup); Show me around itself starts from Help
   row("learn", "tour", "Finish setup", "learn", "tour learn bubble ai wisp guide how does it work finish setup getting started show me around"),
 ];
 

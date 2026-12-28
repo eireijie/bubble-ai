@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Building2, Check, Cpu, Laptop, Pencil, Plus, Server, TabletSmartphone, User, Users, type LucideIcon } from "lucide-react";
-import { DEVICE_KINDS, appleAgentAllowed, type DeviceKind, type AccessRule, type Agent, type AppleView, type Connector, type Skill } from "@bubble-ai/core";
+import { Building2, Check, Cpu, KeyRound, Laptop, Pencil, Plus, Server, TabletSmartphone, User, Users, type LucideIcon } from "lucide-react";
+import { DEVICE_KINDS, appleAgentAllowed, type DeviceKind, type AccessRule, type Agent, type AppleView, type Connector, type Skill, type VaultGrant } from "@bubble-ai/core";
 import { api, observeEvents } from "../api.ts";
 import { useFeature } from "../features.ts";
 import { AppleLogo } from "../components/AppleParts.tsx";
@@ -54,6 +54,15 @@ export function Problem({ text }: { text: string | null | undefined }) {
  */
 export function Line({ label, sub, value, warn, to, onClick, icon, children }: { label: ReactNode; sub?: ReactNode; value?: ReactNode; warn?: boolean; to?: string; onClick?: () => void; icon?: ReactNode; children?: ReactNode }) {
   return <KitRow icon={icon} label={warn ? <span className="text-st-needs">{label}</span> : label} sub={sub} value={value === "" || value === null ? undefined : value} href={to} onClick={onClick} end={children ? <span className="as-end">{children}</span> : undefined} />;
+}
+
+/** Something to do, said in words alone, as on a person's card in Messages: Share, Remove. */
+export function TextRow({ bad = false, onClick, children }: { bad?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} className={cx("kit-row is-press text-[14px] max-md:text-[16px]", bad ? "text-bad!" : "text-wisp-strong!")}>
+      {children}
+    </button>
+  );
 }
 
 /** The design guide's role icons: Server, Compute, Personal, Thin. */
@@ -190,8 +199,42 @@ interface Usable {
   kind: "skills" | "connectors";
 }
 
+/** How many saved sign-ins and keys it may use (null: not known, or none of the person's business). */
+function useSignIns(agentId: string, may: boolean): number | null {
+  const [n, setN] = useState<number | null>(null);
+  useEffect(() => {
+    if (!may) return;
+    let live = true;
+    // a one-time yes that ran out doesn't count
+    const mine = (x: { grants: VaultGrant[] }) => x.grants.some((g) => g.agentId === agentId && (!g.until || Date.parse(g.until) > Date.now()));
+    api<{ items?: { grants: VaultGrant[] }[]; logins?: { grants: VaultGrant[] }[] }>("GET", "/api/vault/items").then((r) => live && setN([...(r.items ?? []), ...(r.logins ?? [])].filter(mine).length), () => {});
+    return () => {
+      live = false;
+    };
+  }, [agentId, may]);
+  return n;
+}
+
+/** Apps: what it can use, and which of your saved passwords. */
+export function AppsTab({ agent, canEdit }: { agent: Agent; canEdit: boolean }) {
+  const guest = useStore((s) => s.me?.role === "guest");
+  const signIns = useSignIns(agent.id, !guest);
+  return (
+    <>
+      <CanUse agent={agent} canEdit={canEdit} />
+      {!guest && (
+        <Group>
+          <KitCard>
+            <Line icon={<KeyRound {...ICON} />} label="Passwords it may use" value={signIns || undefined} to={href({ view: "passwords", itemId: null })} />
+          </KitCard>
+        </Group>
+      )}
+    </>
+  );
+}
+
 /** Apps, then skills, a switch each, the ones it has first; Add opens the marketplace for this agent alone. */
-export function CanUse({ agent, canEdit = true }: { agent: Agent; canEdit?: boolean }) {
+function CanUse({ agent, canEdit = true }: { agent: Agent; canEdit?: boolean }) {
   const [skills, setSkills] = useState<Skill[] | null>(null);
   const [apps, setApps] = useState<Connector[] | null>(null);
   const skillsVersion = useStore((s) => s.skillsVersion);
@@ -235,7 +278,6 @@ export function CanUse({ agent, canEdit = true }: { agent: Agent; canEdit?: bool
       <Group>
         <KitCard>
           <AppleForAgent agent={agent} />
-          {canEdit && <Line label="Add an app or skill" icon={<Plus {...ICON} />} to={href({ view: "marketplace", forAgent: agent.id })} />}
         </KitCard>
       </Group>
       {appRows.length > 0 && (
@@ -246,6 +288,13 @@ export function CanUse({ agent, canEdit = true }: { agent: Agent; canEdit?: bool
       {skillRows.length > 0 && (
         <Group label="Skills">
           <KitCard>{skillRows.map(row)}</KitCard>
+        </Group>
+      )}
+      {canEdit && (
+        <Group>
+          <KitCard>
+            <Line label="Add an app or skill" icon={<Plus {...ICON} />} to={href({ view: "marketplace", forAgent: agent.id })} />
+          </KitCard>
         </Group>
       )}
       <Problem text={error} />

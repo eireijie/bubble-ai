@@ -1,33 +1,34 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Bell, BookOpen, ChevronLeft, History, Laptop, MoreHorizontal, Plug, Share, ShieldCheck, Smile, Sparkles, SquareTerminal, Trash2, type LucideIcon } from "lucide-react";
+import { ChevronLeft, Layers, MessageCircle, Monitor, Phone, X } from "lucide-react";
 import { harnessLabel } from "@bubble-ai/core";
 import { ConnectionInstructions } from "../components/ConnectionInstructions.tsx";
-import { ShareAgent } from "../components/ShareAgent.tsx";
 import { useAccess } from "../access.ts";
-import { mayShare } from "../agentShare.ts";
 import { connectorBlocker, connectorOrigin } from "../components/Access.tsx";
 import { api } from "../api.ts";
 import { useStore } from "../store.ts";
-import { go, goBack, guardLeaving, hashBeside, href, isAgentSettings, mayLeave, parseRoute, type AgentTab } from "../router.ts";
+import { closePopup, go, goBack, goReplace, guardLeaving, hashBeside, href, mayLeave, parseRoute, type AgentTab } from "../router.ts";
 import { useFeatures } from "../features.ts";
-import { useInPopup } from "../components/SettingsDialog.tsx";
+import { callAgent, openDm } from "../openDm.ts";
+import { openSessions, useAgentSessions } from "../sessions.ts";
+import { ProfileTabs, TabPage } from "../components/ProfileTabs.tsx";
+import { useNarrow } from "../components/SetupShell.tsx";
 import { KitCard, PillButton, RoundButton } from "../components/kit.tsx";
-import { AgentAvatar, CopyBlock, Menu, cx, timeAgo } from "../components/ui.tsx";
+import { AgentAvatar, CopyBlock, cx, timeAgo } from "../components/ui.tsx";
 import { setupNextStep } from "../components/AgentPanel.tsx";
 import { agentReadiness, useDevices, type DeviceInfo } from "../devices.ts";
-import { PAGE_TITLE, agentPlace, heldBy, type AgentPlace, type AgentSection } from "../agentPages.ts";
-import { AccessPanel, CanUse, Group, Line, RemoveConfirm } from "./AgentSections.tsx";
+import { PAGE_TITLE, PROFILE_TABS, TAB_ROUTE, agentPlace, heldBy, type AgentPage } from "../agentPages.ts";
+import { AccessPanel, AppsTab, Group, Line, RemoveConfirm } from "./AgentSections.tsx";
 import { WatchingPage } from "./AgentWatches.tsx";
 import { RoutinesPanel } from "./AgentComputer.tsx";
 import { RunsOn } from "./AgentRunsOn.tsx";
-import { NotificationsPart } from "./AgentBackground.tsx";
-import { BackgroundTab, LibraryTab, MemoryTab, RecentRuns, VoiceTab } from "./AgentProfile.tsx";
-import { BubbleLook, ComputerStage, ShortProfile } from "./AgentShort.tsx";
-import { InstructionsPanel, PersonalityPart, SoulPanel, type FullAgent } from "./AgentPersonality.tsx";
-import { KnowledgePart } from "./AgentKnowledge.tsx";
+import { BackgroundPart } from "./AgentBackground.tsx";
+import { ActivityTab, BackgroundTab, LibraryTab, MemoryTab, VoiceTab } from "./AgentProfile.tsx";
+import { ComputerStage, LookTab, computerRow } from "./AgentShort.tsx";
+import { InfoTab, InstructionsPanel, SoulPanel, type FullAgent } from "./AgentPersonality.tsx";
 import { AgentPermissions } from "./AgentPermissions.tsx";
 import { AppPart, ThinksWith } from "./AgentThinking.tsx";
 import { AppScreen } from "./AgentApp.tsx";
+import { useComputerNow } from "./agentHooks.ts";
 import "./agent-settings.css";
 
 export type NodeInfo = DeviceInfo;
@@ -36,41 +37,29 @@ export { runStatusLabel, runTitle, tookFor } from "./AgentProfile.tsx";
 export { ThinksWith, harnessChoices } from "./AgentThinking.tsx";
 export { mergeSavedFields } from "./AgentPersonality.tsx";
 
-/** The places down the left, in order; the app it runs on sits at the bottom, by its own name. */
-const NAV: [Exclude<AgentSection, "harness">, string, LucideIcon][] = [
-  ["settings", "Personality", Smile],
-  ["model", "Thinking", Sparkles],
-  ["permissions", "Permissions", ShieldCheck],
-  ["knowledge", "Knowledge", BookOpen],
-  ["computer", "Computers", Laptop],
-  ["notifications", "Notifications", Bell],
-];
-const icon = { size: 18, strokeWidth: 1.8, "aria-hidden": true } as const;
-
-/** Pages that keep what you typed while you look elsewhere in the settings. */
+/** What keeps the words you typed while you look elsewhere in the profile: two pages, and what it checks (on Routines). */
 const KEPT = ["instructions", "soul", "background"] as const;
 type Kept = (typeof KEPT)[number];
 
 /**
- * One agent: its profile (beside the chat on desktops, a page on phones), its computer's screen, and
- * its settings (boards Profile and Settings, 2026-12-23): a pop-up with its places down the left on
- * desktops; on phones the places are the first page and each opens from it. Pages you type in stay
- * mounted once opened, so a draft survives looking elsewhere.
+ * One agent's profile (board "A. Tabs, like Messages", 2026-12-26): its bubble and what you can do with
+ * it, then ten tabs, each with its own settings. Beside the chat on desktops, a page on phones. Long
+ * things (its instructions, its voice) open one step inside their tab. What you type stays while you
+ * look elsewhere in the profile.
  */
 export function AgentDetail({ agent, nodes, tab }: { agent: FullAgent; nodes: NodeInfo[]; tab: AgentTab | null }) {
   const features = useFeatures();
-  // a page for an item that isn't added isn't there; its old address lands on its place
-  const place = agentPlace(tab, features.routines ? [] : ["routines"]);
-  const page = place.at === "settings" ? place.page : null;
-  const section = place.at === "settings" ? place.section : null;
+  const place = agentPlace(tab);
+  const at = place.at === "tab" ? place.tab : null;
+  const page = place.at === "tab" ? place.page : null;
   const [dirty, setDirty] = useState<Partial<Record<Kept, boolean>>>({});
   const hasDirty = Object.values(dirty).some(Boolean);
   useEffect(() => {
     if (!hasDirty) return;
-    // pages stay mounted, so moving between this agent's settings keeps all edits
+    // what's typed stays mounted, so moving round this agent's profile keeps all edits (its computer's screen takes its place)
     const stays = (hash: string) => {
       const to = parseRoute(hash);
-      return to.view === "agents" && to.agentId === agent.id && isAgentSettings(to);
+      return to.view === "agents" && to.agentId === agent.id && agentPlace(to.tab).at === "tab";
     };
     const unguard = guardLeaving((to) => (to !== undefined && stays(to) ? null : `${agent.name} has unsaved changes. Leave without saving them?`));
     const beforeUnload = (e: BeforeUnloadEvent) => {
@@ -103,99 +92,100 @@ export function AgentDetail({ agent, nodes, tab }: { agent: FullAgent; nodes: No
   // on someone else's own device only they can change it: it shows what's set, with no dead controls
   const held = guest ? null : heldBy(agent, device);
   const canEdit = !guest && !held;
-  const readiness = agentReadiness(agent, devices);
-  const next = setupNextStep(agent, devices);
-  // a fix that lives in its settings is the Computers page right there
-  const fixHere = !!next && next.href.startsWith(`#/agents/${agent.id}/`);
-  const [lookError, setLookError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   // mounted the first time they're opened, then kept
   const opened = useRef(new Set<Kept>()).current;
   if (page === "instructions" || page === "soul") opened.add(page);
-  if (section === "notifications") opened.add("background");
 
-  if (place.at === "profile")
-    return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <ShortProfile agent={agent} nodes={list} />
-      </div>
-    );
   if (place.at === "screen")
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-black">
         <ComputerStage agent={agent} />
       </div>
     );
-  // desktops never show the list alone: it's always there on the left, so its address opens the first place
+  const asking = removing || (place.at === "tab" && place.removing);
   return (
-    <SettingsFrame agent={agent} place={place} unsaved={!!dirty.instructions || !!dirty.soul} canEdit={canEdit}>
-      {held && <p className="as-note mt-0! mb-[22px]">{`Only ${held} can change ${agent.name}, because it runs on ${device?.name}.`}</p>}
-      <Page show={(place.at === "list" || section === "settings") && !page}>
-        <PersonalityPart agent={agent} canEdit={canEdit} unsaved={dirty} />
-      </Page>
-      <Page show={section === "model" && !page}>
-        <ThinksWith agent={agent} nodes={list} canEdit={canEdit} />
-      </Page>
-      <Page show={section === "permissions" && !page}>
-        <AgentPermissions agent={agent} nodes={list} canEdit={canEdit} />
-      </Page>
-      <Page show={section === "knowledge" && !page}>
-        <KnowledgePart agent={agent} />
-      </Page>
-      <Page show={section === "computer" && !page}>
-        <RunsOn agent={agent} nodes={list} canEdit={canEdit} problem={readiness.ready ? null : (readiness.problem ?? "Setup incomplete")} fix={fixHere || guest ? null : next} />
-      </Page>
-      <Page show={section === "harness" && !page}>
-        <AppPart agent={agent} nodes={list} canEdit={canEdit} />
-      </Page>
-      <Page show={page === "look"}>
-        <BubbleLook agent={agent} onError={setLookError} />
-        {lookError && <p role="alert" className="as-note text-center text-bad">{lookError}</p>}
-      </Page>
-      <Page show={page === "wallpaper"}>
-        <BackgroundTab agent={agent} />
-      </Page>
-      <Page show={page === "voice"}>
-        <VoiceTab agent={agent} />
-      </Page>
-      <Page show={page === "app"}>
-        <AppScreen agent={agent} device={device} />
-      </Page>
-      <Page show={page === "access"}>
-        <AccessPanel agent={agent} device={device} canEdit={canEdit} />
-      </Page>
-      <Page show={page === "notes"}>
-        <MemoryTab agent={agent} />
-      </Page>
-      <Page show={page === "library"}>
-        <LibraryTab agent={agent} />
-      </Page>
-      <Page show={page === "apps"}>
-        <CanUse agent={agent} canEdit={canEdit} />
-      </Page>
-      <Page show={page === "routines"}>
-        <RoutinesPanel agent={agent} active={page === "routines"} />
-      </Page>
-      <Page show={page === "watches"}>
-        <WatchingPage agent={agent} backgroundOn={features.background} canEdit={!guest} />
-      </Page>
-      <Page show={page === "connect"}>
-        <ConnectPanel agent={agent} canEdit={canEdit} />
-      </Page>
-      <Page show={page === "runs"}>
-        <RecentRuns agent={agent} />
-      </Page>
-      {/* drafts live on while another page shows */}
-      <Page show={section === "notifications" && !page} keep={opened.has("background")}>
-        <NotificationsPart agent={agent} nodes={list} checks={features.background} active={section === "notifications"} canEdit={!guest} onDirty={markDirty("background")} />
-      </Page>
-      <Page show={page === "instructions"} keep={opened.has("instructions")}>
-        <InstructionsPanel agent={agent} onDirty={markDirty("instructions")} active={page === "instructions"} canEdit={canEdit} />
-      </Page>
-      <Page show={page === "soul"} keep={opened.has("soul")}>
-        <SoulPanel agent={agent} onDirty={markDirty("soul")} active={page === "soul"} canEdit={canEdit} />
-      </Page>
-    </SettingsFrame>
+    <div className="ap">
+      {page ? <PageTop agent={agent} page={page} /> : <Head agent={agent} devices={devices ?? (nodes.length ? nodes : null)} held={held ? `Only ${held} can change ${agent.name}, because it runs on ${device?.name}.` : null} canEdit={canEdit} />}
+      {/* the tabs wait under an open page, where you left them */}
+      <ProfileTabs tabs={PROFILE_TABS} value={at!} label={`${agent.name}'s profile`} covered={!!page} onChange={(t) => goReplace({ view: "agents", agentId: agent.id, tab: TAB_ROUTE[t] })}>
+        <TabPage index={0}>
+          <InfoTab agent={agent} device={device} canEdit={canEdit} unsaved={dirty} onRemove={() => setRemoving(true)} />
+        </TabPage>
+        <TabPage index={1}>
+          <ThinksWith agent={agent} nodes={list} canEdit={canEdit} />
+        </TabPage>
+        <TabPage index={2}>
+          <RunsOn agent={agent} nodes={list} canEdit={canEdit} />
+        </TabPage>
+        <TabPage index={3}>
+          <AgentPermissions agent={agent} nodes={list} canEdit={canEdit} />
+        </TabPage>
+        <TabPage index={4}>
+          <MemoryTab agent={agent} />
+        </TabPage>
+        <TabPage index={5}>
+          <AppsTab agent={agent} canEdit={canEdit} />
+        </TabPage>
+        <TabPage index={6} keep={!!dirty.background}>
+          {features.routines && <RoutinesPanel agent={agent} active={at === "routines" && !page} canEdit={!guest} />}
+          <WatchingPage agent={agent} canEdit={!guest} />
+          <BackgroundPart agent={agent} nodes={list} added={features.background} active={at === "routines"} canEdit={!guest} onDirty={markDirty("background")} />
+        </TabPage>
+        <TabPage index={7}>
+          <LibraryTab agent={agent} />
+        </TabPage>
+        <TabPage index={8}>
+          <LookTab agent={agent} canEdit={canEdit} />
+        </TabPage>
+        <TabPage index={9}>
+          <ActivityTab agent={agent} />
+        </TabPage>
+      </ProfileTabs>
+      <div className={cx("as-body", page === "app" && "is-app")} hidden={!page}>
+        <Page show={page === "access"}>
+          <AccessPanel agent={agent} device={device} canEdit={canEdit} />
+        </Page>
+        <Page show={page === "connect"}>
+          <ConnectPanel agent={agent} canEdit={canEdit} />
+        </Page>
+        <Page show={page === "harness"}>
+          <AppPart agent={agent} nodes={list} canEdit={canEdit} />
+        </Page>
+        <Page show={page === "app"}>
+          <AppScreen agent={agent} device={device} />
+        </Page>
+        <Page show={page === "wallpaper"}>
+          <BackgroundTab agent={agent} />
+        </Page>
+        <Page show={page === "voice"}>
+          <VoiceTab agent={agent} />
+        </Page>
+        <Page show={page === "instructions"} keep={opened.has("instructions")}>
+          <InstructionsPanel agent={agent} onDirty={markDirty("instructions")} active={page === "instructions"} canEdit={canEdit} />
+        </Page>
+        <Page show={page === "soul"} keep={opened.has("soul")}>
+          <SoulPanel agent={agent} onDirty={markDirty("soul")} active={page === "soul"} canEdit={canEdit} />
+        </Page>
+      </div>
+      {asking && <RemoveConfirm agent={agent} onClose={() => (setRemoving(false), place.at === "tab" && place.removing && goReplace({ view: "agents", agentId: agent.id, tab: "overview" }))} />}
+    </div>
+  );
+}
+
+/** Desktops: the app it runs on, in a pop-up of its own over the profile (a terminal needs the width). */
+export function AgentAppPop({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
+  const devices = useDevices() ?? nodes;
+  return (
+    <div className="ap is-pop">
+      <header className="as-top">
+        <h1>{harnessLabel(agent.harness)}</h1>
+      </header>
+      <div className="as-body is-app">
+        <AppScreen agent={agent} device={devices.find((n) => n.id === agent.nodeId)} />
+      </div>
+    </div>
   );
 }
 
@@ -209,110 +199,80 @@ function Page({ show, keep = false, children }: { show: boolean; keep?: boolean;
   );
 }
 
-/** The frame round a page: its places on the left and the page's name over it on desktops; one or the other on phones. */
-function SettingsFrame({ agent, place, unsaved, canEdit, children }: { agent: FullAgent; place: Extract<AgentPlace, { at: "list" | "settings" }>; unsaved: boolean; canEdit: boolean; children: ReactNode }) {
-  const desktop = !!useInPopup();
-  const body = useRef<HTMLDivElement>(null);
-  const page = place.at === "settings" ? place.page : null;
-  const section: AgentSection | null = place.at === "list" ? "settings" : place.section;
-  useEffect(() => {
-    body.current?.scrollTo({ top: 0 });
-  }, [page, section]);
-  const [removing, setRemoving] = useState(false);
-  const app = harnessLabel(agent.harness);
-  const title = page ? (page === "app" ? app : PAGE_TITLE[page]) : section === "harness" ? app : NAV.find(([t]) => t === section)?.[1];
-  const parent = { view: "agents" as const, agentId: agent.id, tab: page && section ? section : ("more" as const) };
-  const list = place.at === "list";
-  // desktops: up to the place it's in, back through history when that's where you came from
-  const up = () => (desktop ? (hashBeside(-1) === href(parent) ? goBack(parent) : go(parent)) : goBack(parent));
-  const side = <Places agent={agent} canEdit={canEdit} unsaved={unsaved} at={desktop ? section : null} onRemove={() => setRemoving(true)} />;
-  const confirm = (removing || (list && place.removing)) && <RemoveConfirm agent={agent} onClose={() => (setRemoving(false), list && place.removing && go({ view: "agents", agentId: agent.id, tab: "more" }))} />;
-  const back = (go: () => void) => <RoundButton size={32} icon={<ChevronLeft size={18} aria-hidden />} label="Back" onClick={go} />;
+/** Its bubble and name in the middle, what's wrong when something is, and four things to do: message, call, watch, sessions. */
+function Head({ agent, devices, held, canEdit }: { agent: FullAgent; /** null until the list has arrived */ devices: DeviceInfo[] | null; held: string | null; canEdit: boolean }) {
+  const phone = useNarrow("(max-width: 767px)");
+  const guest = useStore((s) => s.me?.role === "guest");
+  const computer = useStore((s) => s.computers.find((c) => c.id === agent.computerId));
+  const where = computerRow(agent, computer, useComputerNow(agent));
+  const ready = agentReadiness(agent, devices);
+  const fix = setupNextStep(agent, devices);
+  const size = phone ? 52 : 44;
+  const icon = { size: phone ? 23 : 19, strokeWidth: 1.8, "aria-hidden": true } as const;
+  const face = <AgentAvatar agent={agent} size={phone ? 92 : 84} live hero />;
   return (
-    <div className="as">
-      {desktop ? (
-        side
-      ) : list ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <header className="as-top">{back(() => goBack({ view: "agents", agentId: agent.id }))}</header>
-          {side}
-        </div>
-      ) : null}
-      {/* always here, out of sight behind a phone's list, so a page with a draft in it is never taken down */}
-      <div className="as-main" hidden={!desktop && list}>
-        <header className="as-top">
-          {(page || !desktop) && back(up)}
-          <h1>{title}</h1>
-        </header>
-        <div ref={body} className={cx("as-body", page === "app" && "is-app")}>
-          {children}
-        </div>
+    <header className="ap-head">
+      <span className="ap-close">{phone ? <RoundButton icon={<ChevronLeft size={20} aria-hidden />} label="Back" onClick={() => goBack({ view: "agents", agentId: null })} /> : <RoundButton icon={<X size={17} strokeWidth={1.8} aria-hidden />} label="Close" title="Close (Esc)" onClick={closePopup} />}</span>
+      {canEdit ? (
+        <button type="button" className="ap-face" aria-label={`Change ${agent.name}'s look`} title="Change its look" onClick={() => goReplace({ view: "agents", agentId: agent.id, tab: "look" })}>
+          {face}
+        </button>
+      ) : (
+        <span className="ap-face">{face}</span>
+      )}
+      <h2>{agent.name}</h2>
+      <p className="ap-app">{harnessLabel(agent.harness)}</p>
+      {!ready.ready ? (
+        <p className="ap-why">
+          {ready.problem}. {fix && !guest && <a href={fix.href}>{fix.action}</a>}
+        </p>
+      ) : (
+        held && <p className="ap-held">{held}</p>
+      )}
+      <div className="ap-do">
+        <RoundButton size={size} icon={<MessageCircle {...icon} />} label="Message" onClick={() => void openDm(agent.id)} />
+        <RoundButton size={size} icon={<Phone {...icon} />} label="Call" onClick={() => void callAgent(agent.id)} />
+        <RoundButton size={size} icon={<Monitor {...icon} />} label={computer ? `Watch ${where.label}` : "Computer"} onClick={() => (computer ? go({ view: "agents", agentId: agent.id, tab: "screen" }) : goReplace({ view: "agents", agentId: agent.id, tab: "computer" }))} />
+        {!guest && <SessionsButton agentId={agent.id} size={size} icon={<Layers {...icon} />} />}
       </div>
-      {confirm}
-    </div>
+    </header>
   );
 }
 
-/** The left column: whose settings these are, with what else can be done with it, its places, and the app it runs on. */
-function Places({ agent, at, canEdit, unsaved, onRemove }: { agent: FullAgent; at: AgentSection | null; canEdit: boolean; unsaved: boolean; onRemove: () => void }) {
-  const to = (tab: AgentTab) => href({ view: "agents", agentId: agent.id, tab });
-  const open = (tab: AgentTab) => go({ view: "agents", agentId: agent.id, tab });
-  const size = useInPopup() ? 36 : 44;
-  const [canShare, setCanShare] = useState(false);
-  const [sharing, setSharing] = useState(false);
-  const more = useRef<HTMLButtonElement>(null);
-  // Share is there for whoever the hub lets share it (the same people who can change it)
-  useEffect(() => {
-    let on = true;
-    if (canEdit) void mayShare(agent.id).then((may) => on && setCanShare(may));
-    return () => {
-      on = false;
-    };
-  }, [agent.id, canEdit]);
-  const mi = { size: 16, strokeWidth: 1.8 };
+/** Its sessions, with how many are going on. */
+function SessionsButton({ agentId, size, icon }: { agentId: string; size: 44 | 52; icon: ReactNode }) {
+  const count = useAgentSessions(agentId).going.length;
   return (
-    <div className="as-side">
-      <div className="as-who">
-        <AgentAvatar agent={agent} size={size} live />
-        <h2>{agent.name}</h2>
-        <Menu
-          align="right"
-          items={[
-            ...(canShare && canEdit ? [{ label: "Share", icon: <Share {...mi} />, onSelect: () => setSharing(true) }] : []),
-            { label: "Recent work", icon: <History {...mi} />, onSelect: () => open("runs") },
-            ...(canEdit ? [{ label: "Connect another app", icon: <Plug {...mi} />, onSelect: () => open("connect") }, "divider" as const, { label: `Remove ${agent.name}`, icon: <Trash2 {...mi} />, danger: true, onSelect: onRemove }] : []),
-          ]}
-          trigger={(isOpen, toggle) => (
-            <button ref={more} type="button" onClick={toggle} aria-haspopup="menu" aria-expanded={isOpen} className="as-more" aria-label={`More for ${agent.name}`} title="More">
-              <MoreHorizontal size={17} strokeWidth={1.9} aria-hidden />
-            </button>
-          )}
-        />
-      </div>
-      <nav aria-label={`${agent.name}'s settings`} className="flex min-h-0 flex-1 flex-col gap-[3px]">
-        {NAV.map(([tab, label, Icon]) => (
-          <a key={tab} href={to(tab)} aria-current={at === tab ? "page" : undefined} className="as-nav">
-            <Icon {...icon} />
-            <span>{label}</span>
-            {tab === "settings" && unsaved && <span className="size-1.5 shrink-0 rounded-full bg-st-needs" role="img" aria-label="not saved" />}
-          </a>
-        ))}
-        <span className="flex-1" aria-hidden />
-        <a href={to("harness")} aria-current={at === "harness" ? "page" : undefined} className="as-nav">
-          <SquareTerminal {...icon} />
-          <span>{harnessLabel(agent.harness)}</span>
-        </a>
-      </nav>
-      {sharing && (
-        <ShareAgent
-          agent={agent}
-          onClose={() => {
-            setSharing(false);
-            more.current?.focus();
-          }}
-        />
+    <span className="relative">
+      <RoundButton size={size} icon={icon} label={count ? `Sessions, ${count} going on` : "Sessions"} onClick={() => void openSessions(agentId)} />
+      {count > 0 && (
+        <span className="ap-count" aria-hidden>
+          {count}
+        </span>
       )}
-    </div>
+    </span>
+  );
+}
+
+/** The top of a page inside a tab: back to the tab, and what the page is. */
+function PageTop({ agent, page }: { agent: FullAgent; page: AgentPage }) {
+  const phone = useNarrow("(max-width: 767px)");
+  const place = agentPlace(page);
+  const tab = place.at === "tab" ? TAB_ROUTE[place.tab] : "overview";
+  // back through history when that's where you came from, so Back doesn't pile up
+  const up = () => {
+    const to = { view: "agents" as const, agentId: agent.id, tab };
+    const before = parseRoute(hashBeside(-1) ?? "");
+    const was = before.view === "agents" && before.agentId === agent.id ? agentPlace(before.tab) : null;
+    if (was?.at === "tab" && !was.page && place.at === "tab" && was.tab === place.tab) goBack(to);
+    else goReplace(to);
+  };
+  return (
+    <header className="as-top">
+      <RoundButton icon={<ChevronLeft size={18} aria-hidden />} label="Back" onClick={up} />
+      <h1>{PAGE_TITLE[page] ?? harnessLabel(agent.harness)}</h1>
+      {!phone && <RoundButton icon={<X size={17} strokeWidth={1.8} aria-hidden />} label="Close" title="Close (Esc)" onClick={closePopup} />}
+    </header>
   );
 }
 

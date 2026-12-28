@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useEffect, useState } from "react";
 import { api } from "../api.ts";
-import { CommandPalette } from "./CommandPalette.tsx";
+import { CommandPalette, cleanPreview } from "./CommandPalette.tsx";
 import { PLACES, findByWords, openSearch, placesFor, wordMatch } from "./searchIndex.ts";
 import { SETTINGS_PAGES, href, parseRoute } from "../router.ts";
 import { MarketplaceView } from "../views/MarketplaceView.tsx";
@@ -25,6 +25,7 @@ vi.mock("../store.ts", () => ({
   useStore: Object.assign((select: (s: unknown) => unknown) => select(world.store), {
     setState: (patch: unknown) => world.setState(patch),
     getState: () => ({ ...world.store, setPalette: world.setPalette }),
+    subscribe: () => () => {},
   }),
   useTeams: () => [],
   useInboxCount: () => world.waiting,
@@ -157,6 +158,16 @@ function draw(typed: string, results: unknown = null) {
   })(tree);
   return { headers, rows, labels: rows.map((r) => r.label), onClose, onAfter, row: (label: string) => rows.find((r) => r.label === label) };
 }
+
+describe("one line of a message", () => {
+  it("shows a note's name and a source without their brackets, and leaves code alone", () => {
+    expect(cleanPreview("Paris[[1]](https://a.example/b_(c)) and [[House rules]], [[a/b|the other]]")).toBe("Paris[1] and House rules, the other");
+    for (const code of ["so [[ -z $x ]]; then", "so df[[name]]", "so grid = [[0]]", "so m = [[1, 2.5]]", 'so a = [["x","y"]]']) expect(cleanPreview(code), code).toBe(code);
+    const began = performance.now();
+    cleanPreview("[[".repeat(20_000));
+    expect(performance.now() - began).toBeLessThan(3_000);
+  });
+});
 
 describe("nothing typed", () => {
   beforeEach(() => {

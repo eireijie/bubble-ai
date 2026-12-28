@@ -1,9 +1,15 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bwrapArgs, lockCommand, macProfile, writeLockWorks } from "../src/write-lock.ts";
+
+/** What Linux makes of these: the last mount over a path is the one that counts, and what's there comes from. */
+const mount = (args: string[], at: string) => args.reduce((now, flag, i) => (/^--(ro-)?bind$/.test(flag) && (at + "/").startsWith(path.join(args[i + 2]!, "/")) ? [flag, args[i + 1]!] : now), ["", ""]);
+const mounted = (args: string[], at: string) => mount(args, at)[0];
 
 let dir: string;
 beforeAll(() => {
@@ -76,6 +82,36 @@ describe.skipIf(process.platform !== "darwin")("the write lock on a Mac", () => 
   });
 });
 
+// GitHub's Linux machines have bubblewrap; one without it can't hold anything
+describe.skipIf(process.platform !== "linux" || !(await writeLockWorks()))("the write lock on Linux", () => {
+  it("holds a program to its folder, with a scratch folder of its own and nobody else's sockets", async () => {
+    // not in a temp folder: that's the one the program doesn't see
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(fileURLToPath(new URL("../../../node_modules/", import.meta.url)), ".lock-test-")));
+    const tools = fs.mkdtempSync(path.join(os.tmpdir(), "bbl-")), shared = fs.mkdtempSync(path.join(os.tmpdir(), "theirs-"));
+    for (const d of [path.join(tools, "t"), path.join(home, "own"), path.join(home, "person")]) fs.mkdirSync(d);
+    const servers = await Promise.all([path.join(tools, "0"), path.join(shared, "s"), path.join(home, "own", "s"), path.join(home, "person", "s")].map((at) => new Promise<net.Server>((ok) => {
+      const s = net.createServer((c) => c.end("answers")).listen(at, () => ok(s));
+    })));
+    const held = (command: string, ...args: string[]) => new Promise<string>((ok) => {
+      const l = lockCommand({ writable: [path.join(home, "own"), tools], temp: path.join(tools, "t"), sockets: [tools] }, command, args)!;
+      execFile(l.command, l.args, { timeout: 20_000 }, (err, out, wrong) => ok(err ? `no: ${wrong}` : `yes: ${out}`));
+    });
+    const write = (at: string) => held("/bin/sh", "-c", 'echo x > "$1"', "sh", at);
+    const ask = (at: string) => held(process.execPath, "-e", 'require("net").connect(process.argv[1]).on("error",()=>process.exit(1)).pipe(process.stdout)', at);
+    try {
+      for (const at of [path.join(home, "own", "a"), path.join(tools, "t", "a"), "/tmp/bubble-lock-a"]) expect(await write(at), at).toMatch(/^yes/);
+      expect(fs.readdirSync(path.join(tools, "t"))).toEqual(expect.arrayContaining(["a", "bubble-lock-a"]));
+      expect(fs.existsSync("/tmp/bubble-lock-a")).toBe(false);
+      for (const at of [path.join(home, "person", "a"), path.join(shared, "a")]) expect(await write(at), at).toMatch(/^no/);
+      expect(await ask(path.join(tools, "0"))).toBe("yes: answers");
+      for (const at of [path.join(shared, "s"), path.join(home, "own", "s"), path.join(home, "person", "s")]) expect(await ask(at), at).toMatch(/^no/);
+    } finally {
+      for (const s of servers) s.close();
+      for (const d of [home, tools, shared]) fs.rmSync(d, { recursive: true, force: true });
+    }
+  }, 60_000);
+});
+
 describe("what the lock leaves out", () => {
   it("a Mac's: everything not listed is refused, and nothing listed opens or drives apps, starts jobs or reaches Docker", () => {
     const p = macProfile(to());
@@ -101,6 +137,40 @@ describe("what the lock leaves out", () => {
     expect(args.indexOf(`--bind ${own} ${own}`)).toBeLessThan(args.indexOf(`--ro-bind ${own}/bin ${own}/bin`));
     expect(args).toContain(`--ro-bind /dev/null ${dir}/secret`);
     expect(args.endsWith(" --")).toBe(true);
+  });
+
+  it("Linux's: its scratch folder can be changed, though its sockets are in there too", () => {
+    const tools = path.join(dir, "tools"), other = path.join(dir, "sockets");
+    const args = bwrapArgs({ writable: [tools], sockets: [tools, other] }, () => "dir");
+    expect(mounted(args, path.join(tools, "t", "x"))).toBe("--bind");
+    expect(mounted(args, path.join(other, "x"))).toBe("--ro-bind");
+    // and when the folder it may change is around the sockets, or in with them
+    expect(mounted(bwrapArgs({ writable: [dir], sockets: [tools] }, () => "dir"), path.join(tools, "x"))).toBe("--bind");
+    expect(mounted(bwrapArgs({ writable: [path.join(tools, "t")], sockets: [tools] }, () => "dir"), path.join(tools, "t", "x"))).toBe("--bind");
+  });
+
+  it("Linux's: the shared temp folders are its own scratch folder, with only what it needs from them", () => {
+    const own = path.join(dir, "own"), scratch = "/tmp/bbl-1/t";
+    const args = bwrapArgs({ writable: ["/tmp/bbl-1", "/tmp/project", own], temp: scratch, shown: ["/tmp/.mount_Bubble", "/tmp", "/usr/bin/node"], sockets: ["/tmp/bbl-1"] }, () => "dir", undefined, () => []);
+    // a Mac's /tmp is a link, so by the end of the path
+    const from = (at: string) => mount(args, fs.realpathSync("/tmp") + at);
+    // the person's tmux, their desktop, another app's socket: started before or after, none are there
+    for (const theirs of ["/tmux-501/default", "/.X11-unix/X0", "/new"]) expect(from(theirs), theirs).toEqual(["--bind", expect.stringMatching(/\/bbl-1\/t$/)]);
+    expect(from("/bbl-1/0")).toEqual(["--bind", expect.stringMatching(/\/bbl-1$/)]);
+    expect(from("/project/x")).toEqual(["--bind", expect.stringMatching(/\/project$/)]);
+    // the app itself, when it runs from there (an AppImage does), to read
+    expect(from("/.mount_Bubble/node")).toEqual(["--ro-bind", expect.stringMatching(/\/\.mount_Bubble$/)]);
+    expect(args.join(" ")).not.toContain("/usr/bin/node");
+  });
+
+  it("Linux's: other programs' sockets elsewhere are covered, even in a folder it may change", () => {
+    const own = path.join(dir, "own"), theirs = [path.join(own, "tmux.sock"), "/srv/person/docker.sock"]; // not in /tmp, where the test's own folder is on Linux: the app sees none of that one
+    const args = bwrapArgs({ writable: [own], temp: "/tmp/bbl-1/t", sockets: [path.join(dir, "sockets")] }, () => "dir", undefined, () => [...theirs, path.join(dir, "sockets", "0"), "/run/docker.sock", "/tmp/tmux-501/default", "/var/lib/sss/pipes/nss"]);
+    for (const p of theirs) expect(mount(args, p), p).toEqual(["--ro-bind", "/dev/null"]);
+    // its own tools', what's gone already, and looking names up
+    expect(args.filter((a) => a === "/dev/null")).toHaveLength(theirs.length);
+    // but one in a folder the person named is back with that folder, even all of it
+    for (const named of ["/tmp/project", "/tmp", "/"]) expect(mount(bwrapArgs({ writable: [named], temp: "/tmp/bbl-1/t" }, () => "dir", undefined, () => ["/tmp/project/s"]), fs.realpathSync("/tmp") + "/project/s"), named).toEqual(["--ro-bind", "/dev/null"]);
   });
 
   it("Linux's, for an app's own folder: open, but for what's there and isn't its to change", () => {

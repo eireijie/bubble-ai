@@ -244,14 +244,15 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     const comp = own(c, (req.params as { id: string }).id);
     if (!comp) return reply.code(404).send({ error: "computer not found" });
-    const body = parse(z.object({ take: z.boolean(), note: z.string().max(2000).optional(), agent: z.string().max(100).optional() }), req.body, reply);
+    const body = parse(z.object({ take: z.boolean(), note: z.string().max(2000).optional(), agent: z.string().max(100).optional(), still: z.boolean().optional(), left: z.boolean().optional() }), req.body, reply);
     if (!body) return;
     // the shared computer: that agent's own screen is the one taken
     const agent = screenAgent(comp, body.agent);
     if (agent === null) return reply.code(404).send({ error: "that agent doesn't use this computer" });
     try {
-      if (body.take) computers.take(comp, c.actor.id, agent && computers.ownScreens(comp) ? agent : undefined);
-      else computers.release(comp, c.actor.id, body.note);
+      if (body.take) computers.take(comp, c.actor.id, agent && computers.ownScreens(comp) ? agent : undefined, { still: body.still });
+      // leaving its page in one window keeps it while they have it open in another
+      else if (!(body.left && computers.isViewing(comp.id, c.actor.id))) computers.release(comp, c.actor.id, body.note);
       return computers.view(store.computer(comp.id)!);
     } catch (err) {
       return fail(reply, err);
@@ -276,6 +277,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     try {
       const maxAge = Math.min(60_000, Math.max(1000, Number(q.maxAge) || 5000));
       const f = agent ? await computers.latestOf(comp, agent, maxAge) : await computers.latest(comp, maxAge);
+      computers.watched(comp.id, c.actor.id);
       reply.header("content-type", "image/jpeg").header("cache-control", "no-store").header("x-frame-width", String(f.width)).header("x-frame-height", String(f.height));
       const at = f.page ? pageAddress(f.page.url) : null;
       if (at) reply.header("x-page-url", encodeURIComponent(at));
@@ -489,7 +491,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!comp || comp.kind !== "vm") return reply.code(400).send({ error: "it needs a VM to sign in on" });
     try {
       await computers.act(comp, { action: "signin", harness: agent.harness }, { kind: "user", id: "system" }, { timeoutMs: 10 * 60_000 });
-      computers.take(comp, c.actor.id);
+      computers.take(comp, c.actor.id, undefined, { signin: true });
       return { computerId: comp.id };
     } catch (err) {
       return fail(reply, err);
@@ -558,6 +560,27 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     } catch (err) {
       return fail(reply, err);
     }
+  });
+
+  /**
+   * May this agent act on its computer now? Its browser tools run inside the VM, where Bubble AI doesn't
+   * see each click, so they ask first (browser-proxy.ts): refused while a person has its screen, in the
+   * same words as its other computer tools.
+   */
+  app.get("/api/computers/mine/free", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    if (c.actor.kind !== "agent") return reply.code(403).send({ error: "agents only" });
+    const comp = myComputer(c, reply);
+    if (!comp) return;
+    try {
+      computers.checkFree(comp, c.actor.id);
+    } catch (err) {
+      return fail(reply, err);
+    }
+    // it's working on it again, so a hand it asked for isn't needed any more
+    computers.dropHelp(comp.id, c.actor.id);
+    return { ok: true };
   });
 
   /** The person's own computers this agent may use, and how (Use my computers). */

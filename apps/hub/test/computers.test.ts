@@ -311,10 +311,31 @@ describe("computers", () => {
     await owner.request("POST", `/api/computers/${vm.id}/control`, { take: true });
     expect((await owner.request("GET", `/api/computers/${vm.id}`)).controller).toMatchObject({ kind: "user" });
 
-    // half a minute without touching it, and the agent that needs it gets it back
+    // half a minute isn't long enough; the time in Settings (10 minutes) is, and the agent gets it back
     (hub.computers as any).control.get(vm.id).touched -= 31_000;
+    await expect(agentApi.computer({ action: "click", x: 1, y: 1 })).rejects.toThrow(/is using/);
+    (hub.computers as any).control.get(vm.id).touched -= 10 * 60_000;
     await agentApi.computer({ action: "click", x: 1, y: 1 });
     expect((await owner.request("GET", `/api/computers/${vm.id}`)).controller).toBeNull();
+  });
+
+  it("wakes an agent it refused, in the same chat, once you hand the computer back", async () => {
+    const vm = (await owner.request<any[]>("GET", "/api/computers")).find((c) => c.kind === "vm");
+    const dm = await owner.request("POST", `/api/dm/${agentId}`);
+    await owner.request("POST", `/api/computers/${vm.id}/control`, { take: true });
+    let refused = "";
+    duringRun = async () => {
+      duringRun = null;
+      refused = await agentApi.computer({ action: "click", x: 1, y: 1 }).then(() => "", (e) => (e as Error).message);
+      return "I'm waiting for the computer.";
+    };
+    await owner.send(dm.id, "click the button");
+    await waitFor(async () => (await owner.messages(dm.id)).messages.find((m) => m.body === "I'm waiting for the computer."));
+    expect(refused).toMatch(/You'll hear when it's free/);
+    const before = calls.length;
+    await owner.request("POST", `/api/computers/${vm.id}/control`, { take: false });
+    await waitFor(() => calls.length > before || undefined);
+    expect(calls.at(-1)!.prompt).toContain(`Me handed ${vm.name} back. You were refused`);
   });
 
   it("serves the screen as an image", async () => {
@@ -363,9 +384,11 @@ describe("computers", () => {
     const got: Buffer[] = [];
     ws.on("message", (d) => got.push(Buffer.from(d as Buffer)));
     await new Promise((r) => ws.once("open", r));
-    ws.send(Buffer.from("ping"));
-    await waitFor(() => Buffer.concat(got).toString().includes("ping"));
-    expect(Buffer.concat(got).toString()).toBe("RFB 003.008\nping");
+    // the hub checks what a viewer sends, so it's RFB: the handshake, then a picture request (the fake echoes)
+    const hello = Buffer.concat([Buffer.from("RFB 003.008\n"), Buffer.from([1, 1]), Buffer.from([3, 0, 0, 0, 0, 0, 5, 0, 3, 32])]);
+    ws.send(hello);
+    await waitFor(() => Buffer.concat(got).length >= 12 + hello.length);
+    expect(Buffer.concat(got)).toEqual(Buffer.concat([Buffer.from("RFB 003.008\n"), hello]));
     ws.close();
     // the ticket was single-use
     const again = new WebSocket(url.replace("http", "ws") + view.url);
@@ -963,8 +986,8 @@ describe("Orgo", () => {
     expect([...(await next(2))]).toEqual([1, 1]); // no password asked of the browser
     ws.send(Buffer.from([1]));
     expect([...(await next(3))]).toEqual([0, 0, 0, 0]);
-    ws.send(Buffer.from("ping"));
-    expect((await next(4)).toString()).toBe("ping"); // through to the screen and back
+    ws.send(Buffer.from([1, 3, 0, 0, 0, 0, 0, 5, 0, 3, 32])); // ClientInit and a picture request
+    expect([...(await next(4))]).toEqual([1, 3, 0, 0, 0, 0, 0, 5, 0, 3, 32]); // through to the screen and back
     ws.close();
 
     await owner.request("DELETE", `/api/computers/${cloud.id}`);

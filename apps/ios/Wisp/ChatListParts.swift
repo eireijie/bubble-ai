@@ -156,7 +156,7 @@ struct PinPress: ButtonStyle {
   }
 }
 
-/** A pinned agent or team: a big picture and its name. New things: a lavender dot and a bold name. */
+/** A pinned agent or team: a big picture and its name. New things: a blue dot on its edge and a bold name. */
 struct PinTile: View {
   @Environment(Store.self) private var store
   var entry: ChatEntry
@@ -166,26 +166,35 @@ struct PinTile: View {
   var open: () -> Void
   var hold: (CGRect) -> Void
 
-  static let size: CGFloat = 74
+  /** the picture: 94pt, or what its column holds on a narrow screen */
+  var size: CGFloat = largest
+
+  static let largest: CGFloat = 94
+  static let dot: CGFloat = 14
+  static func size(column: CGFloat) -> CGFloat { column > 0 ? min(largest, column - 8) : largest }
+  /** how far in from the top right corner the dot sits, so its middle is on the bubble's round edge */
+  static func dotInset(_ size: CGFloat) -> CGFloat { size / 2 * (1 - 0.7071) - dot / 2 }
 
   var body: some View {
     let unread = marked || !ChatLine.newSessions(entry, store: store).isEmpty
     let away: Bool = if case .agent(let a) = entry.kind { ChatLine.away(store.agent(a.id) ?? a, store: store) } else { false }
+    // a bubble waiting on your OK wears its own dot in that corner: not two on top of each other
+    let waiting: Bool = if case .agent(let a) = entry.kind { store.mood(for: store.agent(a.id) ?? a) == .waiting } else { false }
     Button(action: open) {
-      VStack(spacing: 8) {
-        ChatAvatar(entry: entry, size: Self.size)
+      VStack(spacing: 9) {
+        ChatAvatar(entry: entry, size: size)
           .overlay(alignment: .topTrailing) {
-            if unread || needs {
-              Circle().fill(Palette.accent).frame(width: 12, height: 12)
-                .padding(3).background(Circle().fill(Palette.ground))
-                .offset(x: 2, y: 3)
+            if (unread || needs) && !waiting {
+              Circle().fill(ChatDot.blue).frame(width: Self.dot, height: Self.dot)
+                .background(Circle().fill(Palette.ground).padding(-2))
+                .offset(x: -Self.dotInset(size), y: Self.dotInset(size))
             }
           }
-        Text(entry.name).font(.system(size: 14, weight: unread ? .bold : .regular))
-          .foregroundStyle(Palette.text).lineLimit(1)
+        Text(entry.name).font(.system(size: 15, weight: unread || needs ? .semibold : .regular))
+          .foregroundStyle(unread || needs ? Palette.text : Palette.muted).lineLimit(1)
       }
-      .padding(.horizontal, 4)
-      .frame(maxWidth: .infinity, minHeight: 112)
+      .padding(.horizontal, 4).padding(.vertical, 4)
+      .frame(maxWidth: .infinity)
     }
     .buttonStyle(PinPress())
     .liftOnHold(hold)

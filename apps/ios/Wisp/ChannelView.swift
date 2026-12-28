@@ -41,6 +41,8 @@ struct ChannelView: View {
   @State private var place = PlaceKeeper()
   /** how many times ↓ was tapped: each tap rebuilds the list, which opens at its end (see `jumpToNewest`) */
   @State private var jumps = 0
+  /** the newest message the list last went to the end for */
+  @State private var followed: String?
   /** keeps the end in view while a reply streams in, throttled (ChatScroll.StreamFollow) */
   @State private var follower = StreamFollower()
   /** the agent's panel (board 10): how far it has slid in, while dragging and once open */
@@ -234,6 +236,9 @@ struct ChannelView: View {
     }
     // once more after layout, for a row whose height arrives late (a picture, a card that loads)
     .task(id: list.last?.id) {
+      // this also runs on coming back from a file, a note or a thread: with nothing new, the chat stays where it was read
+      if list.last != nil && followed == list.last?.id && scrolled.away { return }
+      followed = list.last?.id
       try? await Task.sleep(for: .milliseconds(300))
       guard !Task.isCancelled, window.reachesEnd else { return }
       Bottom.follow(proxy)
@@ -318,7 +323,7 @@ struct ChannelView: View {
             try await store.send(text, in: channel.id, files: files, replyTo: replyTo)
           }, onModelCommand: store.dmAgent(current).map { _ in { showRun = true } },
           onCall: canCall && store.call == nil ? { startCall() } : nil, callName: store.dmAgent(current)?.name,
-          onFocus: { on in withAnimation(Motion.pick(Motion.soft, reduceMotion)) { typing = on } })
+          onFocus: { on in withAnimation(Motion.pick(Motion.soft, reduceMotion)) { typing = on } }, models: true)
     // another chat in this view gets a box of its own: this one's words belong to this one's draft
     .id(channel.id)
     .tourTarget("composer")
@@ -687,9 +692,9 @@ struct ThreadScreen: View {
       VStack(spacing: 6) {
         if let ch = channel, sessionAgent == nil || store.role == "guest" || !store.work.loaded { ActivityPill(channel: ch, thread: ref.rootId) }
         VStack(alignment: .leading, spacing: 0) {
-          Composer(placeholder: handoffAgent.map { "Reply to \($0.name)" } ?? sessionAgent.map { "Message \($0.name)" } ?? "Reply…", channelId: ref.channelId, thread: ref.rootId, refresh: replies.count) { text, files, replyTo in
+          Composer(placeholder: handoffAgent.map { "Reply to \($0.name)" } ?? sessionAgent.map { "Message \($0.name)" } ?? "Reply…", channelId: ref.channelId, thread: ref.rootId, refresh: replies.count, send: { text, files, replyTo in
             try await store.send(text, in: ref.channelId, thread: ref.rootId, files: files, replyTo: replyTo)
-          }
+          }, models: sessionAgent != nil)
           .id(ref)
         }
       }
@@ -801,7 +806,7 @@ struct ThreadRoot: View {
       if message.deletedAt != nil {
         Text("This message was deleted.").italic().foregroundStyle(Palette.muted)
       } else {
-        if !message.body.isEmpty { MarkdownText(message.body, edited: message.editedAt != nil) }
+        if !message.body.isEmpty { MarkdownText(MessageLink.body(message), edited: message.editedAt != nil).modifier(MessageLinks(channelId: message.channelId, author: message.author, files: message.files.map { .init(id: $0.id, name: $0.name) })) }
         ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in PartView(part: part, message: message) }
       }
     }
@@ -1225,6 +1230,8 @@ struct Composer: View {
   var callName: String? = nil
   /** told when the field gains or loses focus (the chat tucks its extras away while you type) */
   var onFocus: (Bool) -> Void = { _ in }
+  /** its agent's model sits in the box, to change here (an agent's own chat) */
+  var models = false
   @State private var dictation = Dictation()
   @State private var dictationBase = ""
   @State private var text = ""
@@ -1338,6 +1345,10 @@ struct Composer: View {
           .padding(.horizontal, 6)
           .frame(minHeight: 40)
           .accessibilityIdentifier("composer-field")
+        // your words need the room: it's back once the box is empty again
+        if models, empty, !dictation.active, replyTarget == nil, let agent = chatAgent, AgentHold.canEdit(store, agent), !Readiness.runsOutside(agent.harness) {
+          AgentModelChip(agent: agent)
+        }
         if (empty || dictation.active) && !callLive {
           Button {
             if !dictation.active { dictationBase = text }

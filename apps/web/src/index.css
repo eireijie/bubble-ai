@@ -1300,8 +1300,8 @@ body.side-resizing iframe { pointer-events: none; }
 @media (max-width: 1099px) {
   .profile-side { position: absolute; right: 0; top: 0; bottom: 0; z-index: 45; animation-name: profile-slide-in; }
   .profile-side[data-closing] { animation-name: profile-slide-out; }
-  /* over the chat it needs to be nearly solid, or the chat reads through it */
-  .profile-side, :root[data-chat-wall="photo"] .profile-side, :root[data-mode="dark"][data-chat-wall="photo"] .profile-side { background: color-mix(in srgb, var(--panel) 97%, transparent); box-shadow: 0 18px 60px rgb(0 0 0 / 0.18); }
+  /* over the chat it is solid, or the chat reads through it */
+  .profile-side, :root[data-chat-wall="photo"] .profile-side, :root[data-mode="dark"][data-chat-wall="photo"] .profile-side { background: var(--panel); box-shadow: 0 18px 60px rgb(0 0 0 / 0.18); }
   .profile-side::before { display: none; }
 }
 /* a page with columns of its own (the Vault) keeps its width: the panel lies over it at any window size */

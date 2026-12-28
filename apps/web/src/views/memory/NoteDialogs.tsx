@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Folder, Trash2 } from "lucide-react";
 import { personDir, type AccessRule } from "@bubble-ai/core";
 import { accessSummary } from "../../components/AccessDialog.tsx";
-import { api } from "../../api.ts";
+import { ApiError, api } from "../../api.ts";
 import { useStore } from "../../store.ts";
 import { Cards, ConfirmCard, MemoryDialog, Radio, field, pillPrimary, noteName, useFolderLabel, folderSteps } from "./parts.tsx";
 import { cx } from "../../components/ui.tsx";
 import { leftBehind, renameFolderPlan, renamedFolder } from "./logic.ts";
+import { moveNote } from "./noteSaver.ts";
 
 /** A folder as words: "Shared / projects", "Scout / plans". */
 export function useFolderWords() {
@@ -70,6 +71,8 @@ export function NewNoteDialog({ initial, initialName = "", folders, onClose, onC
   const [accessKnown, setAccessKnown] = useState(false);
   const words = useFolderWords();
   const [error, setError] = useState<string | null>(null);
+  /** the note already there under that name */
+  const [there, setThere] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const create = async () => {
     const clean = name.trim().replace(/\.md$/i, "");
@@ -78,10 +81,12 @@ export function NewNoteDialog({ initial, initialName = "", folders, onClose, onC
     const p = `${folder ? folder + "/" : ""}${clean}.md`;
     setBusy(true);
     try {
-      await api("PUT", "/api/vault/note", { path: p, content: `# ${noteName(clean)}\n\n${body.trim() ? body.trim() + "\n" : ""}`, message: `Create ${p}` });
+      // version 0: a new note, never over one that's there
+      await api("PUT", "/api/vault/note", { path: p, content: `# ${noteName(clean)}\n\n${body.trim() ? body.trim() + "\n" : ""}`, message: `Create ${p}`, version: 0 });
       onCreated(p, !!body.trim());
     } catch (err) {
       setError((err as Error).message);
+      setThere(err instanceof ApiError && err.status === 409 ? err.details : null);
       setBusy(false);
     }
   };
@@ -115,7 +120,16 @@ export function NewNoteDialog({ initial, initialName = "", folders, onClose, onC
         )}
         <NoteAccessPreview path={`${cleanDir(dir)}/${name.trim().replace(/\.md$/i, "") || "untitled"}.md`} onReady={setAccessKnown} />
         <textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Note" aria-label="Note" rows={5} className="mt-2.5 w-full rounded-2xl border border-control-line bg-control px-4 py-3 text-body outline-none placeholder:text-faint focus:border-ring focus:ring-3 focus:ring-ring/30 resize-none" />
-        {error && <p className="mt-3 text-sm text-bad">{error}</p>}
+        {error && (
+          <p className="mt-3 flex flex-wrap items-center gap-3 text-sm text-bad">
+            {error}
+            {there && (
+              <button type="button" className="kit-pill" onClick={() => onCreated(there, true)}>
+                Open it
+              </button>
+            )}
+          </p>
+        )}
       </form>
     </MemoryDialog>
   );
@@ -157,7 +171,7 @@ export function RenameDialog({ path, onClose, onDone }: { path: string; onClose:
     if (to === path) return onClose();
     setBusy(true);
     try {
-      await api("POST", "/api/vault/move", { from: path, to });
+      await moveNote(path, to);
       onDone(to);
     } catch (e) {
       setError((e as Error).message);
@@ -182,7 +196,7 @@ export function RenameDialog({ path, onClose, onDone }: { path: string; onClose:
         }}
       >
         <input value={name} onChange={(e) => setName(e.target.value)} aria-label="New name" required autoFocus className={field} />
-        <p className="mt-2 px-1 text-xs text-muted">Links written as [[{noteName(path)}]] keep the old name.</p>
+        <p className="mt-2 px-1 text-xs text-muted">Links to it in other notes change with it.</p>
         {error && <p className="mt-3 text-sm text-bad">{error}</p>}
       </form>
     </MemoryDialog>
@@ -201,7 +215,7 @@ export function MoveDialog({ path, folders, onClose, onDone }: { path: string; f
     if (to === path) return onClose();
     setBusy(true);
     try {
-      await api("POST", "/api/vault/move", { from: path, to });
+      await moveNote(path, to);
       onDone(to);
     } catch (e) {
       setError((e as Error).message);
@@ -278,7 +292,7 @@ export function RenameFolderDialog({ path, notes, rules, onClose, onDone, onChan
     began.current = to;
     // every note gets its turn: one that fails doesn't stop the rest, and is named afterwards
     const stuck: string[] = [];
-    for (const m of plan.moves) await api("POST", "/api/vault/move", m).catch(() => stuck.push(m.from));
+    for (const m of plan.moves) await moveNote(m.from, m.to).catch(() => stuck.push(m.from));
     if (stuck.length) {
       setError(leftBehind("Not moved", stuck));
       setBusy(false);
@@ -335,7 +349,7 @@ export function DeleteFolderDialog({ path, notes, rules, onClose, onDone, onChan
           return onChanged?.();
         }
         // rules on a folder that is gone would only wait for a new folder of the same name
-        for (const r of renameFolderPlan(path, path, [], rules).rules) if (r.id) await api("DELETE", `/api/access/${r.id}`).catch(() => {});
+        for (const r of renameFolderPlan(path, path, notes, rules).rules) if (r.id) await api("DELETE", `/api/access/${r.id}`).catch(() => {});
         onDone();
       }}
     >

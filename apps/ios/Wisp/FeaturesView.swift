@@ -74,7 +74,7 @@ extension FeatureKey {
     case .background: "each agent's page, under Background"
     case .routines: "each agent's page, under Routines"
     case .teach: "Computers: open one and tap Teach"
-    case .tasks: "your profile, under Tasks"
+    case .tasks: "Explore, under Tasks"
     case .buddy: "a small bubble on your desktop"
     case .invite: "Settings › Privacy › People"
     case .remoteDesktop: "each device's page"

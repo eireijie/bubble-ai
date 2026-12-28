@@ -46,7 +46,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await close();
-  await fs.rm(dir, { recursive: true, force: true });
+  await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 describe("GET /api/vault/mentions", () => {

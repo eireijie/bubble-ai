@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { FolderOpen, Hand, MessageCircle, Puzzle, UserPen, UsersRound } from "lucide-react";
+import { FolderOpen, Hand, Puzzle, UserPen, UsersRound } from "lucide-react";
 import { currentHarnessMode, harnessLabel, type AccessLevel, type Agent } from "@bubble-ai/core";
 import { href } from "../router.ts";
 import { useStore } from "../store.ts";
@@ -10,7 +10,7 @@ import { KitCard, Switch } from "../components/kit.tsx";
 import { SayYesAt } from "../components/FullAccessCard.tsx";
 import { useThisComputer } from "../thisComputer.ts";
 import { ASK, useAgentPolicy } from "./settings/workspace.tsx";
-import { Group, ICON, Line, PickRow, Problem, SELECT, whoWord } from "./AgentSections.tsx";
+import { Group, ICON, Line, PickRow, Problem, SELECT } from "./AgentSections.tsx";
 import { useAgentModels, useAgentSave } from "./agentHooks.ts";
 import { commandsNote } from "./commandsNote.ts";
 
@@ -28,7 +28,6 @@ export function AgentPermissions({ agent: saved, nodes, canEdit }: { agent: Agen
   const { info, loaded } = useAgentModels(saved, device);
   const { now: agent, save, error } = useAgentSave(saved);
   const computer = useStore((s) => s.computers.find((c) => c.id === agent.computerId));
-  const members = useStore((s) => s.members);
   const me = useStore((s) => s.me);
   const { p: policy } = useAgentPolicy();
   const [how, setHow] = useState<string | null>(null);
@@ -77,7 +76,6 @@ export function AgentPermissions({ agent: saved, nodes, canEdit }: { agent: Agen
       <Group label="What it may do here">
         <KitCard>
           <Line icon={<Hand {...ICON} />} label="Asks you first to" sub={asks ? (asks.length ? asks.join(", ").replace(/^./, (c) => c.toUpperCase()) : "Nothing") : undefined} value="Every agent" to={me?.role === "guest" ? undefined : href({ view: "settings", page: "agents", item: "asks" })} />
-          <Line icon={<MessageCircle {...ICON} />} label="Who it answers" value={whoWord(agent, device, me ? { id: me.user.id, role: me.role } : null, members)} to={href({ view: "agents", agentId: agent.id, tab: "access" })} />
           {!fromOutside(agent.harness) && <Line icon={<FolderOpen {...ICON} />} label="Files it can change" sub={reach.where} value={reach.value} />}
           <Line icon={<UserPen {...ICON} />} label="Change who it is" sub="Rewrites its own SOUL.md" value={canEdit ? undefined : agent.settings.soulLocked ? "Off" : "On"}>
             {canEdit && <Switch label={`Let ${agent.name} change who it is`} on={!agent.settings.soulLocked} onChange={(v) => void save({ settings: { soulLocked: !v } })} />}

@@ -19,6 +19,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
   const executeJavaScript = vi.fn(async (): Promise<string | null> => "session-token");
   const showNotification = vi.fn();
   const showMessageBox = vi.fn();
+  const openExternal = vi.fn(async (_url: string) => {});
   const updater = { menu: () => [], start: vi.fn(), stop: vi.fn(), installOnQuit: vi.fn(() => false) };
   const work = { available: () => false, ready: vi.fn(), stop: vi.fn(), watch: vi.fn(), menu: () => [] };
   const buddy = { menu: () => ({ label: "Desk buddy" }), connect: vi.fn(), ready: vi.fn(), destroy: vi.fn() };
@@ -46,7 +47,10 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
       start = vi.fn();
     },
     readNodeConfig: () => ({ ...cfg }),
-    writeNodeConfig: (patch: object) => Object.assign(cfg, patch),
+    writeNodeConfig: vi.fn((patch: object, _o?: { keep?: boolean }) => Object.assign(cfg, patch)),
+    sameOrigin: createRequire(import.meta.url)("../src/engine.cjs").sameOrigin as (a: string, b: string) => boolean,
+    restoreSignIn: vi.fn(async (_origin: string, _o?: { hubId?: string; beside?: string; among?: () => Promise<string[]> }): Promise<Record<string, any> | null> => null),
+    dropUnused: vi.fn(async (_origin: string, _token: string) => {}),
     hubUp: vi.fn().mockResolvedValue(true),
     lanAddresses: () => [],
     serviceRunning: vi.fn().mockResolvedValue(true),
@@ -74,7 +78,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
     return { ok: true, json: async () => ({ token: "new-token", node: { id: "n" } }) };
   });
   const code = readFileSync(filename, "utf8") + `\nmodule.exports = { createWindow, startDevice, readDeviceStatus, deviceLine, trayMenu, appMenu, showPendingCloud, device,
-    init() { win = new BrowserWindow(); hubOrigin = 'https://hub'; config.device = true; },
+    init() { win = new BrowserWindow(); hubOrigin = 'https://hub'; config.device = true; }, deviceRejected,
     service() { deviceBy = 'service'; }, byApp() { deviceBy = 'app'; }, config };`;
   runInNewContext(code, {
     module, __dirname: path.dirname(filename), URL, AbortSignal, fetch,
@@ -85,7 +89,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
         dialog: { showMessageBox }, Menu: { buildFromTemplate: (items: unknown[]) => items, setApplicationMenu: vi.fn() },
         nativeImage: { createFromPath: () => ({ resize: vi.fn() }) }, Tray: class { on = vi.fn(); },
         Notification: class { static isSupported = () => true; show = showNotification; },
-        session: { defaultSession },
+        session: { defaultSession }, shell: { openExternal },
       };
       if (name === "node:fs") return { readFileSync: () => JSON.stringify(config), mkdirSync: vi.fn(), writeFileSync, existsSync: () => false };
       if (name === "./migration.cjs") return { createMigration: () => ({ prepare: () => ({ userData: "/desktop-test" }), migrateServices: () => migrationDone }) };
@@ -99,7 +103,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
       return require(name);
     },
   });
-  return { listen, work, main: module.exports, cfg, app, updater, cloud, buddy, engine, handlers, downloads, downloadFinished, defaultSession, fetch, loadFile, showNotification, showMessageBox, ready: () => ready(), server, windows, executeJavaScript,
+  return { listen, work, main: module.exports, cfg, app, updater, cloud, buddy, engine, handlers, downloads, downloadFinished, defaultSession, fetch, loadFile, showNotification, showMessageBox, openExternal, ready: () => ready(), server, windows, executeJavaScript,
     savedConfig: () => JSON.parse(writeFileSync.mock.calls.at(-1)![1]),
     setupEvent: () => {
       const window = windows.at(-1)!;
@@ -323,7 +327,7 @@ describe("removing this computer in Bubble AI and adding it again", () => {
     const f = await added();
     exits(f, "rejected");
     expect(f.main.config.device).toBe(true);
-    expect(f.main.deviceLine()).toBe("This computer: becomes a device when you sign in");
+    await vi.waitFor(() => expect(f.main.deviceLine()).toBe("This computer: becomes a device when you sign in"));
   });
 
   it("lets the tray connect again when the service's device was forgotten", async () => {
@@ -551,6 +555,41 @@ describe("the window setup opens for a VM's sign-in", () => {
   });
 });
 
+describe("a link for another app", () => {
+  const open = async () => {
+    const f = fixture(false, { mode: "remote", hubUrl: "https://hub", device: false });
+    await f.ready();
+    await vi.waitFor(() => expect(f.windows[0].loadURL).toHaveBeenCalledWith("https://hub/"));
+    return { ...f, window: f.windows[0] };
+  };
+  it("goes to that app and leaves the page where it is, and says so when there's none", async () => {
+    const f = await open();
+    const url = "vnc://192.168.1.20";
+    const e = { preventDefault: vi.fn() };
+    f.window.webContents.emit("will-navigate", e, url);
+    expect(e.preventDefault).toHaveBeenCalled();
+    expect(f.openExternal).toHaveBeenLastCalledWith(url);
+    expect(f.showMessageBox).not.toHaveBeenCalled();
+    f.openExternal.mockRejectedValueOnce(new Error("no application"));
+    f.window.webContents.emit("will-navigate", e, url);
+    await vi.waitFor(() => expect(f.showMessageBox).toHaveBeenCalledWith(f.window, expect.objectContaining({ detail: "Install a VNC viewer first, then try again." })));
+  });
+
+  it("that no browser can read doesn't leave the window blank", async () => {
+    const f = await open();
+    const navigationHistory = { canGoBack: vi.fn(() => true), goBack: vi.fn() };
+    Object.assign(f.window.webContents, { navigationHistory });
+    f.window.webContents.emit("did-navigate", {}, "https://hub/");
+    expect(navigationHistory.goBack).not.toHaveBeenCalled();
+    f.window.webContents.emit("did-navigate", {}, "about:blank#blocked");
+    expect(navigationHistory.goBack).toHaveBeenCalledOnce();
+    navigationHistory.canGoBack.mockReturnValue(false);
+    f.window.loadURL.mockClear();
+    f.window.webContents.emit("did-navigate", {}, "about:blank#blocked");
+    expect(f.window.loadURL).toHaveBeenCalledWith("https://hub/");
+  });
+});
+
 describe("personal screen control is removed", () => {
   const hubEvent = (f: ReturnType<typeof fixture>) => ({ sender: f.windows[0].webContents, senderFrame: f.windows[0].webContents.mainFrame });
   it("ignores legacy grants without changing local configuration or asking OS permissions", async () => {
@@ -744,5 +783,99 @@ describe("call listening IPC", () => {
     expect(f.listen.stopAll).toHaveBeenLastCalledWith(expect.stringContaining("window was closed"));
     window.webContents.emit("destroyed");
     expect(f.listen.stopAll).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("coming back to a server this computer was on", () => {
+  /** node.json holds another server's sign-in, and https://hub knows the one kept for it. */
+  function away(service = false) {
+    const f = fixture();
+    f.main.init();
+    f.engine.serviceRunning.mockResolvedValue(service);
+    f.engine.restartService.mockResolvedValue(true);
+    f.engine.restoreSignIn.mockImplementation(async (origin: string) => Object.assign(f.cfg, { hub: origin, token: "mine", nodeId: "mac" }));
+    return f;
+  }
+
+  it("uses the same sign-in, with nobody signed in and no new computer", async () => {
+    const f = away();
+    f.executeJavaScript.mockResolvedValue(null);
+    f.main.device.running.mockReturnValue(false);
+    await f.main.startDevice({ confirmed: true });
+    expect(f.engine.restoreSignIn).toHaveBeenCalledWith("https://hub", expect.anything());
+    expect(f.fetch).not.toHaveBeenCalled();
+    expect(f.main.device.start).toHaveBeenCalledTimes(1);
+    expect(f.cfg.token).toBe("mine");
+  });
+
+  it("is the computer of the workspace someone is signed in to, not of another one on that server", async () => {
+    const f = away();
+    f.main.device.running.mockReturnValue(false);
+    await f.main.startDevice({ confirmed: true });
+    const { among } = f.engine.restoreSignIn.mock.calls[0]![1]!;
+    f.fetch.mockResolvedValueOnce({ ok: true, json: async () => [{ id: "mac" }, { id: "other" }] });
+    expect(await among!()).toEqual(["mac", "other"]);
+    expect(String(f.fetch.mock.calls.at(-1)![0])).toBe("https://hub/api/nodes");
+    f.fetch.mockResolvedValueOnce({ ok: false, json: async () => ({}) });
+    await expect(among!()).rejects.toThrow();
+  });
+
+  it("restarts the service, which still runs on the other server's", async () => {
+    const f = away(true);
+    // Continue with that server: the window opens it, and this computer goes along by itself
+    Object.assign(f.main.config, { mode: "remote", hubUrl: "https://hub", device: true });
+    await f.handlers.get("setup:open")!(f.setupEvent());
+    await vi.waitFor(() => expect(f.engine.restartService).toHaveBeenCalledWith("node"));
+    expect(f.fetch).not.toHaveBeenCalled();
+    expect(f.showMessageBox).not.toHaveBeenCalled();
+  });
+
+  it("adds nothing when the server can't be asked", async () => {
+    const f = away();
+    f.engine.restoreSignIn.mockRejectedValue(new Error("fetch failed"));
+    await f.main.startDevice({ confirmed: true });
+    expect(f.fetch).not.toHaveBeenCalled();
+    expect(f.main.device.start).not.toHaveBeenCalled();
+    expect(f.main.deviceLine()).toMatch(/Couldn't reach the hub/);
+  });
+
+  it("keeps the earlier sign-in when joining that server again, not the one the approval made", async () => {
+    const f = away(true);
+    f.engine.restoreSignIn.mockImplementation(async (origin: string) => Object.assign(f.cfg, { hub: origin, token: "mine", nodeId: "mac" }));
+    const event = f.setupEvent();
+    f.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ requestId: "r", secret: "s", code: "012345", expiresAt: new Date(Date.now() + 600000).toISOString() }) });
+    await f.handlers.get("setup:request-join")!(event, "http://home:4747");
+    f.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ status: "approved", nodeId: "spare", nodeToken: "spare-token", hubId: "hub-home" }) });
+    expect(await f.handlers.get("setup:poll-join")!(event)).toEqual({ ok: true, status: "approved" });
+    // only one in the workspace that approved it, and the computer the approval made isn't left behind
+    expect(f.engine.restoreSignIn).toHaveBeenCalledWith("http://home:4747", expect.objectContaining({ hubId: "hub-home", beside: "spare" }));
+    expect(f.engine.dropUnused).toHaveBeenCalledWith("http://home:4747", "spare-token");
+    expect(f.cfg).toMatchObject({ token: "mine", nodeId: "mac" });
+  });
+
+  it("writes nothing when the server can't be asked while joining again, and tries once more", async () => {
+    const f = away(true);
+    const event = f.setupEvent();
+    f.engine.restoreSignIn.mockRejectedValueOnce(new Error("the server said 502"));
+    Object.assign(f.cfg, { hub: "https://elsewhere", token: "theirs", nodeId: "n" });
+    f.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ requestId: "r", secret: "s", code: "012345", expiresAt: new Date(Date.now() + 600000).toISOString() }) });
+    await f.handlers.get("setup:request-join")!(event, "http://home:4747");
+    f.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ status: "approved", nodeId: "spare", nodeToken: "spare-token" }) });
+    expect(await f.handlers.get("setup:poll-join")!(event)).toMatchObject({ ok: false });
+    expect(f.cfg.token).toBe("theirs");
+    // the approval is still held, so the next look finishes the job
+    expect(await f.handlers.get("setup:poll-join")!(event)).toEqual({ ok: true, status: "approved" });
+    expect(f.cfg).toMatchObject({ token: "mine", nodeId: "mac" });
+  });
+
+  it("goes back to its own sign-in when the one in use is turned down, with nobody signed in", async () => {
+    const f = away();
+    f.executeJavaScript.mockResolvedValue(null);
+    f.main.device.running.mockReturnValue(false);
+    Object.assign(f.cfg, { hub: "https://hub", token: "another-servers", nodeId: "other" });
+    f.main.deviceRejected();
+    expect(f.engine.writeNodeConfig).toHaveBeenCalledWith({ token: undefined }, { keep: true });
+    await vi.waitFor(() => expect(f.main.device.start).toHaveBeenCalledTimes(1));
+    expect(f.cfg.token).toBe("mine");
   });
 });

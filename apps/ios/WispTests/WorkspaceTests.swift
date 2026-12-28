@@ -114,6 +114,7 @@ final class WorkspaceTests: XCTestCase {
     try await store.saveNote(path: "shared/hello.md", content: "# Hello", message: "Edit hello")
     XCTAssertEqual(store.notes.first?.path, "shared/hello.md")
     XCTAssertEqual(try body("PUT", "/api/vault/note")["message"] as? String, "Edit hello")
+    XCTAssertNil(try body("PUT", "/api/vault/note")["version"])
     reply("DELETE", "/api/vault/note", ##"{"ok":true}"##)
     try await store.deleteNote("shared/hello.md")
     XCTAssertTrue(store.notes.isEmpty)
@@ -184,6 +185,18 @@ final class WorkspaceTests: XCTestCase {
     } catch { XCTAssertEqual(error.localizedDescription, "Steps saved, schedule not updated. Schedule rejected") }
     XCTAssertEqual(store.routines.first?.schedule, existing.schedule)
     XCTAssertEqual(store.syncError, "Refresh unavailable")
+  }
+
+  func testSavingANoteNamesTheVersionItStartedFrom() async throws {
+    let store = makeStore()
+    // versions are bigger than 32 bits
+    reply("GET", "/api/vault/note", ##"{"path":"shared/hello.md","content":"# Hello","version":4503599627370495,"access":"edit"}"##)
+    let read = try await store.readNote("shared/hello.md")
+    XCTAssertEqual(read.version, 4_503_599_627_370_495)
+    reply("PUT", "/api/vault/note", #"{"error":"This note changed since you opened it."}"#, status: 409)
+    do { try await store.saveNote(path: "shared/hello.md", content: "Mine", message: "Edit", version: read.version); XCTFail("Expected failure") }
+    catch { XCTAssertEqual(error.localizedDescription, "This note changed since you opened it.") }
+    XCTAssertEqual(try body("PUT", "/api/vault/note")["version"] as? Int, 4_503_599_627_370_495)
   }
 
   func testMemoryMutationsSucceedWhenRefreshFails() async throws {

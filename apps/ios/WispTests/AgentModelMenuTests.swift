@@ -118,6 +118,44 @@ final class AgentModelMenuTests: XCTestCase {
     XCTAssertEqual(AgentModelList.summary(try agent("haiku", effort: "high"), only), "Haiku 4.5")
   }
 
+  func testTheTabShowsTheNewestAndTheOneInUse() throws {
+    let entries = AgentModelList.groups(claude).flatMap { $0 }
+    XCTAssertEqual(AgentModelList.newest(entries, with: "").map(\.name), ["Fable 5.2", "Opus 5.6", "Sonnet 5.6", "Haiku 5.5"])
+    XCTAssertEqual(AgentModelList.newest(entries, with: "claude-opus-4-8").map(\.name), ["Fable 5.2", "Opus 5.6", "Opus 4.8", "Sonnet 5.6", "Haiku 5.5"])
+    // a list with no lines in it shows its first few
+    let loose = AgentModelList.groups((1...12).map { model("thing\($0)x", "Thing \($0)x") }).flatMap { $0 }
+    XCTAssertEqual(AgentModelList.newest(loose, with: "").count, loose.contains(where: \.newest) ? loose.filter(\.newest).prefix(6).count : 6)
+  }
+
+  func testWhatAutomaticComesTo() throws {
+    XCTAssertEqual(AgentModelList.usual(try agent(nil, effort: "low"), info), "Big 2 for now")
+    XCTAssertEqual(AgentModelList.usual(try agent(nil, effort: "low"), nil), "Claude Code picks")
+  }
+
+  func testTheSliderLandsOnALevel() {
+    // five levels on a track 338 wide with a 38 thumb: their middles are at 19, 94, 169, 244 and 319
+    let at = { (x: CGFloat) in EffortSlider.level(at: x, width: 338, count: 5, thumb: 38) }
+    XCTAssertEqual([0, 19, 56, 57, 94, 169, 244, 319, 400].map { at(CGFloat($0)) }, [0, 0, 0, 1, 1, 2, 3, 4, 4])
+    XCTAssertEqual(at(-50), 0)
+    XCTAssertEqual(EffortSlider.level(at: 100, width: 338, count: 1, thumb: 38), 0)
+    XCTAssertEqual(AgentModelList.effortFull("xhigh"), "Extra High")
+    XCTAssertEqual(AgentModelList.effortFull("medium"), "Medium")
+  }
+
+  func testTheProfilesTabsAreTheDesktops() {
+    XCTAssertEqual(AgentTab.allCases.map(\.name), ["Info", "Model", "Computer", "Permissions", "Memory", "Apps", "Routines", "Files", "Look", "Activity"])
+  }
+
+  func testAHandleSaysWhyItCantBeUsed() throws {
+    let me = try agent(nil, effort: "low")
+    var other = me
+    other.id = "b"; other.handle = "taken"
+    XCTAssertNil(AgentInfoTab.handleProblem("scout-2", of: me, in: [me, other]))
+    XCTAssertNil(AgentInfoTab.handleProblem("a", of: me, in: [me, other]), "its own")
+    XCTAssertEqual(AgentInfoTab.handleProblem("taken", of: me, in: [me, other]), "@taken is taken. Pick another.")
+    XCTAssertNotNil(AgentInfoTab.handleProblem("2fast", of: me, in: [me, other]))
+  }
+
   func testAConnectionsListWins() {
     var connected = info
     connected.models = [ConnectionModel(id: "other", label: "Other 1", description: nil, efforts: nil, defaultEffort: nil, contextWindow: nil)]

@@ -30,7 +30,7 @@ const run = promisify(execFile);
 const ZERO = "0".repeat(40);
 // Git for Windows can't open os.devNull (\\.\nul) as a config file, but maps "/dev/null" itself
 const NO_CONFIG = { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "/dev/null" : os.devNull, GIT_TERMINAL_PROMPT: "0" };
-const git = (cwd: string, args: string[]) => run("git", args, { cwd, env: trustVaultGit({ ...process.env, ...NO_CONFIG }), maxBuffer: 256 * 1024 * 1024 });
+const git = (cwd: string, args: string[]) => run("git", args, { cwd, env: trustVaultGit({ ...process.env, ...NO_CONFIG }), maxBuffer: 256 * 1024 * 1024, windowsHide: true });
 
 export const GIT_PATH = "/git/vault.git";
 
@@ -135,7 +135,7 @@ function backend(root: string, req: { method: string; pathInfo: string; query: s
   if (req.encoding) env.HTTP_CONTENT_ENCODING = req.encoding;
   if (req.protocol) env.HTTP_GIT_PROTOCOL = req.protocol;
   return new Promise((resolve, reject) => {
-    const child = spawn("git", ["http-backend"], { env: trustVaultGit(env), stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn("git", ["http-backend"], { env: trustVaultGit(env), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     const timer = setTimeout(() => child.kill(), 15 * 60_000);
     child.on("close", () => clearTimeout(timer));
     child.stdin.on("error", () => undefined);
@@ -371,7 +371,12 @@ export function registerVaultGit(app: FastifyInstance, hub: Hub, opts: { dataDir
           if (to === head) return send200(); // git itself said no (not up to date, a bad object, ...)
 
           const rules = hub.access.rules(person.workspaceId);
-          const problem = await pushProblem(repo, head, to, accessChecker(person.viewer, rules));
+          const may = accessChecker(person.viewer, rules);
+          // by the name it's pushed under, and by the one it has on disk
+          const problem = await pushProblem(repo, head, to, (p) => {
+            const there = may(vault.onDisk(p));
+            return atLeast(there.level, "edit") ? may(p) : there;
+          });
           if (problem) return refuse(problem);
           try {
             await tx.adopt(repo, branch!, head, to, person.name);

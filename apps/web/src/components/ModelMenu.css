@@ -1,34 +1,80 @@
-/* The model menu, at the board's sizes. It opens and closes at once. */
-.mm-row { min-width: 0; }
+/* The model card, its list, and the name in the message box (ModelMenu.tsx), at the board's sizes. They open and close at once. */
+:root { --mp-fill: var(--wisp-strong); --mp-word: var(--wisp-strong); --mp-track: rgb(0 0 0 / 0.1); --mp-dot: rgb(0 0 0 / 0.26); }
+:root[data-mode="dark"] { --mp-fill: #7c5cf0; --mp-word: #c4b6ff; --mp-track: #3a3a3a; --mp-dot: rgb(255 255 255 / 0.42); }
+
+/* ---------- the card ---------- */
+.mp-card { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px 12px; }
+.mp-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.mp-side { display: grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--muted); outline: none; }
+button.mp-side { cursor: pointer; }
+button.mp-side:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
+.mp-side.is-on { color: var(--mp-word); }
+.mp-side:disabled { opacity: 0.35; cursor: default; }
+.mp-name { min-width: 0; padding: 4px 12px; border: 0; border-radius: 10px; background: none; color: inherit; text-align: center; outline: none; }
+button.mp-name { cursor: pointer; }
+button.mp-name:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.mp-side:focus-visible, .mp-name:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
+.mp-effort { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; line-height: 19px; font-weight: 600; color: var(--mp-word); }
+.mp-model { display: flex; align-items: center; justify-content: center; gap: 2px; font-size: 12.5px; line-height: 17px; color: var(--muted); }
+.mp-model > svg { flex: none; }
+/* on the profile it's a card of the page */
+.mp-page { border-radius: 14px; background: var(--kit-card); }
+.mp-page .mp-card { gap: 10px; padding: 10px 12px 14px; }
+
+/* ---------- the name in the message box ---------- */
+.mp-chip { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; max-width: min(250px, 46%); height: 28px; padding: 0 11px; border: 0; border-radius: 99px; background: none; color: var(--ink); font-size: 13px; line-height: 1; white-space: nowrap; outline: none; cursor: pointer; }
+.mp-chip:hover, .mp-chip.is-open { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.mp-chip:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
+.mp-chip > span { line-height: 18px; }
+.mp-chip-effort { flex: none; color: color-mix(in srgb, var(--ink) 62%, transparent); }
+
+/* ---------- what opens over it ---------- */
 .mm-back { position: fixed; inset: 0; z-index: 70; }
-.mm { position: fixed; z-index: 71; display: flex; flex-direction: column; box-sizing: border-box; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); box-shadow: 0 18px 50px rgb(0 0 0 / 0.18); }
-:root[data-mode="dark"] .mm { background: color-mix(in srgb, var(--selected) 82%, var(--panel)); box-shadow: 0 18px 50px rgb(0 0 0 / 0.55); }
-.mm-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.mm-item { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 12px 0 8px; border: 0; border-radius: 9px; background: none; color: inherit; font-size: 14px; text-align: left; outline: none; cursor: pointer; }
+.mm.pop-glass { position: fixed; z-index: 71; display: flex; flex-direction: column; box-sizing: border-box; border-radius: 18px; }
+.mm-pop { display: flex; flex-direction: column; min-height: 0; padding: 6px 0; }
+.mm-title { margin: 0; padding: 6px 16px 5px; font-size: 13px; line-height: 18px; color: var(--faint); }
+.mm-pop .mm-search { margin: 0 6px 4px; }
+.mm-list { position: relative; min-height: 0; padding: 0 6px; overflow-y: auto; overscroll-behavior: contain; }
+.mm-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 33px; padding: 4px 10px; border: 0; border-radius: 9px; background: none; color: inherit; font-size: 14px; line-height: 20px; text-align: left; outline: none; cursor: pointer; }
+.pop-glass .mm-item[role] { min-height: 33px; padding-block: 4px; font-size: 14px; line-height: 20px; }
 .mm-item:hover, .mm-item:focus-visible { background: color-mix(in srgb, var(--ink) 8%, transparent); }
-.mm-item.is-on { background: var(--wisp-soft); }
 .mm-item:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
-.mm-tick { display: grid; place-items: center; flex: none; width: 18px; color: var(--wisp-strong); }
-.mm-words { flex: none; max-width: 55%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; color: var(--muted); }
-.mm-line { height: 1px; margin: 5px 8px; background: var(--line); }
-.mm-none { margin: 0; padding: 8px 12px; font-size: 13px; color: var(--muted); }
-.mm-search { display: flex; flex: none; align-items: center; gap: 8px; height: 34px; margin-bottom: 4px; padding: 0 10px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--muted); }
+.mm-item.is-more { color: var(--muted); }
+.mm-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 16px; color: var(--muted); }
+.mm-none { margin: 0; padding: 8px 10px; font-size: 13px; color: var(--muted); }
+.mm-search { display: flex; flex: none; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--muted); }
 .mm-search > input { flex: 1; min-width: 0; border: 0; background: none; color: var(--ink); font-size: 14px; outline: none; }
 .mm-search:focus-within { box-shadow: inset 0 0 0 2px var(--ring); }
-.mm-type { display: flex; flex-direction: column; gap: 10px; padding: 8px; font-size: 13px; }
+.mm-type { display: flex; flex-direction: column; gap: 12px; padding: 14px; font-size: 13px; }
 .mm-type label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); }
 .mm-type input { height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--kit-well); color: var(--ink); font-size: 14px; outline: none; }
 .mm-type input:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
 .mm-type p { margin: 0; }
-.mm-type .kit-pill { align-self: flex-end; }
+
+/* ---------- the list on the profile ---------- */
+.mm-inline { padding: 5px; }
+.mm-inline > * + *::before { display: none; }
+.mm-inline .mm-item { min-height: 40px; padding: 4px 11px; border-radius: 10px; }
+.mm-inline .mm-search { margin-bottom: 4px; }
 
 @media (max-width: 767px) {
-  .mm-back { background: rgb(0 0 0 / 0.45); }
-  .mm { border-radius: 18px; }
-  .mm-item { height: 44px; padding: 0 14px 0 10px; border-radius: 12px; font-size: 16px; }
-  .mm-words { font-size: 14px; }
-  .mm-line { margin: 5px 10px; }
+  .mp-card { gap: 12px; padding: 10px 14px 16px; }
+  .mp-page .mp-card { padding: 10px 14px 16px; }
+  .mp-side { width: 44px; height: 44px; }
+  .mp-effort { font-size: 17px; line-height: 22px; }
+  .mp-model { font-size: 14px; line-height: 19px; }
+  .mm-title { padding: 8px 20px 6px; font-size: 14px; }
+  .mm-item, .pop-glass .mm-item[role] { min-height: 44px; font-size: 16px; }
+  .mm-pop .mm-item { padding-inline: 14px; border-radius: 12px; }
+  .mm-inline .mm-item { min-height: 46px; }
+  .mm-sub { font-size: 13.5px; line-height: 18px; }
   .mm-search { height: 44px; }
   .mm-search > input, .mm-type input { font-size: 16px; }
   .mm-type input { height: 44px; }
+  .mp-chip { font-size: 14.5px; }
+  /* "Message Scout" needs the room: the model alone, its effort is on the card */
+  .composer-box:not(.is-tall) .mp-chip-effort { display: none; }
+  /* one line of words needs the room; the name is back once they take a row of their own */
+  .composer-box.has-words:not(.is-tall) .mp-chip { display: none; }
 }
+@media (pointer: coarse) { .mp-chip { height: 36px; } }

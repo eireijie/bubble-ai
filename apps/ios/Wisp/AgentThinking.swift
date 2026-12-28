@@ -2,7 +2,7 @@ import SwiftUI
 
 /**
  * What an agent thinks with, loaded once for a page: its models, and saving the model, effort, speed
- * and the app's own settings. The profile and Thinking share it.
+ * and the app's own settings. The profile's Model tab and the message box each have one.
  */
 @MainActor @Observable
 final class AgentThink {
@@ -10,8 +10,9 @@ final class AgentThink {
   private(set) var loaded = false
   private(set) var loadError: String?
   let action = FormAction()
-  /** shows a tapped effort before the hub answers */
+  /** shows the slider's effort before the hub answers */
   private(set) var pending: String?
+  @ObservationIgnored private var resting: Task<Void, Never>?
 
   /** What changes the list: a move, another app, another connection. */
   static func key(_ a: Agent) -> String { "\(a.harness)|\(a.settings?.connectionId ?? "")|\(a.nodeId ?? "")|\(a.computerId ?? "")" }
@@ -29,12 +30,26 @@ final class AgentThink {
     save(store, agent, AgentModelList.change(agent, info, to: id))
   }
 
-  /** Tapping the effort that's already its own goes back to the usual one. */
-  func setEffort(_ store: Store, _ agent: Agent, _ value: String) {
-    guard !action.busy else { return }
-    let next = value == agent.settings?.effort ? "" : value
-    pending = next.isEmpty ? AgentModelList.offered(info, agent.model).usual : next
-    save(store, agent, ["settings": AnyEncodable(["effort": AnyEncodable.nullable(next)])])
+  /** The slider moved: it shows at once, and is saved when the slider rests (also if the card is gone by then). */
+  func slide(_ store: Store, _ agent: Agent, to value: String) {
+    pending = value
+    action.error = nil
+    resting?.cancel()
+    resting = Task {
+      try? await Task.sleep(for: .milliseconds(350))
+      if Task.isCancelled { return }
+      do { _ = try await store.updateAgent(agent.id, ["settings": AnyEncodable(["effort": value])]) }
+      catch { action.error = error.localizedDescription }
+      // a later move is still on its way: what's shown is that one's
+      if !Task.isCancelled { pending = nil }
+    }
+  }
+
+  /** The app picks the model and effort again, at its usual speed. */
+  func setAutomatic(_ store: Store, _ agent: Agent) {
+    resting?.cancel()
+    pending = nil
+    save(store, agent, ["model": .null, "settings": AnyEncodable(["effort": AnyEncodable.null, "fast": AnyEncodable(false)])])
   }
 
   func setFast(_ store: Store, _ agent: Agent, _ on: Bool) {
@@ -66,83 +81,179 @@ enum AgentHold {
   }
 }
 
-/** The Model row: its name and up-down arrows; a tap opens the menu of every model. */
-struct AgentModelRow: View {
+/** The model card's own colours, as on the desktop (ModelMenu.css). */
+enum ModelLook {
+  static let fill = Color(light: 0x6A4FC0, dark: 0x7C5CF0)
+  static let word = Color(light: 0x6A4FC0, dark: 0xC4B6FF)
+  static let track = Color(light: 0xDCDCE4, dark: 0x3A3A3A)
+}
+
+/**
+ * The model the way ChatGPT shows it (board "1 on iPhone", 2026-12-26): fast mode, the effort and model
+ * by name, back to automatic, and a slider with a dot for each effort level. `onList`: the model's name
+ * opens the list; without it the name is only said.
+ */
+struct AgentModelCard: View {
+  @Environment(Store.self) private var store
   var agent: Agent
   var think: AgentThink
-  var canEdit: Bool
-  @Binding var open: Bool
+  var onList: (() -> Void)?
 
   var body: some View {
-    let value = think.loaded || agent.model != nil ? AgentModelList.value(agent, think.info) : ""
-    let outside = Readiness.runsOutside(agent.harness)
-    let row = KitRow("sparkles", "Model", minHeight: 52) { KitValue(value, end: canEdit && !outside ? .menu : .none) }
-    if canEdit && !outside {
-      Button { open = true } label: { row }
-        .buttonStyle(.plain).disabled(think.action.busy)
-        .accessibilityElement(children: .combine).accessibilityIdentifier("agent-model")
-    } else {
-      row.accessibilityElement(children: .combine).accessibilityIdentifier("agent-model")
+    let offer = AgentModelList.offered(think.info, agent.model)
+    let level = think.effort(agent)
+    let name = think.loaded || agent.model != nil ? AgentModelList.value(agent, think.info) : " "
+    let effort: String? = offer.efforts.isEmpty ? nil : level.map(AgentModelList.effortFull) ?? "Automatic"
+    let fast = agent.settings?.fast == true
+    let automatic = (agent.model ?? "").isEmpty && (think.pending ?? agent.settings?.effort ?? "").isEmpty && !fast
+    VStack(spacing: 12) {
+      HStack(spacing: 6) {
+        if let quick = offer.model?.fast {
+          Button { think.setFast(store, agent, !fast) } label: { side(fast ? "bolt.fill" : "bolt", fast ? ModelLook.word : Palette.muted) }
+            .buttonStyle(.plain).disabled(think.action.busy)
+            .accessibilityLabel("Fast mode").accessibilityHint(AgentModelList.fastWords(quick.description))
+            .accessibilityAddTraits(fast ? [.isButton, .isSelected] : .isButton).accessibilityIdentifier("model-fast")
+        } else {
+          Color.clear.frame(width: 44, height: 44)
+        }
+        Spacer(minLength: 0)
+        if let onList {
+          Button(action: onList) { words(effort, name, opens: true) }
+            .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityHint("Shows every model").accessibilityIdentifier("model-name")
+        } else {
+          words(effort, name, opens: false).accessibilityElement(children: .combine)
+        }
+        Spacer(minLength: 0)
+        Button { think.setAutomatic(store, agent) } label: { side("arrow.counterclockwise", Palette.muted) }
+          .buttonStyle(.plain).disabled(automatic || think.action.busy).opacity(automatic ? 0.35 : 1)
+          .accessibilityLabel("Back to automatic").accessibilityIdentifier("model-reset")
+      }
+      if offer.efforts.count > 1 {
+        EffortSlider(levels: offer.efforts, value: level) { think.slide(store, agent, to: $0) }
+      }
     }
+    .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 16)
+  }
+
+  private func side(_ symbol: String, _ tint: Color) -> some View {
+    Image(systemName: symbol).font(.system(size: 18)).foregroundStyle(tint).frame(width: 44, height: 44).contentShape(Rectangle())
+  }
+
+  private func words(_ effort: String?, _ name: String, opens: Bool) -> some View {
+    VStack(spacing: 0) {
+      Text(effort ?? name).font(.system(size: 17, weight: .semibold)).foregroundStyle(ModelLook.word)
+      if effort != nil || opens {
+        HStack(spacing: 3) {
+          Text(effort == nil ? "Change model" : name).font(.system(size: 14))
+          if opens { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).accessibilityHidden(true) }
+        }
+        .foregroundStyle(Palette.muted)
+      }
+    }
+    .lineLimit(1).frame(minHeight: 44).contentShape(Rectangle())
   }
 }
 
 /**
- * Every model the app reports for this agent (the PhoneModels drawing): Automatic, then each line
- * with the newest first and in bold, a check on the one in use, and a search box for long lists.
+ * A pill track with a dot per level and a thumb that jumps from level to level (EffortSlider.tsx). `value`
+ * nil: the app picks the level and doesn't say which, so there's no thumb until you pick one.
  */
-struct AgentModelMenu: View {
+struct EffortSlider: View {
+  var levels: [String]
+  var value: String?
+  var onChange: (String) -> Void
+  @ReduceMotion private var reduceMotion
+  private let bar: CGFloat = 32, thumb: CGFloat = 38
+
+  /** The level under a finger at `x`, on a track `width` wide. */
+  static func level(at x: CGFloat, width: CGFloat, count: Int, thumb: CGFloat) -> Int {
+    guard count > 1, width > thumb else { return 0 }
+    let part = (x - thumb / 2) / (width - thumb)
+    return Int((min(1, max(0, part)) * CGFloat(count - 1)).rounded())
+  }
+
+  var body: some View {
+    let at = value.flatMap { levels.firstIndex(of: $0) }
+    GeometryReader { geo in
+      let step = (geo.size.width - thumb) / CGFloat(max(1, levels.count - 1))
+      ZStack(alignment: .leading) {
+        Capsule().fill(ModelLook.track).frame(height: bar)
+        if let at { Capsule().fill(ModelLook.fill).frame(width: thumb + CGFloat(at) * step, height: bar) }
+        ForEach(levels.indices, id: \.self) { i in
+          Circle().fill(at.map { i <= $0 } == true ? Color.white.opacity(0.6) : Palette.text.opacity(0.35))
+            .frame(width: 4, height: 4).offset(x: thumb / 2 - 2 + CGFloat(i) * step)
+        }
+        if let at {
+          Circle().fill(.white).shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+            .frame(width: thumb, height: thumb).offset(x: CGFloat(at) * step)
+        }
+      }
+      .frame(height: thumb)
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: at)
+      .contentShape(Rectangle())
+      // it takes the drag before the page (which scrolls) and the tabs (which swipe) can
+      .highPriorityGesture(DragGesture(minimumDistance: 0).onChanged { g in
+        let next = levels[Self.level(at: g.location.x, width: geo.size.width, count: levels.count, thumb: thumb)]
+        if next != value { onChange(next) }
+      })
+    }
+    .frame(height: thumb)
+    .sensoryFeedback(.selection, trigger: value)
+    .accessibilityElement()
+    .accessibilityLabel("Effort").accessibilityValue(value.map(AgentModelList.effortFull) ?? "Automatic")
+    .accessibilityAdjustableAction { direction in
+      let now = at ?? (levels.count - 1) / 2
+      let next = at == nil ? now : direction == .increment ? now + 1 : now - 1
+      if levels.indices.contains(next), levels[next] != value { onChange(levels[next]) }
+    }
+    .accessibilityIdentifier("model-effort")
+  }
+}
+
+/**
+ * The models to pick from: Automatic, then every one the app reports, newest of each line first, a check
+ * on the one in use. `short` (the Model tab): only the newest of each line until "More models".
+ */
+struct AgentModelRows: View {
   @Environment(Store.self) private var store
   var agent: Agent
   var think: AgentThink
-  /** the most room the menu has on this page */
-  var room: CGFloat
-  var close: () -> Void
+  var short = false
+  var picked: () -> Void = {}
+  @State private var all = false
   @State private var query = ""
-  @State private var height: CGFloat?
 
   var body: some View {
-    let all = AgentModelList.options(think.info)
+    let models = AgentModelList.options(think.info)
+    let entries = AgentModelList.groups(AgentModelList.matching(models, query)).flatMap { $0 }
     let now = agent.model ?? ""
-    // a short list is laid out as it is: the menu itself scrolls when the page is too short for it
-    if all.count <= AgentModelList.searchAbove {
-      rows(all, now)
-    } else {
-      VStack(spacing: 0) {
-        KitSearch(prompt: "Search models", text: $query).padding(.bottom, 6)
-        ScrollViewReader { proxy in
-          ScrollView { rows(all, now).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 } }
-            .scrollBounceBehavior(.basedOnSize)
-            .onAppear {
-              // a long list opens at the one in use
-              if (AgentModelList.groups(all).flatMap { $0 }.firstIndex { $0.id == now } ?? 0) > 9 { proxy.scrollTo(now, anchor: .center) }
-            }
-        }
-        // the search box stays put while the rows scroll
-        .frame(height: min(height ?? CGFloat(all.count + 1) * 44, max(160, room - 52)))
-      }
-    }
-  }
-
-  private func rows(_ all: [ModelOption], _ now: String) -> some View {
-    let groups = AgentModelList.groups(AgentModelList.matching(all, query))
-    return VStack(spacing: 0) {
+    let brief = short && !all && models.count > AgentModelList.atOnce
+    let shown = brief ? AgentModelList.newest(entries, with: now) : entries
+    VStack(spacing: 0) {
+      if !brief, models.count > AgentModelList.searchAbove { KitSearch(prompt: "Search models", text: $query).padding(.bottom, 6) }
       if query.isEmpty {
-        row("", "Automatic", nil, false, now.isEmpty)
+        row("", "Automatic", now.isEmpty || !short ? AgentModelList.usual(agent, think.info) : nil, now.isEmpty)
         // a model picked before that the list doesn't have still shows as itself
-        if !now.isEmpty, !all.contains(where: { $0.id == now }) {
-          row(now, AgentModelList.friendly(now), think.loaded && !all.isEmpty ? "Not in its list" : nil, false, true)
+        if !now.isEmpty, !models.contains(where: { $0.id == now }) {
+          row(now, AgentModelList.friendly(now), think.loaded && !models.isEmpty ? "Not in its list" : nil, true)
         }
       }
-      ForEach(Array(groups.enumerated()), id: \.offset) { i, group in
-        if i > 0 || query.isEmpty { KitMenuLine() }
-        ForEach(group) { e in row(e.id, e.name, e.words, e.newest, e.id == now) }
-      }
-      if groups.isEmpty { note(query.isEmpty ? empty : "No model matches") }
+      ForEach(shown) { e in row(e.id, e.name, nil, e.id == now) }
+      if entries.isEmpty { note(query.isEmpty ? empty : "No model matches") }
       if let error = think.loadError {
         note(error)
         Button("Try again") { Task { await think.load(store, agent.id) } }
           .font(.system(size: 15, weight: .semibold)).frame(minHeight: 44).buttonStyle(.plain)
+      }
+      if short {
+        if models.count > AgentModelList.atOnce {
+          Button { all.toggle(); query = "" } label: { more(all ? "Fewer models" : "More models", all ? "chevron.up" : "chevron.down") }
+            .buttonStyle(.plain).accessibilityIdentifier("model-more")
+        }
+        if !brief {
+          NavigationLink { AgentTypeModelPage(agent: agent, think: think) } label: { more("Type a model's name", "chevron.right") }
+            .buttonStyle(.plain).accessibilityIdentifier("model-type")
+        }
       }
     }
     .foregroundStyle(Palette.text)
@@ -162,61 +273,90 @@ struct AgentModelMenu: View {
       .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 44)
   }
 
-  private func row(_ id: String, _ name: String, _ words: String?, _ bold: Bool, _ picked: Bool) -> some View {
+  private func more(_ title: String, _ symbol: String) -> some View {
+    HStack {
+      Text(title).font(.system(size: 16)).foregroundStyle(Palette.muted)
+      Spacer(minLength: 8)
+      Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.faint).accessibilityHidden(true)
+    }
+    .padding(.horizontal, 12).frame(minHeight: 46).contentShape(Rectangle())
+  }
+
+  private func row(_ id: String, _ name: String, _ sub: String?, _ on: Bool) -> some View {
     Button {
-      close()
       think.setModel(store, agent, id)
+      picked()
     } label: {
       HStack(spacing: 10) {
-        Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.accent)
-          .frame(width: 18).opacity(picked ? 1 : 0).accessibilityHidden(true)
-        Text(name).font(.system(size: 16, weight: bold ? .semibold : .regular)).multilineTextAlignment(.leading)
+        VStack(alignment: .leading, spacing: 0) {
+          Text(name).font(.system(size: 16)).multilineTextAlignment(.leading)
+          if let sub { Text(sub).font(.system(size: 13.5)).foregroundStyle(Palette.muted) }
+        }
         Spacer(minLength: 8)
-        if let words { Text(words).font(.system(size: 14)).foregroundStyle(Palette.muted).multilineTextAlignment(.trailing) }
+        if on { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).accessibilityHidden(true) }
       }
-      .padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: 44)
-      .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(picked ? Kit.picked : .clear))
+      .padding(.horizontal, 12).padding(.vertical, 4).frame(minHeight: short ? 46 : 44)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .disabled(think.action.busy)
     .accessibilityElement(children: .combine)
-    .accessibilityAddTraits(picked ? [.isButton, .isSelected] : .isButton)
+    .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     .accessibilityIdentifier(id.isEmpty ? "model-automatic" : "model-\(id)")
     .id(id)
   }
 }
 
-/** The model menu dropped over a page, filling the height the page has. */
-struct AgentModelDrop: ViewModifier {
-  var agent: Agent
-  var think: AgentThink
-  @Binding var open: Bool
-  @State private var room: CGFloat = 600
-
-  func body(content: Content) -> some View {
-    content
-      .kitDrop(isOpen: $open, insets: EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16), width: 314, label: "Model") {
-        AgentModelMenu(agent: agent, think: think, room: room) { open = false }
-      }
-      // the menu's own padding and insets come off the page's height
-      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 - 24 }
-  }
-}
-
-/** Low, Medium, High… the levels this model really has. */
-struct AgentEffortBar: View {
+/** The model in the message box of an agent's own chat: "Opus 5.6". It opens the card over the box, and the card's name opens the list. */
+struct AgentModelChip: View {
   @Environment(Store.self) private var store
   var agent: Agent
-  var think: AgentThink
-  var canEdit: Bool
-  var track: Color = Kit.card
+  @State private var think = AgentThink()
+  @State private var open = false
+  @State private var list = false
 
   var body: some View {
-    let efforts = AgentModelList.offered(think.info, agent.model).efforts
-    KitSeg(options: efforts.map { ($0, AgentModelList.effortShort($0, many: efforts.count > 5)) },
-           selection: Binding(get: { think.effort(agent) ?? "" }, set: { think.setEffort(store, agent, $0) }),
-           label: "Effort", track: track)
-      .disabled(!canEdit || think.action.busy)
-      .accessibilityIdentifier("model-effort")
+    // nothing until there's a name to say, so it doesn't change under you
+    let name = agent.model != nil || think.info != nil ? AgentModelList.value(agent, think.info) : nil
+    Group {
+      if let name {
+        Button { list = false; open = true } label: {
+          HStack(spacing: 4) {
+            if agent.settings?.fast == true { Image(systemName: "bolt.fill").font(.system(size: 11)).foregroundStyle(ModelLook.word).accessibilityHidden(true) }
+            Text(name).font(.system(size: 14.5)).foregroundStyle(Palette.text).lineLimit(1)
+          }
+          .padding(.horizontal, 10).frame(maxWidth: 150).frame(height: 40).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel("Model, \(AgentModelList.summary(agent, think.info))")
+        .accessibilityIdentifier("composer-model")
+        .popover(isPresented: $open, arrowEdge: .bottom) { card.presentationCompactAdaptation(.popover).presentationBackground(Kit.menu.opacity(0.94)) }
+      } else {
+        Color.clear.frame(width: 0, height: 0)
+      }
+    }
+    .task(id: AgentThink.key(agent)) { await think.load(store, agent.id) }
+  }
+
+  @ViewBuilder private var card: some View {
+    if list {
+      VStack(alignment: .leading, spacing: 0) {
+        Text("Select model").font(.system(size: 14)).foregroundStyle(Palette.muted).padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 4)
+        ScrollViewReader { proxy in
+          ScrollView { AgentModelRows(agent: agent, think: think) { list = false }.padding(.horizontal, 8).padding(.bottom, 8) }
+            .scrollBounceBehavior(.basedOnSize)
+            .onAppear { proxy.scrollTo(agent.model ?? "", anchor: .center) }
+        }
+        .frame(maxHeight: 380)
+      }
+      .frame(width: 310)
+    } else {
+      VStack(spacing: 0) {
+        AgentModelCard(agent: agent, think: think) { list = true }
+        if let error = think.action.error { AgentError(text: error).padding(.horizontal, 14).padding(.bottom, 12) }
+      }
+      .frame(width: 310)
+    }
   }
 }

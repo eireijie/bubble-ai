@@ -327,6 +327,8 @@ struct NoteEditor: View {
   var folder = "shared"
   @State private var path = ""
   @State private var content = ""
+  /** the version `content` started from: the note behind this page keeps loading newer ones */
+  @State private var version: Int?
   @State private var message = ""
   @State private var action = FormAction()
   @State private var focused = false
@@ -372,7 +374,7 @@ struct NoteEditor: View {
       }.padding(.horizontal, 14).padding(.vertical, 8)
     }
     .accessibilityIdentifier("screen-note-edit")
-    .onAppear { path = note?.path ?? folder + "/"; content = note?.content ?? ""; focused = true }
+    .onAppear { path = note?.path ?? folder + "/"; content = note?.content ?? ""; version = note == nil ? 0 : note?.version; focused = true }
   }
 
   private func tool(_ symbol: String, _ label: String, _ run: @escaping () -> Void) -> some View {
@@ -383,7 +385,7 @@ struct NoteEditor: View {
   private func save() {
     action.run {
       let target = path.trimmed.hasSuffix(".md") ? path.trimmed : path.trimmed + ".md"
-      try await store.saveNote(path: target, content: content, message: message.trimmed.isEmpty ? "\(note == nil ? "Create" : "Edit") \(target)" : message)
+      try await store.saveNote(path: target, content: content, message: message.trimmed.isEmpty ? "\(note == nil ? "Create" : "Edit") \(target)" : message, version: version)
       dismiss()
     }
   }

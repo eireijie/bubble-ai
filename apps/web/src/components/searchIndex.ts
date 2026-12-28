@@ -1,4 +1,4 @@
-import { Activity, BookOpen, Brain, Folder, LifeBuoy, ListChecks, ListTodo, Monitor, Settings, SlidersHorizontal, SquareTerminal, Store, type LucideIcon, LayoutTemplate } from "lucide-react";
+import { Activity, Bell, BookOpen, Brain, Folder, LifeBuoy, ListChecks, ListTodo, Monitor, Settings, SlidersHorizontal, SquareTerminal, Store, type LucideIcon, LayoutTemplate } from "lucide-react";
 import { BubbleIcon } from "./icons.tsx";
 import { FEATURE_INFO, FEATURE_KEYS, type FeatureKey } from "@bubble-ai/core";
 import type { Route, SettingsPage } from "../router.ts";
@@ -43,7 +43,7 @@ const SETTINGS_PLACES: Place[] = [
   // a page is also found by what it was called before (FIVE_OLD_LABEL)
   ...FIVE.map((p) => settings({ page: FIVE_ROUTE[p] }, FIVE_LABEL[p], [PAGE_WORDS[p], FIVE_OLD_LABEL[p]].filter(Boolean).join(" "), { noGuests: p === "agents" || p === "computers" })),
   // a row that is a screen of its own (Passwords) is found under Settings and opens that screen
-  ...ROWS.map((r) => ({ ...settings(rowTarget(r), r.label, r.words, { noGuests: r.noGuests, feature: r.feature }), ...(r.opens ? { to: { view: r.opens, itemId: null } as Route } : {}) })),
+  ...ROWS.map((r) => ({ ...settings(rowTarget(r), r.label, r.words, { noGuests: r.noGuests, feature: r.feature }), ...(r.opens ? { to: { view: r.opens, itemId: null } as Route } : {}), ...(r.away === "explore" ? { where: undefined } : {}) })),
 ];
 
 /** Each Marketplace item that was a mod (Apple, Storage, Tasks board…), by its name and words: its page in the Marketplace. Code has its own place. */
@@ -55,6 +55,7 @@ export const PLACES: Place[] = [
   { key: "add", label: "Marketplace", words: "connect apps and skills store shop connectors connected integrations install gmail slack mcp", icon: Store, to: { view: "marketplace" } },
   { key: "memory", label: "Vault", aka: "Memory", words: "notes vault knows remember knowledge", icon: BookOpen, to: { view: "vault", path: null } },
   { key: "files", label: "Files", words: "documents docs folder pdf upload drive shared", icon: Folder, to: { view: "files", path: null } },
+  { key: "needs", label: "Needs you", words: "inbox approvals waiting your turn dashboard", icon: Bell, to: { view: "dashboard" }, noGuests: true },
   { key: "working", label: "Working now", words: "running sessions stop busy active helpers subagents", icon: Activity, to: { view: "working" }, noGuests: true },
   { key: "tasks", label: "Tasks", words: "work board todo to do", icon: ListTodo, to: { view: "tasks" }, noGuests: true },
   { key: "code", label: "Code", words: "terminal terminals shell coding", icon: SquareTerminal, to: { view: "code" }, feature: "code", noGuests: true },
@@ -64,7 +65,7 @@ export const PLACES: Place[] = [
   { key: "templates", label: "Agent templates", words: "new agent start from template assistant coding research business", icon: LayoutTemplate, to: { view: "marketplace", section: "agents" }, noGuests: true },
   { key: "about", label: "About you", words: "profile what agents remember me", icon: Brain, to: { view: "about" } },
   { key: "setup", label: "Setup", words: "finish checklist get started turned on undo welcome", icon: ListChecks, to: { view: "here" }, noGuests: true },
-  { key: "settings", label: "Profile", words: "settings preferences options account you me places", icon: Settings, to: { view: "settings" } },
+  { key: "settings", label: "Settings", aka: "Profile", words: "preferences options account you me", icon: Settings, to: { view: "settings" } },
   ...SETTINGS_PLACES,
 ];
 

@@ -113,7 +113,7 @@ export function PillButton({ main, bad, icon, className, children, ...p }: Butto
 }
 
 /** A round glass button with an icon, like the ones beside a chat's name. `label` is what it does. */
-export function RoundButton({ icon, label, size = 34, on, className, ...p }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & { icon: ReactNode; label: string; size?: 32 | 34 | 36; on?: boolean }) {
+export function RoundButton({ icon, label, size = 34, on, className, ...p }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & { icon: ReactNode; label: string; size?: 32 | 34 | 36 | 44 | 52; on?: boolean }) {
   return (
     <button type="button" aria-label={label} title={label} {...p} className={cx("kit-round", on && "is-on", className)} style={{ "--kit-round": `${size}px`, ...p.style } as React.CSSProperties}>
       {icon}
