@@ -1,4 +1,5 @@
 import { envVar } from "@bubble-ai/core";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -64,7 +65,8 @@ export type Runner = (cmd: string, args: string[], opts: { cwd: string; timeoutM
 export const run: Runner = (cmd, args, { cwd, timeoutMs }) =>
   new Promise((resolve, reject) => {
     // npm is npm.cmd on Windows, which only starts through a shell
-    execFile(cmd, args, { cwd, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, shell: process.platform === "win32" && cmd === "npm", windowsHide: true }, (err, stdout, stderr) => {
+    const shell = process.platform === "win32" && cmd === "npm";
+    execFile(shell ? cmd : programPath(cmd), args, { cwd, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, shell, windowsHide: true }, (err, stdout, stderr) => {
       if (err) reject(new Error(`${cmd} ${args.join(" ")} failed: ${(stderr || stdout || err.message).toString().trim().split("\n").slice(-5).join("\n")}`));
       else resolve(stdout.toString().trim());
     });

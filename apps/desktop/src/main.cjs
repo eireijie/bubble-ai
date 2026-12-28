@@ -7,6 +7,9 @@ const { desktopVersion } = require("./version.cjs");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+// It works from the Windows folder, wherever it was started. Not from its own: updating and removing it
+// leave a helper running, which would keep that folder in use.
+if (process.platform === "win32" && app.isPackaged) process.chdir(process.env.SystemRoot || "C:\\Windows");
 const migration = require("./migration.cjs").createMigration({ appData: app.getPath("appData") });
 app.setName("Bubble AI");
 const migrated = migration.prepare();

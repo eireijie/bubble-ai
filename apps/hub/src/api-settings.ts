@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { MAX_PINS, harnessInfo, harnessLabel, oneTapInstall, splitDetails, type UserPrefs } from "@bubble-ai/core";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 import type { Caller } from "./api.ts";
 import { bearer, hashPassword, issueSignIn, issueToken, revokeSubjectTokens, verifyPassword } from "./auth.ts";
 import { ComputerError } from "./computers.ts";
@@ -531,7 +532,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   app.get("/api/export/vault.zip", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
-    const child = spawn("git", ["-C", hub.vault(c.workspaceId).root, "archive", "--format=zip", "--prefix=memory/", "HEAD"], { env: trustVaultGit(process.env), stdio: ["ignore", "pipe", "ignore"] });
+    const child = spawn(programPath("git"), ["-C", hub.vault(c.workspaceId).root, "archive", "--format=zip", "--prefix=memory/", "HEAD"], { env: trustVaultGit(process.env), stdio: ["ignore", "pipe", "ignore"] });
     reply.header("content-type", "application/zip").header("content-disposition", `attachment; filename="wisp-memory-${new Date().toISOString().slice(0, 10)}.zip"`);
     return reply.send(child.stdout);
   });

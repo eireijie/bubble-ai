@@ -3,6 +3,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { findProgram } from "@bubble-ai/core/src/programs.ts";
 import type { Launch, LaunchFile, RunInput } from "./types.ts";
 
 /** The command an adapter runs, after the run's launcher (if any) has had its say. */
@@ -65,9 +66,9 @@ function taskkill(pid: number, fallback: () => void): Promise<void> {
 }
 
 /**
- * End a process now, and on Windows everything it started too. An npm-installed harness starts
- * through cmd.exe (see spawnCommand), and `child.kill()` there ends only cmd.exe: the agent itself
- * would keep running, and keep using the person's plan.
+ * End a process now, and on Windows everything it started too. A harness can start through cmd.exe
+ * (see spawnCommand), or start itself again, and `child.kill()` there ends only the first: the agent
+ * itself would keep running, and keep using the person's plan.
  */
 export function killProcessTree(child: Stoppable, opts: KillOptions = {}): Promise<void> {
   if (exited(child)) return Promise.resolve();
@@ -120,19 +121,36 @@ export function execFileTree(
   timer.unref();
 }
 
-/** On Windows, a harness installed with npm is a `claude.cmd` shim; only cmd.exe can start those. */
-function windowsScript(command: string, env: NodeJS.ProcessEnv): string | null {
-  if (process.platform !== "win32" || path.extname(command)) return null;
-  const dirs = command.includes("\\") || command.includes("/") ? [""] : (env.PATH ?? env.Path ?? "").split(path.delimiter);
-  const exts = (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";");
-  for (const dir of dirs) {
-    for (const ext of exts) {
-      const file = path.join(dir, command + ext);
-      if (!fs.existsSync(file)) continue;
-      return /\.(cmd|bat)$/i.test(ext) ? file : null;
-    }
+const isScript = (file: string) => /\.(?:cmd|bat)$/i.test(file);
+
+const textOf = (file: string) => {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return "";
   }
-  return null;
+};
+
+/** What's in every .cmd npm makes (npm 6 and later), besides the line that starts the package. */
+const NPM_LINES = new Set([
+  "@ECHO off", "GOTO start", ":find_dp0", "SET dp0=%~dp0", "EXIT /b", ":start", "SETLOCAL", "CALL :find_dp0",
+  'IF EXIST "%dp0%\\node.exe" (', 'SET "_prog=%dp0%\\node.exe"', ") ELSE (", 'SET "_prog=node"', "SET PATHEXT=%PATHEXT:;.JS;=;%", ")",
+  "ENDLOCAL", "EXIT /b %errorlevel%",
+]);
+
+/**
+ * What a .cmd made by npm runs, by full path: the package's own program, or its script with Node (which
+ * is beside the .cmd or else `node`). Null for one npm didn't make, or that does anything more.
+ * Exported for tests.
+ */
+export function npmCommand(file: string, text: string, node: () => string | null): string[] | null {
+  const rest = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !NPM_LINES.has(l));
+  const m = rest.length === 1 ? /^(?:endLocal & goto #_undefined_# 2>NUL \|\| title %COMSPEC% & )?(?:"%_prog%" +([^"%]*))?"%dp0%\\([^"%]+)" +%\*$/.exec(rest[0]) : null;
+  if (!m) return null;
+  const here = (name: string) => path.win32.join(path.win32.dirname(file), name);
+  if (m[1] === undefined) return /\.exe$/i.test(m[2]) ? [here(m[2])] : null;
+  const program = findProgram(here("node.exe")) ?? node();
+  return program && !isScript(program) ? [program, ...m[1].split(" ").filter(Boolean), here(m[2])] : null;
 }
 
 /** Quote one argument for cmd.exe so it reaches the program unchanged (the rule cross-spawn uses). */
@@ -145,15 +163,25 @@ export function escapeForCmd(arg: string): string {
 }
 
 /**
- * Start a harness (or any command) the same way on every platform. On Windows an npm-installed
- * harness is a .cmd shim, which `spawn` can't start by itself; it goes through cmd.exe with every
- * argument quoted, so JSON and spaces in arguments survive.
+ * Start a harness (or any command) the same way on every platform. On Windows it's started by its full
+ * path, and what it starts by name comes from PATH too, as Claude Code sees to for itself: a script in
+ * the project needs its folder there (.\build.bat). An npm-installed harness is a .cmd shim, which
+ * `spawn` can't start by itself: what npm's own run is started instead, and any other goes through
+ * cmd.exe with every argument quoted, so JSON and spaces in arguments survive.
  */
 export function spawnCommand(command: string, args: string[], opts: SpawnOptions & { env?: NodeJS.ProcessEnv }): ChildProcessWithoutNullStreams {
-  const script = windowsScript(command, opts.env ?? process.env);
-  if (!script) return spawn(command, args, opts) as ChildProcessWithoutNullStreams;
-  const line = [script, ...args].map(escapeForCmd).join(" ");
-  return spawn(process.env.comspec || "cmd.exe", ["/d", "/s", "/c", `"${line}"`], { ...opts, windowsVerbatimArguments: true }) as ChildProcessWithoutNullStreams;
+  if (process.platform !== "win32") return spawn(command, args, opts) as ChildProcessWithoutNullStreams;
+  const env = { ...(opts.env ?? process.env), NoDefaultCurrentDirectoryInExePath: "1" };
+  const start = (file: string, args: string[], more: SpawnOptions = {}) => spawn(file, args, { ...opts, env, ...more }) as ChildProcessWithoutNullStreams;
+  const file = findProgram(command, { env, scripts: true });
+  // nowhere on PATH: Node says so itself, with no PATH and in its own folder
+  if (!file) return start(command, args, { cwd: path.dirname(process.execPath), env: { PATH: "" } });
+  if (!isScript(file)) return start(file, args);
+  const npm = npmCommand(file, textOf(file), () => findProgram("node", { env, scripts: true }));
+  if (npm) return start(npm[0], [...npm.slice(1), ...args]);
+  // the script's own path is escaped without quotes: inside escaped ones, a space would end it
+  const line = [file.replace(/[^\w:\\.-]/gu, "^$&"), ...args.map(escapeForCmd)].join(" ");
+  return start(process.env.comspec || path.join(process.env.SystemRoot || "C:\\Windows", "System32", "cmd.exe"), ["/d", "/s", "/c", `"${line}"`], { windowsVerbatimArguments: true });
 }
 
 export interface JsonlProcess {

@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import type { Duplex } from "node:stream";
 import { killProcessTree } from "@bubble-ai/adapters";
 import { AGENT_SCREEN, MAX_TRANSFER_BYTES, parseKeys, toScreen, type ComputerAction, type FileData, type KeyCombo, type LoginFillResult, type PageElement, type RunOutput, type Screenshot, type WindowPage } from "@bubble-ai/core";
+import { findProgram, programPath } from "@bubble-ai/core/src/programs.ts";
 import type { Clipboard, Files } from "./transfer.ts";
 import type { DeviceFiles } from "./device-files.ts";
 
@@ -227,7 +228,7 @@ export function exec(cmd: string, args: string[], opts: { input?: string | Buffe
     if (opts.signal?.aborted) return resolve({ code: -1, stdout: Buffer.alloc(0), stderr: "(cancelled)" });
     // a group of its own, so the whole of it can be ended (Windows ends a process's tree by its id)
     const group = !!opts.tree && process.platform !== "win32";
-    const child = spawn(cmd, args, { env: { ...process.env, ...opts.env }, cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], detached: group });
+    const child = spawn(programPath(cmd), args, { env: { ...process.env, ...opts.env }, cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], detached: group });
     const kill = (signal: NodeJS.Signals) => {
       if (opts.tree && !group) return void killProcessTree(child);
       if (group && child.pid) {
@@ -286,7 +287,8 @@ export async function must(cmd: string, args: string[], opts: Parameters<typeof 
 
 /** Is this binary on PATH? */
 export function has(binary: string): Promise<boolean> {
-  return new Promise((resolve) => execFile(process.platform === "win32" ? "where" : "which", [binary], (err) => resolve(!err)));
+  if (process.platform === "win32") return Promise.resolve(!!findProgram(binary, { scripts: true }));
+  return new Promise((resolve) => execFile("which", [binary], (err) => resolve(!err)));
 }
 
 /** Width and height from a JPEG's frame header. */
