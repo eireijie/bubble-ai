@@ -365,7 +365,7 @@ struct MessageBlocks: View {
     let digits = blocks.reduce(0) { most, block in
       if case .item(let marker, _, _) = block, marker.first?.isNumber == true { max(most, marker.count) } else { most }
     }
-    VStack(alignment: .leading, spacing: 0) {
+    Down {
       ForEach(blocks.indices, id: \.self) { i in
         view(i, digits: digits).padding(.top, i == 0 ? 0 : gap(i))
       }
@@ -458,15 +458,52 @@ struct MessageBlocks: View {
   }
 }
 
+/**
+ * What's in it one under the other, from the left. Not a VStack: that measures a block again and again, and asks each
+ * how it lines up, which places and measures all of them once more. Here a block is measured once for a width.
+ */
+private struct Down: Layout {
+  func makeCache(subviews: Subviews) -> [CGFloat?: [CGSize]] { [:] }
+
+  private func sizes(_ width: CGFloat?, _ subviews: Subviews, _ cache: inout [CGFloat?: [CGSize]]) -> [CGSize] {
+    if let kept = cache[width] { return kept }
+    let sizes = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+    cache[width] = sizes
+    return sizes
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat?: [CGSize]]) -> CGSize {
+    let sizes = sizes(proposal.width, subviews, &cache)
+    return CGSize(width: sizes.map(\.width).max() ?? 0, height: sizes.reduce(0) { $0 + $1.height })
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat?: [CGSize]]) {
+    var y = bounds.minY
+    for (view, size) in zip(subviews, sizes(proposal.width, subviews, &cache)) {
+      view.place(at: CGPoint(x: bounds.minX, y: y), proposal: ProposedViewSize(width: proposal.width, height: nil))
+      y += size.height
+    }
+  }
+
+  func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat?: [CGSize]]) -> CGFloat? { nil }
+  func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat?: [CGSize]]) -> CGFloat? { nil }
+}
+
 /** As wide as what's in it, up to the room there is: a scroll view alone would take all of it. */
 private struct Hug: Layout {
-  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    let ideal = subviews[0].sizeThatFits(.unspecified)
-    return CGSize(width: min(ideal.width, proposal.width ?? ideal.width), height: ideal.height)
+  /** what's in it, measured once */
+  func makeCache(subviews: Subviews) -> CGSize { subviews[0].sizeThatFits(.unspecified) }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache ideal: inout CGSize) -> CGSize {
+    CGSize(width: min(ideal.width, proposal.width ?? ideal.width), height: ideal.height)
   }
-  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CGSize) {
     subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
   }
+
+  // (asked how it lines up, a layout places everything in it to find out, unless it says so itself)
+  func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CGSize) -> CGFloat? { nil }
+  func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CGSize) -> CGFloat? { nil }
 }
 
 /**
@@ -507,6 +544,9 @@ private struct Columns: Layout {
       y += cache.heights[r]
     }
   }
+
+  func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Sizes) -> CGFloat? { nil }
+  func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Sizes) -> CGFloat? { nil }
 }
 
 /** Code as written, every line break and space, scrolling sideways. A block cut into pieces wraps instead: each piece would scroll by itself. */
