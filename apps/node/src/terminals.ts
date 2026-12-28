@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { execFile, execFileSync } from "node:child_process";
+import { findProgram } from "@bubble-ai/core/src/programs.ts";
 
 /**
  * Terminals on this device and inside the VMs it runs (the Code mod). Each one is a real pseudo
@@ -132,8 +133,9 @@ export function vmShell(vm: { bin: string; name: string; user: string; home: str
 }
 
 function onPath(bin: string): boolean {
+  if (process.platform === "win32") return !!findProgram(bin, { scripts: true });
   try {
-    execFileSync(process.platform === "win32" ? "where" : "which", [bin], { stdio: "ignore", timeout: 5000 });
+    execFileSync("which", [bin], { stdio: "ignore", timeout: 5000 });
     return true;
   } catch {
     return false;

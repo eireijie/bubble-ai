@@ -10,6 +10,7 @@ import fastifyStatic from "@fastify/static";
 import { REPO_ROOT, RESTART_CODE } from "@bubble-ai/update";
 import { Vault } from "@bubble-ai/vault";
 import { envVar } from "@bubble-ai/core";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 import { registerApi } from "./api.ts";
 import { openDb } from "./db.ts";
 import { Hub } from "./hub.ts";
@@ -193,7 +194,7 @@ function registerInstallers(app: FastifyInstance) {
     if (found !== undefined) return found;
     let origin = "";
     try {
-      origin = execFileSync("git", ["remote", "get-url", "origin"], { cwd: REPO_ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      origin = execFileSync(programPath("git"), ["remote", "get-url", "origin"], { cwd: REPO_ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     } catch {}
     return (found = /^https:\/\/[^@\s]+$/.test(origin) ? origin : "");
   };

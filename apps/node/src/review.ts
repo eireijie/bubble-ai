@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 import { GIT_SAFE, branchHome, gitOptions, type Place } from "./git.ts";
 
 /**
@@ -15,7 +16,7 @@ const FILE_MAX = 256 * 1024;
 
 async function git(at: Place, args: string[], max = 16 * 1024 * 1024): Promise<string> {
   try {
-    const { stdout } = await exec("git", [...GIT_SAFE, ...args], { ...gitOptions(at), maxBuffer: max });
+    const { stdout } = await exec(programPath("git"), [...GIT_SAFE, ...args], { ...gitOptions(at), maxBuffer: max });
     return stdout;
   } catch (e) {
     const err = e as { stderr?: string; message: string };
@@ -118,7 +119,8 @@ export async function runChecks(dir: string, w: { repo: string; branch: string; 
   }
   const names = CHECK_SCRIPTS.filter((s) => typeof scripts[s] === "string");
   if (!names.length) throw new Error(`package.json has none of these scripts: ${CHECK_SCRIPTS.join(", ")}`);
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+  // on Windows npm is a script, which only the shell starts, and its folder can have a space in it
+  const npm = process.platform === "win32" ? `"${programPath("npm", { scripts: true })}"` : "npm";
   const out: CheckResult[] = [];
   for (const name of names) {
     const started = Date.now();

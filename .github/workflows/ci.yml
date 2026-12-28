@@ -17,3 +17,15 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+  # which program starts for a name works differently there
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: git config --global user.email ci@example.com && git config --global user.name CI
+      - run: npx vitest run packages/core packages/adapters/test/start.test.ts packages/vault/test/git-program.test.ts apps/node/test/git-safe.test.ts apps/node/test/review.test.ts apps/node/test/device-shell.test.ts apps/node/test/own-commands.test.ts
