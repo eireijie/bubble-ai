@@ -64,7 +64,7 @@ export class AgentMemory {
     const vault = this.vaultOf(agent.workspaceId);
 
     const person = opts.person && readable(`${personDir(opts.person.id)}/x.md`) ? opts.person : null;
-    const about = person ? await this.profiles(agent.workspaceId).context(person.id, opts.query) : "";
+    const about = person ? await this.profiles(agent.workspaceId).context(person.id, opts.query, readable) : "";
     if (person) shown.add(personDir(person.id).toLowerCase());
 
     const handed = await this.handedSection(agent, teams, vault, readable, shown);
@@ -72,8 +72,8 @@ export class AgentMemory {
     const pinned = await this.startupNotes(vault, vault.list((p) => readable(p) && startupRules(viewer, rules).some((r) => covers(r.path, p))).map((n) => n.path));
     for (const p of pinned.paths) shown.add(p.toLowerCase());
 
-    const mine = await this.teamSection(agent, teams, shown);
-    const below = await this.bossSection(agent, teams, shown);
+    const mine = await this.teamSection(agent, teams, shown, readable);
+    const below = await this.bossSection(agent, teams, shown, readable);
 
     const related = opts.query.trim()
       ? vault
@@ -143,7 +143,8 @@ export class AgentMemory {
 
   private handle = (agentId: string | null) => (agentId ? `@${this.store.agent(agentId)?.handle ?? "unknown"}` : "none");
 
-  private async excerpt(workspaceId: string, path: string, chars: number): Promise<string> {
+  private async excerpt(workspaceId: string, path: string, chars: number, readable: (p: string) => boolean): Promise<string> {
+    if (!readable(path)) return "";
     try {
       const body = stripFrontmatter((await this.vaultOf(workspaceId).read(path)).content);
       return body.length > chars ? body.slice(0, chars) + "…" : body;
@@ -152,15 +153,15 @@ export class AgentMemory {
     }
   }
 
-  private decisions(t: Team, n = 5) {
+  private decisions(t: Team, readable: (p: string) => boolean, n = 5) {
     return this.vaultOf(t.workspaceId)
-      .list((p) => p.startsWith(`${t.folder}/decisions/`))
+      .list((p) => p.startsWith(`${t.folder}/decisions/`) && readable(p))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, n)
       .map((d) => `- ${d.title} (${d.path})`);
   }
 
-  private async teamSection(agent: Agent, teams: Team[], shown: Set<string>): Promise<string> {
+  private async teamSection(agent: Agent, teams: Team[], shown: Set<string>, readable: (p: string) => boolean): Promise<string> {
     // the chart itself comes with each channel's own section; this adds what a team shares beyond it
     const mine = teams.filter((t) => t.members.some((m) => m.agentId === agent.id) && (t.folder || t.repo || t.reportsTo || t.members.some((m) => m.role)));
     if (!mine.length) return "";
@@ -178,10 +179,10 @@ export class AgentMemory {
           });
         const boss = me.managerId && onTeam.has(me.managerId) ? me.managerId : null;
         const reports = t.members.filter((m) => m.managerId === agent.id).map((m) => this.handle(m.agentId));
-        const folder = t.folder;
-        const brief = folder ? await this.excerpt(t.workspaceId, `${folder}/README.md`, BRIEF_CHARS) : "";
+        const folder = t.folder && readable(t.folder) ? t.folder : "";
+        const brief = folder ? await this.excerpt(t.workspaceId, `${folder}/README.md`, BRIEF_CHARS, readable) : "";
         if (folder) shown.add(`${folder}/readme.md`.toLowerCase());
-        const decisions = folder ? this.decisions(t) : [];
+        const decisions = folder ? this.decisions(t, readable) : [];
         const keep = folder ? `${folder}/` : "shared/";
         return [
           `### Team "${t.name}"${leads ? ", which you lead" : ""}${me.role ? `; your role: ${me.role}` : ""}`,
@@ -209,20 +210,20 @@ export class AgentMemory {
     return `## Your teams\n${parts.join("\n\n")}`;
   }
 
-  private async bossSection(agent: Agent, teams: Team[], shown: Set<string>): Promise<string> {
+  private async bossSection(agent: Agent, teams: Team[], shown: Set<string>, readable: (p: string) => boolean): Promise<string> {
     const below = teamsBelow(agent.id, teams);
     if (!below.length) return "";
     const tasks = this.store.tasks(agent.workspaceId).filter((t) => t.status === "open" || t.status === "in_progress");
     const parts = await Promise.all(
       below.map(async (t) => {
         const open = tasks.filter((task) => t.members.some((m) => m.agentId === task.toAgentId)).slice(0, 8);
-        const brief = t.folder ? await this.excerpt(t.workspaceId, `${t.folder}/README.md`, 600) : "";
+        const brief = t.folder ? await this.excerpt(t.workspaceId, `${t.folder}/README.md`, 600, readable) : "";
         if (t.folder) shown.add(`${t.folder}/readme.md`.toLowerCase());
-        const decisions = t.folder ? this.decisions(t, 3) : [];
+        const decisions = t.folder ? this.decisions(t, readable, 3) : [];
         const direct = t.reportsTo === agent.id;
         return [
           `### Team "${t.name}" (lead ${t.leads.map((l) => this.handle(l)).join(", ") || "none"}; ${t.members.length} agent${t.members.length === 1 ? "" : "s"}${direct ? "" : `; reports to ${this.handle(t.reportsTo)}`})`,
-          `Members: ${t.members.map((m) => `${this.handle(m.agentId)}${m.role ? ` (${m.role})` : ""}`).join(", ") || "none"}${t.folder ? ` · Team memory: ${t.folder}/` : ""}`,
+          `Members: ${t.members.map((m) => `${this.handle(m.agentId)}${m.role ? ` (${m.role})` : ""}`).join(", ") || "none"}${t.folder && readable(t.folder) ? ` · Team memory: ${t.folder}/` : ""}`,
           brief ? `Brief: ${brief.replace(/\s+/g, " ")}` : "",
           open.length ? `Open tasks:\n${open.map((x) => `- [${x.status}] ${x.title} (${this.handle(x.toAgentId)})`).join("\n")}` : "No open tasks.",
           decisions.length ? `Recent decisions:\n${decisions.join("\n")}` : "",
@@ -231,6 +232,6 @@ export class AgentMemory {
           .join("\n");
       }),
     );
-    return `## Teams that report to you\nYou can read and write their team memory. To get something done, hand it to the team's lead with task_delegate instead of doing it yourself, and check their progress here or with task_list.\n\n${parts.join("\n\n")}`;
+    return `## Teams that report to you\n${below.some((t) => t.folder && readable(t.folder)) ? "You can read and write their team memory. " : ""}To get something done, hand it to the team's lead with task_delegate instead of doing it yourself, and check their progress here or with task_list.\n\n${parts.join("\n\n")}`;
   }
 }

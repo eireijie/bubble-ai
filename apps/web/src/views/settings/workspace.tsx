@@ -498,7 +498,7 @@ export function MemoryRules() {
                 </Pill>
               )}
               {isOwner && (
-                <IconButton icon={<Trash2 size={15} />} label="Remove rule" tone="danger" onClick={() => api("DELETE", `/api/access/${r.id}`).then(refresh, (e) => setError((e as Error).message))} />
+                <IconButton icon={<Trash2 size={15} />} label="Remove rule" tone="danger" onClick={() => (setError(null), api("DELETE", `/api/access/${r.id}`).then(refresh, (e) => setError((e as Error).message)))} />
               )}
             </div>
           ))}

@@ -86,10 +86,8 @@ describe("folders", () => {
       { from: "projects/web/Plan.md", to: "work/web/Plan.md" },
       { from: "projects/Release.md", to: "work/Release.md" },
     ]);
-    expect(plan.rules.map((r) => [r.id, r.path, r.level, r.startup])).toEqual([
-      ["r1", "work", "none", false],
-      ["r2", "work/web/Plan.md", "read", true],
-    ]);
+    // the rule on the note itself goes with it on the server
+    expect([plan.rules.map((r) => [r.path, r.level, r.startup]), plan.opened]).toEqual([[["work", "none", false]], true]);
   });
 
   it("refuses a name another folder already has, and cleans the name typed", () => {

@@ -1,3 +1,4 @@
+import { atLeast } from "@bubble-ai/core";
 import { noteWords, overlap } from "@bubble-ai/vault";
 import { SLOW_DOWN_AT } from "./background.ts";
 import { agentPolicy } from "./policy.ts";
@@ -306,13 +307,15 @@ export class AutoMemory {
   /**
    * The daily tidy, with no model: recent notes in shared/ and agents' folders that link to nothing
    * and nothing links to get a "Related:" line to their closest notes in the same folder tree, and
-   * notes that look like the same idea are handed to the agent that owns them to merge.
+   * notes that look like the same idea are handed to the agent that owns them to merge. Only notes that
+   * everyone who may open the one may open too are named in it.
    */
   async tidy(workspaceId: string, at = new Date()) {
+    const { store, access } = this.hub;
     const vault = this.hub.vault(workspaceId);
     const since = at.getTime() - 7 * 86_400_000;
     const graph = vault.graph();
-    const agents = new Set(this.hub.store.agents(workspaceId).map((a) => a.id));
+    const agents = new Map(store.agents(workspaceId).map((a) => [a.id, a]));
     const scopeOf = (p: string) => (p.startsWith("shared/") ? "shared" : /^agents\/[^/]+\//.test(p) ? p.split("/").slice(0, 2).join("/") : null);
     const machinery = (p: string) => /(^|\/)skills\/[^/]+\/SKILL\.md$/i.test(p) || /(^|\/)SOUL\.md$/i.test(p) || /(^|\/)journal\//i.test(p);
     const recent = graph.nodes.filter((n) => n.path && (n.updatedAt ?? 0) >= since && scopeOf(n.path) && !machinery(n.path)).slice(0, TIDY_NOTES);
@@ -320,9 +323,10 @@ export class AutoMemory {
       const p = n.path!;
       const scope = scopeOf(p)!;
       const inScope = (q: string) => q.startsWith(scope + "/") && !machinery(q);
+      const sameReaders = access.sameReaders(workspaceId); // for each note anew: going through them all can take a minute
       const note = await vault.read(p).catch(() => null);
       if (!note) continue;
-      const hints = await vault.hints(p, note.content, inScope);
+      const hints = await vault.hints(p, note.content, inScope, (q) => sameReaders(p, q));
       if (n.links === 0) {
         const links = [...new Set([...hints.linkable, ...hints.similar.map((s) => `[[${s.path.split("/").pop()!.replace(/\.md$/i, "")}]]`)])].slice(0, 3);
         if (links.length) {
@@ -333,17 +337,19 @@ export class AutoMemory {
         }
       }
       // the agent that owns the folder merges, and only notes it can edit
-      const owner = scope.startsWith("agents/") ? scope.split("/")[1] : null;
-      if (!owner || !agents.has(owner)) continue;
-      for (const s of hints.similar) {
+      const owner = agents.get(scope.split("/")[1]);
+      if (!owner) continue;
+      const may = access.checker(workspaceId, access.agentViewer(owner));
+      const mergeable = (q: string) => atLeast(may(p).level, "edit") && atLeast(may(q).level, "edit") && sameReaders(q, p);
+      for (const s of hints.similar.filter((h) => mergeable(h.path))) {
         const other = await vault.read(s.path).catch(() => null);
         if (!other) continue;
         const score = overlap(noteWords(note.content), noteWords(other.content)).score;
         const pair: [string, string] = [p, s.path].sort() as [string, string];
-        const list = this.merges.get(owner) ?? [];
-        if (score >= MERGE_SCORE && !list.some(([a, b]) => a === pair[0] && b === pair[1])) this.merges.set(owner, [...list, pair].slice(-5));
+        const list = this.merges.get(owner.id) ?? [];
+        if (score >= MERGE_SCORE && !list.some(([a, b]) => a === pair[0] && b === pair[1])) this.merges.set(owner.id, [...list, pair].slice(-5));
       }
     }
-    this.hub.store.db.prepare("DELETE FROM task_shapes WHERE created_at < ?").run(new Date(at.getTime() - REPEAT_DAYS * 86_400_000).toISOString());
+    store.db.prepare("DELETE FROM task_shapes WHERE created_at < ?").run(new Date(at.getTime() - REPEAT_DAYS * 86_400_000).toISOString());
   }
 }

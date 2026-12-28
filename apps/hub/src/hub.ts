@@ -1,5 +1,5 @@
 import type { WebSocket } from "ws";
-import { FULL_ACCESS_HOW, smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type Agent, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, parseMentions, addressedMentions, asksAgent, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST, showSettingValue } from "@bubble-ai/core";
+import { FULL_ACCESS_HOW, covers, pathKey, type AccessRule, smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type Agent, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, parseMentions, addressedMentions, asksAgent, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST, showSettingValue } from "@bubble-ai/core";
 import { currentMode, describeSettings, findMode, findSetting, parseSettingValue, settleHarnessChoices } from "./harness-choices.ts";
 import { id } from "./auth.ts";
 import { Computers } from "./computers.ts";
@@ -30,7 +30,7 @@ import { SecretBox } from "./secret-box.ts";
 import { ConnectorStore, SkillStore } from "./connectors.ts";
 import { DeviceApps } from "./device-apps.ts";
 import { ModelConnections, modelsForHarness } from "./model-connections.ts";
-import type { Vault } from "@bubble-ai/vault";
+import type { CommitAuthor, Vault } from "@bubble-ai/vault";
 import type { Vaults } from "./vaults.ts";
 import { MemoryAccess } from "./access.ts";
 import { ASK_BEFORE_TEXT, agentPolicy } from "./policy.ts";
@@ -493,6 +493,41 @@ export class Hub {
    */
   harnessOnDevice(agent: Pick<Agent, "nodeId" | "computerId" | "harness" | "settings">): boolean {
     return !!agent.nodeId && !this.runsInComputer(agent);
+  }
+
+  /** The person whose device an agent's harness runs on directly; only they change or connect to it (unless they shared the device). */
+  deviceOwnerOf(agent: Pick<Agent, "nodeId" | "computerId" | "harness" | "settings">): string | null {
+    const node = agent.nodeId && this.harnessOnDevice(agent) ? this.store.node(agent.nodeId) : undefined;
+    return node && !node.shared ? node.ownerId : null;
+  }
+
+  /** An agent's folder is its soul and skills, so one on someone's own device only takes changes from them (or itself). For a person, or an agent working for them. */
+  mayShape(workspaceId: string, personId: string | null, agentId?: string): (path: string) => boolean {
+    const elsewhere = (a: Agent) => {
+      const owner = this.deviceOwnerOf(a);
+      return !!owner && owner !== personId;
+    };
+    let closed: Agent[] | undefined;
+    return (p) => {
+      if (!covers("agents", p)) return true;
+      closed ??= this.store.agents(workspaceId).filter((a) => a.id !== agentId && elsewhere(a));
+      return !closed.some((a) => covers(`agents/${a.id}`, p));
+    };
+  }
+
+  /**
+   * A note is about to be made. If an earlier one had its name, what let somebody into that one says nothing about this
+   * one (what's to be loaded at startup goes by name).
+   */
+  async making(workspaceId: string, p: string, author: CommitAuthor): Promise<void> {
+    const key = pathKey(p);
+    const opened = (r: AccessRule) => r.level !== "none" && !r.startup;
+    if (!this.store.accessRules(workspaceId).some((r) => opened(r) && pathKey(r.path) === key)) return;
+    if (!(await this.vault(workspaceId).pathsEver()).some((q) => pathKey(q) === key)) return; // set in advance, for this one
+    const agent = author.email.endsWith("@agents.wisp") ? this.store.agentByHandle(workspaceId, author.email.slice(0, -"@agents.wisp".length)) : undefined;
+    const user = agent ? undefined : this.store.userByEmail(author.email);
+    const role = user && this.store.role(workspaceId, user.id);
+    this.access.forgetOpenings(workspaceId, p, agent ? this.access.agentViewer(agent) : role ? { actor: { kind: "user", id: user.id }, role } : undefined, opened);
   }
 
   /**
