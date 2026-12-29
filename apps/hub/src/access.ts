@@ -35,6 +35,19 @@ export class MemoryAccess {
     return accessChecker(viewer, this.rules(workspaceId));
   }
 
+  /**
+   * Whether somebody may do that much at a path, by the rules there are whenever it's asked. What waits on the disk or
+   * on Git asks again afterwards: a note may have been moved, or closed, meanwhile. Without a wait they're looked up once.
+   */
+  may(workspaceId: string, viewer: Viewer, need: MemoryLevel): (path: string) => boolean {
+    let check: ((path: string) => Decision) | undefined;
+    return (path) => {
+      if (!check) queueMicrotask(() => (check = undefined));
+      check ??= this.checker(workspaceId, viewer);
+      return atLeast(check(path).level, need);
+    };
+  }
+
   /** An agent as access rules see it: its teams and its role on each. */
   agentViewer(agent: Pick<Agent, "id" | "workspaceId" | "settings">, teams: Team[] = this.store.teams(agent.workspaceId)): Viewer {
     const mine = teams.filter((t) => t.members.some((m) => m.agentId === agent.id));

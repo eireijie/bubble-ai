@@ -44,8 +44,8 @@ export const GIT_PATH = "/git/vault.git";
 export async function syncProblem(hub: Hub, workspaceId: string, viewer: Viewer): Promise<string | null> {
   if (viewer.role === "guest") return "Guests can read memory in Bubble AI but can't sync it with Obsidian.";
   if (viewer.role === "owner") return null;
-  const check = hub.access.checker(workspaceId, viewer);
-  const hidden = (await hub.vault(workspaceId).pathsEver()).find((p) => !atLeast(check(p).level, "read"));
+  const may = hub.access.may(workspaceId, viewer, "read");
+  const hidden = (await hub.vault(workspaceId).pathsEver()).find((p) => !may(p));
   return hidden ? "Syncing hands over all of memory, including notes only some people can see. Ask an owner to sync, or to change who can read those notes." : null;
 }
 
