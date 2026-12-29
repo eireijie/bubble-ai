@@ -35,7 +35,7 @@ beforeAll(async () => {
   owner = new WispClient({ url, token: setup.token });
   ws1 = hub.store.firstWorkspace()!.id;
   await owner.request("POST", "/api/members", { email: "m@example.com", name: "Mem", password: "password123", role: "member" });
-  await owner.request("POST", "/api/members", { email: "co@example.com", name: "Co", password: "password123", role: "owner" });
+  await owner.request("POST", "/api/members", { email: "co@example.com", name: "Co", password: "password123", role: "owner", ownPassword: "password123" });
   member = await login("m@example.com");
   coOwner = await login("co@example.com");
   // making an organization moves the token it was asked with, so use a spare sign-in for that

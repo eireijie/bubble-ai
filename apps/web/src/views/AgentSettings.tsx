@@ -754,7 +754,7 @@ function RemoteMcp({ agent }: { agent: FullAgent }) {
   const info = useAccess();
   // a private address (Tailscale without its public door, or home Wi-Fi) is never offered: the apps' servers can't reach it
   const origin = connectorOrigin(info);
-  const [apps, setApps] = useState<{ id: string; name: string; approvedBy: string | null; lastUsed: string | null; createdAt: string }[]>([]);
+  const [apps, setApps] = useState<{ id: string; name: string; approvedBy: string | null; lastUsed: string | null; createdAt: string; /** older hubs don't say */ canDisconnect?: boolean }[]>([]);
   const load = useCallback(() => {
     api<typeof apps>("GET", `/api/agents/${agent.id}/apps`).then(setApps, () => {});
   }, [agent.id]);
@@ -781,15 +781,17 @@ function RemoteMcp({ agent }: { agent: FullAgent }) {
                 <span className="block font-medium truncate">{a.name}</span>
                 <span className="block text-xs text-muted truncate">{a.lastUsed ? `Used ${timeAgo(a.lastUsed)}` : `Added ${timeAgo(a.createdAt)}`}{a.approvedBy ? ` · ${a.approvedBy}` : ""}</span>
               </span>
-              <Button
-                variant="ghost"
-                onClick={async () => {
-                  await api("DELETE", `/api/agents/${agent.id}/apps/${a.id}`);
-                  load();
-                }}
-              >
-                Disconnect
-              </Button>
+              {(a.canDisconnect ?? true) && (
+                <Button
+                  variant="ghost"
+                  onClick={async () => {
+                    await api("DELETE", `/api/agents/${agent.id}/apps/${a.id}`);
+                    load();
+                  }}
+                >
+                  Disconnect
+                </Button>
+              )}
             </li>
           ))}
         </ul>

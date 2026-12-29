@@ -151,6 +151,7 @@ export async function buildHub(opts: HubOptions) {
     try {
       adoptShared(hub, ws);
       keepDeviceScreens(hub, ws);
+      hub.placements.endStray(ws);
     } catch {}
   }
 

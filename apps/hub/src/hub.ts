@@ -1,10 +1,11 @@
 import type { WebSocket } from "ws";
 import { FULL_ACCESS_HOW, VISITOR, covers, pathKey, type AccessRule, type Viewer, smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, DEVICE_FORGOTTEN, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type Agent, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, parseMentions, addressedMentions, asksAgent, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST, showSettingValue } from "@bubble-ai/core";
 import { currentMode, describeSettings, findMode, findSetting, parseSettingValue, settleHarnessChoices } from "./harness-choices.ts";
-import { id } from "./auth.ts";
+import { id, revokeHarnessTokens } from "./auth.ts";
 import { Computers } from "./computers.ts";
 import { Terminals } from "./terminals.ts";
 import { Logins } from "./logins.ts";
+import { Proof } from "./proof.ts";
 import { VaultItems } from "./vault-items.ts";
 import { Storage } from "./storage.ts";
 import { Apple } from "./apple.ts";
@@ -125,6 +126,10 @@ export class Hub {
   private replyRetry = new Map<string, NodeJS.Timeout>();
   /** When each run went to its device (this hub process only; runs from before a restart count as long ago). */
   private sentAt = new Map<string, number>();
+  /** the computer each run was handed to (`moved`: because its chat was moved there): it stays there, also when its chat or its agent moves meanwhile */
+  private givenTo = new Map<string, { nodeId: string; moved: boolean }>();
+  /** when a computer's connection dropped */
+  private leftAt = new Map<string, number>();
   private taskReplies = new Map<string, { messageId: string; result: string }>();
   /** a run that posted an approval card: the card's message, which its tool calls join when it ends */
   private askedIn = new Map<string, string>();
@@ -150,6 +155,7 @@ export class Hub {
   /** chats moved to another device ("Move this chat?") */
   readonly placements: ChatPlacements;
   /** logins agents fill from the Vault or the person's password manager */
+  readonly proof: Proof;
   readonly logins: Logins;
   /** the Vault's sealed logins, keys and notes, with who may use each */
   readonly vaultItems: VaultItems;
@@ -233,6 +239,7 @@ export class Hub {
     this.deviceUse = new DeviceUse(this);
     this.macWork = new MacWork(this);
     this.placements = new ChatPlacements(this);
+    this.proof = new Proof(store);
     this.logins = new Logins(this);
     this.vaultItems = new VaultItems(this);
     this.storage = new Storage(this);
@@ -458,6 +465,18 @@ export class Hub {
   broadcast(workspaceId: string, event: ClientEvent, only?: (userId: string) => boolean) {
     // Code switched off: its terminals close now, not on the next keypress
     if (event.type === "features") this.terminals.recheck(workspaceId);
+    // an agent moved, or its computer went: what somebody connected to it there may be over, and a chat of its that works
+    // on the computer it left may not be that person's to open
+    if (event.type === "agents_changed") {
+      this.connections.recheck(workspaceId);
+      this.placements.endStray(workspaceId);
+    }
+    // somebody was taken out of a team, or it was made private: a web link they made for it is over
+    // and a chat that works on their computer goes back to its agent's
+    if (event.type === "channels_changed") {
+      this.starts.endLinks(workspaceId);
+      this.placements.endStray(workspaceId);
+    }
     const data = JSON.stringify(event);
     const guest = guestEvent(event);
     for (const c of this.clients) {
@@ -491,6 +510,28 @@ export class Hub {
       this.clients.delete(c);
       c.socket.close(4401, "removed from the workspace");
     }
+  }
+
+  /**
+   * Somebody's role here changed, or they left: what they could only give or keep open as an owner ends with it. (Their
+   * invites end in the store, with the role itself.)
+   */
+  roleChanged(workspaceId: string, userId: string) {
+    this.placements.endStray(workspaceId);
+    this.connections.recheck(workspaceId);
+    if (this.store.role(workspaceId, userId) !== "owner") {
+      // codes they made for computers that aren't theirs
+      const codes = this.store.db.prepare("SELECT t.hash, t.subject_id AS nodeId FROM tokens t JOIN nodes n ON n.id = t.subject_id WHERE t.kind = 'node' AND t.workspace_id = ? AND t.created_by = ? AND n.owner_id IS NOT ?").all(workspaceId, userId, userId) as { hash: string; nodeId: string }[];
+      for (const c of codes) {
+        this.store.db.prepare("DELETE FROM tokens WHERE hash = ?").run(c.hash);
+        revokeHarnessTokens(this.store.db, c.nodeId);
+        this.cutOff(c.nodeId, "was disconnected", "the person who made its code can't any more; connect it again");
+      }
+    }
+    this.starts.endLinks(workspaceId);
+    this.terminals.recheck(workspaceId);
+    this.computers.recheckViews(workspaceId);
+    this.disconnectRevokedSessions(userId);
   }
 
   /** Drop every browser and device connection to an organization (it was deleted). */
@@ -879,6 +920,7 @@ export class Hub {
       // "last seen" is when it went away, not when it last said hello
       this.store.touchNode(nodeId);
       this.nodes.delete(nodeId);
+      this.leftAt.set(nodeId, Date.now());
       // pause stays: the device is still paused while it's offline, and hello must not hand it work
       // before the next capabilities message says otherwise
       for (const a of this.store.agentsOnNode(nodeId)) this.broadcast(workspaceId, { type: "agent_status", agentId: a.id, status: "offline" });
@@ -1067,6 +1109,7 @@ export class Hub {
       case "run_failed": {
         conn.given.delete(msg.runId);
         const run = this.ownedRun(conn, msg.runId);
+        if (run) this.givenTo.delete(run.id);
         // a device reporting late (after a cancel, or twice) doesn't reopen a run that's over,
         // but a cancelled run's harness has stopped now, so its connection is free
         if (!run) return;
@@ -1114,6 +1157,7 @@ export class Hub {
     const live = this.live.get(run.id) ?? { parts: [], text: "" };
     this.live.delete(run.id);
     this.sentAt.delete(run.id);
+    this.givenTo.delete(run.id);
     // skills it learned or followed show under its reply (nothing when there's no reply)
     const skillParts = [...this.apple.readParts(run.id), ...this.skillParts(run.id)];
     const taskReply = this.taskReplies.get(run.id);
@@ -1189,6 +1233,7 @@ export class Hub {
       if (repeated && posted && (live.parts.length || skillParts.length)) {
         const message = { ...posted, parts: [...posted.parts, ...live.parts, ...skillParts] };
         store.db.prepare("UPDATE messages SET parts_json = ? WHERE id = ?").run(JSON.stringify(message.parts), message.id);
+        this.sendFiles(live.parts, message.channelId, author, run.requestedBy);
         this.broadcast(workspaceId, { type: "message_updated", message: store.withReactions([message])[0] }, this.audience(message.channelId));
       }
       // it worked on its screen: the reply keeps the screen, so it doesn't vanish when the run ends
@@ -1204,6 +1249,7 @@ export class Hub {
         if (parts.length) {
           const message = { ...card, parts: [...card.parts, ...parts] };
           store.db.prepare("UPDATE messages SET parts_json = ? WHERE id = ?").run(JSON.stringify(message.parts), message.id);
+          this.sendFiles(parts, message.channelId, author, run.requestedBy);
           this.broadcast(workspaceId, { type: "message_updated", message: store.withReactions([message])[0] }, this.audience(message.channelId));
         }
         body = "";
@@ -1235,6 +1281,7 @@ export class Hub {
       }
     }
     if (agent) this.broadcast(workspaceId, { type: "agent_status", agentId: agent.id, status: this.agentStatus(agent) });
+    if (this.recheckAfterRun.delete(workspaceId)) this.connections.recheck(workspaceId);
     if (run.discussionId) void this.discussions.onRunFinished(run, body);
     this.releaseConnection(run.id);
     // what the person added while this reply was on its way is answered next, in one go
@@ -1245,6 +1292,13 @@ export class Hub {
       if (next) this.dispatchRun(next.id);
     }
   }
+
+  /**
+   * Apps and keys that work as an agent from outside; remote-mcp.ts sets these, since it has their open sessions.
+   * `end`: an app's sign-in (oauth_grants), with every key it got from it. `recheck`: end what somebody connected here and
+   * may not any more: their role changed, they left, or the agent isn't on their computer now. `sweep`: sessions whose key is gone.
+   */
+  connections = { end: (_grantId: string): void => {}, recheck: (_workspaceId: string): void => {}, sweep: (): void => {} };
 
   /** Set by the API: asks someone else to check a finished coding task. */
   reviewTask: ((task: NonNullable<ReturnType<Store["task"]>>, requestedBy: string | null) => void) | null = null;
@@ -1387,34 +1441,21 @@ export class Hub {
    */
   private settleRuns(conn: NodeConn, has: Set<string>, cut: Set<string>) {
     const device = this.store.node(conn.nodeId)?.name ?? "Its device";
-    for (const r of this.store.runningRunsForNode(conn.nodeId)) {
-      if (has.has(r.id) || conn.given.has(r.id)) continue;
+    for (const r of this.store.runningRuns()) {
+      if (this.nodeOf(r.id) !== conn.nodeId || has.has(r.id) || conn.given.has(r.id)) continue;
       if (!cut.has(r.id) && !r.begun && !this.live.has(r.id) && !this.resent.has(r.id)) {
         this.resent.add(r.id);
         const run = this.store.run(r.id)!;
         if (this.replying.get(this.replyKey(run))?.runId === r.id) this.replying.delete(this.replyKey(run));
+        this.givenTo.delete(r.id);
         this.store.requeueRun(r.id);
         this.releaseConnection(r.id);
-      } else this.loseRun(conn.workspaceId, r.id, `${device} stopped or restarted while ${r.agentName} was working on this.`);
+      } else this.endRun(r.id, (agent) => `${device} stopped or restarted while ${agent} was working on this.`);
     }
     for (const id of has) {
       const run = this.ownedRun(conn, id);
       if (run && run.status !== "running" && run.status !== "queued") this.send(conn, { type: "cancel", runId: id });
     }
-  }
-
-  private loseRun(workspaceId: string, runId: string, why: string) {
-    const run = this.store.run(runId);
-    if (run?.status === "running") this.finishRun(workspaceId, run, { error: why });
-  }
-
-  /** A device is being removed: what it was working on won't come back. */
-  deviceRemoved(nodeId: string) {
-    const node = this.store.node(nodeId);
-    const lost = this.store.runningRunsForNode(nodeId);
-    // still connected, it would keep running as a device nobody can see, and couldn't be added again
-    this.disconnectNode(nodeId, DEVICE_FORGOTTEN);
-    if (node) for (const r of lost) this.loseRun(node.workspaceId, r.id, `${node.name} was removed while ${r.agentName} was working on this.`);
   }
 
   /**
@@ -1437,11 +1478,60 @@ export class Hub {
     }
   }
 
-  private ownedRun(conn: NodeConn, runId: string) {
+  /** Whether a computer is connected, or only dropped out a moment ago. */
+  private isHere = (nodeId: string): boolean => this.nodes.has(nodeId) || Date.now() - (this.leftAt.get(nodeId) ?? 0) < LOST_RUN_GRACE_MS;
+
+  /** The computer a reply is on: the one it was handed to (while that's there), also when its chat or its agent moved since. */
+  nodeOf(runId: string): string | null {
+    const given = this.givenTo.get(runId)?.nodeId;
+    if (given && this.isHere(given)) return given;
     const run = this.store.run(runId);
-    if (!run) return undefined;
-    const agent = this.store.agent(run.agentId);
-    return agent && this.placements.nodeFor(agent, run) === conn.nodeId ? run : undefined;
+    const agent = run && this.store.agent(run.agentId);
+    return agent ? this.placements.nodeFor(agent, run) : null;
+  }
+
+  private ownedRun(conn: NodeConn, runId: string) {
+    return this.nodeOf(runId) === conn.nodeId ? this.store.run(runId) : undefined;
+  }
+
+  /** Whether an agent is answering something on that computer right now. */
+  workingOn = (agentId: string, nodeId: string): boolean =>
+    this.isHere(nodeId) &&
+    [...this.givenTo].some(([id, on]) => {
+      const run = on.nodeId === nodeId ? this.store.run(id) : undefined;
+      return run?.agentId === agentId && run.status === "running";
+    });
+
+  /** Replies going on right now on a computer their chat was moved to, also when it moved on since. */
+  onMovedChats(): { id: string; agentId: string; channelId: string; nodeId: string }[] {
+    return [...this.givenTo].flatMap(([id, on]) => {
+      const run = on.moved ? this.store.run(id) : undefined;
+      return run?.status === "running" ? [{ id, agentId: run.agentId, channelId: run.channelId, nodeId: on.nodeId }] : [];
+    });
+  }
+
+  /** Organizations where a computer still has a key for a reply that was going on when its agent left: asked again when one ends. */
+  readonly recheckAfterRun = new Set<string>();
+
+  /** A reply ends on a computer whose person can't open its chat any more. */
+  stopOn(nodeId: string, runId: string) {
+    const conn = this.nodes.get(nodeId);
+    if (conn) this.send(conn, { type: "cancel", runId });
+    this.endRun(runId, (agent) => `${this.store.node(nodeId)?.name ?? "Its device"} stopped working in this chat while ${agent} was on this.`);
+  }
+
+  /** A computer goes for good (it was removed, or its code was taken back), and what it was working on won't come back: that ends too. `how`: what happened to it. */
+  cutOff(nodeId: string, how: string, why?: string) {
+    const running = this.store.db.prepare("SELECT id FROM runs WHERE status = 'running'").all() as { id: string }[];
+    const lost = running.filter(({ id }) => this.nodeOf(id) === nodeId);
+    this.disconnectNode(nodeId, why);
+    for (const { id } of lost) this.endRun(id, (agent) => `${this.store.node(nodeId)?.name ?? "Its device"} ${how} while ${agent} was on this.`);
+  }
+
+  private endRun(runId: string, why: (agent: string) => string) {
+    const run = this.store.run(runId);
+    const agent = run && this.store.agent(run.agentId);
+    if (agent && run.status === "running") this.finishRun(agent.workspaceId, run, { error: why(agent.name) });
   }
 
   private send(conn: NodeConn, msg: HubToNode) {
@@ -1477,6 +1567,7 @@ export class Hub {
       // before it's routed, so the reply's prompt has it
       recordSetupReply(this, msg);
     }
+    this.sendFiles(msg.parts, channel.id, m.author, m.onBehalfOf !== undefined ? m.onBehalfOf : this.requester(m.author));
     this.broadcast(channel.workspaceId, { type: "message", message: msg }, this.audience(channel.id));
     // a card an agent put up while it works: that run stops at the card (see finishRun)
     if (m.author.kind === "agent" && msg.parts.some((p) => p.type === "approval")) {
@@ -2068,6 +2159,7 @@ export class Hub {
     this.store.setRunStatus(run.id, "running");
     conn.given.add(run.id);
     this.sentAt.set(run.id, Date.now());
+    this.givenTo.set(run.id, { nodeId: conn.nodeId, moved: conn.nodeId !== home.nodeId });
     if (!run.kind && !run.discussionId) this.replying.set(this.replyKey(run), { runId: run.id, nodeId: conn.nodeId, at: Date.now() });
     this.broadcast(conn.workspaceId, { type: "agent_status", agentId: agent.id, status: "busy" });
     if (run.kind === "background") this.background.started(run);
@@ -2219,6 +2311,8 @@ export class Hub {
         this.broadcast(channel.workspaceId, { type: "message_removed", messageId: root.id, channelId: root.channelId, threadId: root.threadId }, only);
       }
     }
+    // (not where a retry that worked clears its earlier "Run failed" away: what that one had sent stays)
+    this.store.unsendFiles(msg);
     if (pinned) this.broadcast(channel.workspaceId, { type: "channels_changed" });
     return { kept };
   }
@@ -2263,6 +2357,22 @@ export class Hub {
     this.live.set(runId, live);
   }
 
+  /**
+   * Files that go out with a message are for the people in that chat too (Store.sendFile). What an agent sends, it sends
+   * for the person it's working for: asked to share their file, it's as if they'd shared it.
+   */
+  private sendFiles(parts: MessagePart[], channelId: string, by: Actor, onBehalfOf: string | null) {
+    const senders: Actor[] = [by, ...(by.kind === "agent" && onBehalfOf ? [{ kind: "user" as const, id: onBehalfOf }] : [])];
+    for (const p of parts) if (p.type === "file") for (const s of senders) this.store.sendFile(p.fileId, channelId, s);
+    this.store.filesSentUpto();
+  }
+
+  /** The chat an agent is answering in with this file, while it's still at it. */
+  sendingIn(fileId: string): string | undefined {
+    for (const [runId, live] of this.live) if (live.parts.some((p) => p.type === "file" && p.fileId === fileId)) return this.store.run(runId)?.channelId;
+    return undefined;
+  }
+
   /** Files an agent posted with chat_send aren't attached to its reply as well. */
   detachFromRun(agentId: string, fileIds: string[]) {
     const ids = new Set(fileIds);
@@ -2296,7 +2406,7 @@ export class Hub {
     if (!run || (run.status !== "queued" && run.status !== "running")) return false;
     const agent = this.store.agent(run.agentId);
     // the device the run is on: a moved chat's replies run on the chat's device
-    const nodeId = agent && this.placements.nodeFor(agent, run);
+    const nodeId = agent && this.nodeOf(runId);
     const conn = nodeId ? this.nodes.get(nodeId) : undefined;
     if (conn) this.send(conn, { type: "cancel", runId });
     else if (nodeId && run.status === "running") this.sessions.stopLater(runId, nodeId);
@@ -2311,6 +2421,7 @@ export class Hub {
     this.loops.forget(runId);
     // the device's late report is ignored, so clients hear from here that the agent is free again
     if (agent) this.broadcast(agent.workspaceId, { type: "agent_status", agentId: agent.id, status: this.agentStatus(agent) });
+    if (agent && this.recheckAfterRun.delete(agent.workspaceId)) this.connections.recheck(agent.workspaceId);
     // stopping one participant doesn't stop the discussion; it goes on without them
     if (run.discussionId) void this.discussions.onRunFinished(run, "");
     // what was added while it worked is answered next; after the caller is done, in case it stops that too

@@ -65,7 +65,7 @@ beforeAll(async () => {
   mine = (await owner.request("POST", "/api/nodes", { name: "my-mac" })).node.id;
   hub.store.setNodeCapabilities(mine, caps(false));
   await owner.request("POST", "/api/members", { email: "m@example.com", name: "Mem", password: "password123", role: "member" });
-  await owner.request("POST", "/api/members", { email: "o2@example.com", name: "Ola", password: "password123", role: "owner" });
+  await owner.request("POST", "/api/members", { email: "o2@example.com", name: "Ola", password: "password123", role: "owner", ownPassword: "password123" });
   member = await login("m@example.com");
   owner2 = await login("o2@example.com");
   owner2Id = (await owner2.request("GET", "/api/me")).user.id;

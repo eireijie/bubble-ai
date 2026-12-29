@@ -6,6 +6,7 @@ import { THEMES, useAppearance, type ModeChoice } from "../../theme.ts";
 import { currentSubscription, disablePush, enablePush, pushSupported } from "../../push.ts";
 import { androidPush, useAndroidPush } from "../../push-android.ts";
 import { chime, enableNotifications, permission, setNotifyPrefs, show, useNotifyPrefs, type NotifyPrefs } from "../../notifications.ts";
+import { useOwnPassword } from "../../components/ConfirmPassword.tsx";
 import { Button, Field, IconButton, Input, cx, timeAgo } from "../../components/ui.tsx";
 import { Card, Row, SavedNote, Toggle, useSavedFlash } from "./parts.tsx";
 import { Group, SRow, Seg } from "./rows.tsx";
@@ -31,16 +32,25 @@ export function ProfileRows() {
   const [f, setF] = useState({ name: me.user.name, email: me.user.email, preferredName: me.user.preferredName ?? "", timezone: me.user.timezone ?? "" });
   const [error, setError] = useState<string | null>(null);
   const [saved, flash] = useSavedFlash();
+  const { withPassword, prompt } = useOwnPassword("Continue");
 
   const save = async (next = f) => {
+    if (prompt) return;
     const dirty = next.name !== me.user.name || next.email !== me.user.email || next.preferredName !== (me.user.preferredName ?? "") || next.timezone !== (me.user.timezone ?? "");
     if (!dirty) return;
     setError(null);
     try {
-      const user = await api<typeof me.user>("PATCH", "/api/me", { name: next.name, email: next.email, preferredName: next.preferredName.trim() || null, timezone: next.timezone || null });
-      useStore.setState((s) => (s.me ? { me: { ...s.me, user } } : {}));
-      useStore.getState().load();
-      flash();
+      const done = await withPassword(async (own) => {
+        const user = await api<typeof me.user>("PATCH", "/api/me", { name: next.name, email: next.email, preferredName: next.preferredName.trim() || null, timezone: next.timezone || null, ...own });
+        useStore.setState((s) => (s.me ? { me: { ...s.me, user } } : {}));
+        useStore.getState().load();
+        flash();
+      });
+      if (done) return;
+      // they closed the question, which is about the email: that stays as it was, the rest is saved
+      const kept = { ...next, email: me.user.email };
+      setF(kept);
+      void save(kept);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -51,6 +61,7 @@ export function ProfileRows() {
   };
   const inline = "h-9 flex-1 min-w-0 max-w-[260px] bg-transparent border-0 outline-none text-right text-body text-muted focus:text-ink placeholder:text-faint";
   return (
+    <>
     <form
       className="relative"
       onSubmit={(e) => {
@@ -99,6 +110,9 @@ export function ProfileRows() {
       )}
       <button type="submit" hidden />
     </form>
+    {/* not inside the form: its own answer would save these fields */}
+    {prompt}
+    </>
   );
 }
 

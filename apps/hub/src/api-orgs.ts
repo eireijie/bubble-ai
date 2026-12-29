@@ -280,8 +280,7 @@ export function registerOrgApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     if (!c) return;
     const body = parse(z.object({ code: z.string().min(1).max(100) }), req.body, reply);
     if (!body) return;
-    const i = store.inviteByCode(sha(body.code));
-    const usable = i && !i.usedBy && !i.revoked && i.expiresAt > new Date().toISOString() ? i : null;
+    const usable = store.usableInvite(sha(body.code));
     if (!usable) return reply.code(404).send({ error: "This invite link has expired or was already used. Ask for a new one." });
     // already in it: no need to spend the invite
     if (!store.role(usable.workspaceId, c.actor.id)) {

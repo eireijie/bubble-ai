@@ -221,7 +221,12 @@ export function WatchForm({ team, stepId, onChange, onDelete, channelId }: { tea
 /** A web link: its address to copy, a new one, a test, and (when other apps can't reach it yet) the way to open the door. */
 export function HookForm({ team, stepId, onChange, onDelete, channelId }: { team: ChannelTeam; stepId: string; onChange: (t: ChannelTeam) => void; onDelete: () => void; channelId?: string }) {
   const step = stepById(team, stepId);
-  const saved = useSaved(channelId, stepId, "hook");
+  const kept = useStore((s) => s.channels.find((c) => c.id === channelId)?.settings.team?.steps?.find((x) => x.id === stepId && x.kind === "hook"));
+  const saved = !!kept;
+  // one just added here gets its secret when the team is saved, also when it has the id of one that was removed
+  const asked = step?.hookToken === "";
+  // whoever made it can't change this team any more, so its secret is gone
+  const ended = saved && !kept.hookToken && !asked;
   const { state, refresh } = useStartsState(channelId, team);
   const access = useAccess();
   const tried = useTry(channelId, stepId);
@@ -231,7 +236,7 @@ export function HookForm({ team, stepId, onChange, onDelete, channelId }: { team
   if (!step) return null;
   const set = (patch: Partial<TeamStep>) => onChange(updating(team, stepId, patch));
   const here = shareOrigin(access);
-  const at = saved ? (path ?? state?.hooks[stepId]?.path ?? null) : null;
+  const at = saved && !asked ? (path ?? (ended ? null : state?.hooks[stepId]?.path) ?? null) : null;
   const url = at ? `${state?.publicBase ?? here}${at}` : null;
   const outside = !!state?.publicBase;
   const newLink = async () => {
@@ -277,7 +282,7 @@ export function HookForm({ team, stepId, onChange, onDelete, channelId }: { team
           </button>
         </div>
       ) : (
-        <p className="rounded-xl border border-dashed border-line px-3.5 py-3 text-[13px] text-muted">The link shows once the team is saved.</p>
+        <p className="rounded-xl border border-dashed border-line px-3.5 py-3 text-[13px] text-muted">{ended ? "This link ended. The person who made it can't change this team any more." : "The link shows once the team is saved."}</p>
       )}
       <p className="px-2 text-[13px] text-muted">What's sent to it becomes the first message.</p>
       {url && !outside && (
@@ -291,7 +296,7 @@ export function HookForm({ team, stepId, onChange, onDelete, channelId }: { team
           {opening && opening !== "Opening…" && <p className="text-[12px] text-bad">{opening}</p>}
         </div>
       )}
-      {url && (
+      {(url || ended) && (
         <div className="flex gap-4 px-2">
           <button type="button" onClick={newLink} className="min-h-8 text-[13px] text-muted hover:text-ink">
             New link

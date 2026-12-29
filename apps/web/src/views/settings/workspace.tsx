@@ -6,6 +6,7 @@ import { api, getToken } from "../../api.ts";
 import { useStore, useTeams } from "../../store.ts";
 import { href } from "../../router.ts";
 import { originReach, shareOrigin, useAccess } from "../../access.ts";
+import { useOwnPassword } from "../../components/ConfirmPassword.tsx";
 import { deleteOrg, listOrgs, type Org } from "../../orgs.ts";
 import { AgentAvatar, Button, CopyBlock, Field, IconButton, Input, Menu, Modal, Pill, UserAvatar, cx, timeAgo, touchFirst } from "../../components/ui.tsx";
 import { LEVEL_LABEL, folderPaths, pathLabel, subjectLabel } from "../../components/AccessDialog.tsx";
@@ -172,6 +173,7 @@ export function PeoplePage() {
   const [adding, setAdding] = useState(false);
   const [resetting, setResetting] = useState<{ id: string; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { withPassword, prompt } = useOwnPassword("Continue");
   const reload = () => {
     useStore.getState().load();
     if (isOwner) api<Invite[]>("GET", "/api/invites").then(setInvites, () => {});
@@ -206,10 +208,12 @@ export function PeoplePage() {
             <Button
               variant="primary"
               onClick={() =>
-                run(async () => {
-                  const r = await api<Invite & { code: string }>("POST", "/api/invites", { role: inviteRole, days: Number(days) });
-                  setMade({ url: `${shareOrigin()}/#/join/${r.code}`, role: r.role, expiresAt: r.expiresAt });
-                })
+                run(() =>
+                  withPassword(async (own) => {
+                    const r = await api<Invite & { code: string }>("POST", "/api/invites", { role: inviteRole, days: Number(days), ...own });
+                    setMade({ url: `${shareOrigin()}/#/join/${r.code}`, role: r.role, expiresAt: r.expiresAt });
+                  }),
+                )
               }
             >
               <Link2 size={15} /> Create invite link
@@ -261,7 +265,7 @@ export function PeoplePage() {
                   <div className="text-xs text-muted truncate">{m.email}</div>
                 </div>
                 {isOwner && !(self && lastOwner) ? (
-                  <Select label={`${m.name}'s role`} value={m.role} onChange={(role) => run(() => api("PATCH", `/api/members/${m.id}`, { role }))}>
+                  <Select label={`${m.name}'s role`} value={m.role} onChange={(role) => run(() => withPassword((own) => api("PATCH", `/api/members/${m.id}`, { role, ...own })))}>
                     <option value="owner">Owner</option>
                     <option value="member">Member</option>
                     <option value="guest">Guest</option>
@@ -286,7 +290,7 @@ export function PeoplePage() {
                         label: `Remove ${m.name}`,
                         icon: <UserMinus size={14} />,
                         danger: true,
-                        onSelect: () => confirm(`Remove ${m.name} from ${me.workspace.name}? They're signed out, and connections they made for agents stop working.`) && run(() => api("DELETE", `/api/members/${m.id}`)),
+                        onSelect: () => confirm(`Remove ${m.name} from ${me.workspace.name}? They're signed out, and connections and team web links they made stop working.`) && run(() => withPassword((own) => api("DELETE", `/api/members/${m.id}`, own))),
                       },
                     ]}
                   />
@@ -298,6 +302,7 @@ export function PeoplePage() {
       </div>
       {adding && <AddMember onClose={() => (setAdding(false), reload())} />}
       {resetting && <ResetPassword person={resetting} onClose={() => setResetting(null)} />}
+      {prompt}
     </div>
   );
 }
@@ -305,6 +310,8 @@ export function PeoplePage() {
 function AddMember({ onClose }: { onClose: () => void }) {
   const [f, setF] = useState({ name: "", email: "", password: "", role: "member" });
   const [error, setError] = useState<string | null>(null);
+  const { withPassword, prompt } = useOwnPassword("Continue");
+  if (prompt) return prompt;
   return (
     <Modal title="Add someone" onClose={onClose}>
       <form
@@ -312,8 +319,7 @@ function AddMember({ onClose }: { onClose: () => void }) {
         onSubmit={async (e) => {
           e.preventDefault();
           try {
-            await api("POST", "/api/members", f);
-            onClose();
+            if (await withPassword((own) => api("POST", "/api/members", { ...f, ...own }))) onClose();
           } catch (err) {
             setError((err as Error).message);
           }
@@ -347,6 +353,8 @@ function AddMember({ onClose }: { onClose: () => void }) {
 function ResetPassword({ person, onClose }: { person: { id: string; name: string }; onClose: () => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const { withPassword, prompt } = useOwnPassword("Continue");
+  if (prompt) return prompt;
   return (
     <Modal title={`New password for ${person.name}`} onClose={onClose}>
       <form
@@ -354,8 +362,7 @@ function ResetPassword({ person, onClose }: { person: { id: string; name: string
         onSubmit={async (e) => {
           e.preventDefault();
           try {
-            await api("POST", `/api/members/${person.id}/password`, { password });
-            onClose();
+            if (await withPassword((own) => api("POST", `/api/members/${person.id}/password`, { password, ...own }))) onClose();
           } catch (err) {
             setError((err as Error).message);
           }
@@ -715,6 +722,8 @@ interface Connection {
   agentId: string;
   kind: "connection" | "harness";
   device: string | null;
+  /** the app, when one signed in itself (Claude, ChatGPT…); older hubs don't say */
+  app?: string | null;
   createdBy: string | null;
   createdAt: string;
   lastUsed: string | null;
@@ -732,7 +741,8 @@ export function ConnectionsPage() {
   }, []);
   const agent = (id: string) => agents.find((a) => a.id === id);
   const groups: [string, Connection[]][] = [
-    ["Connection tokens", (list ?? []).filter((c) => c.kind === "connection")],
+    // (apps that signed in are right above, under Connected apps)
+    ["Connection tokens", (list ?? []).filter((c) => c.kind === "connection" && !c.app)],
     ["Harnesses on devices", (list ?? []).filter((c) => c.kind === "harness")],
   ];
   return (

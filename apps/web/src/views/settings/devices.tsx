@@ -149,7 +149,8 @@ export function McpValue() {
 /** Outside apps: the public address Grok, ChatGPT and Claude connect to, and the apps that did. */
 export function OutsideApps() {
   const info = useAccess(3000);
-  const allowed = useStore((s) => canApproveJoin(s.me?.role));
+  // not only owners connect apps: whoever asks gets the ones they may disconnect
+  const allowed = useStore((s) => !!s.me);
   return <McpConnections info={info} allowed={allowed} />;
 }
 

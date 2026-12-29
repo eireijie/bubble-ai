@@ -13,6 +13,7 @@ import { INLINE_FILE, fileName, type Caller } from "./api.ts";
 import { markdownToPdf } from "./doc-pdf.ts";
 import { Drive, DriveError, mimeFor, type Who } from "./drive.ts";
 import type { Hub } from "./hub.ts";
+import type { FileRecord } from "./store.ts";
 import { MAX_PDF_PAGES, PdfError, editPdf, mergePdfs, pdfText, readPdf, type PdfOp } from "./pdf.ts";
 
 interface Helpers {
@@ -20,6 +21,7 @@ interface Helpers {
   parse<S extends z.ZodTypeAny>(schema: S, data: unknown, reply: FastifyReply): z.output<S> | null;
   requesterOf(c: Caller): string | null;
   channelVisible(c: Caller, channelId: string): unknown;
+  filesFor(c: Caller): (f: FileRecord | undefined) => f is FileRecord;
   dataDir: string;
   filesDir: string;
 }
@@ -101,7 +103,8 @@ export function registerDriveApi(app: FastifyInstance, hub: Hub, h: Helpers) {
   /** An attachment the caller may open, as bytes. */
   const attachment = async (who: Who, c: Caller, fileId: string) => {
     const f = store.file(fileId);
-    if (!f || f.workspaceId !== who.workspaceId || (f.channelId && !h.channelVisible(c, f.channelId))) throw new DriveError("There's no file with that id.", 404);
+    const may = h.filesFor(c);
+    if (!may(f)) throw new DriveError("There's no file with that id.", 404);
     return { name: f.name, mime: f.mime, data: await fsp.readFile(path.join(h.filesDir, f.sha256.slice(0, 2), f.sha256)) };
   };
 

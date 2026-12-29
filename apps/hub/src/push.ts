@@ -35,6 +35,9 @@ export class Push {
     if (channel.kind === "dm") return store.channelMembers(msg.channelId).filter((m) => m.kind === "user").map((m) => m.id);
     const muted = store.mutedBy(msg.channelId);
     const to = new Set(store.notifyAll(msg.channelId));
+    // whoever it's for may have left since, or can't see this chat any more
+    const sees = this.hub.audience(msg.channelId);
+    if (onBehalfOf && (!store.role(channel.workspaceId, onBehalfOf) || sees?.(onBehalfOf) === false)) onBehalfOf = null;
     if (onBehalfOf) to.add(onBehalfOf);
     const out = [...to].filter((u) => !muted.has(u));
     // asking for an OK gets through even a muted channel: the agent is stuck until someone answers

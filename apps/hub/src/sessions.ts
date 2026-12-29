@@ -323,7 +323,7 @@ export class Sessions {
     if (!agent || !channel) return null;
     const a = this.activity(row.runId);
     // another workspace's agent visiting keeps its own devices to itself
-    const nodeId = agent.workspaceId === workspaceId ? this.hub.placements.nodeFor(agent, { agentId: agent.id, channelId: row.channelId, kind: row.kind }) : null;
+    const nodeId = agent.workspaceId === workspaceId ? this.hub.nodeOf(row.runId) : null;
     const node = nodeId ? this.store.node(nodeId) : undefined;
     const usage = this.store.db.prepare("SELECT json_extract(usage_json, '$.model') AS model FROM runs WHERE id = ?").get(row.runId) as { model: string | null } | undefined;
     const running = row.status === "running";
@@ -442,7 +442,7 @@ export class Sessions {
   /** More words for a working run. True once its device says the app took them. */
   steer(run: { id: string; agentId: string; channelId: string; kind: string | null }, text: string): Promise<boolean> {
     const agent = this.store.agent(run.agentId);
-    const nodeId = agent && this.hub.placements.nodeFor(agent, run);
+    const nodeId = agent && this.hub.nodeOf(run.id);
     if (!nodeId || !this.activity(run.id).steerable) return Promise.resolve(false);
     const requestId = newId("steer");
     return new Promise((resolve) => {

@@ -102,7 +102,7 @@ export function registerSessionsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const found = runs.map((r) => {
       const agent = store.agent(r.agentId);
       const run = store.run(r.id);
-      return { ...r, nodeId: agent && run ? hub.placements.nodeFor(agent, run) : null };
+      return { ...r, nodeId: agent && run ? hub.nodeOf(r.id) : null };
     });
     first?.();
     for (const r of [...found].sort((a, b) => Number(a.status === "running") - Number(b.status === "running"))) hub.cancelRun(r.id);

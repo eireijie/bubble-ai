@@ -131,7 +131,8 @@ export class Computers {
   /** browser VNC sockets by tunnel id, for tunnels through a device */
   private tunnels = new Map<string, { socket: WebSocket; nodeId: string; computerId: string; ready: boolean; queue: Uint8Array[] }>();
   private tickets = new Map<string, Ticket>();
-  private sessionViews = new Map<WebSocket, Ticket>();
+  /** screens people have open right now, and the ticket each was opened with */
+  private views = new Map<WebSocket, Ticket>();
   private activity = new Map<string, ComputerActivity>();
   private lastBroadcast = new Map<string, number>();
   private lastLog = new Map<string, { who: string; text: string; at: number }>();
@@ -816,15 +817,28 @@ export class Computers {
     return t;
   }
 
-  trackSession(socket: WebSocket, ticket: Ticket) {
-    this.sessionViews.set(socket, ticket);
-    socket.on("close", () => this.sessionViews.delete(socket));
+  /** Somebody opened a screen with this ticket. */
+  trackView(socket: WebSocket, ticket: Ticket) {
+    this.views.set(socket, ticket);
+    socket.on("close", () => this.views.delete(socket));
   }
 
+  /** Screens people have open that they may not see any more: their role changed, or a computer isn't shared now. */
+  recheckViews(workspaceId: string) {
+    for (const [socket, ticket] of this.views) {
+      if (ticket.workspaceId !== workspaceId) continue;
+      const c = this.hub.store.computer(ticket.computerId);
+      if (c && (ticket.kind === "vnc" ? this.canUse(c, ticket.userId) : this.canSee(c, ticket.userId))) continue;
+      this.views.delete(socket);
+      socket.close(4403, "forbidden");
+    }
+  }
+
+  /** Screens opened with a sign-in that has ended since, and tickets made with one. */
   disconnectRevokedSessions(userId?: string) {
-    for (const [socket, ticket] of this.sessionViews) {
+    for (const [socket, ticket] of this.views) {
       if ((userId && userId !== ticket.userId) || !ticket.sessionHash || sessionActive(this.hub.store.db, ticket.sessionHash, ticket.userId, ticket.workspaceId)) continue;
-      this.sessionViews.delete(socket);
+      this.views.delete(socket);
       socket.close(4401, "session revoked");
     }
     for (const [key, ticket] of this.tickets) {
