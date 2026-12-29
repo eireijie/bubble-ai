@@ -27,7 +27,7 @@ describe("home migration", () => {
     expect(fs.lstatSync(path.join(home, ".warren")).isSymbolicLink()).toBe(true);
     expect(fs.readlinkSync(path.join(home, ".warren"))).toBe(path.join(home, ".bubble-ai"));
     expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ hub: "http://hub:9876", token: "secret", working: `${home}/.bubble-ai/agents/a`, nested: [`${home}/.bubble-ai/data`] });
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(fs.statSync(file).mode & 0o777).toBe(0o600); // Windows has no modes
     expect(fs.readFileSync(path.join(home, ".bubble-ai/data/hub.sqlite"), "utf8")).toBe("database bytes");
     expect(migrateHome({ home, from: ".warren", log: (m) => messages.push(m) }).moved).toBe(false);
     expect(messages).toHaveLength(1);
@@ -74,7 +74,8 @@ describe("home migration", () => {
     expect(fs.readFileSync(path.join(home, ".warren/data/db"), "utf8")).toBe("precious");
     expect(fs.existsSync(path.join(home, ".bubble-ai"))).toBe(false);
   });
-  it("uses an injected filesystem for the Linux data default", () => {
+  // a system install's folders, which only Linux has
+  it.skipIf(process.platform === "win32")("uses an injected filesystem for the Linux data default", () => {
     const io = Object.create(fs) as typeof fs;
     io.existsSync = (p) => p === "/var/lib/warren";
     Object.defineProperty(io, "lstatSync", { value: (p: string) => p === "/var/lib/warren" ? { isDirectory: () => true, isSymbolicLink: () => false } : undefined });
@@ -170,15 +171,15 @@ describe("service migration with a fake command runner", () => {
     expect(fs.readFileSync(path.join(home, "Library/LaunchAgents/ai.wisp.node.plist"), "utf8")).toContain(`${home}/.warren/node.json`);
   });
   it("preserves an older checkout-local hub database when its service had no data env", () => {
-    const checkout = path.join(home, "warren");
+    const checkout = path.join(home, "warren"), data = path.join(checkout, "data");
     write("warren/data/hub.sqlite", "database");
     write("Library/LaunchAgents/ai.warren.hub.plist", `<plist><dict><key>WorkingDirectory</key><string>${checkout}</string><key>EnvironmentVariables</key><dict><key>PORT</key><string>9876</string></dict></dict></plist>`);
     migrateServices({ platform: "darwin", home, uid: 501, run: () => "" });
     const plist = fs.readFileSync(path.join(home, "Library/LaunchAgents/ai.wisp.hub.plist"), "utf8");
-    expect(plist).toContain(`<key>BUBBLE_DATA_DIR</key><string>${checkout}/data</string>`);
+    expect(plist).toContain(`<key>BUBBLE_DATA_DIR</key><string>${data}</string>`);
     write(".config/systemd/user/warren.service", `[Service]\nWorkingDirectory=${checkout}\nExecStart=node ${checkout}/bin/warren-hub.mjs\n`);
     migrateServices({ platform: "linux", home, system: false, run: () => "" });
-    expect(fs.readFileSync(path.join(home, ".config/systemd/user/wisp.service"), "utf8")).toContain(`Environment="BUBBLE_DATA_DIR=${checkout}/data"`);
+    expect(fs.readFileSync(path.join(home, ".config/systemd/user/wisp.service"), "utf8")).toContain(`Environment="BUBBLE_DATA_DIR=${data.replaceAll("\\", "\\\\")}"`);
   });
   const settings = 'PORT=9876 HUB=https://hub TOKEN=secret CUSTOM=kept';
   it("replaces launchd definitions, preserving settings and rewriting paths", () => {
@@ -188,7 +189,7 @@ describe("service migration with a fake command runner", () => {
     const text = fs.readFileSync(path.join(home, "Library/LaunchAgents/ai.wisp.node.plist"), "utf8");
     expect(text).toContain(settings); expect(text).toContain(`${home}/.bubble-ai/bin/bubble-ai.mjs`); expect(text).toContain("BUBBLE_NODE_DIR"); expect(text).not.toContain("warren");
     expect(fs.existsSync(old)).toBe(false);
-    expect(calls).toEqual([`launchctl bootstrap gui/501 ${home}/Library/LaunchAgents/ai.wisp.node.plist`, "launchctl bootout gui/501/ai.warren.node"]);
+    expect(calls).toEqual([`launchctl bootstrap gui/501 ${path.join(home, "Library/LaunchAgents/ai.wisp.node.plist")}`, "launchctl bootout gui/501/ai.warren.node"]);
     expect(migrateServices({ platform: "darwin", home, run, uid: 501 })).toEqual([]);
   });
   it("replaces user and system systemd units with all their environment and arguments", () => {

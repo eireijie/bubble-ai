@@ -25,7 +25,7 @@ function fake(initial: { status: unknown; serve: unknown }, onRun?: (args: strin
     const r = onRun?.(args, s) ?? {};
     return { code: r.code ?? 0, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
   };
-  return { s, calls, reach: new Reach(4747, run, (p) => p.endsWith("tailscale")) };
+  return { s, calls, reach: new Reach(4747, run, (p) => /tailscale(?:\.exe)?$/.test(p)) };
 }
 
 describe("reading Tailscale", () => {

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { spawnCommand } from "../src/index.ts";
+import { execCommand, spawnCommand } from "../src/index.ts";
 import { acpEnv } from "../src/acp.ts";
 import { npmCommand } from "../src/process.ts";
 
@@ -131,6 +131,19 @@ describe.runIf(process.platform === "win32")("starting a harness on Windows", ()
     // nor started in another folder when Windows would find it after all: it takes the dot off, Node doesn't
     fs.copyFileSync(process.execPath, path.join(bin, "tool.exe"));
     expect((await start("tool", `${bin}.;${process.env.PATH}`)).error).toMatchObject({ code: "ENOENT" });
+  });
+
+  it("asks one that's given by its full path, wherever that is, and hears why it failed", async () => {
+    const say = "console.log(JSON.stringify(process.argv.slice(2))); process.exitCode = process.argv.includes('--fail') ? 3 : 0";
+    fs.writeFileSync(path.join(bin, "node_modules", "say.cjs"), say);
+    for (const [name, text] of [["npms", npmCmd("node_modules\\say.cjs")], ["other", '@node "%~dp0node_modules\\say.cjs" %*\r\n']]) {
+      fs.writeFileSync(path.join(bin, `${name}.cmd`), text);
+      for (const command of [path.join(bin, name), path.join(bin, `${name}.cmd`)]) {
+        expect(JSON.parse(await execCommand(command, ["--say", "a b", "x&y"])), command).toEqual(["--say", "a b", "x&y"]);
+        await expect(execCommand(command, ["--fail"]), command).rejects.toMatchObject({ code: 3 });
+      }
+    }
+    await expect(execCommand(path.join(bin, "gone"), ["--version"])).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("runs what npm really installs", async () => {

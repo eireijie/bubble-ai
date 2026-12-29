@@ -147,12 +147,16 @@ describe("which shell opens", () => {
     expect(sessionName("")).toBe("main");
   });
 
-  it("uses tmux on the device when it's there, otherwise the person's shell", () => {
+  it("is PowerShell on Windows", () => {
+    expect(deviceShell("main", { platform: "win32", env: {}, has: () => false }).file).toBe("powershell.exe");
+  });
+
+  // it looks whether the person's shell is really there, and Windows has no /bin/sh
+  it.skipIf(process.platform === "win32")("uses tmux on the device when it's there, otherwise the person's shell", () => {
     const env = { SHELL: "/bin/sh" };
     const end = (name: string) => [";", "set-option", "-t", name, "status", "off", ";", "set-option", "-t", name, "remain-on-exit", "off"];
     expect(deviceShell("main", { platform: "linux", env, has: () => true, socket: "bubble-ai-x" })).toMatchObject({ file: "tmux", args: ["-L", "bubble-ai-x", "new-session", "-A", "-s", "bubble-main", ...end("bubble-main")] });
     expect(deviceShell("main", { platform: "linux", env, has: () => false })).toMatchObject({ file: "/bin/sh", args: ["-l"] });
-    expect(deviceShell("main", { platform: "win32", env, has: () => false }).file).toBe("powershell.exe");
     // an agent's CLI in the pane, through a login shell so it's on PATH, then a shell when it quits
     expect(deviceShell("codex-1", { platform: "linux", env, has: () => true, launch: "codex" }).args).toEqual(["-L", "bubble-ai", "new-session", "-A", "-s", "bubble-codex-1", "'/bin/sh' -lc 'codex; exec '\\''/bin/sh'\\'' -l'", ...end("bubble-codex-1")]);
     expect(deviceShell("codex-1", { platform: "linux", env, has: () => false, launch: "codex" })).toMatchObject({ file: "/bin/sh", args: ["-lc", "codex; exec '/bin/sh' -l"] });

@@ -32,6 +32,16 @@ export interface Note extends NoteMeta {
   frontmatter: Record<string, string | string[]>;
 }
 
+/** Who had a name before a note gets it (see Vault.hadName). */
+export interface NameBefore {
+  /** old versions of another note are kept under it */
+  others: boolean;
+  /** "itself": this note, until it got the name it has now */
+  last: "nobody" | "itself" | "another";
+  /** "itself", and it wasn't Bubble AI that gave it the name it has now: what goes with a renaming didn't */
+  elsewhere?: boolean;
+}
+
 export interface CommitAuthor {
   name: string;
   email: string;
@@ -63,6 +73,8 @@ export interface SaveHints {
 export const DUPLICATE_SCORE = 0.8;
 /** At most this many links go on the "Related:" line Bubble AI adds to a note that links nothing. */
 const AUTO_LINKS = 3;
+/** At most this many names it could link are told to whoever saved a note. */
+const LINKABLE = 5;
 
 /** A run of consecutive lines last changed by the same commit. */
 export interface BlameBlock {
@@ -96,6 +108,8 @@ const telling = (allow?: (path: string) => boolean) => (save: { message: string;
  */
 export class Vault {
   private gitQueue: Promise<unknown> = Promise.resolve();
+  /** saves under way, and git programs running in the folder (also those that only read) */
+  private busy = new Set<Promise<unknown>>();
   /** notes Bubble AI is in the middle of saving: the watcher must not mistake them for outside edits */
   private pending = new Map<string, number>();
   /** told after Bubble AI itself saves, moves or deletes notes (watch() hears outside edits only through these) */
@@ -261,11 +275,15 @@ export class Vault {
   /** Applied to every note before it's saved (the hub hides known secrets with it); by default nothing changes. */
   redact: (text: string) => string = (t) => t;
 
+  /** Called before a note is made (the hub looks at whom an earlier one by its name was open to); by default nothing happens. */
+  making: (path: string, author: CommitAuthor) => Promise<void> | void = () => {};
+
   async write(rel: string, content: string, author: CommitAuthor, message?: string): Promise<NoteMeta> {
     content = this.redact(content);
     const p = notePath(rel);
     const abs = this.resolve(p);
     return this.saving([p], async () => {
+      if (!existsSync(abs) && !this.listed(p)) await this.making(p, author);
       await fs.mkdir(path.dirname(abs), { recursive: true });
       await fs.writeFile(abs, content, "utf8");
       const meta = this.indexNote(p, content, Date.now());
@@ -291,12 +309,13 @@ export class Vault {
    * saves the text as given; `allow` limits the hints to notes the writer can read. `guard`
    * keeps the graph tidy: a new note that repeats an existing one is refused (409, naming the
    * note to update), and a note that links to nothing gets a "Related:" line to its closest notes.
+   * That line is there for everyone who reads the note: `nameable` says which notes it may name.
    */
   async save(
     rel: string,
     text: string,
     author: CommitAuthor,
-    opts: { append?: boolean; message?: string; fill?: boolean; allow?: (path: string) => boolean; today?: string; guard?: boolean } = {},
+    opts: { append?: boolean; message?: string; fill?: boolean; allow?: (path: string) => boolean; nameable?: (path: string) => boolean; today?: string; guard?: boolean } = {},
   ): Promise<NoteMeta & SaveHints> {
     const p = notePath(rel);
     const old = await this.read(p).catch((e) => {
@@ -318,44 +337,55 @@ export class Vault {
     }
     // a note that links nothing is an island in the graph: link what it's closest to
     let linked: string[] = [];
-    if (opts.guard && !opts.append && !isMachinery(p) && !this.linksAnything(p, content)) {
-      linked = [...new Set([...found.linkable, ...found.similar.map((s) => s.link)])].slice(0, AUTO_LINKS);
+    if (opts.guard && !opts.append && !isMachinery(p) && !this.linksAnything(p, content, opts.allow)) {
+      linked = found.links([...found.linkable, ...found.similar.map((s) => s.path)], opts.nameable).slice(0, AUTO_LINKS);
       if (linked.length) content = `${content.replace(/\s+$/, "")}\n\nRelated: ${linked.join(", ")}\n`;
     }
     const meta = await this.write(p, content, author, opts.message ?? (opts.append ? `Append to ${p}` : undefined));
-    const hints: SaveHints = { similar: found.similar.slice(0, 3).map(({ path, title }) => ({ path, title })), linkable: found.linkable.filter((l) => !linked.includes(l)) };
+    const hints: SaveHints = { similar: found.similar.slice(0, 3).map(({ path, title }) => ({ path, title })), linkable: found.links(found.linkable).slice(0, LINKABLE).filter((l) => !linked.includes(l)) };
     return { ...meta, ...hints, ...(linked.length ? { linked } : {}) };
   }
 
-  /** Whether a note links to another note that exists. */
-  private linksAnything(p: string, content: string): boolean {
+  /** Whether a note links to another note that exists, as far as the writer can see. */
+  private linksAnything(p: string, content: string, allow?: (path: string) => boolean): boolean {
     return parseNote(p, content).links.some((t) => {
-      const to = this.resolveLink(t, p);
+      const to = this.resolveLink(t, p, allow);
       return !!to && to.toLowerCase() !== p.toLowerCase();
     });
   }
 
   /**
-   * Hints for saving `text` at `rel`: up to `limit` existing notes on the same idea (to merge
-   * into instead of keeping two), and notes the text names without linking them.
+   * Hints for saving `text` at `rel`: up to three existing notes on the same idea (to merge
+   * into instead of keeping two), and notes the text names without linking them. Only among those
+   * `nameable` accepts too, which is asked about a few notes rather than all of them.
    */
-  async hints(rel: string, text: string, allow?: (path: string) => boolean, limit = 3): Promise<SaveHints> {
+  async hints(rel: string, text: string, allow?: (path: string) => boolean, nameable: (path: string) => boolean = () => true): Promise<SaveHints> {
     const found = await this.scoredHints(rel, text, allow);
-    return { similar: found.similar.slice(0, limit).map(({ path, title }) => ({ path, title })), linkable: found.linkable };
+    const similar = found.similar.filter((s) => nameable(s.path)).slice(0, 3);
+    return { similar: similar.map(({ path, title }) => ({ path, title })), linkable: found.links(found.linkable, nameable).slice(0, LINKABLE) };
   }
 
-  /** `hints` with how close each similar note is (`body`: shared words over all words) and the [[link]] that reaches it. */
+  /**
+   * The notes `hints` tells about, with how close each similar one is (`body`: shared words over all words), and `links`:
+   * the [[links]] that reach some of them.
+   */
   private async scoredHints(rel: string, text: string, allow?: (path: string) => boolean) {
     const p = notePath(rel);
     const parsed = parseNote(p, text);
     const readable = (q: string) => q !== p && !isMachinery(q) && (!allow || allow(q));
     const notes = this.list(readable);
-    const byName = new Map<string, number>();
-    for (const n of notes) byName.set(normalizeTarget(basename(n.path)), (byName.get(normalizeTarget(basename(n.path))) ?? 0) + 1);
+    const byName = new Map<string, string[]>();
+    for (const { path } of notes) {
+      const name = normalizeTarget(basename(path));
+      const same = byName.get(name);
+      if (same) same.push(path);
+      else byName.set(name, [path]);
+    }
     // two notes with the same file name need the full path to tell them apart
-    const linkTo = (q: string) => `[[${(byName.get(normalizeTarget(basename(q))) ?? 0) > 1 ? q.replace(/\.md$/i, "") : basename(q)}]]`;
+    const link = (q: string, among: (path: string) => boolean) => `[[${byName.get(normalizeTarget(basename(q)))!.filter(among).length > 1 ? q.replace(/\.md$/i, "") : basename(q)}]]`;
+    const links = (paths: string[], nameable: (path: string) => boolean = () => true) => [...new Set(paths.filter(nameable).map((q) => link(q, nameable)))];
 
-    const similar: { path: string; title: string; score: number; body: number; sameTitle: boolean; link: string }[] = [];
+    const similar: { path: string; title: string; score: number; body: number; sameTitle: boolean }[] = [];
     const mine = noteWords(`${parsed.title} ${parsed.body}`);
     const myTitle = noteWords(parsed.title);
     if (mine.size >= 3) {
@@ -366,24 +396,24 @@ export class Vault {
         const body = overlap(mine, noteWords(`${o.title} ${o.body}`));
         const title = overlap(myTitle, noteWords(o.title));
         const score = Math.max(body.shared >= 3 ? body.score : 0, title.shared >= 2 ? title.score : 0);
-        if (score >= 0.5) similar.push({ path: hit.path, title: o.title, score, body: body.shared >= 3 ? body.score : 0, sameTitle: title.shared >= 2 && title.score === 1, link: linkTo(hit.path) });
+        if (score >= 0.5) similar.push({ path: hit.path, title: o.title, score, body: body.shared >= 3 ? body.score : 0, sameTitle: title.shared >= 2 && title.score === 1 });
       }
     }
     similar.sort((a, b) => b.score - a.score);
 
     const linked = new Set(parsed.links);
     const plain = withoutCode(parsed.body).replace(/!?\[\[[^\]]*\]\]/g, " ").toLowerCase();
-    const links: { link: string; weight: number }[] = [];
+    const named: { path: string; weight: number }[] = [];
     for (const n of notes) {
       const name = normalizeTarget(basename(n.path));
       if (linked.has(name) || linked.has(normalizeTarget(n.path))) continue;
       const hit = linkNames(n.path, n.title).filter((m) => mentions(plain, m));
       if (!hit.length) continue;
-      links.push({ link: linkTo(n.path), weight: Math.max(...hit.map((m) => m.length)) });
+      named.push({ path: n.path, weight: Math.max(...hit.map((m) => m.length)) });
     }
-    links.sort((a, b) => b.weight - a.weight);
+    named.sort((a, b) => b.weight - a.weight);
 
-    return { similar, linkable: [...new Set(links.map((l) => l.link))].slice(0, 5) };
+    return { similar, linkable: named.map((n) => n.path), links };
   }
 
   async remove(rel: string, author: CommitAuthor): Promise<void> {
@@ -403,9 +433,16 @@ export class Vault {
    * Move or rename a note and, as Obsidian does, update the [[links]] that pointed at it in other
    * notes, all in one commit. Only links that resolved to this note and wouldn't any more are
    * rewritten; #headings and |aliases stay. `relink` limits which notes may be changed (the mover's
-   * edit access): the others are listed in `notRelinked`.
+   * edit access): the others are listed in `notRelinked`. `see` is what the mover can read: links go by
+   * those notes alone, or how they come out would tell of one with that name the mover can't see.
+   * `around` is handed the renaming itself, for what has to change with it and not a moment later.
    */
-  async move(from: string, to: string, author: CommitAuthor, opts: { relink?: (path: string) => boolean } = {}): Promise<NoteMeta & { relinked: string[]; notRelinked: string[] }> {
+  async move(
+    from: string,
+    to: string,
+    author: CommitAuthor,
+    opts: { relink?: (path: string) => boolean; see?: (path: string) => boolean; around?: (rename: () => void) => void } = {},
+  ): Promise<NoteMeta & { relinked: string[]; notRelinked: string[] }> {
     const a = notePath(from);
     const b = notePath(to);
     const note = await this.read(a);
@@ -415,7 +452,7 @@ export class Vault {
       if (!itself && existsSync(this.resolve(b))) throw new VaultError(`there's already a note at ${b}`, 409);
     };
     free();
-    const all = this.list();
+    const all = this.list(opts.see);
     const stored = (all.find((n) => n.path === a) ?? all.find((n) => n.path.toLowerCase() === a.toLowerCase()))?.path ?? a;
     const movedAll = all.map((n) => (n.path === stored ? { path: b, title: parseNote(b, note.content).title } : n));
     const before = linkResolver(all);
@@ -448,7 +485,19 @@ export class Vault {
     return this.saving([a, b, ...edits.map((e) => e.path)], async () => {
       await fs.mkdir(path.dirname(this.resolve(b)), { recursive: true });
       free(); // somebody else may have taken the name meanwhile
-      renameSync(this.resolve(a), this.resolve(b));
+      let there = false;
+      const rename = () => {
+        renameSync(this.resolve(a), this.resolve(b));
+        there = true;
+      };
+      try {
+        if (opts.around) opts.around(rename);
+        else rename();
+      } catch (e) {
+        // what has to change with it couldn't be saved
+        if (there) renameSync(this.resolve(b), this.resolve(a));
+        throw e;
+      }
       if (moved !== note.content) await fs.writeFile(this.resolve(b), moved, "utf8");
       for (const e of edits) await fs.writeFile(this.resolve(e.path), e.content, "utf8");
       const now = Date.now();
@@ -542,11 +591,11 @@ export class Vault {
    * Turn the first unlinked mention of `target`'s name in the note at `rel` into a [[link]]
    * (outside front matter, code and existing links). The text stays as written: [[Name]] when it
    * is the target's file name or title and links there as typed, else [[shortest link|text]].
-   * Throws 409 when there is no such mention.
+   * Throws 409 when there is no such mention. `see`: as in move().
    */
-  async linkMention(rel: string, target: string, author: CommitAuthor): Promise<NoteMeta> {
+  async linkMention(rel: string, target: string, author: CommitAuthor, see?: (path: string) => boolean): Promise<NoteMeta> {
     const p = notePath(rel);
-    const all = this.list();
+    const all = this.list(see);
     const to = all.find((n) => n.path.toLowerCase() === notePath(target).toLowerCase());
     if (!to) throw new VaultError("note not found", 404);
     if (to.path.toLowerCase() === p.toLowerCase()) throw new VaultError("a note can't link to itself", 400);
@@ -694,9 +743,10 @@ export class Vault {
 
   /**
    * A note's commits, each with the name it had then. They're the ones git's --follow finds, up to where that goes
-   * on from a new note into another one that reads alike.
+   * on from a new note into another one that reads alike. `alone`: nor into one that had its name, and was gone before
+   * this one was made.
    */
-  private async trail(rel: string, limit: number, allow?: (path: string) => boolean): Promise<(HistoryEntry & { path: string; did: string })[]> {
+  private async trail(rel: string, limit: number, allow?: (path: string) => boolean, alone = false): Promise<(HistoryEntry & { path: string; did: string })[]> {
     let name = notePath(rel);
     this.resolve(name);
     const out: (HistoryEntry & { path: string; did: string })[] = [];
@@ -707,6 +757,7 @@ export class Vault {
         const here = files.find((f) => f.path === name);
         if (!here) continue; // in a folder that once had the note's name
         out.push({ ...save, path: name, did: here.from || here.status === "A" ? "Add" : here.status === "D" ? "Delete" : "Update" });
+        if (alone && here.status === "A") return out;
         let older = here.from;
         // it reads like one that is still there: another note, unless the name is the same but for capitals (on a Mac
         // git goes on having "école" beside "École")
@@ -722,6 +773,25 @@ export class Vault {
       }
     }
     return out;
+  }
+
+  /**
+   * Whose names these were before (names git has versions of): whether any version kept under them is of another note
+   * than the one at `rel`, and which had them last.
+   */
+  async hadName(names: string[], rel: string): Promise<NameBefore> {
+    if (!names.length) return { others: false, last: "nobody" };
+    const trail = await this.trail(rel, 1_000_000, undefined, true);
+    // by commit and name: one commit can hold two notes, such as a renamed one and another that links to it
+    const own = new Set(trail.flatMap((save, i) => [save.path, trail[i + 1]?.path].map((name) => `${save.hash} ${name}`)));
+    // all of them: where two computers' notes were joined, git leaves out one side
+    const saves = await this.log(["--full-history", "--no-merges", "--no-renames", "--", ...names]);
+    const ours = saves.map((save) => save.files.every((f) => own.has(`${save.hash} ${f.path}`)));
+    // the save that gave it the name it has now: after a third name in between, the one before that says nothing any more
+    const came = trail.find((_, i) => trail[i + 1] && trail[i + 1].path.toUpperCase() !== rel.toUpperCase());
+    // none: it only came in with a merge
+    const others = !ours.length || ours.includes(false);
+    return came && ours[0] && saves[0].hash === came.hash ? { others, last: "itself", elsewhere: !came.message.startsWith("Move ") } : { others, last: "another" };
   }
 
   /** Commits, newest first, with the files in each. They're told apart by NULs, the one thing no name and no message can hold. */
@@ -801,6 +871,7 @@ export class Vault {
    * the index a batch per commit instead of a commit each (most of the time opening a big vault took).
    */
   async reindex(alone = false): Promise<number> {
+    this.everCache = undefined; // the history may be another one now
     // by the names git uses, as every later change is: on a Mac it joins accents the disk has apart
     const files = (await walk(this.root)).map((f) => {
       const joined = f.normalize("NFC");
@@ -974,11 +1045,21 @@ export class Vault {
 
   /** Every path that has ever been in the vault's history, for deciding what a clone would reveal. */
   async pathsEver(): Promise<string[]> {
-    const head = await this.head();
+    const head = await this.git(["rev-parse", "--verify", "-q", "HEAD"]).then(
+      (r) => r.stdout.trim(),
+      (e) => {
+        if ((e as { code?: unknown }).code === 1) return ""; // nothing was saved yet
+        throw e; // git didn't answer, which doesn't mean that there never was a note
+      },
+    );
     if (!head) return [];
     if (this.everCache?.head !== head) {
-      const { stdout } = await this.git(["log", "--name-only", "--no-renames", "-z", "--format="]);
-      this.everCache = { head, paths: [...new Set(stdout.split("\0").filter(Boolean))] };
+      // -c: also what somebody added while joining two versions
+      const names = (...range: string[]) => this.git(["log", "-c", "--name-only", "--no-renames", "-z", "--format=", ...range]).then((r) => r.stdout.split("\0").filter(Boolean));
+      const { head: from, paths } = this.everCache ?? { head: "", paths: [] };
+      // only what came since the last time, or a move in a long history would read all of it again
+      const more = from ? await names(`${from}..${head}`).catch(() => null) : null;
+      this.everCache = { head, paths: [...new Set(more ? [...paths, ...more] : await names())] };
     }
     return this.everCache.paths;
   }
@@ -1022,7 +1103,11 @@ export class Vault {
   }
 
   /** Mark notes as being saved by Bubble AI while `fn` runs. */
-  private async saving<T>(paths: string[], fn: () => Promise<T>): Promise<T> {
+  private saving<T>(paths: string[], fn: () => Promise<T>): Promise<T> {
+    return this.track(this.savingNow(paths, fn));
+  }
+
+  private async savingNow<T>(paths: string[], fn: () => Promise<T>): Promise<T> {
     for (const p of paths) this.pending.set(p, (this.pending.get(p) ?? 0) + 1);
     try {
       const result = await fn();
@@ -1092,7 +1177,31 @@ export class Vault {
     return next;
   }
 
-  private async git(args: string[], author?: CommitAuthor) {
+  /**
+   * Resolves once every save so far is in git and no git program works in the folder any more: for
+   * stopping, and before the folder is moved or deleted (Windows refuses that while a program is in it).
+   */
+  async drain(): Promise<void> {
+    for (let seen: unknown; seen !== this.gitQueue || this.busy.size; ) {
+      seen = this.gitQueue;
+      await Promise.allSettled([seen, ...this.busy]);
+    }
+  }
+
+  private async track<T>(work: Promise<T>): Promise<T> {
+    this.busy.add(work);
+    try {
+      return await work;
+    } finally {
+      this.busy.delete(work);
+    }
+  }
+
+  private git(args: string[], author?: CommitAuthor) {
+    return this.track(this.runGit(args, author));
+  }
+
+  private async runGit(args: string[], author?: CommitAuthor) {
     const who = author ?? { name: "Bubble AI", email: "wisp@localhost" };
     try {
       return await exec(programPath("git"), args, {

@@ -181,6 +181,7 @@ describe("windows command lines", () => {
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import { RunFiles, claudeMcpConfig, runJsonl } from "../src/index.ts";
+import { fakeProgram, printsLines } from "./fake-program.ts";
 
 describe("secrets stay off the command line", () => {
   const mcp = { command: "node", args: ["bubble-ai-mcp.mjs"], env: { BUBBLE_URL: "http://hub", BUBBLE_TOKEN: "wr_agent_secret" } };
@@ -213,7 +214,8 @@ describe("cancelling a run", () => {
     const proc = runJsonl(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { cwd: process.cwd(), signal: ac.signal, killAfterMs: 300 }, () => {});
     setTimeout(() => ac.abort(), 200);
     const res = await proc;
-    expect(res.exitCode).toBeNull(); // ended by a signal, not on its own
+    // ended by a signal, not on its own; Windows has none, and says 1 for a program that was ended
+    expect(res.exitCode).toBe(process.platform === "win32" ? 1 : null);
     expect(Date.now() - started).toBeLessThan(5000);
   }, 10_000);
 });
@@ -291,12 +293,10 @@ describe("harness commands on the device", () => {
   it("reports the start-up list from a run as a commands event", async () => {
     const { claudeCode } = await import("../src/claude-code.ts");
     const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "wisp-claude-init-"));
-    const bin = path.join(dir, "claude");
-    const lines = [
+    const bin = fakeProgram(dir, "claude", printsLines([
       { type: "system", subtype: "init", session_id: "s1", slash_commands: ["compact", "loop", "deploy"], skills: ["loop"], terminal_slash_commands: [] },
       { type: "result", result: "ok", usage: { input_tokens: 1, output_tokens: 1 } },
-    ];
-    await fsp.writeFile(bin, `#!/bin/sh\ncat > /dev/null\nprintf '%s\\n' ${lines.map((l) => `'${JSON.stringify(l)}'`).join(" ")}\n`, { mode: 0o755 });
+    ]));
     const events: any[] = [];
     // runs "on a VM" (place) so the device's own ~/.claude isn't read; the project there has a "deploy" command of its own
     const place = { home: dir, readFile: async () => null, readDir: async (d: string) => (d === `${dir}/.claude/commands` ? ["deploy.md"] : []) };

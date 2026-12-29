@@ -348,7 +348,7 @@ describe("computers", () => {
     expect(down.headers.get("content-disposition")).toContain("report.pdf");
     expect(Buffer.from(await down.arrayBuffer())).toEqual(Buffer.from([0, 1, 2, 255]));
     // nothing outside the computer's home folder
-    await expect(owner.request("GET", `/api/computers/${vm.id}/files?path=${encodeURIComponent("/etc")}`)).rejects.toThrow(/home folder/);
+    await expect(owner.request("GET", `/api/computers/${vm.id}/files?path=${encodeURIComponent(os.tmpdir())}`)).rejects.toThrow(/home folder/);
     // and it shows in the computer's activity
     expect((await owner.request<any[]>("GET", `/api/computers/${vm.id}/log`)).map((l) => l.text)).toEqual(expect.arrayContaining(["Uploaded report.pdf", "Downloaded report.pdf", "Made the folder Projects"]));
   });

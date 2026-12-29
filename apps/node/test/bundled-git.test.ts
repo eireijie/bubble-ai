@@ -71,7 +71,8 @@ describe.skipIf(!unix)("the app's own Git on PATH", () => {
   });
 });
 
-describe("Apple's stand-in git", () => {
+// only a Mac asks: the paths are a Mac's
+describe.skipIf(!unix)("Apple's stand-in git", () => {
   it("is /usr/bin/git on a Mac with no developer folder", () => {
     expect(isAppleStub("/usr/bin", "darwin", () => null)).toBe(true);
   });

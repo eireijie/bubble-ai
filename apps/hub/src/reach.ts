@@ -1,4 +1,5 @@
 import { envVar } from "@bubble-ai/core";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -371,6 +372,16 @@ export interface CloudflareStatus {
   url: string | null;
   error: string | null;
 }
+/**
+ * End a cloudflared. On Windows, Chocolatey starts it through a small program by the same name, and ending
+ * that one leaves cloudflared running: everything it started ends with it there.
+ */
+function end(child: ChildProcess) {
+  if (process.platform !== "win32" || !child.pid) return void child.kill();
+  const taskkill = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe");
+  execFile(taskkill, ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, (err) => err && child.kill());
+}
+
 /** Ask a child to exit, then force it; true once it has exited. */
 function endChild(child: ChildProcess | null, waitMs = 5000): Promise<boolean> {
   if (!child || child.exitCode != null || child.signalCode != null) return Promise.resolve(true);
@@ -380,7 +391,7 @@ function endChild(child: ChildProcess | null, waitMs = 5000): Promise<boolean> {
       clearTimeout(timer);
       resolve(true);
     });
-    child.kill();
+    end(child);
     // cloudflared drains connections for up to 30 seconds on SIGTERM; don't wait that long
     timer = setTimeout(() => {
       child.kill("SIGKILL");
@@ -396,8 +407,14 @@ function endLeftover(pidFile: string) {
   let pid = 0;
   try { pid = Number(fs.readFileSync(pidFile, "utf8").trim()); } catch { return; }
   fs.rmSync(pidFile, { force: true });
-  if (!Number.isInteger(pid) || pid <= 1 || process.platform === "win32") return;
+  if (!Number.isInteger(pid) || pid <= 1) return;
   try {
+    if (process.platform === "win32") {
+      // the program it was started through had this number, and is usually gone by now
+      const left = `Get-CimInstance Win32_Process -Filter "Name='cloudflared.exe' AND (ProcessId=${pid} OR ParentProcessId=${pid})"`;
+      execFileSync(programPath("powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", `${left} | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`], { stdio: "ignore", timeout: 20_000, windowsHide: true });
+      return;
+    }
     const name = execFileSync("ps", ["-p", String(pid), "-o", "comm="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     if (/cloudflared$/.test(name)) process.kill(pid, "SIGKILL");
   } catch { /* not running */ }

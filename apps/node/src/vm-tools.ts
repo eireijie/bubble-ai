@@ -12,10 +12,12 @@ let bundled: Promise<{ code: string; hash: string }> | null = null;
  */
 export function mcpBundle(): Promise<{ code: string; hash: string }> {
   bundled ??= (async () => {
-    const { build } = await import("esbuild");
-    const out = await build({
+    const { buildSync, stop } = await import("esbuild");
+    // in one go: bin/typescript.mjs stops the compiler once nothing is loading, and so does this when it's done
+    const out = buildSync({
       entryPoints: [MCP_MAIN],
       bundle: true,
+      tsconfigRaw: {}, // the nearest tsconfig.json may be somebody else's: the desktop app's copy has none
       platform: "node",
       format: "esm",
       target: "node22",
@@ -24,6 +26,7 @@ export function mcpBundle(): Promise<{ code: string; hash: string }> {
       // some dependencies are CommonJS and require() Node's own modules
       banner: { js: "import { createRequire as __wispRequire } from 'node:module'; const require = __wispRequire(import.meta.url);" },
     });
+    void stop();
     const code = out.outputFiles[0].text;
     return { code, hash: crypto.createHash("sha256").update(code).digest("hex").slice(0, 16) };
   })().catch((err) => {

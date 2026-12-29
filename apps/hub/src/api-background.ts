@@ -102,6 +102,8 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     if (!c) return;
     const agent = agentFor(c, (req.params as { id: string }).id, reply);
     if (!agent) return;
+    const check = hub.access.checker(c.workspaceId, c.viewer);
+    const seen = hub.vault(c.workspaceId).list((p) => check(p).level !== "none");
     return {
       background: store.background(agent.id, c.actor.id) ?? null,
       followups: store.pendingFollowups(agent.id).filter((f) => f.kind === "followup" && (!f.userId || f.userId === c.actor.id)),
@@ -109,7 +111,8 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
       loops: store.waitingLoops(agent.id, c.actor.id),
       checkback: store.checkbackOn(agent.id, c.actor.id),
       notAllowed: hub.whyNotAllowed(agent, c.actor.id),
-      sources: hub.background.sources(agent.id).filter((s) => c.viewer.role !== "guest" || s.kind !== "computer"),
+      // folders this person can open nothing in stay out of it
+      sources: hub.background.sources(agent.id).filter((s) => (s.kind === "computer" ? c.viewer.role !== "guest" : s.kind !== "memory" || seen.some((n) => n.path.startsWith(s.name)))),
       usage: hub.background.usage(agent.id, c.actor.id),
       defaultDailyCap: DEFAULT_DAILY_CAP,
       defaultDailyTokens: DEFAULT_AGENT_DAILY_TOKENS,

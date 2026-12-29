@@ -45,7 +45,9 @@ class MacHost extends ComputerHost {
     return { platform: "darwin", arch: "arm64", screen: { ok: true, detail: "fake screen" }, vm: { ok: false, detail: "no" } };
   }
   async driver(_spec: ComputerSpec): Promise<Driver> {
-    this.d ??= { label: "the Mac", deviceFiles: deviceFiles(macHome, { has: async () => false, platform: "linux" }), run: async (command: string) => (ran.push(command), { exitCode: 0, output: `ran: ${command}` }) } as unknown as Driver;
+    // as on Linux: find and grep, and the freedesktop Trash. Windows has neither program: there it goes through the folders itself
+    const as = process.platform === "win32" ? { platform: "win32" as const, trash: path.join(macHome, ".local/share/Trash/files") } : { platform: "linux" as const };
+    this.d ??= { label: "the Mac", deviceFiles: deviceFiles(macHome, { has: async () => false, ...as }), run: async (command: string) => (ran.push(command), { exitCode: 0, output: `ran: ${command}` }) } as unknown as Driver;
     return this.d;
   }
 }
@@ -188,7 +190,7 @@ describe("the person's devices, as if the agent ran on them", () => {
   });
 
   it("keeps the home folder's walls", async () => {
-    expect((await call("device_read", { device: "Mac mini", path: "/etc/hosts" })).text).toMatch(/Only files in your home folder/);
+    expect((await call("device_read", { device: "Mac mini", path: process.execPath })).text).toMatch(/Only files in your home folder/);
   });
 
   it("answers at once for a device that's asleep, without asking anyone", async () => {

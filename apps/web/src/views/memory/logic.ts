@@ -1,4 +1,4 @@
-import { covers, type AccessRule, type MemoryLevel, type Subject } from "@bubble-ai/core";
+import { atLeast, covers, pathKey, subjectKey, type AccessRule, type MemoryLevel, type Subject } from "@bubble-ai/core";
 
 /** How the Memory page lays out its notes. */
 export type MemoryView = "list" | "folders" | "graph";
@@ -156,9 +156,14 @@ export function fixedFolder(path: string): boolean {
 const inside = (folder: string, path: string) => path.toLowerCase().startsWith(folder.toLowerCase() + "/");
 
 export interface FolderPlan {
-  /** the folder's own access rules (and those on anything in it), to set again under the new name before a note moves; `id`: the old one can go afterwards */
-  rules: { id?: string; path: string; subject: Subject; level: MemoryLevel; startup: boolean }[];
+  /** the folder, and those in it on the way to a note */
+  folders: string[];
+  /** who can see the folder, and the folders in it: set under the new name before a note moves */
+  rules: { path: string; subject: Subject; level: MemoryLevel; startup: boolean }[];
+  /** what's set on a note goes with it on the server */
   moves: { from: string; to: string }[];
+  /** somebody was let in on a note in it by itself */
+  opened: boolean;
   /** why it can't be done, when it can't */
   error?: string;
 }
@@ -168,15 +173,113 @@ export interface FolderPlan {
  * inside it. A rule can write the folder's name another way than the list does ("Strasse", "Straße").
  */
 export function renameFolderPlan(from: string, to: string, notes: { path: string }[], rules: AccessRule[]): FolderPlan {
-  const swap = (p: string) => [to, ...p.split("/").slice(from.split("/").length)].join("/");
-  // notes listed under such another name stay where they are, and the old rules with them
-  const stay = notes.some((n) => covers(from, n.path) && !inside(from, n.path));
+  const depth = from.split("/").length;
+  const swap = (p: string) => [to, ...p.split("/").slice(depth)].join("/");
+  const set = rules.filter((r) => !r.builtin);
+  const inIt = set.filter((r) => covers(from, r.path));
+  const moves = notes.filter((n) => inside(from, n.path)).map((n) => ({ from: n.path, to: swap(n.path) }));
+  const on = (r: AccessRule) => moves.some((m) => pathKey(m.from) === pathKey(r.path));
   const plan: FolderPlan = {
-    rules: rules.filter((r) => !r.builtin && covers(from, r.path)).map((r) => ({ id: stay ? undefined : r.id, path: swap(r.path), subject: r.subject, level: r.level, startup: !!r.startup })),
-    moves: notes.filter((n) => inside(from, n.path)).map((n) => ({ from: n.path, to: swap(n.path) })),
+    folders: [...new Set(moves.flatMap((m) => m.from.split("/").slice(depth).map((_, i) => m.from.split("/").slice(0, depth + i).join("/"))))],
+    // a rule on a note that's gone stays where its old versions are; a folder can be called "site.md" too
+    rules: inIt.filter((r) => !r.path.toLowerCase().endsWith(".md") || (!on(r) && moves.some((m) => covers(r.path, m.from)))).map((r) => ({ path: swap(r.path), subject: r.subject, level: r.level, startup: !!r.startup })),
+    moves,
+    opened: inIt.some((r) => r.level !== "none" && on(r)),
   };
-  if (to.toLowerCase() !== from.toLowerCase() && notes.some((n) => inside(to, n.path))) plan.error = `There is already a folder called ${to.split("/").pop()}`;
+  if (covers(from, to)) return plan;
+  const name = to.split("/").pop();
+  // what closed an earlier folder by that name still does, for its old versions: what's open now would be closed there
+  const closes = (r: AccessRule, path = r.path) => r.level === "none" && `${pathKey(path)}\n${subjectKey(r.subject)}`;
+  const closed = new Set(inIt.map((r) => closes(r, swap(r.path))));
+  if (notes.some((n) => inside(to, n.path))) plan.error = `There is already a folder called ${name}`;
+  else if (set.some((r) => closes(r) && !closed.has(closes(r)) && moves.some((m) => covers(to, r.path) && covers(r.path, m.to)))) plan.error = `An earlier folder called ${name} was closed to some people. Pick another name, or close this one to them first.`;
   return plan;
+}
+
+type Call = <T>(method: string, path: string, body?: unknown) => Promise<T>;
+type CallError = Error & { status?: number };
+
+/**
+ * Rename a folder on the server (`call` is the page's api). Who can see it goes to the new name first, so no note ever
+ * sits in a folder more people can see. Returns the notes that didn't move; throws when none did.
+ * `again`: a first try stopped halfway.
+ */
+export async function renameFolder(call: Call, from: string, to: string, again = false): Promise<string[]> {
+  const list = () => call<{ path: string }[]>("GET", "/api/vault/notes");
+  // as it is now: somebody may have closed the folder, or added to it, since the page was opened
+  const [notes, rules] = await Promise.all([list(), call<AccessRule[]>("GET", "/api/access/rules")]);
+  const plan = renameFolderPlan(from, to, notes, rules);
+  if (plan.error && !again) throw new Error(plan.error);
+  const other = !covers(from, to); // more than its capitals
+  const fresh = other && !again;
+  const level = (path: string) => call<{ level: MemoryLevel }>("GET", `/api/access?path=${encodeURIComponent(path)}`).then((r) => r.level);
+  const put = (r: FolderPlan["rules"][number]): Promise<{ id?: string }> =>
+    call<{ id?: string }>("PUT", "/api/access", r).catch((e: CallError) => {
+      // somebody it was opened to may be gone since, or only be a guest now
+      if ("id" in r.subject && r.level !== "none" && e.status === 404) return {};
+      if (r.subject.kind === "user" && atLeast(r.level, "edit") && e.status === 400) return put({ ...r, level: "read" });
+      throw e;
+    });
+  const ids: string[] = [];
+  const undo = async () => {
+    if (fresh) for (const id of ids) await call("DELETE", `/api/access/${id}`).catch(() => {});
+  };
+  try {
+    // a folder they can't open is closed in a way they aren't told of, and what they can open in it would come out open
+    for (const folder of other ? plan.folders : [])
+      await level(folder).catch((e: CallError) => {
+        throw e.status === 403 ? new Error("part of this folder is closed to you. Ask an owner to rename it.") : e;
+      });
+    // whom a note in it is open to goes along, and whom an earlier folder by that name was open to comes off
+    const theirs = plan.opened || (fresh && rules.some((r) => !r.builtin && r.level !== "none" && covers(to, r.path)));
+    if (other && theirs && (await level(to)) !== "manage") throw new Error(`you can't change who has access to ${to}`);
+    if (fresh) await freeFolder(call, to);
+    for (const r of plan.rules) {
+      if (again && r.level !== "none") continue; // the first try did, and it may have been closed to them since
+      const { id } = await put(r);
+      if (id) ids.push(id);
+    }
+  } catch (e) {
+    await undo();
+    throw new Error(`Nothing moved: ${(e as Error).message}`);
+  }
+  // every note gets its turn: one that fails doesn't stop the rest
+  let stuck: string[] = [];
+  let why = "";
+  for (const move of plan.moves) {
+    try {
+      await call("POST", "/api/vault/move", { ...move, folder: true });
+    } catch (e) {
+      stuck.push(move.from);
+      why ||= (e as Error).message;
+    }
+  }
+  if (stuck.length) {
+    // one may have moved all the same: only the answer got lost, or git couldn't save it at once
+    const now = await list().catch(() => null);
+    if (now) stuck = stuck.filter((p) => now.some((n) => n.path === p));
+    if (now && fresh && stuck.length === plan.moves.length && !now.some((n) => covers(to, n.path))) {
+      await undo();
+      throw new Error(`${leftBehind("Not moved", stuck)}. ${why}`);
+    }
+  }
+  if (other && !stuck.length) await freeFolder(call, from).catch(() => {});
+  return stuck;
+}
+
+/**
+ * Nothing is in a folder any more, or not yet: what let somebody in comes off its name, or the next folder called that
+ * would be open to them. What closes it stays, for the old versions and for a note somebody saved there meanwhile.
+ * Throws when not all of it came off.
+ */
+export async function freeFolder(call: Call, folder: string): Promise<void> {
+  let failed: CallError | undefined;
+  for (const r of await call<AccessRule[]>("GET", "/api/access/rules"))
+    if (r.id && r.level !== "none" && covers(folder, r.path))
+      await call("DELETE", `/api/access/${r.id}`).catch((e: CallError) => {
+        if (e.status !== 404) failed ??= e;
+      });
+  if (failed) throw failed;
 }
 
 /** A folder's new path when only its own name changes. */
