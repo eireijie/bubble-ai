@@ -392,6 +392,49 @@ describe("files", () => {
     }
   });
 
+  it("stay with the same people when the server starts again", async () => {
+    const old = await fs.mkdtemp(path.join(os.tmpdir(), "wisp-not-yours-again-"));
+    try {
+      const first = await buildHub({ dataDir: old, setupCode: false });
+      let on = first.app;
+      const at = async (method: "GET" | "POST" | "DELETE", url: string, token: string | null, payload?: any, headers: Record<string, string> = {}) => {
+        const r = await on.inject({ method, url, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers }, ...(payload === undefined ? {} : { payload }) });
+        return { status: r.statusCode, data: /json/.test(String(r.headers["content-type"])) ? r.json() : null };
+      };
+      const { token } = (await at("POST", "/api/setup", null, { email: "o@example.com", name: "Owner", password: "password123", features: "everything" })).data;
+      const joins = async (name: string) => (await at("POST", "/api/invites/accept", null, { code: (await at("POST", "/api/invites", token, { role: "member" })).data.code, email: `${name}@example.com`, name, password: "password123" })).data.token as string;
+      const [dora, emil] = [await joins("dora"), await joins("emil")];
+      const id = (await at("GET", "/api/me", dora)).data.user.id;
+      const bot = async (handle: string) => {
+        const a = (await at("POST", "/api/agents", token, { handle, name: handle, harness: "custom" })).data;
+        return { id: a.id as string, token: issueToken(first.hub.store.db, "agent", a.id, a.workspaceId, "test") };
+      };
+      const [atlas, bolt] = [await bot("atlas"), await bot("bolt")];
+      const put = async (who: string, name: string, more: Record<string, string> = {}) => (await at("POST", "/api/files", who, Buffer.from(name), { "content-type": "application/octet-stream", "x-filename": name, "x-mime-type": "image/jpeg", ...more })).data.id as string;
+      // a private team's file that somebody there sends on isn't theirs to share, and the team goes; then a lesson left halfway, one that's taken back, and one for another agent
+      const me = (await at("GET", "/api/me", token)).data;
+      const room = (name: string, isPrivate: boolean) => makeRoom(first.hub, { workspaceId: me.workspace.id, userId: me.user.id }, { name, private: isPrivate, members: [{ kind: "user", id }] }).data;
+      const [team, open] = [room("payroll", true), room("everybody", false)];
+      const files = [await put(token, "salaries.jpg", { "x-channel-id": team.id })];
+      expect((await at("POST", `/api/channels/${open.id}/messages`, dora, { body: "look", fileIds: files })).status).toBe(200);
+      await at("DELETE", `/api/channels/${team.id}`, token);
+      const teach = async (agentId: string, imageFileId: string) => (await at("POST", "/api/routines/teach", dora, { agentId, name: "File expenses", durationMs: 1, steps: [{ at: 0, kind: "click", x: 1, y: 1, imageFileId }] })).status;
+      files.push(await put(dora, "step-1.jpg"), await put(dora, "step-1.jpg"), await put(dora, "step-1.jpg"));
+      expect([await teach(atlas.id, files[2]), await teach(bolt.id, files[3])]).toEqual([200, 200]);
+      const seen = () => Promise.all([token, dora, emil, atlas.token, bolt.token].map(async (who) => (await Promise.all(files.map((f) => at("GET", `/api/files/${f}`, who)))).map((r) => r.status)));
+      const before = await seen();
+      expect(before).toEqual([[200, 200, 200, 200], [404, 200, 200, 200], [404, 404, 404, 404], [404, 404, 200, 404], [404, 404, 404, 200]]);
+      await on.close();
+      for (let i = 0; i < 2; i++) {
+        on = (await buildHub({ dataDir: old, setupCode: false })).app;
+        expect(await seen()).toEqual(before);
+        await on.close();
+      }
+    } finally {
+      await fs.rm(old, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  });
+
   it("sent to two chats can be opened in both, and in the other one when the first is deleted", async () => {
     const room = (who: Person) => makeRoom(hub, { workspaceId: wsId, userId: ben.id }, { name: `pair-${++n}`, private: true, members: [{ kind: "user", id: who.id }] }).data;
     const [withCleo, withGuest] = [room(cleo), room(guest)];
@@ -605,6 +648,35 @@ describe("a chat that works on somebody's computer", () => {
     expect(hub.store.messages(t.room.id)).toHaveLength(said);
   });
 
+  it("lets it go on where its agent lives by now, also when that person can't open the chat", async () => {
+    const t = await onDansLaptop("taken out");
+    t.laptop.connect();
+    const run = await asks(owner, t.room.id, `@${t.agent.handle} four`);
+    await vi.waitFor(() => expect(t.laptop.got("run")).toEqual([run]), 5000);
+    await ok("PATCH", `/api/agents/${t.agent.id}`, owner, { nodeId: t.laptop.id });
+    await t.lose();
+    expect([hub.store.run(run)!.status, t.laptop.got("cancel")]).toEqual(["running", []]);
+    t.laptop.say({ type: "run_done", runId: run, finalText: "Here you go." });
+    expect(hub.store.messages(t.room.id).at(-1)!.body).toBe("Here you go.");
+  });
+
+  it("goes on where its agent lives when that computer is removed, with what waited there", async () => {
+    for (const how of ["while it answers", "while it's off"]) {
+      const [server, laptop] = [await computer(owner), await computer(owner)];
+      const agent = await newAgent({ nodeId: server.id });
+      const dm = await ok("POST", `/api/dm/${agent.id}`, owner);
+      server.connect();
+      if (how === "while it answers") laptop.connect();
+      moveChat(agent, dm.id, laptop);
+      const one = await asks(owner, dm.id, "one");
+      if (how === "while it answers") await vi.waitFor(() => expect(laptop.got("run"), how).toEqual([one]), 5000);
+      const two = how === "while it answers" ? await asks(owner, dm.id, "two") : one;
+      expect([hub.store.run(two)!.status, server.got("run")], how).toEqual(["queued", []]);
+      await ok("DELETE", `/api/nodes/${laptop.id}`, owner);
+      await vi.waitFor(() => expect(server.got("run"), how).toEqual([two]), 5000);
+    }
+  });
+
   it("isn't moved to one whose person can't open it, also with a yes they were asked for before", async () => {
     const t = await onDansLaptop("taken out");
     // (with the agent at home, writing)
@@ -774,12 +846,20 @@ describe("what goes on in a chat somebody can't open", () => {
     const dm = await ok("POST", `/api/dm/${worker.id}`, ben);
     const run = await asks(ben, dm.id, "How much does Ann earn?");
     // (what a sort decided says what it was about, and so may an error)
-    hub.store.db.prepare("UPDATE runs SET status = 'running', kind = 'triage', note = 'no: Ann earns 200k', error = 'Ann earns 200k' WHERE id = ?").run(run);
+    hub.store.db.prepare("UPDATE runs SET status = 'running', kind = 'triage', note = 'no: Ann earns 200k', error = 'Ann earns `200k`\nin all' WHERE id = ?").run(run);
     const listed = async (who: { token: string }) => JSON.stringify(((await ok("GET", `/api/agents/${worker.id}/runs`, who)) as { id: string }[]).find((r) => r.id === run));
     for (const who of [owner, ben]) expect(await listed(who)).toContain("200k");
     for (const who of [cleo, guest]) expect(await listed(who)).toMatch(/^(?!.*(200k|Ann)).*"status":"running"/);
     expect([(await call("POST", `/api/runs/${run}/cancel`, cleo)).status, (await call("POST", `/api/runs/${run}/cancel`, guest)).status, hub.store.run(run)!.status]).toEqual([404, 403, "running"]);
     expect([await ok("POST", `/api/runs/${run}/cancel`, ben), hub.store.run(run)!.status]).toEqual([{ ok: true }, "cancelled"]);
+    // (why it failed is also put in plain words, from the same text)
+    hub.store.db.prepare("UPDATE runs SET status = 'failed', error = 'Ann earns `200k`\nin all' WHERE id = ?").run(run);
+    expect(await listed(ben)).toMatch(/"hint":"[^"]*200k/);
+    for (const who of [cleo, guest]) expect(await listed(who)).toMatch(/^(?!.*(200k|Ann)).*"status":"failed"/);
+    // an owner still hears it once the chat is gone, nobody else does
+    hub.store.deleteChannel(dm.id);
+    expect(await listed(owner)).toContain("200k");
+    for (const who of [ben, cleo, guest]) expect(await listed(who)).not.toContain("200k");
   });
 
   it("its routines are not theirs to see, run, change or make", async () => {

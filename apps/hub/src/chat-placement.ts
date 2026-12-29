@@ -117,7 +117,7 @@ export class ChatPlacements {
       for (const { id } of there) this.hub.stopOn(r.node_id, id);
       for (const { id } of ids) this.hub.dispatchRun(id);
     }
-    const left = this.hub.onMovedChats().filter((r) => store.channel(r.channelId)?.workspaceId === workspaceId && !this.opens(r.nodeId, r.channelId));
+    const left = this.hub.onMovedChats().filter((r) => store.agent(r.agentId)?.nodeId !== r.nodeId && store.channel(r.channelId)?.workspaceId === workspaceId && !this.opens(r.nodeId, r.channelId));
     for (const r of left) this.hub.stopOn(r.nodeId, r.id);
     if (stray.length || left.length) this.hub.connections.recheck(workspaceId);
   }

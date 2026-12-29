@@ -1323,17 +1323,19 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // runs in a DM the caller isn't part of show as runs, but not where or what was said
     return store.agentRuns(agent.id, limit).map((r) => {
       const hidden = !channelVisible(c, r.channelId);
-      const note = hidden ? null : r.note;
+      // (an owner sees every chat, so to them it's only hidden once it was deleted)
+      const told = !hidden || c.viewer.role === "owner";
+      const [note, error] = told ? [r.note, r.error] : [null, null];
       return {
         ...r,
         note,
-        error: hidden ? null : r.error,
+        error,
         channelName: hidden ? null : r.channelName,
         // a background check has no message behind it, so it's named for what it is
         // a sort is named for what it is too, with what it decided ("no: a small edit")
         trigger: r.kind === "background" ? `Background check · ${agent.name}` : r.kind === "memory" ? `Saving to memory · ${agent.name}` : r.kind === "triage" ? `Sorting what changed · ${agent.name}${note ? ` (${note})` : ""}` : hidden ? null : (r.trigger?.slice(0, 280) ?? null),
         // a failure in plain words when it's a known one (the harness needs signing in on its device), with times on the reader's clock
-        hint: r.status === "failed" && r.error ? (hub.explainFailure(agent, r.error, viewerId) !== r.error ? hub.explainFailure(agent, r.error, viewerId) : null) : null,
+        hint: r.status === "failed" && error ? (hub.explainFailure(agent, error, viewerId) !== error ? hub.explainFailure(agent, error, viewerId) : null) : null,
       };
     });
   });
@@ -2055,6 +2057,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (store.nodes(c.workspaceId).length === 1)
       for (const a of store.agentsOnNode(node.id)) store.updateAgent(a.id, { settings: { ...a.settings, waitsForDevice: true } });
     store.deleteNode(node.id);
+    // chats that worked there go on where their agent lives
+    for (const a of store.agents(c.workspaceId)) hub.dispatchQueued(a.id);
     hub.broadcast(c.workspaceId, { type: "agents_changed" });
     return { ok: true };
   });

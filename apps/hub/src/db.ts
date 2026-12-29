@@ -553,9 +553,9 @@ export const SEND_FILE = `INSERT OR IGNORE INTO file_chats (file_id, channel_id)
 
 /**
  * The chats a file was sent in, besides the one it was put up in (files.channel_id): people there may open it. Each start
- * adds what was sent since the start before (at first, everything), for messages an older version saved in between, which
- * doesn't keep this: files in messages, and the screenshots of a task somebody taught, which go with the chat where they
- * handed it over.
+ * adds what was sent since the last message that was seen to (Store.filesSentUpto; at first, everything), which are those
+ * an older version saved in between: files in messages, and the screenshots of a task somebody taught, which go with the
+ * chat where they handed it over.
  */
 function rememberFileChats(db: Database.Database) {
   db.transaction(() => {
@@ -573,7 +573,7 @@ function rememberFileChats(db: Database.Database) {
     const sent: string[][] = [];
     const lessons: { channel: string; by: string; at: string; type: string }[] = [];
     // (the first desktop apps handed a taught task over as a routine, in the person's own chat with the agent)
-    const rows = db.prepare(`SELECT channel_id, author_kind, author_id, parts_json, created_at FROM messages WHERE created_at >= ? AND (parts_json LIKE '%"type":"file"%' OR parts_json LIKE '%"type":"lesson"%'
+    const rows = db.prepare(`SELECT channel_id, author_kind, author_id, parts_json, created_at FROM messages WHERE created_at > ? AND (parts_json LIKE '%"type":"file"%' OR parts_json LIKE '%"type":"lesson"%'
       OR (parts_json LIKE '%"type":"routine"%' AND channel_id IN (SELECT id FROM channels WHERE kind = 'dm'))) ORDER BY created_at`);
     for (const m of rows.iterate(since) as Iterable<{ channel_id: string; author_kind: string; author_id: string; parts_json: string; created_at: string }>)
       for (const p of JSON.parse(m.parts_json) as { type: string; fileId?: string }[]) {
@@ -582,7 +582,7 @@ function rememberFileChats(db: Database.Database) {
       }
     for (const s of sent) add.run(...s);
     // (they're put up one by one, right before the lesson is handed over)
-    const shots = db.prepare("SELECT id, uploader_id AS by, created_at AS at FROM files WHERE created_at >= ? AND channel_id IS NULL AND uploader_kind = 'user' AND name GLOB 'step-[0-9]*.jpg'");
+    const shots = db.prepare("SELECT id, uploader_id AS by, created_at AS at FROM files WHERE created_at > ? AND channel_id IS NULL AND uploader_kind = 'user' AND name GLOB 'step-[0-9]*.jpg'");
     for (const f of lessons.length ? (shots.all(since) as { id: string; by: string; at: string }[]) : []) {
       const next = lessons.filter((l) => l.by === f.by && l.at >= f.at && Date.parse(l.at) - Date.parse(f.at) < 30 * 60_000);
       const lesson = next.find((l) => l.type === "lesson") ?? next[0];

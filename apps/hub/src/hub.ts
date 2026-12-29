@@ -1367,10 +1367,10 @@ export class Hub {
     });
 
   /** Replies going on right now on a computer their chat was moved to, also when it moved on since. */
-  onMovedChats(): { id: string; channelId: string; nodeId: string }[] {
+  onMovedChats(): { id: string; agentId: string; channelId: string; nodeId: string }[] {
     return [...this.givenTo].flatMap(([id, on]) => {
       const run = on.moved ? this.store.run(id) : undefined;
-      return run?.status === "running" ? [{ id, channelId: run.channelId, nodeId: on.nodeId }] : [];
+      return run?.status === "running" ? [{ id, agentId: run.agentId, channelId: run.channelId, nodeId: on.nodeId }] : [];
     });
   }
 
@@ -2217,6 +2217,7 @@ export class Hub {
   private sendFiles(parts: MessagePart[], channelId: string, by: Actor, onBehalfOf: string | null) {
     const senders: Actor[] = [by, ...(by.kind === "agent" && onBehalfOf ? [{ kind: "user" as const, id: onBehalfOf }] : [])];
     for (const p of parts) if (p.type === "file") for (const s of senders) this.store.sendFile(p.fileId, channelId, s);
+    this.store.filesSentUpto();
   }
 
   /** The chat an agent is answering in with this file, while it's still at it. */

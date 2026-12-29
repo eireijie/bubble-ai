@@ -1426,6 +1426,11 @@ export class Store {
     this.db.prepare(SEND_FILE).run(channelId, fileId, by.kind, by.id);
   }
 
+  /** What was sent until now is taken care of (rememberFileChats in db.ts adds what comes after, from a version that doesn't do this). */
+  filesSentUpto() {
+    this.db.prepare("UPDATE file_chats_upto SET at = ?").run(now());
+  }
+
   /** The chats a file was sent in, besides the one it was put up in. */
   fileChats(fileId: string): string[] {
     return (this.db.prepare("SELECT channel_id AS id FROM file_chats WHERE file_id = ?").all(fileId) as { id: string }[]).map((r) => r.id);
