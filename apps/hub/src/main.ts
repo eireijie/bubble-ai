@@ -3,10 +3,11 @@ import { migrateHomes, migrateDataDir, defaultHubDataDir } from "../../node/src/
 import { envVar, channel } from "@bubble-ai/core";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { RESTART_CODE, underKeeper, watchForUpdates } from "@bubble-ai/update";
+import { RESTART_CODE, leaveOldKeeper, underKeeper, watchForUpdates } from "@bubble-ai/update";
 import { advertiseWisp } from "./discovery.ts";
 import { buildHub } from "./app.ts";
 
+leaveOldKeeper();
 const here = path.dirname(fileURLToPath(import.meta.url));
 const home = migrateHomes({ home: os.homedir(), log: console.log });
 const dataDir = path.resolve(migrateDataDir(envVar("DATA_DIR") ?? envVar("DEFAULT_DATA_DIR") ?? defaultHubDataDir(home.dir, undefined, console.log), console.log));
