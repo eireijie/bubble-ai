@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, realpathSync, renameSync, watch as watchDir, type FSWatcher } from "node:fs";
+import { existsSync, readFileSync, realpathSync, renameSync, unlinkSync, watch as watchDir, writeFileSync, type FSWatcher } from "node:fs";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -58,6 +58,11 @@ export interface SearchHit {
   path: string;
   title: string;
   snippet: string;
+}
+
+/** Asked right before a note is saved, with nothing left to wait for; it stops the save by throwing. */
+export interface SaveChecks {
+  before?: () => void;
 }
 
 /** What an agent hears back after saving: notes on the same idea, and names it could link. */
@@ -278,29 +283,50 @@ export class Vault {
   /** Called before a note is made (the hub looks at whom an earlier one by its name was open to); by default nothing happens. */
   making: (path: string, author: CommitAuthor) => Promise<void> | void = () => {};
 
-  async write(rel: string, content: string, author: CommitAuthor, message?: string): Promise<NoteMeta> {
+  /**
+   * Save a note. Another one may be given its name while this waits, so two things can be asked once nothing is left to
+   * wait for: `before`, which stops it by throwing, and that the note still is what `was` was (null: not there), or it
+   * throws ChangedMeanwhile.
+   */
+  async write(rel: string, content: string, author: CommitAuthor, message?: string, opts: SaveChecks & { was?: Pick<Note, "content"> | null } = {}): Promise<NoteMeta> {
     content = this.redact(content);
     const p = notePath(rel);
     const abs = this.resolve(p);
     return this.saving([p], async () => {
       if (!existsSync(abs) && !this.listed(p)) await this.making(p, author);
       await fs.mkdir(path.dirname(abs), { recursive: true });
-      await fs.writeFile(abs, content, "utf8");
+      opts.before?.();
+      if (opts.was !== undefined && (existsSync(abs) ? readFileSync(abs, "utf8") : null) !== (opts.was?.content ?? null)) throw new ChangedMeanwhile(p);
+      writeFileSync(abs, content, "utf8");
       const meta = this.indexNote(p, content, Date.now());
       await this.commit([p], author, message ?? `Update ${p}`);
       return meta;
     });
   }
 
-  async append(rel: string, text: string, author: CommitAuthor): Promise<NoteMeta> {
-    let existing = "";
-    try {
-      existing = (await this.read(rel)).content;
-    } catch (e) {
-      if (!(e instanceof VaultError && e.status === 404)) throw e;
+  /** Add to a note, or make it. When it changes meanwhile, it's added to what's there by then. */
+  async append(rel: string, text: string, author: CommitAuthor, opts: SaveChecks = {}): Promise<NoteMeta> {
+    const p = notePath(rel);
+    for (;;) {
+      const was = await this.find(p);
+      const said = was?.content ?? "";
+      const content = `${said}${said && !said.endsWith("\n") ? "\n" : ""}${text}${text.endsWith("\n") ? "" : "\n"}`;
+      const saved = await this.write(p, content, author, `Append to ${p}`, { ...opts, was }).catch(unlessChanged);
+      if (saved) return saved;
     }
-    const sep = existing && !existing.endsWith("\n") ? "\n" : "";
-    return this.write(rel, existing + sep + text + (text.endsWith("\n") ? "" : "\n"), author, `Append to ${notePath(rel)}`);
+  }
+
+  /** A note, or null when it isn't there. */
+  private find(p: string): Promise<Note | null> {
+    return this.read(p).catch((e) => {
+      if (e instanceof VaultError && e.status === 404) return null;
+      throw e;
+    });
+  }
+
+  /** Whether there's a note at that path on the disk now. */
+  has(rel: string): boolean {
+    return existsSync(this.resolve(notePath(rel)));
   }
 
   /**
@@ -310,26 +336,26 @@ export class Vault {
    * keeps the graph tidy: a new note that repeats an existing one is refused (409, naming the
    * note to update), and a note that links to nothing gets a "Related:" line to its closest notes.
    * That line is there for everyone who reads the note: `nameable` says which notes it may name.
+   * With `guard`, a new note doesn't replace one that was given its name meanwhile. `before`: as in write().
    */
   async save(
     rel: string,
     text: string,
     author: CommitAuthor,
-    opts: { append?: boolean; message?: string; fill?: boolean; allow?: (path: string) => boolean; nameable?: (path: string) => boolean; today?: string; guard?: boolean } = {},
+    opts: { append?: boolean; message?: string; fill?: boolean; allow?: (path: string) => boolean; nameable?: (path: string) => boolean; today?: string; guard?: boolean } & SaveChecks = {},
   ): Promise<NoteMeta & SaveHints> {
     const p = notePath(rel);
-    const old = await this.read(p).catch((e) => {
-      if (e instanceof VaultError && e.status === 404) return null;
-      throw e;
-    });
-    let content = text;
-    if (opts.append && old) content = old.content + (old.content.endsWith("\n") ? "" : "\n") + text;
-    if (opts.append && !content.endsWith("\n")) content += "\n";
-    if (opts.fill !== false) {
-      const today = opts.today ?? new Date().toISOString().slice(0, 10);
+    let old = await this.find(p);
+    const today = opts.today ?? new Date().toISOString().slice(0, 10);
+    const whole = () => {
+      let content = text;
+      if (opts.append && old) content = old.content + (old.content.endsWith("\n") ? "" : "\n") + text;
+      if (opts.append && !content.endsWith("\n")) content += "\n";
+      if (opts.fill === false) return content;
       const was = (k: string) => (typeof old?.frontmatter[k] === "string" ? (old.frontmatter[k] as string) : null);
-      content = fillFrontmatter(content, { type: was("type") ?? guessType(p), created: was("created") ?? today, updated: today });
-    }
+      return fillFrontmatter(content, { type: was("type") ?? guessType(p), created: was("created") ?? today, updated: today });
+    };
+    let content = whole();
     const found = await this.scoredHints(p, opts.append ? text : content, opts.allow);
     if (opts.guard && !old && !opts.append) {
       const same = found.similar.find((s) => s.body >= DUPLICATE_SCORE || (s.sameTitle && s.body >= 0.5));
@@ -341,7 +367,14 @@ export class Vault {
       linked = found.links([...found.linkable, ...found.similar.map((s) => s.path)], opts.nameable).slice(0, AUTO_LINKS);
       if (linked.length) content = `${content.replace(/\s+$/, "")}\n\nRelated: ${linked.join(", ")}\n`;
     }
-    const meta = await this.write(p, content, author, opts.message ?? (opts.append ? `Append to ${p}` : undefined));
+    const save = () => this.write(p, content, author, opts.message ?? (opts.append ? `Append to ${p}` : undefined), { before: opts.before, was: opts.append || (opts.guard && !old) ? old : undefined });
+    let meta = opts.append ? await save().catch(unlessChanged) : await save();
+    while (!meta) {
+      // added to what's there by now
+      old = await this.find(p);
+      content = whole();
+      meta = await save().catch(unlessChanged);
+    }
     const hints: SaveHints = { similar: found.similar.slice(0, 3).map(({ path, title }) => ({ path, title })), linkable: found.links(found.linkable).slice(0, LINKABLE).filter((l) => !linked.includes(l)) };
     return { ...meta, ...hints, ...(linked.length ? { linked } : {}) };
   }
@@ -400,6 +433,8 @@ export class Vault {
       }
     }
     similar.sort((a, b) => b.score - a.score);
+    // by the rules there are now that they're read
+    const still = similar.filter((s) => readable(s.path));
 
     const linked = new Set(parsed.links);
     const plain = withoutCode(parsed.body).replace(/!?\[\[[^\]]*\]\]/g, " ").toLowerCase();
@@ -413,14 +448,14 @@ export class Vault {
     }
     named.sort((a, b) => b.weight - a.weight);
 
-    return { similar, linkable: named.map((n) => n.path), links };
+    return { similar: still, linkable: named.map((n) => n.path), links };
   }
 
   async remove(rel: string, author: CommitAuthor): Promise<void> {
     const p = notePath(rel);
     await this.saving([p], async () => {
       try {
-        await fs.unlink(this.resolve(p));
+        unlinkSync(this.resolve(p));
       } catch {
         throw new VaultError("note not found", 404);
       }
@@ -468,21 +503,9 @@ export class Vault {
     const newTarget = (target: string) => (!target.includes("/") && !nameTaken ? name : b.replace(/\.md$/i, ""));
     const relinkIn = (content: string, src: string, srcAfter: string) => rewriteLinks(content, (t) => (needsRelink(t, src, srcAfter) ? newTarget(t) : null));
 
-    const edits: { path: string; content: string }[] = [];
-    const notRelinked: string[] = [];
-    for (const n of all) {
-      if (n.path === stored || !n.links.some((t) => needsRelink(t, n.path, n.path))) continue;
-      if (opts.relink && !opts.relink(n.path)) {
-        notRelinked.push(n.path);
-        continue;
-      }
-      const old = await this.read(n.path).catch(() => null);
-      if (!old) continue;
-      const content = relinkIn(old.content, n.path, n.path);
-      if (content !== old.content) edits.push({ path: n.path, content });
-    }
-    const moved = relinkIn(note.content, stored, b);
-    return this.saving([a, b, ...edits.map((e) => e.path)], async () => {
+    const linking = all.filter((n) => n.path !== stored && n.links.some((t) => needsRelink(t, n.path, n.path))).map((n) => n.path);
+    const may = (p: string) => !opts.relink || opts.relink(p);
+    return this.saving([a, b, ...linking.filter(may)], async () => {
       await fs.mkdir(path.dirname(this.resolve(b)), { recursive: true });
       free(); // somebody else may have taken the name meanwhile
       let there = false;
@@ -498,8 +521,37 @@ export class Vault {
         if (there) renameSync(this.resolve(b), this.resolve(a));
         throw e;
       }
-      if (moved !== note.content) await fs.writeFile(this.resolve(b), moved, "utf8");
-      for (const e of edits) await fs.writeFile(this.resolve(e.path), e.content, "utf8");
+      // links are changed in what a note says by now, reading and writing it in one go: somebody may have added to it
+      const relink = (p: string, was: string) => {
+        const text = readFileSync(this.resolve(p), "utf8");
+        const content = relinkIn(text, was, p);
+        try {
+          if (content !== text) writeFileSync(this.resolve(p), content, "utf8");
+        } catch (e) {
+          // a full disk can leave it cut short
+          if (this.has(p) && readFileSync(this.resolve(p), "utf8") !== text) writeFileSync(this.resolve(p), text, "utf8");
+          throw e;
+        }
+        return { path: p, content, changed: content !== text };
+      };
+      let moved = note.content;
+      try {
+        moved = relink(b, stored).content;
+      } catch {
+        // its links to itself stay as they were: the note has moved all the same
+      }
+      const edits: { path: string; content: string }[] = [];
+      const notRelinked: string[] = [];
+      for (const p of linking) {
+        if (!may(p)) notRelinked.push(p);
+        else if (this.has(p))
+          try {
+            const { changed, ...edit } = relink(p, p);
+            if (changed) edits.push(edit);
+          } catch {
+            notRelinked.push(p); // it can't be read or saved: the note has moved all the same
+          }
+      }
       const now = Date.now();
       this.unindex(stored);
       const meta = this.indexNote(b, moved, now);
@@ -584,7 +636,9 @@ export class Vault {
       }
     }
     unlinked.sort((a, b) => b.hits - a.hits || a.path.localeCompare(b.path));
-    return { linked, unlinked: unlinked.slice(0, MENTION_NOTES).map(({ hits: _, ...m }) => m) };
+    // by the rules there are now that they're read
+    const still = (m: Mention) => !allow || allow(m.path);
+    return { linked: linked.filter(still), unlinked: unlinked.filter(still).slice(0, MENTION_NOTES).map(({ hits: _, ...m }) => m) };
   }
 
   /**
@@ -593,8 +647,15 @@ export class Vault {
    * is the target's file name or title and links there as typed, else [[shortest link|text]].
    * Throws 409 when there is no such mention. `see`: as in move().
    */
-  async linkMention(rel: string, target: string, author: CommitAuthor, see?: (path: string) => boolean): Promise<NoteMeta> {
+  async linkMention(rel: string, target: string, author: CommitAuthor, see?: (path: string) => boolean, opts: SaveChecks = {}): Promise<NoteMeta> {
     const p = notePath(rel);
+    for (;;) {
+      const saved = await this.linkOnce(p, target, author, see, opts).catch(unlessChanged);
+      if (saved) return saved;
+    }
+  }
+
+  private async linkOnce(p: string, target: string, author: CommitAuthor, see: ((path: string) => boolean) | undefined, opts: SaveChecks): Promise<NoteMeta> {
     const all = this.list(see);
     const to = all.find((n) => n.path.toLowerCase() === notePath(target).toLowerCase());
     if (!to) throw new VaultError("note not found", 404);
@@ -614,7 +675,7 @@ export class Vault {
     const wiki = named && resolve(text, p) === to.path && !/[[\]|#^]/.test(text) ? `[[${text}]]` : `[[${link}|${text}]]`;
     const content = note.content.slice(0, fm + at) + wiki + note.content.slice(fm + at + len);
     // by the words in the note, not the title of the other one: whoever reads this note may not know that
-    return this.write(p, content, author, `Make "${text}" a link`);
+    return this.write(p, content, author, `Make "${text}" a link`, { ...opts, was: note });
   }
 
   /** A note's text without its front matter, or null when it can't be read. */
@@ -1248,6 +1309,16 @@ export class VaultError extends Error {
     super(message);
   }
 }
+/** A note was made or changed between reading it and saving it. */
+export class ChangedMeanwhile extends VaultError {
+  constructor(p: string) {
+    super(`${p} has changed meanwhile. Read it, then save yours again.`, 409);
+  }
+}
+/** For saves that are tried again with what's there by then. */
+export const unlessChanged = (e: unknown): undefined => {
+  if (!(e instanceof ChangedMeanwhile)) throw e;
+};
 
 type Row = { path: string; title: string; tags: string; updated_at: number };
 

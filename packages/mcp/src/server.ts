@@ -415,7 +415,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
       const a = vaultPath(from);
       const b = to.endsWith("/") ? vaultPath(to) + a.split("/").pop() : vaultPath(to);
       const r = await client.moveNote(a, b);
-      const lines = [`Moved ${a} to ${r.path}.`, r.relinked.length ? `Updated links in: ${r.relinked.join(", ")}` : "", r.notRelinked.length ? `Links in these still use the old name (you can't edit them): ${r.notRelinked.join(", ")}` : ""];
+      const lines = [`Moved ${a} to ${r.path}.`, r.relinked.length ? `Updated links in: ${r.relinked.join(", ")}` : "", r.notRelinked.length ? `Links in these still use the old name (they couldn't be changed): ${r.notRelinked.join(", ")}` : ""];
       return text(lines.filter(Boolean).join("\n"));
     }),
   );

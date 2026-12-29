@@ -58,8 +58,7 @@ export class AgentMemory {
     const teams = this.store.teams(agent.workspaceId);
     const viewer = this.access.agentViewer(agent, teams);
     const rules = this.access.rules(agent.workspaceId);
-    const check = accessChecker(viewer, rules);
-    const readable = (p: string) => atLeast(check(p).level, "read");
+    const readable = this.access.may(agent.workspaceId, viewer, "read");
     const shown = new Set<string>([soulPath(agent.id).toLowerCase()]);
     const vault = this.vaultOf(agent.workspaceId);
 
@@ -69,7 +68,7 @@ export class AgentMemory {
 
     const handed = await this.handedSection(agent, teams, vault, readable, shown);
 
-    const pinned = await this.startupNotes(vault, vault.list((p) => readable(p) && startupRules(viewer, rules).some((r) => covers(r.path, p))).map((n) => n.path));
+    const pinned = await this.startupNotes(vault, vault.list((p) => readable(p) && startupRules(viewer, rules).some((r) => covers(r.path, p))).map((n) => n.path), readable);
     for (const p of pinned.paths) shown.add(p.toLowerCase());
 
     const mine = await this.teamSection(agent, teams, shown, readable);
@@ -102,7 +101,7 @@ export class AgentMemory {
   private async handedSection(agent: Agent, teams: Team[], vault: Vault, readable: (p: string) => boolean, shown: Set<string>): Promise<string> {
     const read = this.store.handoffsRead(agent.id);
     const waiting = vault.ofType("handoff", (p) => readable(p) && !read.has(p.toLowerCase())).slice(0, HANDOFF_SCAN);
-    const lines: string[] = [];
+    const found: { path: string; line: string }[] = [];
     for (const h of waiting) {
       const note = await vault.read(h.path).catch(() => null);
       const to = note?.frontmatter.to;
@@ -110,18 +109,19 @@ export class AgentMemory {
       const from = typeof note.frontmatter.from === "string" ? note.frontmatter.from : "someone";
       if (from.replace(/^@/, "").toLowerCase() === agent.handle.toLowerCase()) continue; // its own, to a team it's on
       const gist = stripFrontmatter(note.content).replace(/^#\s+.*$/m, "").replace(/\s+/g, " ").trim();
-      lines.push(`- ${h.path}: ${h.title} (from ${from}, ${new Date(h.updatedAt).toISOString().slice(0, 10)})${gist ? ` — ${gist.length > HANDOFF_GIST ? gist.slice(0, HANDOFF_GIST) + "…" : gist}` : ""}`);
-      if (lines.length <= HANDOFF_SHOWN) shown.add(h.path.toLowerCase());
+      found.push({ path: h.path, line: `- ${h.path}: ${h.title} (from ${from}, ${new Date(h.updatedAt).toISOString().slice(0, 10)})${gist ? ` — ${gist.length > HANDOFF_GIST ? gist.slice(0, HANDOFF_GIST) + "…" : gist}` : ""}` });
     }
+    // by the rules there are now that they're read
+    const lines = found.filter((h) => readable(h.path));
     if (!lines.length) return "";
+    for (const h of lines.slice(0, HANDOFF_SHOWN)) shown.add(h.path.toLowerCase());
     const more = lines.length > HANDOFF_SHOWN ? `\n…and ${lines.length - HANDOFF_SHOWN} more.` : "";
-    return `## Handed to you\nOther agents passed these on for you. Open each with memory_read; it leaves this list once you have.\n${lines.slice(0, HANDOFF_SHOWN).join("\n")}${more}`;
+    return `## Handed to you\nOther agents passed these on for you. Open each with memory_read; it leaves this list once you have.\n${lines.slice(0, HANDOFF_SHOWN).map((h) => h.line).join("\n")}${more}`;
   }
 
   /** Notes people pinned for this agent, within a size budget. */
-  private async startupNotes(vault: Vault, paths: string[]): Promise<{ text: string; paths: string[] }> {
-    const shown: string[] = [];
-    const used: string[] = [];
+  private async startupNotes(vault: Vault, paths: string[], readable: (p: string) => boolean): Promise<{ text: string; paths: string[] }> {
+    const used: { path: string; text: string }[] = [];
     let budget = STARTUP_CHARS;
     for (const p of paths) {
       let body: string;
@@ -133,12 +133,13 @@ export class AgentMemory {
       if (body.length > NOTE_CHARS) body = body.slice(0, NOTE_CHARS) + "\n…(cut off here; memory_read has the rest)";
       if (body.length > budget) break;
       budget -= body.length;
-      shown.push(`### ${p}\n${body}`);
-      used.push(p);
+      used.push({ path: p, text: `### ${p}\n${body}` });
     }
-    const rest = paths.slice(used.length);
-    const text = [...shown, rest.length ? `Also loaded for you but not shown (read them with memory_read when relevant): ${rest.join(", ")}` : ""].filter(Boolean).join("\n\n");
-    return { text, paths: used };
+    const rest = paths.slice(used.length).filter(readable);
+    // as above
+    const shown = used.filter((n) => readable(n.path));
+    const text = [...shown.map((n) => n.text), rest.length ? `Also loaded for you but not shown (read them with memory_read when relevant): ${rest.join(", ")}` : ""].filter(Boolean).join("\n\n");
+    return { text, paths: shown.map((n) => n.path) };
   }
 
   private handle = (agentId: string | null) => (agentId ? `@${this.store.agent(agentId)?.handle ?? "unknown"}` : "none");
@@ -147,6 +148,7 @@ export class AgentMemory {
     if (!readable(path)) return "";
     try {
       const body = stripFrontmatter((await this.vaultOf(workspaceId).read(path)).content);
+      if (!readable(path)) return "";
       return body.length > chars ? body.slice(0, chars) + "…" : body;
     } catch {
       return "";
