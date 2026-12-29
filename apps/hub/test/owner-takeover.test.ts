@@ -10,7 +10,7 @@ import type { Hub } from "../src/hub.ts";
 
 let dir: string, base: string, hub: Hub, close: () => Promise<void>, ws: string, ownerId: string, stolen: string;
 const own = { ownPassword: "password123" };
-const asks = { status: 403, data: { needsPassword: true } };
+const asks = { status: 403, data: { needsPassword: "true" } };
 const api = async (method: string, url: string, body?: unknown, token: string | null = stolen) => {
   const res = await fetch(base + url, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body !== undefined ? { "content-type": "application/json" } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: res.status, data: (await res.json().catch(() => null)) as any };
@@ -88,6 +88,11 @@ describe("with an owner's stolen sign-in", () => {
     const sam = person("member");
     expect((await api("POST", `/api/members/${sam.id}/password`, { password: "the-thiefs-1" })).status).toBe(200);
     expect(await api("PATCH", `/api/members/${sam.id}`, { role: "owner" })).toMatchObject(asks);
+  });
+
+  it("hears so in a way the iPhone app can read, which takes only text", async () => {
+    for (const r of [await api("PATCH", "/api/me", { email: "thief@example.com" }), await api("POST", "/api/me/password", { current: "a-guess-1", next: "the-thiefs-1" })])
+      expect([r.status, Object.values(r.data).map((v) => typeof v)]).toEqual([403, ["string", "string"]]);
   });
 
   it("gets ten guesses at the password in all, and signing the real owner in again ends the wait", async () => {

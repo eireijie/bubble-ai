@@ -25,7 +25,7 @@ describe("your own password again", () => {
 
   it("knows from the hub when it's wanted", async () => {
     vi.stubGlobal("localStorage", { getItem: () => null });
-    vi.stubGlobal("fetch", async () => ({ ok: false, status: 403, statusText: "", text: async () => JSON.stringify({ error: "Anything about owners needs your password.", needsPassword: true }) }));
+    vi.stubGlobal("fetch", async () => ({ ok: false, status: 403, statusText: "", text: async () => JSON.stringify({ error: "Anything about owners needs your password.", needsPassword: "true" }) }));
     await expect(api("PATCH", "/api/members/x", { role: "owner" })).rejects.toMatchObject({ status: 403, needsPassword: true });
     vi.unstubAllGlobals();
   });

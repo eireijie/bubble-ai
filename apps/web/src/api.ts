@@ -57,7 +57,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown,
     setToken(null);
     location.reload();
   }
-  if (!res.ok) throw new ApiError(data?.error ?? res.statusText, res.status, typeof data?.details === "string" ? data.details : null, data?.needsPassword === true);
+  if (!res.ok) throw new ApiError(data?.error ?? res.statusText, res.status, typeof data?.details === "string" ? data.details : null, !!data?.needsPassword);
   return data as T;
 }
 

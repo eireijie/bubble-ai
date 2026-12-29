@@ -8,6 +8,9 @@ import type { Store } from "./store.ts";
  * ago they signed in doesn't count here: a thief may be quick.
  */
 
+/** Tells the web app to ask. As text: the iPhone app reads a refusal only when everything in it is. */
+const WANTED = { needsPassword: "true" };
+
 const TRIES = 10;
 const TRIES_WINDOW_MS = 15 * 60_000;
 
@@ -28,11 +31,11 @@ export class Proof {
   byPassword(reply: FastifyReply, userId: string, password: string | undefined, ask: string): boolean {
     const recent = (this.wrong.get(userId) ?? []).filter((t) => Date.now() - t < TRIES_WINDOW_MS);
     if (recent.length >= TRIES) return void reply.code(429).send({ error: "too many attempts, try again in a few minutes" }), false;
-    if (!password) return void reply.code(403).send({ error: ask, needsPassword: true }), false;
+    if (!password) return void reply.code(403).send({ error: ask, ...WANTED }), false;
     const hash = this.store.passwordHash(userId);
     if (!hash || !verifyPassword(password, hash)) {
       this.wrong.set(userId, [...recent, Date.now()]);
-      return void reply.code(403).send({ error: "That password isn't right.", needsPassword: true }), false;
+      return void reply.code(403).send({ error: "That password isn't right.", ...WANTED }), false;
     }
     this.wrong.delete(userId);
     return true;
