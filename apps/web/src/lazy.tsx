@@ -14,19 +14,32 @@ export type LazyView<P> = ComponentType<P> & { preload(): Promise<void> };
 const all: (() => Promise<void>)[] = [];
 
 export function lazyView<P extends object>(load: () => Promise<ComponentType<P>>): LazyView<P> {
-  let Loaded: ComponentType<P> | null = null;
-  let loading: Promise<ComponentType<P>> | null = null;
-  const start = () =>
-    (loading ??= load().then(
-      (C) => (Loaded = C),
+  // React's use() reads a promise that carries status/value synchronously. Marking it ourselves
+  // means a view that was already preloaded never suspends, and View below calls use() on every
+  // render (a component that suspended in use() must call it again when it comes back).
+  type Tracked = Promise<ComponentType<P>> & { status?: "pending" | "fulfilled" | "rejected"; value?: ComponentType<P>; reason?: unknown };
+  let loading: Tracked | null = null;
+  const start = (): Tracked => {
+    if (loading) return loading;
+    const p: Tracked = load().then(
+      (C) => {
+        p.status = "fulfilled";
+        p.value = C;
+        return C;
+      },
       (e) => {
         // a file that didn't arrive (offline, or the hub was updated under this tab) can be asked for again
-        loading = null;
+        p.status = "rejected";
+        p.reason = e;
+        if (loading === p) loading = null;
         throw e;
       },
-    ));
+    );
+    p.status = "pending";
+    return (loading = p);
+  };
   function View(props: P) {
-    const C = Loaded ?? use(start());
+    const C = use(start() as Promise<ComponentType<P>>);
     return <C {...props} />;
   }
   const preload = () => start().then(() => {}, () => {});
