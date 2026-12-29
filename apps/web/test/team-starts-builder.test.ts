@@ -74,4 +74,14 @@ describe("ways to start", () => {
     expect(t.steps!.map((s) => s.id)).toEqual([first]);
     expect(stepById(t, first)!.inputs ?? []).toEqual([]);
   });
+
+  it("a web link added where one was removed asks for an address of its own, though it gets the same id", () => {
+    const one = addStart(addStep(emptyTeam(), "agent", {}, agents, "opus").team, "hook");
+    // as it comes back from the hub: with its secret, or without one when it ended
+    for (const hookToken of ["secret", undefined]) {
+      const saved = { ...one.team, steps: one.team.steps!.map((s) => (s.id === one.id ? { ...s, hookToken } : s)) };
+      const again = addStart(removingStep(saved, one.id), "hook");
+      expect([again.id, stepById(again.team, again.id)!.hookToken]).toEqual([one.id, ""]);
+    }
+  });
 });

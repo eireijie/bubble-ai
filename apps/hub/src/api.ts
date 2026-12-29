@@ -29,6 +29,7 @@ import {
   pickReviewer,
   teamChain,
   teamProblem,
+  teamsBelow,
   teamShrinkProblem,
   teamSizeProblem,
   chartFromSteps,
@@ -46,6 +47,7 @@ import {
   type TeamStep,
   type AccessRule,
   type Actor,
+  type Channel,
   type ChannelTeam,
   type Decision,
   OwnRemoteDesktop,
@@ -67,8 +69,9 @@ import { VaultError, mentions as namesIn, notePath } from "@bubble-ai/vault";
 import { handedTo } from "./memory.ts";
 import { MEMORY_KINDS } from "./profile.ts";
 import { MAX_ROUNDS } from "./discussions.ts";
-import { bearer, hashPassword, issueToken, resolveToken, revokeSubjectTokens, revokeToken, verifyPassword, type Principal } from "./auth.ts";
+import { bearer, hashPassword, issueToken, resolveToken, revokeHarnessTokens, revokeSubjectTokens, revokeToken, verifyPassword, type Principal } from "./auth.ts";
 import type { Hub } from "./hub.ts";
+import type { FileRecord } from "./store.ts";
 import { HARNESS, registerComputerApi } from "./api-computers.ts";
 import { AGENT_TOKEN_TTL_MS } from "./db.ts";
 import { guestMessage } from "./guest-computers.ts";
@@ -108,7 +111,7 @@ import { registerOnboardingApi } from "./api-onboarding.ts";
 import { workspaceFeatures } from "./features.ts";
 import type { SetupCode } from "./setup-code.ts";
 import { VM_SIZES, computerDefaults } from "./policy.ts";
-import { CHAT_BACKGROUND, backgroundFileIds, backgroundProblem, lookPhotoProblem, photoHere } from "./chat-background.ts";
+import { CHAT_BACKGROUND, backgroundFileIds, backgroundProblem, lookPhotoProblem, photoHere, sharedPictures } from "./chat-background.ts";
 
 /** Why an agent's save was refused for holding a secret (Bubble AI never keeps passwords; logins go through the person's password manager). */
 const NO_SECRETS = "Memory can't hold passwords, keys, tokens or card numbers. Write where the secret lives instead (\"the API key is in the GitHub connected app\").";
@@ -121,6 +124,9 @@ export interface Caller {
   /** agents: the run their device says the call is from (x-wisp-run) */
   run?: unknown;
 }
+
+/** The files with these ids, or undefined once it has answered that the caller can't send one of them. */
+export type FilesNamed = (c: Caller, ids: string[], reply: FastifyReply) => FileRecord[] | undefined;
 
 const HANDLE = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/, "lowercase letters, digits and dashes; must start with a letter");
 /** A team's name as the person typed it ("Release crew"): one line, no ":" (chats with an agent use it), not starting with # or @. Older names are slugs, which still fit. */
@@ -418,6 +424,45 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     return ch;
   }
 
+  /**
+   * Which files this caller may open, for one request. A file is for whoever sees a chat it's in. One in no chat (not
+   * sent yet, or its chat was deleted) is for whoever put it up and the owners, but for the pictures everybody is shown.
+   */
+  function filesFor(c: Caller): (f: FileRecord | undefined) => f is FileRecord {
+    const chats = new Map<string, boolean>();
+    const sees = (channelId: string) => {
+      let v = chats.get(channelId);
+      if (v === undefined) chats.set(channelId, (v = !!channelVisible(c, channelId)));
+      return v;
+    };
+    let pictures: Set<string> | undefined;
+    // what goes with a task is there for the agent that got it, as long as it's in that chat; what comes back is for the
+    // one that gave it, also from chats it hands work into without being there: the other agent's own with the person,
+    // and a team that reports to it
+    let below: Set<string> | undefined;
+    const handsInto = (channelId: string) => store.channel(channelId)?.kind === "dm" || (below ??= new Set(teamsBelow(c.actor.id, store.teams(c.workspaceId)).map((t) => t.channelId))).has(channelId);
+    let tasks: Set<string> | undefined;
+    const ofTasks = () => (tasks ??= new Set(store.filesOfTasks(c.actor.id).filter((t) => sees(t.channelId) || (t.back && handsInto(t.channelId))).map((t) => t.fileId)));
+    return (f): f is FileRecord => {
+      if (!f || f.workspaceId !== c.workspaceId) return false;
+      if (f.channelId ? sees(f.channelId) : (f.uploaderKind === c.actor.kind && f.uploaderId === c.actor.id) || (c.actor.kind === "user" && c.viewer.role === "owner")) return true;
+      if (store.fileChats(f.id).some(sees)) return true;
+      if (c.actor.kind === "agent" && ofTasks().has(f.id)) return true;
+      if (f.channelId) return false;
+      // one an agent sends goes with the answer it's still working on
+      const answering = hub.sendingIn(f.id);
+      return (!!answering && sees(answering)) || (pictures ??= sharedPictures(store, c.workspaceId)).has(f.id);
+    };
+  }
+  /** The files these ids name. Nobody passes on what they can't open, and it's said, so nothing goes out without its file. */
+  const filesNamed: FilesNamed = (c, ids, reply) => {
+    const may = filesFor(c);
+    const files = ids.map((id) => store.file(id)).filter(may);
+    if (files.length === ids.length) return files;
+    const missing = ids.filter((id) => !files.some((f) => f.id === id));
+    return void reply.code(404).send({ error: `There's no file ${missing.join(", ")} you can send.` });
+  };
+
   // the setup answers are between the agent and the person it asked, so they stay on the hub; only
   // where and when its first chat started (and its hello) go out, for the first chat's extras
   const agentView = (a: NonNullable<ReturnType<typeof store.agent>>) => {
@@ -525,6 +570,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       return reply.code(401).send({ error: "wrong email or password" });
     }
     failures.delete(key);
+    hub.proof.itsThem(u.id);
     // back into the organization they used last (their latest sign-in), else the first they joined
     const ws = (db
       .prepare(
@@ -606,6 +652,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const body = parse(z.object({ email: z.string().email(), name: z.string().min(1), password: z.string().min(8), role: z.enum(["member", "guest", "owner"]).default("member") }), req.body, reply);
     if (!body) return;
     if (store.userByEmail(body.email)) return reply.code(409).send({ error: "email already registered" });
+    if (body.role === "owner" && !hub.proof.forOwners(req, reply, c.actor.id)) return;
     const u = store.createUser(body.email, body.name, hashPassword(body.password));
     store.addMember(c.workspaceId, u.id, body.role);
     const general = store.channelByName(c.workspaceId, "general");
@@ -614,6 +661,13 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   });
 
   // --- channels & messages ----------------------------------------------------
+
+  /** A chat as this caller gets it. Whoever has a team's web link can start the team, which guests can't, so it isn't sent to them. */
+  const chatFor = (c: Caller, ch: Channel): Channel => {
+    const team = ch.settings.team;
+    if (!team?.steps || c.viewer.role !== "guest") return ch;
+    return { ...ch, settings: { ...ch.settings, team: { ...team, steps: team.steps.map(({ hookToken: _, ...s }) => s) } } };
+  };
 
   /** Channels you can see, with membership, member counts and (for people) unread state. DMs only if you're in them. */
   app.get("/api/channels", async (req, reply) => {
@@ -634,7 +688,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // a DM with an agent: whether it waits on you, and what the agent will come back to next
     const loops = c.actor.kind === "user" ? hub.loops.chatList(c.actor.id, list.filter((ch) => ch.kind === "dm").map((ch) => ch.id)) : null;
     return list.map((ch) => ({
-      ...ch,
+      ...chatFor(c, ch),
       ...(loops && ch.kind === "dm" ? loops(ch.id) : { loop: null, next: null }),
       last: lasts[ch.id] ?? null,
       joined: mine.has(ch.id),
@@ -814,7 +868,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   /**
    * A team's starts (schedules, app starts, web links) run for whoever last set them up: new or
    * changed ones become this caller's, the rest stay whose they were. A web link keeps the secret
-   * the hub gave it; an app can only ask for a new one (by sending ""), never choose it.
+   * the hub gave it; an app can only ask for a new one (by sending ""), never choose it. One that
+   * ended (TeamStarts.endLinks) stays so until somebody asks for a new one.
    */
   const stampSchedules = <T extends z.infer<typeof CHANNEL_TEAM>>(c: Caller, team: T, before?: ChannelTeam | null): T => {
     if (!team.steps?.some((s) => isStartKind(s.kind))) return team;
@@ -831,8 +886,10 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
         const same = was && on && was.watchService === s.watchService && [...(was.watchKinds ?? [])].sort().join(",") === [...(s.watchKinds ?? [])].sort().join(",");
         return { ...s, scheduledBy: same ? (was.scheduledBy ?? null) : me };
       }
-      const fresh = s.hookToken === "" || !was?.hookToken;
-      return { ...s, hookToken: fresh ? newHookToken() : was.hookToken, scheduledBy: was && on && !fresh ? (was.scheduledBy ?? null) : me };
+      const fresh = s.hookToken === "" || !was;
+      // whoever switches it on is who it runs for; its secret stays with whoever that was made for
+      const hookBy = fresh ? requesterOf(c) : !was.hookToken ? undefined : was.hookBy !== undefined ? was.hookBy : (was.scheduledBy ?? null);
+      return { ...s, hookToken: fresh ? newHookToken() : was.hookToken, hookBy, scheduledBy: was && on && !fresh ? (was.scheduledBy ?? null) : me };
     });
     return { ...team, steps };
   };
@@ -920,13 +977,13 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
         y: 0,
       });
     }
-    // the new steps get the team's schedules: the ones given, else the ones it has, at the new first steps
+    // the new steps get the team's starts, at the new first steps: its app starts and web links, and the schedules given, else the ones it has
     const firsts = startSteps(steps).map((s) => s.id);
-    const schedules: TeamStep[] = (
-      body.schedules?.map((s, i): TeamStep => ({ id: `schedule-${i + 1}`, roleId: "", kind: "schedule", action: "", next: null, schedule: s.cron, timezone: s.timezone ?? "UTC", prompt: s.ask, enabled: true, x: 0, y: 0 })) ??
-      (current?.steps ?? []).filter((s) => isStartKind(s.kind))
-    ).map((s) => ({ ...s, inputs: [], next: firsts[0] ?? null, nexts: firsts }));
-    return { team: stampSchedules(c, withChart({ ...(current ?? { nodes: [], edges: [] }), roles, steps: layoutSteps([...schedules, ...steps]) }), current) };
+    const had = (current?.steps ?? []).filter((s) => isStartKind(s.kind) && !(body.schedules && s.kind === "schedule"));
+    const free = Array.from({ length: 10 + had.length }, (_, i) => `schedule-${i + 1}`).filter((id) => !had.some((s) => s.id === id));
+    const given = (body.schedules ?? []).map((s, i): TeamStep => ({ id: free[i], roleId: "", kind: "schedule", action: "", next: null, schedule: s.cron, timezone: s.timezone ?? "UTC", prompt: s.ask, enabled: true, x: 0, y: 0 }));
+    const starts = [...given, ...had].map((s) => ({ ...s, inputs: [], next: firsts[0] ?? null, nexts: firsts }));
+    return { team: stampSchedules(c, withChart({ ...(current ?? { nodes: [], edges: [] }), roles, steps: layoutSteps([...starts, ...steps]) }), current) };
   };
   /** #general stays public, so everyone in the workspace can still find it. It can be archived or deleted like any other channel. */
   const protectedReason = (_c: Caller, ch: { id: string; name: string }, what: string) => (ch.name === "general" ? `#general can't be ${what}: everyone in the workspace lands there` : null);
@@ -1247,7 +1304,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!q) return { channels: [], agents: [], messages: [], notes: [] };
     const lower = q.toLowerCase().replace(/^[#@]/, "");
     const visible = store.channels(c.workspaceId).filter((ch) => channelVisible(c, ch.id) && (ch.kind === "channel" || store.isMember(ch.id, c.actor)));
-    const channels = visible.filter((ch) => ch.kind === "channel" && (ch.name.includes(lower) || ch.topic.toLowerCase().includes(lower))).slice(0, 8);
+    const channels = visible.filter((ch) => ch.kind === "channel" && (ch.name.includes(lower) || ch.topic.toLowerCase().includes(lower))).slice(0, 8).map((ch) => chatFor(c, ch));
     const agents = store
       .agents(c.workspaceId)
       .filter((a) => a.handle.includes(lower) || a.name.toLowerCase().includes(lower))
@@ -1268,14 +1325,19 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // runs in a DM the caller isn't part of show as runs, but not where or what was said
     return store.agentRuns(agent.id, limit).map((r) => {
       const hidden = !channelVisible(c, r.channelId);
+      // (an owner sees every chat, so to them it's only hidden once it was deleted)
+      const told = !hidden || c.viewer.role === "owner";
+      const [note, error] = told ? [r.note, r.error] : [null, null];
       return {
         ...r,
+        note,
+        error,
         channelName: hidden ? null : r.channelName,
         // a background check has no message behind it, so it's named for what it is
         // a sort is named for what it is too, with what it decided ("no: a small edit")
-        trigger: r.kind === "background" ? `Background check · ${agent.name}` : r.kind === "memory" ? `Saving to memory · ${agent.name}` : r.kind === "triage" ? `Sorting what changed · ${agent.name}${r.note ? ` (${r.note})` : ""}` : hidden ? null : (r.trigger?.slice(0, 280) ?? null),
+        trigger: r.kind === "background" ? `Background check · ${agent.name}` : r.kind === "memory" ? `Saving to memory · ${agent.name}` : r.kind === "triage" ? `Sorting what changed · ${agent.name}${note ? ` (${note})` : ""}` : hidden ? null : (r.trigger?.slice(0, 280) ?? null),
         // a failure in plain words when it's a known one (the harness needs signing in on its device), with times on the reader's clock
-        hint: r.status === "failed" && r.error ? (hub.explainFailure(agent, r.error, viewerId) !== r.error ? hub.explainFailure(agent, r.error, viewerId) : null) : null,
+        hint: r.status === "failed" && error ? (hub.explainFailure(agent, error, viewerId) !== error ? hub.explainFailure(agent, error, viewerId) : null) : null,
       };
     });
   });
@@ -1344,7 +1406,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (ch.archivedAt) return reply.code(409).send({ error: `#${ch.name} is archived; unarchive it to post here` });
     const body = parse(z.object({ body: z.string().max(40_000), voice: z.boolean().optional(), threadId: z.string().nullable().optional(), topLevel: z.boolean().optional(), replyToId: z.string().nullable().optional(), fileIds: z.array(z.string()).max(20).default([]) }), req.body, reply);
     if (!body) return;
-    const files = body.fileIds.map((fid) => store.file(fid)).filter((f) => f && f.workspaceId === c.workspaceId);
+    const files = filesNamed(c, body.fileIds, reply);
+    if (!files) return;
     if (!body.body.trim() && !files.length) return reply.code(400).send({ error: "empty message" });
     // the run an agent posts from: an agent working in a thread of this chat talks in that thread
     // unless it asks for the top, so whoever it asks sees what it's about (and answers there)
@@ -1369,10 +1432,11 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // it once answered another team's request it found while looking around
     if (c.actor.kind === "agent" && !store.isMember(ch.id, c.actor) && db.prepare("SELECT 1 FROM runs WHERE agent_id = ? AND status = 'running' AND kind = 'background' LIMIT 1").get(c.actor.id))
       return reply.code(403).send({ error: `You're on a background check and aren't in #${ch.name}. Tell the person with message_person instead.` });
-    store.addChannelMember(ch.id, c.actor);
+    // an owner who writes in somebody else's chat with an agent doesn't become one of its people
+    if (ch.kind !== "dm") store.addChannelMember(ch.id, c.actor);
     // a file it posts here itself isn't attached to its reply again
-    if (c.actor.kind === "agent" && files.length) hub.detachFromRun(c.actor.id, files.map((f) => f!.id));
-    const posted = hub.postMessage({ channelId: ch.id, threadId, author: c.actor, body: body.body, replyToId, parts: [...files.map((f) => ({ type: "file" as const, fileId: f!.id, name: f!.name })), ...(body.voice ? [{ type: "status" as const, text: "Voice message" }] : [])], hop, onBehalfOf: requesterOf(c) });
+    if (c.actor.kind === "agent" && files.length) hub.detachFromRun(c.actor.id, files.map((f) => f.id));
+    const posted = hub.postMessage({ channelId: ch.id, threadId, author: c.actor, body: body.body, replyToId, parts: [...files.map((f) => ({ type: "file" as const, fileId: f.id, name: f.name })), ...(body.voice ? [{ type: "status" as const, text: "Voice message" }] : [])], hop, onBehalfOf: requesterOf(c) });
     if (from && from.status === "running") hub.runPosted(from.id, posted.id);
     return posted;
   });
@@ -1407,7 +1471,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const c = need(req, reply, { member: true });
     if (!c) return;
     const run = store.run((req.params as { id: string }).id);
-    if (!run || store.agent(run.agentId)?.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "run not found" });
+    if (!run || store.agent(run.agentId)?.workspaceId !== c.workspaceId || !channelVisible(c, run.channelId)) return reply.code(404).send({ error: "run not found" });
     return { ok: hub.cancelRun(run.id) };
   });
 
@@ -1555,11 +1619,11 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!body) return;
     const { useDefaults, greet, ...fields } = body;
     if (body.settings?.background) {
-      const why = backgroundProblem(store, c.workspaceId, body.settings.background);
+      const why = backgroundProblem(store, c.workspaceId, body.settings.background, filesFor(c));
       if (why) return reply.code(400).send({ error: why });
     }
     if (body.settings?.appearance?.photo) {
-      const why = lookPhotoProblem(store, c.workspaceId, body.settings.appearance.photo);
+      const why = lookPhotoProblem(store, c.workspaceId, body.settings.appearance.photo, filesFor(c));
       if (why) return reply.code(400).send({ error: why });
     }
     // set to work without a device by whoever made it: it doesn't wait for one
@@ -1670,11 +1734,11 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (body.settings) delete body.settings.createdBy;
     // its chat background: a photo must be an image uploaded here; null = back to the default
     if (body.settings?.background) {
-      const why = backgroundProblem(store, c.workspaceId, body.settings.background);
+      const why = backgroundProblem(store, c.workspaceId, body.settings.background, filesFor(c));
       if (why) return reply.code(400).send({ error: why });
     }
     if (body.settings?.appearance?.photo) {
-      const why = lookPhotoProblem(store, c.workspaceId, body.settings.appearance.photo);
+      const why = lookPhotoProblem(store, c.workspaceId, body.settings.appearance.photo, filesFor(c));
       if (why) return reply.code(400).send({ error: why });
     }
     // whether it may use someone's own computer is that person's call, device by device
@@ -1955,7 +2019,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (node.ownerId !== c.actor.id && c.viewer.role !== "owner") return reply.code(403).send({ error: "only the person who added this device, or a workspace owner, can connect it" });
     if (hub.isNodeOnline(node.id)) return reply.code(409).send({ error: `${node.name} is connected already` });
     revokeSubjectTokens(db, "node", node.id);
-    return { token: issueToken(db, "node", node.id, c.workspaceId, node.name) };
+    revokeHarnessTokens(db, node.id);
+    return { token: issueToken(db, "node", node.id, c.workspaceId, node.name, c.actor.id) };
   });
 
   /** The device's owner shares it (others can add agents and VMs there) or renames it. */
@@ -1968,7 +2033,11 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const body = parse(z.object({ name: z.string().trim().min(1).max(60), shared: z.boolean(), role: z.enum(["vms", "screen", "headless"]).nullable(), remoteDesktop: OwnRemoteDesktop.nullable() }).partial(), req.body, reply);
     if (!body) return;
     if (body.name !== undefined) store.setNodeName(node.id, body.name);
-    if (body.shared !== undefined) store.setNodeShared(node.id, body.shared);
+    if (body.shared !== undefined) {
+      store.setNodeShared(node.id, body.shared);
+      hub.connections.recheck(c.workspaceId);
+      hub.computers.recheckViews(c.workspaceId);
+    }
     if (body.remoteDesktop !== undefined) store.setNodeRemoteDesktop(node.id, body.remoteDesktop);
     if (body.role !== undefined) store.setNodeRole(node.id, body.role);
     return { ...store.node(node.id), ok: true };
@@ -1981,15 +2050,17 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!node || node.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "node not found" });
     if (node.ownerId !== c.actor.id && c.viewer.role !== "owner") return reply.code(403).send({ error: "only the person who connected this device, or a workspace owner, can remove it" });
     revokeSubjectTokens(db, "node", node.id);
-    db.prepare("DELETE FROM tokens WHERE kind = 'agent' AND label = ?").run(`harness:${node.id}`);
+    revokeHarnessTokens(db, node.id);
     for (const comp of store.computersOnNode(node.id)) await hub.computers.remove(comp);
     // still connected, it would keep running as a device nobody can see, and couldn't be added again
-    hub.disconnectNode(node.id, DEVICE_FORGOTTEN);
+    hub.cutOff(node.id, "was removed", DEVICE_FORGOTTEN);
     // the only device: its agents wait for the next one (this computer added again, say). With others
     // left, where they run now is the person's choice.
     if (store.nodes(c.workspaceId).length === 1)
       for (const a of store.agentsOnNode(node.id)) store.updateAgent(a.id, { settings: { ...a.settings, waitsForDevice: true } });
     store.deleteNode(node.id);
+    // chats that worked there go on where their agent lives
+    for (const a of store.agents(c.workspaceId)) hub.dispatchQueued(a.id);
     hub.broadcast(c.workspaceId, { type: "agents_changed" });
     return { ok: true };
   });
@@ -2028,13 +2099,26 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
 
   // --- tasks ------------------------------------------------------------------
 
+  /**
+   * Which tasks a caller has anything to do with: those in chats they can read (one in someone's DM or a private channel
+   * stays there), and for an agent also the ones it gave or got, and those of teams that report to it.
+   */
+  const tasksOf = (c: Caller) => {
+    let below: Set<string> | undefined;
+    return (t: NonNullable<ReturnType<typeof store.task>>) => {
+      if (!t.channelId || channelVisible(c, t.channelId)) return true;
+      if (c.actor.kind !== "agent") return false;
+      if (t.toAgentId === c.actor.id || t.from.id === c.actor.id) return true;
+      return (below ??= new Set(teamsBelow(c.actor.id, store.teams(c.workspaceId)).map((team) => team.channelId))).has(t.channelId);
+    };
+  };
+
   app.get("/api/tasks", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
     const q = req.query as { agent?: string; status?: string; team?: string };
     const all = store.tasks(c.workspaceId, { agentId: q.agent === "me" && c.actor.kind === "agent" ? c.actor.id : q.agent, status: q.status });
-    // a person sees tasks in channels they can read: one in someone's DM or a private channel stays there
-    const list = c.actor.kind === "user" ? all.filter((t) => !t.channelId || !!channelVisible(c, t.channelId)) : all;
+    const list = all.filter(tasksOf(c));
     return q.team ? list.filter((t) => t.teamId === q.team) : list;
   });
 
@@ -2124,7 +2208,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     }
     // "auto": the workspace's lead, who splits it up; "team:<channel>" or "#channel": that channel team's lead
     const toTeam = body.to.startsWith("team:") ? body.to.slice(5) : body.to.startsWith("#") ? body.to : null;
-    const teamTo = toTeam !== null ? store.teamByName(c.workspaceId, toTeam) : undefined;
+    const named = toTeam !== null ? store.teamByName(c.workspaceId, toTeam) : undefined;
+    // a private one takes work from those who can open it, and from the agents it reports to
+    const teamTo = named && (channelVisible(c, named.channelId) || (c.actor.kind === "agent" && teamChain(named, store.teams(c.workspaceId)).includes(c.actor.id))) ? named : undefined;
     // a team that works in steps takes the work through its steps, not as a task for its lead
     const stepped = teamTo && !body.channelId ? channelVisible(c, teamTo.channelId) : undefined;
     if (stepped && hub.flows.runsSteps(stepped)) {
@@ -2158,8 +2244,10 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
             ? store.dmChannel(c.workspaceId, c.actor.id, target.id)
             : requesterDm(c, target.id);
     if (!ch) return reply.code(404).send({ error: "channel not found" });
+    const files = filesNamed(c, body.fileIds, reply);
+    if (!files) return;
     const threadId = onChart && running?.threadId && store.message(running.threadId)?.channelId === ch.id ? running.threadId : null;
-    const task = delegate({ workspaceId: c.workspaceId, author: c.actor, from: c.actor, target, title: body.title, brief: body.brief, channelId: ch.id, fileIds: body.fileIds, hop: running ? running.hop + 1 : 0, parentId: parent?.id ?? null, threadId, onBehalfOf: requesterOf(c) });
+    const task = delegate({ workspaceId: c.workspaceId, author: c.actor, from: c.actor, target, title: body.title, brief: body.brief, channelId: ch.id, fileIds: files.map((f) => f.id), hop: running ? running.hop + 1 : 0, parentId: parent?.id ?? null, threadId, onBehalfOf: requesterOf(c) });
     // the result comes back where the agent handed the work out (the person's chat with it, its thread), not where the work happens
     if (c.actor.kind === "agent" && running) store.setTaskOrigin(task.id, { channelId: running.channelId, threadId: running.threadId });
     return task;
@@ -2253,7 +2341,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const c = need(req, reply, { notGuest: true });
     if (!c) return;
     const task = store.task((req.params as { id: string }).id);
-    if (!task || task.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "task not found" });
+    if (!task || task.workspaceId !== c.workspaceId || !tasksOf(c)(task)) return reply.code(404).send({ error: "task not found" });
     if (c.actor.kind === "agent" && c.actor.id !== task.toAgentId && c.actor.id !== task.from.id) return reply.code(403).send({ error: "not your task" });
     // verdict: a review step (or a review of a piece) approves the work or sends it back
     const body = parse(z.object({ status: z.enum(["open", "in_progress", "done", "failed"]), result: z.string().max(40_000).optional(), verdict: z.enum(["approved", "changes"]).optional() }), req.body, reply);
@@ -2283,7 +2371,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const c = need(req, reply, { notGuest: true });
     if (!c || c.actor.kind !== "user") return c ? reply.code(403).send({ error: "a person decides this" }) : undefined;
     const task = store.task((req.params as { id: string }).id);
-    if (!task || task.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "That task is gone." });
+    if (!task || task.workspaceId !== c.workspaceId || !tasksOf(c)(task)) return reply.code(404).send({ error: "That task is gone." });
     if (task.status !== "failed") return reply.code(409).send({ error: "This task hasn't failed." });
     if (hub.flows.inFlow(task)) return reply.code(409).send({ error: "This task is part of a team's run. Use Try again in the team's chat." });
     const agent = task.toAgentId ? store.agent(task.toAgentId) : undefined;
@@ -2301,7 +2389,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const c = need(req, reply, { notGuest: true });
     if (!c) return;
     const task = store.task((req.params as { id: string }).id);
-    if (!task || task.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "task not found" });
+    if (!task || task.workspaceId !== c.workspaceId || !tasksOf(c)(task)) return reply.code(404).send({ error: "task not found" });
     if (c.actor.kind === "agent" && c.actor.id !== task.from.id) return reply.code(403).send({ error: "not your task" });
     if (task.status === "done" || task.status === "failed") return reply.code(409).send({ error: "task already finished" });
     if (task.toAgentId && task.channelId && task.threadId) {
@@ -2327,7 +2415,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const c = need(req, reply);
     if (!c) return;
     let task = store.task((req.params as { id: string }).id);
-    if (!task || task.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "task not found" });
+    if (!task || task.workspaceId !== c.workspaceId || (c.actor.kind === "user" && !tasksOf(c)(task))) return reply.code(404).send({ error: "task not found" });
     if (task.reviewOf) task = store.task(task.reviewOf) ?? task;
     const team = task.teamId ? store.team(task.teamId) : undefined;
     if (!task.branch || !team?.repo) return reply.code(400).send({ error: "this task has no branch to merge" });
@@ -2493,7 +2581,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.get("/api/team-templates", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
-    return ownTemplates(c.workspaceId);
+    // (guests don't make teams)
+    return c.viewer.role === "guest" ? [] : ownTemplates(c.workspaceId);
   });
   /** Save a channel's roles and steps as a template (same name replaces it). */
   app.post("/api/team-templates", async (req, reply) => {
@@ -2639,7 +2728,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const team = ch?.settings.team;
     if (!ch || !team?.steps?.some((s) => s.id === stepId && s.kind === "hook")) return reply.code(404).send({ error: "Save the team first, then make a new link." });
     const hookToken = newHookToken();
-    const steps = team.steps.map((s) => (s.id === stepId ? { ...s, hookToken, scheduledBy: c.actor.kind === "user" ? c.actor.id : (s.scheduledBy ?? null) } : s));
+    const steps = team.steps.map((s) => (s.id === stepId ? { ...s, hookToken, hookBy: requesterOf(c), scheduledBy: c.actor.kind === "user" ? c.actor.id : (s.scheduledBy ?? null) } : s));
     store.updateChannel(ch.id, { settings: { ...ch.settings, team: { ...team, steps } } });
     hub.broadcast(c.workspaceId, { type: "channels_changed" });
     return { hookToken, path: `${HOOK_PATH}/${hookToken}` };
@@ -3125,8 +3214,10 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     };
     const agents = store.agents(c.workspaceId);
     const teams = store.teams(c.workspaceId);
-    const roles = teams.flatMap((t) => [...new Set(t.members.map((m) => m.role).filter(Boolean))].map((role) => ({ kind: "role" as const, team: t.name, role })));
-    const kinds: Subject[] = [{ kind: "all_agents" }, ...teams.map((t) => ({ kind: "team" as const, name: t.name })), ...roles, { kind: "members" }, { kind: "guests" }];
+    // a private team, and what its roles are called, is for those who can open it
+    const open = teams.filter((t) => channelVisible(c, t.channelId));
+    const roles = open.flatMap((t) => [...new Set(t.members.map((m) => m.role).filter(Boolean))].map((role) => ({ kind: "role" as const, team: t.name, role })));
+    const kinds: Subject[] = [{ kind: "all_agents" }, ...open.map((t) => ({ kind: "team" as const, name: t.name })), ...roles, { kind: "members" }, { kind: "guests" }];
     const depth = (r: AccessRule) => (r.path ? r.path.split("/").length : 0);
     return {
       path,
@@ -3245,7 +3336,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
     const v = hub.access.agentViewer(agent);
     const canRead = readable(c);
-    const rules = hub.access.rules(c.workspaceId).filter((r) => canRead(r.path));
+    // but for what it has from being in a private team the caller can't open
+    const closed = new Set(store.teams(c.workspaceId).filter((t) => !channelVisible(c, t.channelId)).map((t) => t.name));
+    const rules = hub.access.rules(c.workspaceId).filter((r) => canRead(r.path) && !closed.has(r.subject.kind === "team" ? r.subject.name : r.subject.kind === "role" ? r.subject.team : ""));
     return {
       rules: rules.filter((r) => specificity(v, r.subject) > 0),
       sharedOut: rules.filter((r) => !r.builtin && covers(`agents/${agent.id}`, r.path) && specificity(v, r.subject) === 0),
@@ -3285,18 +3378,17 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const channel = (req.query as { channel?: string }).channel;
     if (channel && !channelVisible(c, channel)) return reply.code(404).send({ error: "channel not found" });
-    // files shared in a DM stay between the people in it
     // chat backgrounds (chat-background.ts) aren't shared files
     const walls = backgroundFileIds(store, c.workspaceId);
-    return store.files(c.workspaceId, channel).filter((f) => (!f.channelId || channelVisible(c, f.channelId)) && !walls.has(f.id));
+    const may = filesFor(c);
+    return store.files(c.workspaceId, channel, (f) => !walls.has(f.id) && may(f));
   });
 
   app.get("/api/files/:id", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
     const f = store.file((req.params as { id: string }).id);
-    if (!f || f.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "file not found" });
-    if (f.channelId && !channelVisible(c, f.channelId)) return reply.code(404).send({ error: "file not found" });
+    if (!filesFor(c)(f)) return reply.code(404).send({ error: "file not found" });
     // The uploader chose this type: only plain media and PDFs show in the browser, and nothing an
     // upload holds may run as part of Bubble AI's page (text/xml, for one, can carry a script).
     const inline = INLINE_FILE.test(f.mime);
@@ -3308,14 +3400,14 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     return reply.send(fs.createReadStream(path.join(opts.filesDir, f.sha256.slice(0, 2), f.sha256)));
   });
 
-  registerComputerApi(app, hub, { need, parse, commitAuthor, agentView, requesterOf, channelVisible, deviceOwnerOf });
-  registerSettingsApi(app, hub, { need, parse, dataDir: opts.dataDir });
+  registerComputerApi(app, hub, { need, parse, commitAuthor, agentView, requesterOf, channelVisible, deviceOwnerOf, filesFor });
+  registerSettingsApi(app, hub, { need, parse, dataDir: opts.dataDir, channelVisible, filesFor });
   registerOrgApi(app, hub, { need, parse });
   registerMemoryStorageApi(app, hub, { need, parse, dataDir: opts.dataDir, started: opts.vault, restart: opts.restart });
   registerConnectorApi(app, hub, { need, parse, commitAuthor, deviceOwnerOf });
   registerModelsApi(app, hub, { need, parse });
   registerVoiceApi(app, hub, { need });
-  registerBackgroundApi(app, hub, { need, parse, requesterOf });
+  registerBackgroundApi(app, hub, { need, parse, requesterOf, filesNamed });
   registerSetupApi(app, hub, { need, parse });
   registerSetupPicksApi(app, hub, { need, parse });
   registerOnboardingApi(app, hub, { need, parse });
@@ -3327,7 +3419,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   registerReachApi(app, hub, { need, parse });
   registerLoginsApi(app, hub, { need, parse, requesterOf });
   registerVaultItemsApi(app, hub, { need, parse, requesterOf });
-  registerStorageApi(app, hub, { need, parse, requesterOf, channelVisible, dataDir: opts.dataDir, filesDir: opts.filesDir });
+  registerStorageApi(app, hub, { need, parse, requesterOf, channelVisible, filesFor, dataDir: opts.dataDir, filesDir: opts.filesDir });
   registerAppleApi(app, hub, { need, parse, requesterOf, dataDir: opts.dataDir });
   registerDeviceAppsApi(app, hub, { need, parse, requesterOf });
   registerTeamDraftApi(app, hub, { need, parse });
@@ -3343,6 +3435,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const ticket = hub.computers.redeem((req.query as { ticket?: string }).ticket, computerId);
     const comp = ticket ? store.computer(computerId) : undefined;
     if (!ticket || !comp || comp.workspaceId !== ticket.workspaceId || ticket.kind !== transport) return socket.close(4401, "unauthorized");
+    hub.computers.trackView(socket, ticket);
     socket.on("close", () => hub.computers.viewerGone(comp, ticket));
     if (transport !== "vnc") hub.computers.addFrameViewer(comp, socket, ticket.userId);
     else if (comp.kind === "orgo") hub.computers.openOrgoRelay(comp, socket);

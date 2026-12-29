@@ -169,6 +169,8 @@ export class Routines {
     ].join("\n");
     await vault.write(recordingPath, recording, WISP, `Recording of "${o.name}" for @${agent.handle}`);
     const channelId = this.hub.store.dmChannel(o.workspaceId, o.userId, agent.id).id;
+    // the agent opens the screenshots while it learns
+    for (const s of o.steps) if (s.imageFileId) this.hub.store.sendFile(s.imageFileId, channelId, { kind: "user", id: o.userId });
     const msg = this.hub.postMessage({
       channelId,
       author: { kind: "user", id: o.userId },

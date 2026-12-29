@@ -486,6 +486,7 @@ export function openDb(file: string): Database.Database {
     }
   }
   db.exec("CREATE INDEX IF NOT EXISTS messages_conversation ON messages(conversation_id, created_at)");
+  rememberFileChats(db);
   // run again until every top-level message has its chat (an upgrade cut short picks up where it stopped)
   if (db.prepare("SELECT 1 FROM messages WHERE thread_id IS NULL AND conversation_id IS NULL LIMIT 1").get()) migrateConversations(db);
   migrateGrants(db);
@@ -498,6 +499,8 @@ export function openDb(file: string): Database.Database {
   migrateLoans(db);
   migrateMentions(db);
   dropOrphanChannelMembers(db);
+  dropTakenBack(db);
+  dropLeftBehind(db);
   expireOldAgentTokens(db);
   reusePrepared(db);
   return db;
@@ -541,6 +544,53 @@ export function migrateMentions(db: Database.Database) {
   })();
 }
 
+/** channel, file, who sends it (kind, id): see Store.sendFile. (What an agent put up in its chat with somebody is theirs to send on.) */
+export const SEND_FILE = `INSERT OR IGNORE INTO file_chats (file_id, channel_id)
+  WITH sent(channel, file, kind, id) AS (VALUES (?, ?, ?, ?))
+  SELECT f.id, c.id FROM sent JOIN files f ON f.id = sent.file JOIN channels c ON c.id = sent.channel AND c.workspace_id = f.workspace_id
+  WHERE f.channel_id IS NOT c.id AND (f.channel_id IS NULL OR (f.uploader_kind = sent.kind AND f.uploader_id = sent.id) OR (f.uploader_kind = 'agent' AND EXISTS (
+    SELECT 1 FROM channels own JOIN channel_members m ON m.channel_id = own.id AND m.member_kind = sent.kind AND m.member_id = sent.id WHERE own.id = f.channel_id AND own.kind = 'dm' AND sent.kind = 'user')))`;
+
+/**
+ * The chats a file was sent in, besides the one it was put up in (files.channel_id): people there may open it. Each start
+ * adds what was sent since the last message that was seen to (Store.filesSentUpto; at first, everything), which are those
+ * an older version saved in between: files in messages, and the screenshots of a task somebody taught, which go with the
+ * chat where they handed it over.
+ */
+function rememberFileChats(db: Database.Database) {
+  db.transaction(() => {
+    db.exec(`CREATE TABLE IF NOT EXISTS file_chats (
+      file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+      PRIMARY KEY (file_id, channel_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS file_chats_channel ON file_chats(channel_id);
+    CREATE TABLE IF NOT EXISTS file_chats_upto (at TEXT NOT NULL);`);
+    const started = new Date().toISOString();
+    const { since } = db.prepare("SELECT COALESCE(MAX(at), '') AS since FROM file_chats_upto").get() as { since: string };
+    db.exec("DELETE FROM file_chats_upto");
+    db.prepare("INSERT INTO file_chats_upto (at) VALUES (?)").run(started);
+    const add = db.prepare(SEND_FILE);
+    const sent: string[][] = [];
+    const lessons: { channel: string; by: string; at: string; type: string }[] = [];
+    // (the first desktop apps handed a taught task over as a routine, in the person's own chat with the agent)
+    const rows = db.prepare(`SELECT channel_id, author_kind, author_id, parts_json, created_at FROM messages WHERE created_at > ? AND (parts_json LIKE '%"type":"file"%' OR parts_json LIKE '%"type":"lesson"%'
+      OR (parts_json LIKE '%"type":"routine"%' AND channel_id IN (SELECT id FROM channels WHERE kind = 'dm'))) ORDER BY created_at`);
+    for (const m of rows.iterate(since) as Iterable<{ channel_id: string; author_kind: string; author_id: string; parts_json: string; created_at: string }>)
+      for (const p of JSON.parse(m.parts_json) as { type: string; fileId?: string }[]) {
+        if (p.type === "file" && p.fileId) sent.push([m.channel_id, p.fileId, m.author_kind, m.author_id]);
+        else if ((p.type === "lesson" || p.type === "routine") && m.author_kind === "user") lessons.push({ channel: m.channel_id, by: m.author_id, at: m.created_at, type: p.type });
+      }
+    for (const s of sent) add.run(...s);
+    // (they're put up one by one, right before the lesson is handed over)
+    const shots = db.prepare("SELECT id, uploader_id AS by, created_at AS at FROM files WHERE created_at > ? AND channel_id IS NULL AND uploader_kind = 'user' AND name GLOB 'step-[0-9]*.jpg'");
+    for (const f of lessons.length ? (shots.all(since) as { id: string; by: string; at: string }[]) : []) {
+      const next = lessons.filter((l) => l.by === f.by && l.at >= f.at && Date.parse(l.at) - Date.parse(f.at) < 30 * 60_000);
+      const lesson = next.find((l) => l.type === "lesson") ?? next[0];
+      if (lesson) add.run(lesson.channel, f.id, "user", f.by);
+    }
+  })();
+}
+
 /** Messages from before chats split after a quiet break: each top-level run of them is split the same way. */
 function migrateConversations(db: Database.Database) {
   const channels = db.prepare("SELECT DISTINCT channel_id AS id FROM messages WHERE thread_id IS NULL AND conversation_id IS NULL").all() as { id: string }[];
@@ -561,13 +611,40 @@ function expireOldAgentTokens(db: Database.Database) {
   db.prepare("UPDATE tokens SET expires_at = ? WHERE kind = 'agent' AND label = 'mcp' AND expires_at IS NULL").run(new Date(Date.now() + AGENT_TOKEN_TTL_MS).toISOString());
 }
 
-/** Deleted agents and removed people used to stay in channel_members, inflating member counts. */
+const owns = (user: string, workspace: string) => `EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = ${user} AND m.workspace_id = ${workspace} AND m.role = 'owner')`;
+
+/** What somebody could only give as an owner ends with that: invites left over from before that was so. */
+function dropTakenBack(db: Database.Database) {
+  db.exec(`UPDATE invites SET revoked = 1 WHERE used_by IS NULL AND revoked = 0 AND NOT ${owns("created_by", "invites.workspace_id")}`);
+}
+
+/**
+ * What runs for somebody, or lets them in, in an organization they aren't in any more: agents' checks and promises, watches
+ * on their apps, keys to its notes. (Somebody who's in no other loses their account, and most of this with it.)
+ */
+export function dropLeftBehind(db: Database.Database) {
+  const gone = (user: string, workspace: string) => `NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = ${user} AND m.workspace_id = ${workspace})`;
+  const home = "(SELECT a.workspace_id FROM agents a WHERE a.id = agent_id)";
+  db.exec(`
+    DELETE FROM background WHERE ${gone("background.user_id", home)};
+    UPDATE followups SET status = 'cancelled' WHERE status = 'pending' AND user_id IS NOT NULL AND ${gone("followups.user_id", home)};
+    DELETE FROM watches WHERE ${gone("watches.user_id", "watches.workspace_id")};
+    DELETE FROM vault_tokens WHERE ${gone("vault_tokens.user_id", "vault_tokens.workspace_id")};
+  `);
+}
+
+/**
+ * Deleted agents and removed people used to stay in channel_members, inflating member counts. And an owner who wrote in
+ * somebody else's chat with an agent became one of its people, for good.
+ */
 function dropOrphanChannelMembers(db: Database.Database) {
   db.exec(`
     DELETE FROM channel_members WHERE member_kind = 'agent' AND NOT EXISTS
       (SELECT 1 FROM agents a JOIN channels c ON c.workspace_id = a.workspace_id WHERE a.id = member_id AND c.id = channel_id);
     DELETE FROM channel_members WHERE member_kind = 'user' AND NOT EXISTS
       (SELECT 1 FROM memberships s JOIN channels c ON c.workspace_id = s.workspace_id WHERE s.user_id = member_id AND c.id = channel_id);
+    DELETE FROM channel_members WHERE member_kind = 'user' AND EXISTS
+      (SELECT 1 FROM channels c WHERE c.id = channel_id AND c.kind = 'dm' AND instr(c.name, 'dm:') = 1 AND instr(c.name, 'dm:' || member_id || ':') != 1);
   `);
 }
 

@@ -107,6 +107,8 @@ export class Computers {
   /** browser VNC sockets by tunnel id, for tunnels through a device */
   private tunnels = new Map<string, { socket: WebSocket; nodeId: string; computerId: string; ready: boolean; queue: Uint8Array[] }>();
   private tickets = new Map<string, Ticket>();
+  /** screens people have open right now, and the ticket each was opened with */
+  private views = new Map<WebSocket, Ticket>();
   private activity = new Map<string, { agentId: string; text: string; at: string }>();
   private lastBroadcast = new Map<string, number>();
   private lastLog = new Map<string, { who: string; text: string; at: number }>();
@@ -781,6 +783,23 @@ export class Computers {
     if (t.expires < Date.now() || t.computerId !== computerId || !c || !this.canSee(c, t.userId)) return null;
     if (t.kind === "vnc" && !this.canUse(c, t.userId)) return null;
     return t;
+  }
+
+  /** Somebody opened a screen with this ticket. */
+  trackView(socket: WebSocket, ticket: Ticket) {
+    this.views.set(socket, ticket);
+    socket.on("close", () => this.views.delete(socket));
+  }
+
+  /** Screens people have open that they may not see any more: their role changed, or a computer isn't shared now. */
+  recheckViews(workspaceId: string) {
+    for (const [socket, ticket] of this.views) {
+      if (ticket.workspaceId !== workspaceId) continue;
+      const c = this.hub.store.computer(ticket.computerId);
+      if (c && (ticket.kind === "vnc" ? this.canUse(c, ticket.userId) : this.canSee(c, ticket.userId))) continue;
+      this.views.delete(socket);
+      socket.close(4403, "forbidden");
+    }
   }
 
   /** The viewer a ticket was for left: what its code opened closes. */

@@ -132,7 +132,9 @@ describe("switching an agent's computer", () => {
   it("to the owner's own laptop sets only its computer: the AI, its sign-in tokens and its chat stay", async () => {
     ada = await owner.request("POST", "/api/agents", { handle: "ada", name: "Ada", harness: "codex", useDefaults: true });
     expect(hub.store.agent(ada.id)!.nodeId).toBe(server);
-    issueToken(hub.store.db, "agent", ada.id, ws, "harness:codex");
+    // (the server's code, and the key it got for her)
+    issueToken(hub.store.db, "node", server, ws);
+    issueToken(hub.store.db, "agent", ada.id, ws, `harness:${server}`);
     const dm = await owner.request("POST", `/api/dm/${ada.id}`);
     await owner.send(dm.id, "remember this");
     const state = await owner.request("PUT", `/api/agents/${ada.id}/computer`, { kind: "device", nodeId: laptop });

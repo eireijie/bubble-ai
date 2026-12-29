@@ -206,6 +206,6 @@ export class Discussions {
 
   broadcast(discussionId: string) {
     const d = this.hub.store.discussion(discussionId);
-    if (d) this.hub.broadcast(d.workspaceId, { type: "discussion", discussion: d });
+    if (d) this.hub.broadcast(d.workspaceId, { type: "discussion", discussion: d }, this.hub.audience(d.channelId));
   }
 }
