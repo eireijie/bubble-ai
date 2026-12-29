@@ -210,3 +210,15 @@ export function underKeeper(): boolean {
   if (!process.listenerCount("disconnect")) process.on("disconnect", () => process.exit(0));
   return true;
 }
+
+/**
+ * An update restarts this program but not its keeper, and one from before bin/typescript.mjs goes on starting it the
+ * old way. A service ends here, once, and its manager starts a new keeper. Not on Windows, where a task that ended may
+ * stay that way.
+ */
+export function leaveOldKeeper(): void {
+  const old = process.execArgv.some((arg) => arg.endsWith("/tsx/dist/loader.mjs"));
+  if (!old || !underKeeper() || !envVar("SERVICE") || process.platform === "win32") return;
+  console.log("[wisp] Bubble AI was updated; starting again with a new keeper");
+  process.exit(1);
+}

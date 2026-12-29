@@ -15,6 +15,8 @@ on:
       - apps/desktop/scripts/after-pack.cjs
       - bin/bundled-node.mjs
       - bin/bundled-git.mjs
+      - bin/typescript.mjs
+      - bin/keeper.mjs
       - apps/desktop/scripts/git-launcher.mjs
       - apps/desktop/scripts/no-git-smoke.mjs
       - packages/vault/src/vault.ts

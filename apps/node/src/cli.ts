@@ -1,4 +1,3 @@
-#!/usr/bin/env -S npx tsx
 import { envVar } from "@bubble-ai/core";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -18,7 +17,7 @@ import { installService, isService, serviceStatus, servicePort, uninstallService
 import { NodeDaemon, fullAccessAtStart, normalizeHubUrl, switchedFullAccess, type NodeConfig } from "./daemon.ts";
 import { expandHome, folderProblem } from "./agent-folders.ts";
 import { findProgram, programPath } from "@bubble-ai/core/src/programs.ts";
-import { REPO_ROOT, RESTART_CODE, checkForUpdate, runUpdate, underKeeper, version, watchForUpdates } from "@bubble-ai/update";
+import { REPO_ROOT, RESTART_CODE, checkForUpdate, leaveOldKeeper, runUpdate, underKeeper, version, watchForUpdates } from "@bubble-ai/update";
 
 import { migrateHomes, defaultHubDataDir } from "./migrate-home.ts";
 import { migrateServices } from "./migrate-services.ts";
@@ -136,6 +135,7 @@ if (values.help || !cmd) {
 } else if (cmd === "service") {
   await service(sub, positionals[2]);
 } else if (cmd === "node" && sub === "start") {
+  leaveOldKeeper();
   migrateServices({ home: os.homedir(), log: console.log });
   if (values.hub && isInviteAddress(values.hub)) {
     await joinWisp({ dir, address: values.hub, name: values.name, service: false });

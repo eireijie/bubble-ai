@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `bubble-ai` CLI: run a hub, or connect a device to one. Runs the TypeScript source through tsx; `bubble-ai node
+// `bubble-ai` CLI: run a hub, or connect a device to one. Runs the TypeScript source; `bubble-ai node
 // start` runs under the keeper so it restarts itself after an update.
 import "./bundled-git.mjs";
 import "./bundled-node.mjs";
@@ -14,7 +14,6 @@ if (cmd === "node" && sub === "start") {
   const { keep } = await import("./keeper.mjs");
   keep(new URL("../apps/hub/src/main.ts", import.meta.url), []);
 } else {
-  const { register } = await import("tsx/esm/api");
-  register();
+  await import("./typescript.mjs");
   await import(cli.href);
 }
