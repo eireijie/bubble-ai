@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check } from "lucide-react";
-import { type AccessRule } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { useStore } from "../store.ts";
 import { go } from "../router.ts";
@@ -43,7 +42,6 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
   const [pickingAs, setPickingAs] = useState(false);
   // owners can look at memory the way one agent sees it
   const [viewAs, setViewAs] = useState<string | null>(null);
-  const [rules, setRules] = useState<AccessRule[]>([]);
   // a note just created here opens straight into editing; the note remounts per path, so the intent lives here
   const pendingEdit = useRef<string | null>(null);
   const meId = useStore((s) => s.me?.user.id);
@@ -55,9 +53,8 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
 
   const refresh = useCallback(async () => {
     const as = viewAs ? `?as=${encodeURIComponent(viewAs)}` : "";
-    const [list, rules, links, all, feed] = await Promise.all([
+    const [list, links, all, feed] = await Promise.all([
       api<NoteMeta[]>("GET", `/api/vault/notes${as}`),
-      api<AccessRule[]>("GET", "/api/access/rules").catch(() => []),
       api<GraphData>("GET", `/api/vault/graph${as}`).catch(() => null),
       viewAs ? api<NoteMeta[]>("GET", "/api/vault/notes").catch(() => null) : Promise.resolve(null),
       // who changed what, newest first
@@ -66,7 +63,6 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
     setNotes(list);
     setEverything(all ?? list);
     setGraph(links);
-    setRules(rules);
     setChanges(feed);
   }, [viewAs]);
   useEffect(() => {
@@ -183,8 +179,6 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
       {folderDialog?.kind === "rename" && (
         <RenameFolderDialog
           path={folderDialog.path}
-          notes={everything ?? []}
-          rules={rules}
           onClose={() => setFolderDialog(null)}
           onChanged={refresh}
           onDone={async (to) => {
@@ -198,7 +192,6 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
         <DeleteFolderDialog
           path={folderDialog.path}
           notes={everything ?? []}
-          rules={rules}
           onClose={() => setFolderDialog(null)}
           onChanged={refresh}
           onDone={async () => {

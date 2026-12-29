@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { Vault } from "@bubble-ai/vault";
+import { Vault, type CommitAuthor } from "@bubble-ai/vault";
 import type { Store } from "./store.ts";
 
 interface Opened {
@@ -20,6 +20,8 @@ export class Vaults {
   private opening = new Map<string, Promise<Vault>>();
   /** What every note is passed through before it's saved: the hub hides known secrets (Hub.redact). */
   redact: (workspaceId: string, text: string) => string = (_ws, t) => t;
+  /** Called before a note is made (see Vault.making): what an earlier one by its name was opened to (Hub.making). */
+  making: (workspaceId: string, path: string, author: CommitAuthor) => Promise<void> | void = () => {};
 
   constructor(
     private dataDir: string,
@@ -28,6 +30,7 @@ export class Vaults {
     private onChange: (workspaceId: string) => void = () => {},
   ) {
     primary.redact = (t) => this.redact(this.primaryWorkspaceId() ?? "", t);
+    primary.making = (p, author) => this.making(this.primaryWorkspaceId() ?? "", p, author);
   }
 
   /** The organization that owns the original vault: the first one made on this hub. */
@@ -69,6 +72,7 @@ export class Vaults {
         db.pragma("journal_mode = WAL");
         const vault = new Vault(path.join(dir, "vault"), db);
         vault.redact = (t) => this.redact(workspaceId, t);
+        vault.making = (p, author) => this.making(workspaceId, p, author);
         try {
           await vault.init();
         } catch (e) {

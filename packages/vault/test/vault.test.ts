@@ -85,6 +85,20 @@ describe("filing notes", () => {
     expect((await vault.read("shared/x.md")).content).toBe("Pricing for Acme");
   });
 
+  it("adds links only to notes it may name there, and goes by those the writer can see", async () => {
+    const text = (title: string) => `# ${title}\n\nThe office espresso machine needs descaling every month.\n`;
+    await vault.write("shared/espresso.md", text("Espresso"), me);
+    await vault.write("shared/hidden.md", "# Hidden", me);
+    const save = (name: string, more: string, nameable?: (p: string) => boolean) => vault.save(`shared/${name}.md`, text(name) + more, me, { guard: true, allow: (p) => p !== "shared/hidden.md", nameable });
+    expect((await save("kitchen", "By the sink.")).linked).toEqual(["[[espresso]]"]);
+    // the writer still hears of it
+    const quiet = await save("pantry", "By the door.", (p) => p === "shared/kitchen.md");
+    expect(quiet.linked).toEqual(["[[kitchen]]"]);
+    expect(quiet.similar.map((s) => s.path)).toContain("shared/espresso.md");
+    // a link to a note they can't see counts for as little as one to none
+    for (const name of ["hidden", "nothing"]) expect((await save(`corner ${name}`, `By the window, see [[${name}]].`)).linked?.length, name).toBeGreaterThan(0);
+  });
+
   it("appends with a header for new notes and hints about the new text only", async () => {
     await vault.write("shared/topics/caching.md", "# Caching\nWhat we cache.", me);
     const r = await vault.save("shared/journal/2026-10-17.md", "- Looked at caching for the API", me, { append: true, today: "2026-10-17" });
@@ -260,6 +274,37 @@ describe("moving a note", () => {
     expect(r.notRelinked).toEqual(["agents/y/links.md"]);
     expect((await vault.read("agents/y/links.md")).content).toBe("[[shared/a]]");
     await expect(vault.move("shared/links.md", "shared/b.md", me)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("goes by the notes the mover can see, whatever else has that name", async () => {
+    const see = (p: string) => !p.startsWith("people/ana/");
+    await vault.write("people/ana/plan.md", "# Hidden", me);
+    await vault.write("work/plan.md", "# Plan", me);
+    // for the mover this link is the one to work/plan.md; the hidden note comes first in the list
+    await vault.write("notes/index.md", "[[plan]]", me);
+    expect(await vault.move("work/plan.md", "work/idea.md", me, { see })).toMatchObject({ relinked: ["notes/index.md"], notRelinked: [] });
+    expect((await vault.read("notes/index.md")).content).toBe("[[idea]]");
+    await vault.move("work/idea.md", "work/plan.md", me, { see });
+    expect((await vault.read("notes/index.md")).content).toBe("[[plan]]");
+    await vault.write("notes/today.md", "about the plan", me);
+    await vault.linkMention("notes/today.md", "work/plan.md", me, see);
+    expect((await vault.read("notes/today.md")).content).toBe("about the [[plan]]");
+  });
+
+  it("has what goes with the renaming done around it, or not at all", async () => {
+    await vault.write("shared/a.md", "a", me);
+    const there = () => vault.list().map((n) => n.path).filter((p) => p !== "shared/Welcome.md");
+    await expect(vault.move("shared/a.md", "shared/b.md", me, { around: () => { throw new Error("no"); } })).rejects.toThrow("no");
+    // the database can be full once the note has its new name
+    await expect(vault.move("shared/a.md", "shared/b.md", me, { around: (rename) => { rename(); throw new Error("full"); } })).rejects.toThrow("full");
+    expect(there()).toEqual(["shared/a.md"]);
+    let calls = 0;
+    await vault.move("shared/a.md", "shared/b.md", me, { around: (rename) => (calls++, rename()) });
+    expect([calls, there()]).toEqual([1, ["shared/b.md"]]);
+    // not called for a name that's taken
+    await vault.write("shared/a.md", "another", me);
+    await expect(vault.move("shared/a.md", "shared/b.md", me, { around: () => calls++ })).rejects.toThrow("already a note");
+    expect(calls).toBe(1);
   });
 
   it("rewrites only real links", () => {
@@ -583,6 +628,90 @@ describe("a note's earlier versions", { timeout: 30_000 }, () => {
     await both("four\n", "four\n");
     git("commit", "-q", "-m", "Both, and the divorce");
     expect((await vault.history("shared/x.md", 50, (p) => p.startsWith("shared/"))).map((e) => e.message)).toEqual(["Update shared/x.md", "Update shared/x.md", "Add shared/x.md"]);
+    // a note that only came in with the merge counts for what a copy of it all would show
+    git("checkout", "-q", "-b", "phone");
+    await both("five\n", "five\n");
+    git("commit", "-q", "-m", "phone");
+    git("checkout", "-q", "-");
+    await vault.write("shared/y.md", "y\n", me);
+    git("merge", "-q", "--no-commit", "phone");
+    await fs.writeFile(path.join(dir, "people/ana/late.md"), "x\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "Both");
+    expect(await vault.pathsEver()).toEqual(expect.arrayContaining(["shared/y.md", "people/ana/late.md"]));
+  });
+
+  it("tell whose a name was before", async () => {
+    const had = () => vault.hadName(["shared/a.md"], "shared/b.md");
+    expect(await vault.hadName([], "shared/b.md")).toEqual({ others: false, last: "nobody" });
+    await vault.write("shared/a.md", "one\n", me);
+    await vault.move("shared/a.md", "shared/b.md", me);
+    expect(await had()).toEqual({ others: false, last: "itself", elsewhere: false });
+    // another note, which is gone again
+    await vault.write("shared/a.md", "two\n", me);
+    await vault.remove("shared/a.md", me);
+    expect(await had()).toEqual({ others: true, last: "another" });
+    await vault.move("shared/b.md", "shared/a.md", me);
+    await vault.move("shared/a.md", "shared/b.md", me);
+    expect(await had()).toEqual({ others: true, last: "itself", elsewhere: false });
+    // by way of a third name it's too long ago to say anything
+    await vault.move("shared/b.md", "shared/b 2.md", me);
+    expect(await vault.hadName(["shared/a.md"], "shared/b 2.md")).toEqual({ others: true, last: "another" });
+    await vault.move("shared/b 2.md", "shared/b.md", me);
+    // one that was gone before this one was made there is another note, also when they read the same
+    await vault.write("shared/pay.md", "last year\n", me);
+    await vault.remove("shared/pay.md", me);
+    await vault.write("shared/pay.md", "last year\n", me);
+    await vault.move("shared/pay.md", "shared/pay 2.md", me);
+    expect(await vault.hadName(["shared/pay.md"], "shared/pay 2.md")).toEqual({ others: true, last: "itself", elsewhere: false });
+    // and so is one it was copied from, which has another name by now
+    const long = Array.from({ length: 9 }, (_, i) => `line ${i}\n`).join("");
+    for (const n of ["plan", "copy"]) await vault.write(`shared/${n}.md`, long, me);
+    await vault.move("shared/plan.md", "shared/old plan.md", me);
+    expect(await vault.hadName(["shared/plan.md"], "shared/copy.md")).toEqual({ others: true, last: "another" });
+    // a commit can hold two notes: one that's renamed and one that links to it, or two that came in together
+    await vault.write("shared/list.md", "last year\n", me);
+    await vault.write("shared/draft.md", "As [[list]].\n", me);
+    expect((await vault.move("shared/list.md", "shared/old list.md", me)).relinked).toEqual(["shared/draft.md"]);
+    expect(await vault.hadName(["shared/list.md"], "shared/draft.md")).toEqual({ others: true, last: "another" });
+    expect(await vault.hadName(["shared/list.md"], "shared/old list.md")).toEqual({ others: false, last: "itself", elsewhere: false });
+    for (const n of ["one", "two"]) await fs.writeFile(path.join(dir, `shared/${n}.md`), `${n}\n`);
+    await vault.syncFromDisk();
+    expect(await vault.hadName(["shared/one.md"], "shared/two.md")).toEqual({ others: true, last: "another" });
+    // every name there ever was, also those that came since it was last asked
+    expect(await vault.pathsEver()).toEqual(expect.arrayContaining(["shared/a.md", "shared/b.md", "shared/list.md", "shared/one.md"]));
+    await vault.move("shared/b.md", "shared/c.md", me);
+    expect(await vault.pathsEver()).toEqual(expect.arrayContaining(["shared/a.md", "shared/b.md", "shared/c.md"]));
+    // renamed in Obsidian
+    await fs.rename(path.join(dir, "shared/c.md"), path.join(dir, "shared/d.md"));
+    await vault.syncFromDisk();
+    expect(await vault.hadName(["shared/c.md"], "shared/d.md")).toEqual({ others: false, last: "itself", elsewhere: true });
+  });
+
+  it("tell whose a name was on either side of a merge", async () => {
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Ana", "-c", "user.email=a@x", ...args], { cwd: dir, stdio: ["ignore", "pipe", "ignore"] });
+    await vault.write("shared/a.md", "one\n", me);
+    await vault.move("shared/a.md", "shared/b.md", me);
+    git("checkout", "-q", "-b", "laptop");
+    await vault.write("shared/x.md", "x\n", me);
+    git("checkout", "-q", "-");
+    // another note, which the laptop only hears of once it's gone again
+    await vault.write("shared/a.md", "two\n", me);
+    await vault.remove("shared/a.md", me);
+    git("checkout", "-q", "laptop");
+    git("merge", "-q", "--no-edit", "-");
+    expect(await vault.hadName(["shared/a.md"], "shared/b.md")).toEqual({ others: true, last: "another" });
+  });
+
+  it("aren't taken for none when Git doesn't answer", async () => {
+    await vault.write("shared/x.md", "x\n", me);
+    vi.spyOn(vault as any, "git").mockRejectedValueOnce(Object.assign(new Error("spawn EAGAIN"), { code: "EAGAIN" }));
+    await expect(vault.pathsEver()).rejects.toThrow("EAGAIN");
+    expect(await vault.pathsEver()).toContain("shared/x.md");
+    // before the first save there are none
+    const empty = path.join(dir, "empty");
+    execFileSync("git", ["init", "-q", empty]);
+    expect(await new Vault(empty, new Database(":memory:")).pathsEver()).toEqual([]);
   });
 
   it("hold only what was saved, moved or deleted, not what lies ready in git", async () => {

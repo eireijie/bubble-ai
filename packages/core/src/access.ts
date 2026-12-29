@@ -108,6 +108,19 @@ export function covers(rulePath: string, path: string): boolean {
   return r === "" || p === r || p.startsWith(r + "/");
 }
 
+/** Somebody's private folder, at the start of a path as pathKey writes it. Everyone's id starts with "usr_", so it's still known once they left. */
+const PRIVATE = /^people\/usr_[\w-]+(?=\/|$)/;
+/** How long that part of a path is; 0 when it isn't in one. */
+const privatePart = (key: string) => PRIVATE.exec(key)?.[0].length ?? 0;
+
+/**
+ * Does a rule on `rulePath` decide who may open `path`? As covers(), but a person's folder is only opened by a rule on
+ * it or in it, never by one on a folder above: that also holds after they left, when no default closes it any more.
+ */
+export function reaches(rulePath: string, path: string): boolean {
+  return covers(rulePath, path) && pathKey(rulePath).length >= privatePart(pathKey(path));
+}
+
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** How specifically a subject names this viewer: 4 = by name, 3 = by team role, 2 = by team, 1 = by kind, 0 = not at all. */
@@ -137,7 +150,8 @@ export interface WorkspaceShape {
 /**
  * Defaults that follow the workspace: people (not guests) edit everything, guests read shared/,
  * every agent edits shared/ and its own folder, each team edits its pool and so does everyone it
- * reports to, and each person's folder is theirs to manage and open to agents but not to other people.
+ * reports to, and each person's folder is theirs to manage and open to agents but not to other people
+ * (nor to a team that keeps its pool there, when they close it to agents).
  */
 export function builtinRules(ws: WorkspaceShape): AccessRule[] {
   const rules: AccessRule[] = [
@@ -147,7 +161,7 @@ export function builtinRules(ws: WorkspaceShape): AccessRule[] {
   ];
   for (const a of ws.agents) rules.push({ path: `agents/${a.id}`, subject: { kind: "agent", id: a.id }, level: "edit", builtin: true });
   for (const t of ws.teams ?? []) {
-    if (!t.folder) continue;
+    if (!t.folder || PRIVATE.test(pathKey(t.folder))) continue;
     rules.push({ path: t.folder, subject: { kind: "team", name: t.name }, level: "edit", builtin: true });
     for (const boss of t.above) rules.push({ path: t.folder, subject: { kind: "agent", id: boss }, level: "edit", builtin: true });
   }
@@ -183,7 +197,8 @@ export function accessChecker(v: Viewer, rules: AccessRule[]): (path: string) =>
   const soul = v.actor.kind === "agent" && v.soulLocked ? pathKey(soulPath(v.actor.id)) : null;
   return (path) => {
     const p = pathKey(path);
-    const hit = mine.find((r) => r.key === "" || p === r.key || p.startsWith(r.key + "/"));
+    const least = privatePart(p); // as in reaches()
+    const hit = mine.find((r) => r.key.length >= least && (r.key === "" || p === r.key || p.startsWith(r.key + "/")));
     if (!hit) return { level: "none", rule: null };
     let level = hit.rule.level;
     // agents never manage access; guests only ever read; a locked soul is read-only to its agent

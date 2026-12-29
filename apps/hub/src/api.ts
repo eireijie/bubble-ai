@@ -19,6 +19,7 @@ import {
   cleanRulePath,
   pathKey,
   covers,
+  reaches,
   soulPath,
   soulTemplate,
   personDir,
@@ -46,6 +47,7 @@ import {
   type AccessRule,
   type Actor,
   type ChannelTeam,
+  type Decision,
   OwnRemoteDesktop,
   type DeviceCapabilities,
   type MemoryLevel,
@@ -116,6 +118,8 @@ export interface Caller {
   workspaceId: string;
   actor: Actor;
   viewer: Viewer;
+  /** agents: the run their device says the call is from (x-wisp-run) */
+  run?: unknown;
 }
 
 const HANDLE = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/, "lowercase letters, digits and dashes; must start with a letter");
@@ -266,7 +270,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!agentId) return { principal: p, workspaceId: p.workspaceId, actor: { kind: "agent", id: "" }, viewer: { actor: { kind: "agent", id: "" } } };
     const agent = store.agent(agentId);
     if (!agent) return null;
-    return { principal: p, workspaceId: p.workspaceId, actor: { kind: "agent", id: agent.id }, viewer: hub.access.agentViewer(agent) };
+    return { principal: p, workspaceId: p.workspaceId, actor: { kind: "agent", id: agent.id }, viewer: hub.access.agentViewer(agent), run: req.headers["x-wisp-run"] };
   }
 
   /**
@@ -326,13 +330,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   /** Notes with a format of their own (souls, skills, what's remembered about people): no front matter is added. */
   const ownFormat = (p: string) => /^people\//i.test(p) || /(^|\/)SOUL\.md$/i.test(p) || /(^|\/)skills\/[^/]+\/SKILL\.md$/i.test(p);
 
-  /** An agent's folder is its soul and skills, so one on someone's own device only takes changes from them (or itself). */
-  const mayShape = (c: Caller, p: string) => {
-    const agent = covers("agents", p) ? store.agents(c.workspaceId).find((a) => covers(`agents/${a.id}`, p)) : undefined;
-    if (!agent || (c.actor.kind === "agent" && c.actor.id === agent.id)) return true;
-    const owner = deviceOwnerOf(agent);
-    return !owner || owner === requesterOf(c);
-  };
+  /** Whether this caller may change what's in an agent's folder (see hub.mayShape). */
+  const mayShape = (c: Caller, p: string) => !covers("agents", p) || hub.mayShape(c.workspaceId, askerOf(c), c.actor.kind === "agent" ? c.actor.id : undefined)(p);
 
   /** What to call a path from here on: as it was typed, the way the apps list it, unless it leads somewhere else on disk (a link, a short name on Windows). */
   const goesBy = (typed: string, there: string) => (pathKey(there) === pathKey(typed) ? typed : there);
@@ -433,11 +432,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const n = store.node(nodeId);
     return !!n && n.workspaceId === c.workspaceId && (n.ownerId === c.actor.id || n.shared);
   };
-  /** The person whose device an agent's harness runs on directly; only they change or connect to it (unless they shared the device). */
-  const deviceOwnerOf = (a: Parameters<typeof hub.harnessOnDevice>[0]) => {
-    const node = a.nodeId && hub.harnessOnDevice(a) ? store.node(a.nodeId) : undefined;
-    return node && !node.shared ? node.ownerId : null;
-  };
+  const deviceOwnerOf = (a: Parameters<typeof hub.deviceOwnerOf>[0]) => hub.deviceOwnerOf(a);
   /**
    * The person a caller works for: a person themselves; an agent, whoever asked it for what it's
    * doing now, or else whoever made the token it connected with (a device's own token: its owner).
@@ -453,6 +448,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (running) return running.requestedBy;
     return c.principal.kind === "node" ? (store.node(c.principal.subjectId)?.ownerId ?? null) : c.principal.createdBy;
   };
+  /** Whose word a call goes by: as requesterOf(), but an agent working for several people at once names the run it's for. */
+  const askerOf = (c: Caller): string | null => (c.actor.kind === "agent" && hub.currentRun(c.actor.id) ? (hub.runFor(c.actor.id, c.run)?.requestedBy ?? null) : requesterOf(c));
   /** A computer this person may give an agent: someone else's own screen isn't one. */
   const canAssignComputer = (c: Caller, computerId: string) => {
     const comp = store.computer(computerId);
@@ -715,6 +712,56 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   });
   const CHANNEL_SETTINGS = z.object({ defaultAgentId: z.string().nullable(), replyInThread: z.boolean(), instructions: z.string().max(4_000), team: CHANNEL_TEAM.nullable(), iconFileId: z.string().max(100).nullable() }).partial();
   const ours = (c: Caller, agentId: string) => store.agent(agentId)?.workspaceId === c.workspaceId;
+  /** Whether somebody may do that much at a path, going by `check`, or decides there who may. */
+  const mayDo = (c: Caller, check: (p: string) => Decision, p: string, need: MemoryLevel) => check(p).level === "manage" || (atLeast(check(p).level, need) && (need === "read" || mayShape(c, p)));
+  /** The same for a folder ("" is all of memory) and everything in it. */
+  const mayAll = (c: Caller, folder: string, need: MemoryLevel): boolean => {
+    const there = folder && vaultOf(c).onDisk(folder);
+    const inside = hub.access.rules(c.workspaceId).map((r) => r.path).filter((p) => covers(folder, p) || covers(there, p));
+    const check = memory(c);
+    return [folder, there, ...inside].every((p) => mayDo(c, check, p, need));
+  };
+  /** Why this caller can't make that folder a team's memory. */
+  const teamFolderProblem = (c: Caller, folder: string | undefined, current: string | undefined): string | null => {
+    if (!folder || pathKey(folder) === pathKey(current ?? "")) return null;
+    try {
+      vaultOf(c).onDisk(folder);
+    } catch {
+      return "That folder name can't be used.";
+    }
+    if (!mayAll(c, folder, "edit")) return "You can't edit everything in that folder, so it can't be the team's memory.";
+    // in somebody's private folder a team only gets what that person gives agents
+    const agents = accessChecker(hub.access.viewerOf(c.workspaceId, { kind: "all_agents" }), hub.access.rules(c.workspaceId));
+    return reaches("", folder) || atLeast(agents(folder).level, "edit") ? null : "Agents can't edit that folder, so it can't be the team's memory.";
+  };
+  /**
+   * Make a team, change who's on it, what they do there or what it's called, or put it away. Its folder, and what a rule
+   * opens or closes to the team or a role on it, come with that: when an agent would get to do more somewhere than
+   * whoever makes the change may do there, nothing changes.
+   */
+  const changeTeam = <T>(c: Caller, change: () => T): T =>
+    db.transaction(() => {
+      const ws = c.workspaceId;
+      const look = () => {
+        const [rules, teams] = [hub.access.rules(ws), store.teams(ws)];
+        return { rules, agents: new Map(store.agents(ws).map((a) => [a.id, accessChecker(hub.access.agentViewer(a, teams), rules)])) };
+      };
+      const was = look();
+      const done = change();
+      const now = look();
+      // an agent (the workspace's lead, say) can do it for a person who may
+      const person = askerOf(c);
+      const role = person && store.role(ws, person);
+      const asker: Caller = role ? { ...c, actor: { kind: "user", id: person }, viewer: { actor: { kind: "user", id: person }, role } } : c;
+      const callers = [c, asker].map((who) => ({ who, check: accessChecker(who.viewer, was.rules) }));
+      for (const p of new Set([...was.rules, ...now.rules].map((r) => r.path))) {
+        for (const [id, check] of now.agents) {
+          const gets = check(p).level;
+          if (!atLeast(was.agents.get(id)?.(p).level ?? gets, gets) && !callers.some(({ who, check }) => mayDo(who, check, p, gets))) throw new VaultError("That would open notes to an agent that you can't open yourself. Someone who can has to do it.", 403);
+        }
+      }
+      return done;
+    })();
   /** What's wrong with the settings (an agent from elsewhere, a chart that doesn't work), or null. */
   const settingsProblem = (c: Caller, settings: z.infer<typeof CHANNEL_SETTINGS> | undefined, current?: ChannelTeam | null, selfId?: string): string | null => {
     if (settings?.defaultAgentId && !ours(c, settings.defaultAgentId)) return "agent not found";
@@ -731,7 +778,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // saving refuses a hand-off to the team itself; one an older save already holds still loads (the run-time depth guard covers it)
     if (selfId && team.steps?.some((s) => s.handoffTo === selfId && current?.steps?.find((o) => o.id === s.id)?.handoffTo !== selfId)) return "A team can't hand work to itself.";
     if (handoff) return "a step hands work to a team that isn't here";
-    return team.nodes.length || !(team.folder || team.repo) ? teamProblem(team) : null;
+    return (team.nodes.length || !(team.folder || team.repo) ? teamProblem(team) : null) ?? teamFolderProblem(c, team.folder, current?.folder);
   };
   /** Everyone on a channel's team (and the agent that answers there) is in the channel. */
   const joinTeam = (channelId: string, settings: z.infer<typeof CHANNEL_SETTINGS> | undefined) => {
@@ -888,8 +935,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!folder) return;
     const vault = vaultOf(c);
     const brief = `${folder}/README.md`;
-    if (vault.list((p) => p.toLowerCase() === brief.toLowerCase()).length) return;
-    await vault.write(brief, `# Team #${channelName}\n\nWhat this team is for, what it's working on, and how it works. The lead keeps this up to date.\n`, commitAuthor(c), `Brief for #${channelName}`).catch(() => undefined);
+    if (vault.listed(brief)) return;
+    await vault.write(vault.place(brief), `# Team #${channelName}\n\nWhat this team is for, what it's working on, and how it works. The lead keeps this up to date.\n`, commitAuthor(c), `Brief for #${channelName}`).catch(() => undefined);
   };
 
   app.patch("/api/channels/:id", async (req, reply) => {
@@ -920,8 +967,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       // making it private keeps you in it, so you don't lock yourself out
       if (c.actor.kind === "user") store.addChannelMember(ch.id, c.actor);
     }
+    const update = () => store.updateChannel(ch.id, body);
+    const updated = body.name || body.settings ? changeTeam(c, update) : update();
     joinTeam(ch.id, body.settings);
-    const updated = store.updateChannel(ch.id, body);
     if (body.settings && "team" in body.settings) {
       hub.flows.teamChanged(ch.id, ch.settings.team, updated!.settings.team);
       hub.starts.changed();
@@ -980,9 +1028,11 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
             const refused = teamShrinkProblem(team, left);
             if (refused) return reply.code(409).send({ error: refused });
           }
-          store.removeChannelMember(ch.id, member);
-          // an agent that's no longer here stops answering here
-          if (member.kind === "agent") store.clearDefaultAgent(member.id, ch.id);
+          changeTeam(c, () => {
+            store.removeChannelMember(ch.id, member);
+            // an agent that's no longer here stops answering here
+            if (member.kind === "agent") store.clearDefaultAgent(member.id, ch.id);
+          });
         }
         hub.broadcast(c.workspaceId, { type: "channels_changed" });
         return channelMemberList(c.workspaceId, ch.id);
@@ -996,13 +1046,15 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const ch = channelVisible(c, (req.params as { id: string }).id);
     if (!ch || ch.kind !== "channel") return reply.code(404).send({ error: "channel not found" });
-    // stop what's going on in it first, so nothing finishes into a channel that's gone
+    // its team goes with it, so it's put away first, if that may be
+    if (!ch.archivedAt) changeTeam(c, () => store.updateChannel(ch.id, { archivedAt: new Date().toISOString() }));
+    // stop what's going on in it, so nothing finishes into a channel that's gone
     for (const d of store.discussions(c.workspaceId, { channelId: ch.id })) if (d.status !== "done" && d.status !== "cancelled") store.updateDiscussion(d.id, { status: "cancelled" });
     for (const r of db.prepare("SELECT id FROM runs WHERE channel_id = ? AND status IN ('queued', 'running')").all(ch.id) as { id: string }[]) hub.cancelRun(r.id);
     store.deleteChannel(ch.id);
-    // rules about its team go with it
-    store.removeRulesFor(c.workspaceId, { kind: "team", name: ch.name });
-    for (const role of new Set((ch.settings.team?.nodes ?? []).map((n) => n.role?.trim()).filter((r): r is string => !!r))) store.removeRulesFor(c.workspaceId, { kind: "role", team: ch.name, role });
+    // rules about its team go with it, also for a role nobody has any more: another team can get the name
+    const name = ch.name.toLowerCase();
+    for (const { id, subject: s } of store.accessRules(c.workspaceId)) if ((s.kind === "team" ? s.name : s.kind === "role" ? s.team : "").toLowerCase() === name) store.removeAccessRule(c.workspaceId, id!);
     hub.broadcast(c.workspaceId, { type: "channels_changed" });
     return { ok: true };
   });
@@ -1035,12 +1087,13 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!ch || ch.kind !== "channel") return reply.code(404).send({ error: "channel not found" });
     const body = parse(z.object({ archived: z.boolean().default(true) }), req.body ?? {}, reply);
     if (!body) return;
+    // its team is gone or there again: folders may have been closed meanwhile
+    const updated = changeTeam(c, () => store.updateChannel(ch.id, { archivedAt: body.archived ? (ch.archivedAt ?? new Date().toISOString()) : null }));
     if (body.archived) {
       // nothing keeps working into a channel nobody's looking at
       for (const d of store.discussions(c.workspaceId, { channelId: ch.id })) if (d.status !== "done" && d.status !== "cancelled") store.updateDiscussion(d.id, { status: "cancelled" });
       for (const r of db.prepare("SELECT id FROM runs WHERE channel_id = ? AND status IN ('queued', 'running')").all(ch.id) as { id: string }[]) hub.cancelRun(r.id);
     }
-    const updated = store.updateChannel(ch.id, { archivedAt: body.archived ? (ch.archivedAt ?? new Date().toISOString()) : null });
     hub.broadcast(c.workspaceId, { type: "channels_changed" });
     return updated;
   });
@@ -1251,8 +1304,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (problem) return reply.code(400).send({ error: problem });
     const members = body.members.filter((m) => (m.kind === "user" ? !!store.role(c.workspaceId, m.id) : store.agent(m.id)?.workspaceId === c.workspaceId));
     if (members.length !== body.members.length) return reply.code(400).send({ error: "someone to add isn't in this workspace" });
-    const created = store.createChannel(c.workspaceId, body.name, "channel", body.topic);
-    const ch = store.updateChannel(created.id, { sectionId: body.sectionId ?? null, private: body.private, settings: body.settings ?? {} })!;
+    const ch = changeTeam(c, () => store.updateChannel(store.createChannel(c.workspaceId, body.name, "channel", body.topic).id, { sectionId: body.sectionId ?? null, private: body.private, settings: body.settings ?? {} })!);
     store.addChannelMember(ch.id, c.actor);
     for (const m of members) store.addChannelMember(ch.id, m as Actor);
     joinTeam(ch.id, ch.settings);
@@ -1444,7 +1496,11 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
         let x = above.x;
         while (team.nodes.some((n) => Math.abs(n.y - y) < 64 && Math.abs(n.x - x) < 196)) x += 212;
         // the rest of the team (folder, repo, boss, roles) stays as it was
-        store.updateChannel(ch.id, { settings: { team: { ...team, nodes: [...team.nodes, { agentId: agent.id, lead: false, x, y }], edges: [...team.edges, { from: maker.id, to: agent.id }] } } });
+        try {
+          changeTeam(c, () => store.updateChannel(ch.id, { settings: { team: { ...team, nodes: [...team.nodes, { agentId: agent.id, lead: false, x, y }], edges: [...team.edges, { from: maker.id, to: agent.id }] } } }));
+        } catch (e) {
+          if (!(e instanceof VaultError)) throw e; // somebody who may open what the team can has to put it on the chart
+        }
       }
       store.addChannelMember(ch.id, { kind: "agent", id: agent.id });
       hub.broadcast(c.workspaceId, { type: "channels_changed" });
@@ -2481,8 +2537,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const team = built.team;
     const problem = settingsProblem(c, { team }, ch.settings.team, ch.id) ?? teamShrinkProblem(ch.settings.team, team);
     if (problem) return reply.code(400).send({ error: problem });
+    const updated = changeTeam(c, () => store.updateChannel(ch.id, { settings: { team } }));
     joinTeam(ch.id, { team });
-    const updated = store.updateChannel(ch.id, { settings: { team } });
     hub.flows.teamChanged(ch.id, ch.settings.team, updated!.settings.team);
     hub.broadcast(c.workspaceId, { type: "channels_changed" });
     return updated;
@@ -2542,8 +2598,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const size = new Set([...team.nodes.map((n) => n.agentId), ...extra]).size;
     const problem = (size < MIN_TEAM_AGENTS ? teamSizeProblem(team) : null) ?? settingsProblem(c, { team });
     if (problem) return reply.code(400).send({ error: problem });
-    const created = store.createChannel(c.workspaceId, body.name, "channel", body.purpose);
-    const ch = store.updateChannel(created.id, { private: body.private, settings: { team } })!;
+    const ch = changeTeam(c, () => store.updateChannel(store.createChannel(c.workspaceId, body.name, "channel", body.purpose).id, { private: body.private, settings: { team } })!);
     store.addChannelMember(ch.id, { kind: "user", id: asker.id });
     store.addChannelMember(ch.id, c.actor);
     for (const a of extra) store.addChannelMember(ch.id, { kind: "agent", id: a });
@@ -2762,7 +2817,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   async function agentSave(c: Caller, req: FastifyRequest, reply: FastifyReply, p: string, text: string, opts: { append?: boolean; message?: string }) {
     if (holdsSecret(text)) return reply.code(400).send({ error: NO_SECRETS });
     const run = hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
-    const saved = await vaultOf(c).save(p, text, commitAuthor(c), { ...opts, message: hub.autoMemory.commitMessage(run, p, opts.message), fill: !ownFormat(p), allow: readable(c), guard: true });
+    const sameReaders = hub.access.sameReaders(c.workspaceId);
+    const saved = await vaultOf(c).save(p, text, commitAuthor(c), { ...opts, message: hub.autoMemory.commitMessage(run, p, opts.message), fill: !ownFormat(p), allow: readable(c), nameable: (q) => sameReaders(p, q), guard: true });
     hub.autoMemory.saved(run?.id, saved.path);
     return saved;
   }
@@ -2770,15 +2826,24 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.post("/api/vault/move", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
-    const body = parse(z.object({ from: z.string().min(1), to: z.string().min(1) }), req.body, reply);
+    // `folder`: the folder it's in is being renamed, and what's set on that is there already
+    const body = parse(z.object({ from: z.string().min(1), to: z.string().min(1), folder: z.boolean().default(false) }), req.body, reply);
     const from = body && noteFor(c, body.from, "edit", reply);
     const to = from && noteFor(c, body.to, "edit", reply, from);
     if (!from || !to) return;
+    const vault = vaultOf(c);
+    // with access set on the note, or on the name it gets, it matters who had that name before
+    const [was, key] = [pathKey(from), pathKey(to)];
+    const set = was !== key && store.accessRules(c.workspaceId).some((r) => [was, key].includes(pathKey(r.path)));
+    const had = set ? await vault.hadName((await vault.pathsEver()).filter((p) => pathKey(p) === key), from) : undefined;
     // links to it are updated in the notes the mover may edit; the rest are named (if they can see them)
     const check = memory(c);
-    const moved = await vaultOf(c).move(from, to, commitAuthor(c), { relink: (p) => atLeast(check(p).level, "edit") && mayShape(c, p) });
-    const canRead = readable(c);
-    return { ...moved, notRelinked: moved.notRelinked.filter(canRead) };
+    return vault.move(from, to, commitAuthor(c), {
+      relink: (p) => atLeast(check(p).level, "edit") && mayShape(c, p),
+      see: readable(c),
+      // in one go, or a closed note would be open for a moment
+      around: (rename) => db.transaction(() => (hub.access.moveRules(c.workspaceId, c.viewer, from, to, had, body.folder), rename()))(),
+    });
   });
 
   /**
@@ -2804,7 +2869,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const today = new Date().toISOString().slice(0, 10);
     const slug = body.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "") || "handoff";
     const dir = `agents/${me.id}/handoffs`;
-    const taken = new Set(vault.list((p) => p.startsWith(dir + "/")).map((n) => n.path.toLowerCase()));
+    // a name that's taken, or that an earlier one had, whose old versions weren't for them
+    const taken = new Set([...vault.list().map((n) => n.path), ...(await vault.pathsEver())].map((p) => p.toLowerCase()));
     let p = `${dir}/${today}-${slug}.md`;
     for (let i = 2; taken.has(p.toLowerCase()); i++) p = `${dir}/${today}-${slug}-${i}.md`;
     const canRead = readable(c);
@@ -2848,7 +2914,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const p = body && noteFor(c, body.path, "edit", reply);
     const target = p && noteFor(c, body.target, "read", reply);
     if (!p || !target) return;
-    const saved = await vaultOf(c).linkMention(p, target, commitAuthor(c));
+    const saved = await vaultOf(c).linkMention(p, target, commitAuthor(c), readable(c));
     return { ok: true, path: saved.path };
   });
 
@@ -2984,7 +3050,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!person) return reply.code(404).send({ error: "person not found" });
     const level = memory(c)(`${personDir(person.id)}/x.md`).level;
     if (!atLeast(level, "read")) return reply.code(403).send({ error: `you can't see what's saved about ${person.name}` });
-    return { person: { id: person.id, name: person.name }, level, items: await hub.memory.profiles(c.workspaceId).items(person.id) };
+    return { person: { id: person.id, name: person.name }, level, items: await hub.memory.profiles(c.workspaceId).items(person.id, readable(c)) };
   });
 
   /**
@@ -3022,7 +3088,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       messageId: run?.triggerMessageId ?? null,
     };
     const check = memory(c);
-    const result = await hub.memory.profiles(c.workspaceId).remember(person.id, body, origin, commitAuthor(c), (p) => atLeast(check(p).level, "edit"));
+    const result = await hub.memory.profiles(c.workspaceId).remember(person.id, body, origin, commitAuthor(c), { read: readable(c), edit: (p) => atLeast(check(p).level, "edit") });
     if (!result.saved && result.error) return reply.code(result.error.startsWith("no edit access") ? 403 : 400).send({ error: result.error });
     if (result.saved && run) hub.autoMemory.saved(run.id, result.path ?? "");
     return { ...result, person: { id: person.id, name: person.name } };
@@ -3052,7 +3118,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const rules = hub.access.rules(c.workspaceId);
     const mine = accessChecker(c.viewer, rules)(path).level;
     if (!atLeast(mine, "read")) return reply.code(403).send({ error: `no read access to ${typed || "the vault"}` });
-    const applying = rules.filter((r) => covers(r.path, path));
+    const applying = rules.filter((r) => reaches(r.path, path));
     const decide = (v: Viewer) => {
       const d = accessChecker(v, rules)(path);
       return { level: d.level, via: d.rule };
@@ -3094,6 +3160,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const s: Subject = body.subject.kind === "team" && ruleTeam ? { kind: "team", name: ruleTeam.name } : body.subject.kind === "role" && ruleTeam ? { ...body.subject, team: ruleTeam.name } : body.subject;
     const forAgents = s.kind === "agent" || s.kind === "team" || s.kind === "role" || s.kind === "all_agents";
     if (forAgents && body.level === "manage") return reply.code(400).send({ error: "agents can read or edit, but can't manage access" });
+    if (forAgents && body.level !== "none" && !mayAll(c, path, "read")) return reply.code(403).send({ error: "There's something in that folder you can't open yourself, so you can't open all of it to agents." });
     if (s.kind === "agent" && store.agent(s.id)?.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
     if ((s.kind === "team" || s.kind === "role") && !ruleTeam) return reply.code(404).send({ error: "no channel with a team called that" });
     const role = s.kind === "user" ? store.role(c.workspaceId, s.id) : undefined;
@@ -3104,6 +3171,13 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     return rule;
   });
 
+  /** Whether old versions are all that's left under a rule's path (renamed, moved or deleted since), and taking it off would open them. */
+  async function closesOldVersions(c: Caller, rule: AccessRule): Promise<boolean> {
+    const without = accessChecker(hub.access.viewerOf(c.workspaceId, rule.subject), hub.access.rules(c.workspaceId).filter((r) => r.id !== rule.id));
+    const under = (p: string) => covers(rule.path, p);
+    return rule.level === "none" && atLeast(without(rule.path).level, "read") && !vaultOf(c).list(under).length && (await vaultOf(c).pathsEver()).some(under);
+  }
+
   /** Remove a rule so the folder or note goes back to what it inherits. Agents can undo their own shares. */
   app.delete("/api/access/:id", async (req, reply) => {
     const c = need(req, reply);
@@ -3112,6 +3186,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!rule || rule.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "rule not found" });
     const ownShare = c.actor.kind === "agent" && rule.createdBy?.kind === "agent" && rule.createdBy.id === c.actor.id;
     if (!ownShare && !(c.actor.kind === "user" && atLeast(memory(c)(rule.path).level, "manage"))) return reply.code(403).send({ error: `you can't change who has access to ${rule.path || "the vault"}` });
+    if (await closesOldVersions(c, rule)) return reply.code(409).send({ error: `${rule.path} is gone, but its old versions are still kept, and this rule keeps them closed. To open them, add the rule again with “can read”.` });
     store.removeAccessRule(c.workspaceId, rule.id!);
     keepManaging(c, rule.path);
     return { ok: true };
@@ -3153,6 +3228,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   /** Give an agent, a team or all agents read access to a note or folder the caller can edit (memory_share, memory_handoff). */
   function shareWith(c: Caller, path: string, who: string): { rule: AccessRule } | { status: number; error: string } {
     if (!path || !atLeast(memory(c)(path).level, "edit")) return { status: 403, error: "you can only share notes and folders you can edit" };
+    if (!mayAll(c, path, "read")) return { status: 403, error: "there's something in that folder you can't open, so you can't share all of it" };
     const subject = shareSubject(c, who);
     if (!subject) return { status: 404, error: `no agent or team called "${who}"` };
     const existing = store.accessRuleAt(c.workspaceId, path, subject);
@@ -3168,7 +3244,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const agent = store.agent((req.params as { id: string }).id);
     if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
     const v = hub.access.agentViewer(agent);
-    const rules = hub.access.rules(c.workspaceId);
+    const canRead = readable(c);
+    const rules = hub.access.rules(c.workspaceId).filter((r) => canRead(r.path));
     return {
       rules: rules.filter((r) => specificity(v, r.subject) > 0),
       sharedOut: rules.filter((r) => !r.builtin && covers(`agents/${agent.id}`, r.path) && specificity(v, r.subject) === 0),
