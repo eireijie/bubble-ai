@@ -5,6 +5,7 @@ import { id, revokeHarnessTokens } from "./auth.ts";
 import { Computers } from "./computers.ts";
 import { Terminals } from "./terminals.ts";
 import { Logins } from "./logins.ts";
+import { Proof } from "./proof.ts";
 import { VaultItems } from "./vault-items.ts";
 import { Storage } from "./storage.ts";
 import { Apple } from "./apple.ts";
@@ -138,6 +139,7 @@ export class Hub {
   /** chats moved to another device ("Move this chat?") */
   readonly placements: ChatPlacements;
   /** logins agents fill from the Vault or the person's password manager */
+  readonly proof: Proof;
   readonly logins: Logins;
   /** the Vault's sealed logins, keys and notes, with who may use each */
   readonly vaultItems: VaultItems;
@@ -209,6 +211,7 @@ export class Hub {
     this.terminals = new Terminals(this);
     this.deviceUse = new DeviceUse(this);
     this.placements = new ChatPlacements(this);
+    this.proof = new Proof(store);
     this.logins = new Logins(this);
     this.vaultItems = new VaultItems(this);
     this.storage = new Storage(this);

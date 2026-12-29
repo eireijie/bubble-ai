@@ -62,7 +62,7 @@ beforeAll(async () => {
   acmeId = acme.data.org.id;
   // making it moved that sign-in there; a fresh one goes back to Home
   owner = (await api("POST", `/api/orgs/${setup.workspace.id}/switch`, undefined, await login("me@example.com"))).data.token;
-  expect((await api("POST", "/api/members", { email: "boss@example.com", name: "Bo", password: "password123", role: "owner" }, acmeToken)).status).toBe(200);
+  expect((await api("POST", "/api/members", { email: "boss@example.com", name: "Bo", password: "password123", role: "owner", ownPassword: "password123" }, acmeToken)).status).toBe(200);
   acmeOnlyId = (await api("POST", "/api/members", { email: "acme@example.com", name: "Ace", password: "password123", role: "member" }, acmeToken)).data.id;
   hub.store.addMember(acme.data.org.id, sharedId, "member");
   boss = await login("boss@example.com");

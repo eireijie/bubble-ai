@@ -570,6 +570,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       return reply.code(401).send({ error: "wrong email or password" });
     }
     failures.delete(key);
+    hub.proof.itsThem(u.id);
     // back into the organization they used last (their latest sign-in), else the first they joined
     const ws = (db
       .prepare(
@@ -651,6 +652,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const body = parse(z.object({ email: z.string().email(), name: z.string().min(1), password: z.string().min(8), role: z.enum(["member", "guest", "owner"]).default("member") }), req.body, reply);
     if (!body) return;
     if (store.userByEmail(body.email)) return reply.code(409).send({ error: "email already registered" });
+    if (body.role === "owner" && !hub.proof.forOwners(req, reply, c.actor.id)) return;
     const u = store.createUser(body.email, body.name, hashPassword(body.password));
     store.addMember(c.workspaceId, u.id, body.role);
     const general = store.channelByName(c.workspaceId, "general");

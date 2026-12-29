@@ -6,7 +6,7 @@ import { z } from "zod";
 import { MAX_PINS, harnessInfo, harnessLabel, oneTapInstall, splitDetails, type UserPrefs } from "@bubble-ai/core";
 import { programPath } from "@bubble-ai/core/src/programs.ts";
 import type { Caller } from "./api.ts";
-import { bearer, hashPassword, issueToken, revokeHarnessTokens, revokeSubjectTokens, verifyPassword } from "./auth.ts";
+import { bearer, hashPassword, issueToken, revokeHarnessTokens, revokeSubjectTokens } from "./auth.ts";
 import { ComputerError } from "./computers.ts";
 import type { Hub } from "./hub.ts";
 import type { FileRecord } from "./store.ts";
@@ -109,8 +109,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     const body = parse(z.object({ current: z.string().max(200), next: z.string().min(8).max(200) }), req.body, reply);
     if (!body) return;
-    const hash = store.passwordHash(c.actor.id);
-    if (!hash || !verifyPassword(body.current, hash)) return reply.code(403).send({ error: "your current password isn't right" });
+    if (!hub.proof.byPassword(reply, c.actor.id, body.current, "Enter your current password.")) return;
     store.updateUser(c.actor.id, { passwordHash: hashPassword(body.next) });
     const mine = sha(bearer(req.headers.authorization) ?? "");
     db.prepare("DELETE FROM tokens WHERE kind = 'session' AND subject_id = ? AND hash != ?").run(c.actor.id, mine);
@@ -293,6 +292,8 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const body = parse(z.object({ role: ROLE }), req.body, reply);
     if (!body) return;
     if (m.role === "owner" && body.role !== "owner" && owners(c.workspaceId).length === 1) return reply.code(409).send({ error: "a workspace needs at least one owner; make someone else an owner first" });
+    // a stolen sign-in could otherwise make itself a second owner, and that one could take over the first
+    if (m.role !== body.role && (m.role === "owner" || body.role === "owner") && !hub.proof.forOwners(req, reply, c.actor.id)) return;
     store.addMember(c.workspaceId, m.id, body.role);
     hub.roleChanged(c.workspaceId, m.id);
     return memberOf(c, m.id);
@@ -327,15 +328,20 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     const m = memberOf(c, (req.params as { id: string }).id);
     if (!m) return reply.code(403).send({ error: "They aren't in this organization." });
+    // their own takes the old one: a stolen sign-in mustn't be able to lock its owner out
+    if (m.id === c.actor.id) return reply.code(403).send({ error: "Change your own password in Settings." });
     // accounts are hub-wide: someone who's also in another organization is only the hub owner's to reset
     const first = store.firstWorkspace();
     const hubOwner = !!first && store.role(first.id, c.actor.id) === "owner";
     const elsewhere = db.prepare("SELECT 1 FROM memberships WHERE user_id = ? AND workspace_id != ? LIMIT 1").get(m.id, c.workspaceId);
     if (elsewhere && !hubOwner) return reply.code(403).send({ error: "They're also in another organization, so only the hub's owner can reset their password." });
+    if (db.prepare("SELECT 1 FROM memberships WHERE user_id = ? AND role = 'owner' LIMIT 1").get(m.id) && !hub.proof.forOwners(req, reply, c.actor.id)) return;
     const body = parse(z.object({ password: z.string().min(8).max(200) }), req.body, reply);
     if (!body) return;
     store.updateUser(m.id, { passwordHash: hashPassword(body.password) });
     db.prepare("DELETE FROM tokens WHERE kind = 'session' AND subject_id = ?").run(m.id);
+    // whoever had their sign-in may have made these
+    db.prepare("UPDATE invites SET revoked = 1 WHERE created_by = ? AND used_by IS NULL").run(m.id);
     hub.disconnectRevokedSessions(m.id);
     return { ok: true };
   });
@@ -356,6 +362,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!featureOn(store, c.workspaceId, "invite")) return reply.code(403).send({ error: "Invite people isn't added. Add it in the Marketplace first." });
     const body = parse(z.object({ role: ROLE.default("member"), days: z.number().int().min(1).max(30).default(7) }), req.body, reply);
     if (!body) return;
+    if (body.role === "owner" && !hub.proof.forOwners(req, reply, c.actor.id)) return;
     const code = crypto.randomBytes(18).toString("base64url");
     const invite = store.createInvite({ workspaceId: c.workspaceId, codeHash: sha(code), role: body.role, createdBy: c.actor.id, expiresAt: new Date(Date.now() + body.days * 86_400_000).toISOString() });
     // the code is shown once; only its hash is kept

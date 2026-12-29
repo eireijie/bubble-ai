@@ -43,7 +43,7 @@ const ok = async (...args: Parameters<typeof call>) => {
   return r.data;
 };
 const join = async (role: "owner" | "member" | "guest", by = owner): Promise<Person> => {
-  const { code } = await ok("POST", "/api/invites", by, { role });
+  const { code } = await ok("POST", "/api/invites", by, { role, ownPassword: "password123" });
   const { token } = await ok("POST", "/api/invites/accept", null, { code, email: `p${++n}@example.com`, name: `Person ${n}`, password: "password123" });
   return { token, id: (await ok("GET", "/api/me", { token })).user.id };
 };
@@ -506,17 +506,17 @@ describe("an invite", () => {
   it("stops working when whoever made it isn't an owner any more", async () => {
     for (const how of ["demoted", "removed"]) {
       const second = await join("owner");
-      const codes = await Promise.all((["owner", "member", "guest"] as const).map(async (role) => (await ok("POST", "/api/invites", second, { role })).code as string));
+      const codes = await Promise.all((["owner", "member", "guest"] as const).map(async (role) => (await ok("POST", "/api/invites", second, { role, ownPassword: "password123" })).code as string));
       const mine = (await ok("POST", "/api/invites", owner, { role: "member" })).code as string;
       for (const c of [...codes, mine]) expect(await good(c)).toBe(true);
-      if (how === "demoted") await ok("PATCH", `/api/members/${second.id}`, owner, { role: "member" });
+      if (how === "demoted") await ok("PATCH", `/api/members/${second.id}`, owner, { role: "member", ownPassword: "password123" });
       else await ok("DELETE", `/api/members/${second.id}`, owner);
       for (const c of codes) expect(await tryAll(c), how).toEqual([false, 404, 404]);
       expect(await good(mine), how).toBe(true);
       expect((await ok("GET", "/api/invites", owner)).filter((i: any) => i.createdBy === second.id), how).toEqual([]);
       if (how === "removed") continue;
       // made an owner again, they start with none
-      await ok("PATCH", `/api/members/${second.id}`, owner, { role: "owner" });
+      await ok("PATCH", `/api/members/${second.id}`, owner, { role: "owner", ownPassword: "password123" });
       for (const c of codes) expect(await good(c)).toBe(false);
       expect(await good((await ok("POST", "/api/invites", second, { role: "member" })).code)).toBe(true);
     }
@@ -524,7 +524,7 @@ describe("an invite", () => {
 
   it("left over from before is no good either", async () => {
     const second = await join("owner");
-    const { code } = await ok("POST", "/api/invites", second, { role: "owner" });
+    const { code } = await ok("POST", "/api/invites", second, { role: "owner", ownPassword: "password123" });
     // as it was: the role changed, and the invite stayed
     hub.store.db.prepare("UPDATE memberships SET role = 'member' WHERE user_id = ?").run(second.id);
     expect(await tryAll(code)).toEqual([false, 404, 404]);
@@ -538,7 +538,7 @@ describe("somebody else's chat with an agent", () => {
     const dm = await ok("POST", `/api/dm/${agent.id}`, ben);
     await ok("POST", `/api/channels/${dm.id}/messages`, second, { body: "Hello from the office" });
     expect(hub.store.channelMembers(dm.id).filter((m) => m.kind === "user").map((m) => m.id)).toEqual([ben.id]);
-    await ok("PATCH", `/api/members/${second.id}`, owner, { role: "member" });
+    await ok("PATCH", `/api/members/${second.id}`, owner, { role: "member", ownPassword: "password123" });
     const later = await upload(ben, "later.txt", { "x-channel-id": dm.id });
     expect([(await call("GET", `/api/channels/${dm.id}/messages`, second)).status, await seenBy(later.id, { ben, second })]).toEqual([404, ["ben"]]);
   });
@@ -782,7 +782,7 @@ describe("a computer whose code is taken back", () => {
       const dm = await ok("POST", `/api/dm/${agent.id}`, owner);
       const run = await asks(owner, dm.id, "a long job");
       await vi.waitFor(() => expect(mac.got("run"), how).toEqual([run]), 5000);
-      if (how.startsWith("whoever")) await ok("PATCH", `/api/members/${second.id}`, owner, { role: "member" });
+      if (how.startsWith("whoever")) await ok("PATCH", `/api/members/${second.id}`, owner, { role: "member", ownPassword: "password123" });
       else if (how === "its person was removed") await ok("DELETE", `/api/members/${dan.id}`, owner);
       else await ok("DELETE", `/api/nodes/${mac.id}`, owner);
       expect([hub.isNodeOnline(mac.id), hub.store.run(run)!.status], how).toEqual([false, "failed"]);
@@ -1017,7 +1017,7 @@ describe("what somebody could only give as an owner", () => {
       const works = async (who: { token: string }) => (await call("GET", "/api/agents", who, undefined, who === code ? { "x-wisp-agent": bensAgent.id } : {})).status !== 401;
       expect([await works(key), await works(ownKey), await works(code)], how).toEqual([true, true, true]);
 
-      if (how === "demoted") await ok("PATCH", `/api/members/${second.id}`, owner, { role: "member" });
+      if (how === "demoted") await ok("PATCH", `/api/members/${second.id}`, owner, { role: "member", ownPassword: "password123" });
       else await ok("DELETE", `/api/members/${second.id}`, owner);
 
       expect([await works(key), await works(code)], how).toEqual([false, false]);
@@ -1059,7 +1059,7 @@ describe("what somebody could only give as an owner", () => {
     await ok("PATCH", `/api/nodes/${host.id}`, second, { shared: true });
     const [guests, own] = [await newAgent({ nodeId: host.id }), await newAgent({ nodeId: host.id }, second)];
     const [onGuests, onOwn] = [await connect("Grok", guests.id, second), await connect("Grok", own.id, second)];
-    await ok("PATCH", `/api/members/${second.id}`, owner, { role: "member" });
+    await ok("PATCH", `/api/members/${second.id}`, owner, { role: "member", ownPassword: "password123" });
     expect([(await onGuests.refresh()).status, (await onOwn.refresh()).status]).toEqual([400, 200]);
     // (nor from the moment they share it)
     const { node: box } = await ok("POST", "/api/nodes", ben, { name: `box-${++n}` });
@@ -1086,11 +1086,11 @@ describe("what somebody could only give as an owner", () => {
       const first = await buildHub({ dataDir: old, setupCode: false });
       const post = async (url: string, token: string | null, payload: any) => (await first.app.inject({ method: "POST", url, headers: token ? { authorization: `Bearer ${token}` } : {}, payload })).json();
       const { token } = await post("/api/setup", null, { email: "o@example.com", name: "Owner", password: "password123", features: "everything" });
-      const { code } = await post("/api/invites", token, { role: "owner" });
+      const { code } = await post("/api/invites", token, { role: "owner", ownPassword: "password123" });
       const second = await post("/api/invites/accept", null, { code, email: "s@example.com", name: "Second", password: "password123" });
       const agent = await post("/api/agents", token, { handle: "atlas", name: "Atlas", harness: "custom" });
       const [hers, his] = [await post(`/api/agents/${agent.id}/token`, second.token, {}), await post(`/api/agents/${agent.id}/token`, token, {})];
-      await post("/api/invites", second.token, { role: "owner" });
+      await post("/api/invites", second.token, { role: "owner", ownPassword: "password123" });
       const db = first.hub.store.db;
       const { id } = db.prepare("SELECT id FROM users WHERE email = 's@example.com'").get() as { id: string };
       // as it was: only the role changed

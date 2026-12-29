@@ -24,6 +24,8 @@ export class ApiError extends Error {
     readonly status: number,
     /** A tool's raw output behind the plain message, for Details. */
     readonly details: string | null = null,
+    /** the hub wants your own password with this (components/ConfirmPassword.tsx) */
+    readonly needsPassword = false,
   ) {
     super(message);
   }
@@ -55,7 +57,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown,
     setToken(null);
     location.reload();
   }
-  if (!res.ok) throw new ApiError(data?.error ?? res.statusText, res.status, typeof data?.details === "string" ? data.details : null);
+  if (!res.ok) throw new ApiError(data?.error ?? res.statusText, res.status, typeof data?.details === "string" ? data.details : null, data?.needsPassword === true);
   return data as T;
 }
 
