@@ -36,7 +36,7 @@ it("closes a workspace's memory that was still being opened", async () => {
   const second = hub.store.createWorkspace("Second").id;
   const opening = hub.vaults.open(second);
   await app.close();
-  await opening;
-  expect(() => hub.vaults.get(second)).toThrow("isn't open");
+  const vault = await opening;
+  expect(() => vault.list()).toThrow("not open");
   await fs.rm(root, { recursive: true, force: true });
 });
