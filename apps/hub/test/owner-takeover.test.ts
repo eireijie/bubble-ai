@@ -55,6 +55,15 @@ describe("with an owner's stolen sign-in", () => {
     expect(await login("me@example.com")).toBeTruthy();
   });
 
+  it("can't change the email that owner signs in with", async () => {
+    expect(await api("PATCH", "/api/me", { email: "thief@example.com", name: "Alex" })).toMatchObject(asks);
+    expect(await login("me@example.com")).toBeTruthy();
+    // somebody who's only an owner in another organization has as much to lose
+    const guest = person("guest");
+    hub.store.addMember(hub.store.createWorkspace("Theirs").id, guest.id, "owner");
+    expect(await api("PATCH", "/api/me", { email: "thief@example.com" }, signInOf(guest.id))).toMatchObject(asks);
+  });
+
   it("can't make a second owner, whichever way, however fresh the sign-in", async () => {
     const accomplice = person("member");
     for (const token of [stolen, (await login("me@example.com"))!]) {
@@ -73,6 +82,7 @@ describe("with an owner's stolen sign-in", () => {
     const boss = person("owner");
     expect(await api("POST", `/api/members/${boss.id}/password`, { password: "the-thiefs-1" })).toMatchObject(asks);
     expect(await api("PATCH", `/api/members/${boss.id}`, { role: "member" })).toMatchObject(asks);
+    expect(await api("DELETE", `/api/members/${boss.id}`)).toMatchObject(asks);
     expect(await login(boss.email)).toBeTruthy();
     // nor by way of a member they may reset: that one can't be made an owner either
     const sam = person("member");
@@ -118,11 +128,25 @@ describe("the owner themself", () => {
     expect((await api("POST", "/api/me/password", { current: "password123", next: "password124" })).status).toBe(200);
   });
 
+  it("removes another owner and changes their own email with it, and the rest of their profile without", async () => {
+    const boss = person("owner");
+    expect((await api("DELETE", `/api/members/${boss.id}`, own)).status).toBe(200);
+    expect(owners()).toEqual([ownerId]);
+    // (the page sends the email along, unchanged)
+    expect((await api("PATCH", "/api/me", { name: "Alex B", email: "Me@Example.com", timezone: "UTC" })).data).toMatchObject({ name: "Alex B", email: "me@example.com" });
+    expect((await api("PATCH", "/api/me", { email: "alex@example.com", ...own })).data).toMatchObject({ email: "alex@example.com" });
+    expect(await login("alex@example.com")).toBeTruthy();
+    expect((await api("PATCH", "/api/me", { email: "me@example.com", ...own })).status).toBe(200);
+    const jo = person("member");
+    expect((await api("PATCH", "/api/me", { email: `jo${++n}@example.com` }, signInOf(jo.id))).status).toBe(200);
+  });
+
   it("isn't asked for anything about members and guests", async () => {
     const jo = person("member");
     expect((await api("PATCH", `/api/members/${jo.id}`, { role: "guest" })).status).toBe(200);
     expect((await api("POST", `/api/members/${jo.id}/password`, { password: "a-new-one-9" })).status).toBe(200);
     expect((await api("POST", "/api/members", { email: `new${++n}@example.com`, name: "New", password: "password123" })).status).toBe(200);
+    expect((await api("DELETE", `/api/members/${jo.id}`)).status).toBe(200);
     // an owner said to be one again: nothing changes
     expect((await api("PATCH", `/api/members/${ownerId}`, { role: "owner" })).status).toBe(200);
   });

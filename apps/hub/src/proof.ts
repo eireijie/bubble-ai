@@ -39,7 +39,7 @@ export class Proof {
   }
 
   /**
-   * Before anything that makes an owner, unmakes one or gives one a new password: `ownPassword` sent along.
+   * Before anything that makes an owner, unmakes or removes one, or gives one a new password or email: `ownPassword` sent along.
    * Apps that can't ask for it show the words.
    */
   forOwners(req: FastifyRequest, reply: FastifyReply, userId: string): boolean {

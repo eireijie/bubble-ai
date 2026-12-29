@@ -62,6 +62,9 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
 
   // --- you ------------------------------------------------------------------------------------
 
+  /** Is this person an owner, here or in another organization? */
+  const ownsAny = (userId: string) => !!db.prepare("SELECT 1 FROM memberships WHERE user_id = ? AND role = 'owner' LIMIT 1").get(userId);
+
   app.patch("/api/me", async (req, reply) => {
     const c = need(req, reply, { user: true });
     if (!c) return;
@@ -78,6 +81,8 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (body.email) {
       const other = store.userByEmail(body.email);
       if (other && other.id !== c.actor.id) return reply.code(409).send({ error: "another account already uses that email" });
+      // an owner signs in with it: a stolen sign-in mustn't be able to lock them out
+      if (body.email.toLowerCase() !== store.user(c.actor.id)?.email && ownsAny(c.actor.id) && !hub.proof.forOwners(req, reply, c.actor.id)) return;
     }
     const user = store.updateUser(c.actor.id, { ...body, preferredName: body.preferredName === "" ? null : body.preferredName });
     return user && { ...user, photo: photoHere(store, c.workspaceId, user.photo) };
@@ -306,6 +311,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const m = memberOf(c, (req.params as { id: string }).id);
     if (!m) return reply.code(404).send({ error: "not a member" });
     if (m.id === c.actor.id) return reply.code(409).send({ error: "you can't remove yourself; another owner can" });
+    if (m.role === "owner" && !hub.proof.forOwners(req, reply, c.actor.id)) return;
     // what they connected stops working too: their tokens (last, once roleChanged has closed what
     // they opened), and the devices they own (with every key those got for agents, also ones that only
     // had a chat there). The devices stay listed, owned by nobody, until an owner removes them; they
@@ -336,7 +342,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const hubOwner = !!first && store.role(first.id, c.actor.id) === "owner";
     const elsewhere = db.prepare("SELECT 1 FROM memberships WHERE user_id = ? AND workspace_id != ? LIMIT 1").get(m.id, c.workspaceId);
     if (elsewhere && !hubOwner) return reply.code(403).send({ error: "They're also in another organization, so only the hub's owner can reset their password." });
-    if (db.prepare("SELECT 1 FROM memberships WHERE user_id = ? AND role = 'owner' LIMIT 1").get(m.id) && !hub.proof.forOwners(req, reply, c.actor.id)) return;
+    if (ownsAny(m.id) && !hub.proof.forOwners(req, reply, c.actor.id)) return;
     const body = parse(z.object({ password: z.string().min(8).max(200) }), req.body, reply);
     if (!body) return;
     store.updateUser(m.id, { passwordHash: hashPassword(body.password) });

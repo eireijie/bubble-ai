@@ -510,7 +510,7 @@ describe("an invite", () => {
       const mine = (await ok("POST", "/api/invites", owner, { role: "member" })).code as string;
       for (const c of [...codes, mine]) expect(await good(c)).toBe(true);
       if (how === "demoted") await ok("PATCH", `/api/members/${second.id}`, owner, { role: "member", ownPassword: "password123" });
-      else await ok("DELETE", `/api/members/${second.id}`, owner);
+      else await ok("DELETE", `/api/members/${second.id}`, owner, { ownPassword: "password123" });
       for (const c of codes) expect(await tryAll(c), how).toEqual([false, 404, 404]);
       expect(await good(mine), how).toBe(true);
       expect((await ok("GET", "/api/invites", owner)).filter((i: any) => i.createdBy === second.id), how).toEqual([]);
@@ -970,7 +970,7 @@ describe("an app somebody disconnects", () => {
     await ok("DELETE", `/api/connections/${(await list()).find((c) => c.agentId === agent.id && c.app === "Codex")!.id}`, owner);
     expect((await hers()).status).toBe(200);
     const held = await connect("Claude", agent.id, second, true);
-    await ok("DELETE", `/api/members/${second.id}`, owner);
+    await ok("DELETE", `/api/members/${second.id}`, owner, { ownPassword: "password123" });
     expect((await held.exchange()).data.error).toBe("invalid_grant");
   });
 
@@ -1018,7 +1018,7 @@ describe("what somebody could only give as an owner", () => {
       expect([await works(key), await works(ownKey), await works(code)], how).toEqual([true, true, true]);
 
       if (how === "demoted") await ok("PATCH", `/api/members/${second.id}`, owner, { role: "member", ownPassword: "password123" });
-      else await ok("DELETE", `/api/members/${second.id}`, owner);
+      else await ok("DELETE", `/api/members/${second.id}`, owner, { ownPassword: "password123" });
 
       expect([await works(key), await works(code)], how).toEqual([false, false]);
       // whoever connected as Ben's computer with that code is out, and Ben can connect it again

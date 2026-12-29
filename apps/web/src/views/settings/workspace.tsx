@@ -272,7 +272,7 @@ export function PeoplePage() {
                         label: `Remove ${m.name}`,
                         icon: <UserMinus size={14} />,
                         danger: true,
-                        onSelect: () => confirm(`Remove ${m.name} from ${me.workspace.name}? They're signed out, and connections and team web links they made stop working.`) && run(() => api("DELETE", `/api/members/${m.id}`)),
+                        onSelect: () => confirm(`Remove ${m.name} from ${me.workspace.name}? They're signed out, and connections and team web links they made stop working.`) && run(() => withPassword((own) => api("DELETE", `/api/members/${m.id}`, own))),
                       },
                     ]}
                   />
