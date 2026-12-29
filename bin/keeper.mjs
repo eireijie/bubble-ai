@@ -16,11 +16,13 @@ process.env.PATH = [runtimeBin, ...(process.env.PATH ?? "").split(path.delimiter
 const RESTART_CODE = 75;
 
 export function keep(entry, args = process.argv.slice(2)) {
-  const loader = import.meta.resolve("tsx");
+  const typescript = ["--import", new URL("./typescript.mjs", import.meta.url).href];
+  // a package of the hub's is an ES module that another one require()s, which Node before 22.12 only does when told to
+  if (!process.features.require_module) typescript.unshift("--experimental-require-module");
   let child = null;
   const start = () => {
     // the IPC channel lets the child notice if this process dies, so it never runs on its own
-    child = spawn(process.execPath, ["--import", loader, fileURLToPath(entry), ...args], {
+    child = spawn(process.execPath, [...typescript, fileURLToPath(entry), ...args], {
       stdio: ["inherit", "inherit", "inherit", "ipc"],
       env: { ...process.env, BUBBLE_KEEPER: "1" },
     });
