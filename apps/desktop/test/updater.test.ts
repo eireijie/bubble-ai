@@ -66,7 +66,8 @@ describe("desktop updates", () => {
     expect(updater.pickUpdate(releases, "0.1.10", "Bubble-AI-mac-arm64.zip")).toBeNull();
   });
 
-  it("only replaces a Mac app it can write to", () => {
+  // Mac paths, which only a Mac asks about
+  it.skipIf(process.platform === "win32")("only replaces a Mac app it can write to", () => {
     expect(updater.macBundle("/Applications/Bubble AI.app/Contents/MacOS/Bubble AI")).toBe("/Applications/Bubble AI.app");
     expect(updater.canReplace("/Volumes/Bubble AI/Bubble AI.app")).toBe(false);
     expect(updater.canReplace("/private/var/folders/x/AppTranslocation/ABC/d/Bubble AI.app")).toBe(false);

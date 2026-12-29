@@ -45,10 +45,8 @@ export const SIGN_IN_STATUS: Record<string, { binary: string; args: string[]; re
 const askHarness: SignInProbe = (harness, binary, env) =>
   new Promise((resolve) => {
     const s = SIGN_IN_STATUS[harness];
-    // On Windows an npm-installed harness is a claude.cmd / codex.cmd shim, which only a shell can
-    // start; a check that runs out of time ends the harness too, not only that shell
-    const win = process.platform === "win32";
-    execFileTree(win && !binary.startsWith('"') ? `"${binary}"` : binary, s.args, { env: { ...process.env, ...env }, timeout: 15_000 }, (err, stdout, stderr) => {
+    // a check that runs out of time ends everything it started, not only its first process
+    execFileTree(binary, s.args, { env: { ...process.env, ...env }, timeout: 15_000 }, (err, stdout, stderr) => {
       const code = err ? (err as { code?: unknown }).code : 0;
       // it didn't run at all (not installed, timed out): that says nothing about the sign-in
       resolve(typeof code === "number" ? s.read(stdout, code, stderr) : null);

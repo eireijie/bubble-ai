@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { splitDetails } from "@bubble-ai/core";
+import { findProgram } from "@bubble-ai/core/src/programs.ts";
+import { fakeProgram } from "../../../packages/adapters/test/fake-program.ts";
 import { findNpmDir, harnessPrefix, installProblem, npmFolders, npmInstall, npmInstallArgs, prefixBin, withDir, withHarnessBin } from "../src/npm.ts";
 
 const temporary: string[] = [];
@@ -42,42 +44,44 @@ describe.skipIf(process.platform === "win32")("finding npm", () => {
   });
 });
 
+const win = process.platform === "win32";
+
 /** A stand-in npm: installs a `fakeharness` command into --prefix, or fails the way `mode` says. */
 function fakeNpm(dir: string, mode: "ok" | "offline" | "eacces") {
-  const npm = path.join(dir, `npm-${mode}`);
   const fail = {
     ok: "",
-    offline: 'echo "npm error code ENOTFOUND" >&2; echo "npm error network request to https://registry.npmjs.org/x failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org" >&2; exit 1',
-    eacces: 'echo "npm error code EACCES" >&2; echo "npm error Error: EACCES: permission denied, mkdir" >&2; exit 243',
+    offline: 'console.error("npm error code ENOTFOUND\\nnpm error network request to https://registry.npmjs.org/x failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org"); process.exit(1);',
+    eacces: 'console.error("npm error code EACCES\\nnpm error Error: EACCES: permission denied, mkdir"); process.exit(243);',
   }[mode];
-  const script = [
-    "#!/bin/sh",
-    `echo "$@" > "${dir}/args"`,
-    fail,
-    'prefix=""; prev=""',
-    'for a in "$@"; do [ "$prev" = "--prefix" ] && prefix="$a"; prev="$a"; done',
-    'mkdir -p "$prefix/bin"',
-    `printf '#!/bin/sh\\necho bubble\\n' > "$prefix/bin/fakeharness"; chmod +x "$prefix/bin/fakeharness"`,
-    'echo "added 1 package in 2s"',
-    "",
-  ].join("\n");
-  fs.writeFileSync(npm, script, { mode: 0o755 });
-  return npm;
+  // npm puts commands in the prefix's bin folder, and on Windows, as .cmd files, in the prefix itself
+  return fakeProgram(dir, `npm-${mode}`, `import fs from "node:fs";
+import path from "node:path";
+const args = process.argv.slice(2);
+fs.writeFileSync(${JSON.stringify(path.join(dir, "args"))}, JSON.stringify(args));
+${fail}
+const bin = path.join(args[args.indexOf("--prefix") + 1], ${JSON.stringify(win ? "" : "bin")});
+fs.mkdirSync(bin, { recursive: true });
+fs.writeFileSync(path.join(bin, ${JSON.stringify(win ? "fakeharness.cmd" : "fakeharness")}), ${JSON.stringify(win ? "@echo bubble\r\n" : "#!/bin/sh\necho bubble\n")}, { mode: 0o755 });
+console.log("added 1 package in 2s");
+`);
 }
 
-describe.skipIf(process.platform === "win32")("installing a harness", () => {
-  const which = (PATH: string) => execFileSync("/bin/sh", ["-c", "command -v fakeharness"], { env: { PATH } }).toString().trim();
+describe("installing a harness", () => {
+  const system = win ? [path.join(process.env.SystemRoot!, "System32")] : ["/usr/bin", "/bin"];
+  const on = (...dirs: string[]) => dirs.join(path.delimiter);
+  const which = (PATH: string) => (win ? findProgram("fakeharness", { env: { PATH }, scripts: true })!.replace(/\.cmd$/, "") : execFileSync("/bin/sh", ["-c", "command -v fakeharness"], { env: { PATH } }).toString().trim());
 
   it("goes into Bubble AI's own folder, never npm's global one", async () => {
     const h = home();
     const npm = fakeNpm(h, "ok");
-    const prefix = harnessPrefix(path.join(h, ".bubble-ai"));
-    expect(prefix).toBe(path.join(h, ".bubble-ai/harnesses"));
-    const out = await npmInstall({ npm, env: { PATH: "/usr/bin:/bin" }, prefix, pkg: "@openai/codex", label: "Codex", device: "Mac" });
+    // a person's folder can have a space in its name: C:\Users\Ana Lee
+    const prefix = harnessPrefix(path.join(h, "Ana Lee", ".bubble-ai"));
+    expect(prefix).toBe(path.join(h, "Ana Lee", ".bubble-ai", "harnesses"));
+    const out = await npmInstall({ npm, env: { PATH: on(...system) }, prefix, pkg: "@openai/codex", label: "Codex", device: "Mac" });
     expect(out).toContain("added 1 package");
-    expect(fs.readFileSync(path.join(h, "args"), "utf8").trim()).toBe(npmInstallArgs(prefix, "@openai/codex").join(" "));
+    expect(JSON.parse(fs.readFileSync(path.join(h, "args"), "utf8"))).toEqual(npmInstallArgs(prefix, "@openai/codex"));
     expect(npmInstallArgs(prefix, "x")).toEqual(expect.arrayContaining(["--global", "--prefix", prefix]));
-    expect(fs.existsSync(path.join(prefixBin(prefix), "fakeharness"))).toBe(true);
+    expect(which(on(prefixBin(prefix)))).toBe(path.join(prefixBin(prefix), "fakeharness"));
   });
 
   it("is found on PATH after the person's own copy, so theirs wins", () => {
@@ -86,13 +90,13 @@ describe.skipIf(process.platform === "win32")("installing a harness", () => {
     const ours = prefixBin(path.join(h, "harnesses"));
     for (const d of [mine, ours]) {
       fs.mkdirSync(d, { recursive: true });
-      fs.writeFileSync(path.join(d, "fakeharness"), "#!/bin/sh\n", { mode: 0o755 });
+      fs.writeFileSync(path.join(d, win ? "fakeharness.cmd" : "fakeharness"), "#!/bin/sh\n", { mode: 0o755 });
     }
-    const PATH = withHarnessBin(ours, `${mine}:/usr/bin:/bin`);
-    expect(PATH).toBe(`${mine}:/usr/bin:/bin:${ours}`);
+    const PATH = withHarnessBin(ours, on(mine, ...system));
+    expect(PATH).toBe(on(mine, ...system, ours));
     expect(which(PATH)).toBe(path.join(mine, "fakeharness"));
     // with none of their own, Bubble AI's copy is found
-    expect(which(withHarnessBin(ours, "/usr/bin:/bin"))).toBe(path.join(ours, "fakeharness"));
+    expect(which(withHarnessBin(ours, on(...system)))).toBe(path.join(ours, "fakeharness"));
     // adding it twice changes nothing
     expect(withHarnessBin(ours, PATH)).toBe(PATH);
   });
@@ -100,14 +104,17 @@ describe.skipIf(process.platform === "win32")("installing a harness", () => {
   it("fails in plain words, with npm's own output kept for Details", async () => {
     const h = home();
     const prefix = path.join(h, "harnesses");
-    const offline = await npmInstall({ npm: fakeNpm(h, "offline"), env: { PATH: "/usr/bin:/bin" }, prefix, pkg: "@openai/codex", label: "Codex", device: "Mac" }).catch((e: Error) => e.message);
+    const env = { PATH: on(...system) };
+    const offline = await npmInstall({ npm: fakeNpm(h, "offline"), env, prefix, pkg: "@openai/codex", label: "Codex", device: "Mac" }).catch((e: Error) => e.message);
     const { text, details } = splitDetails(offline);
     expect(text).toBe("Couldn't reach npm from Mac. Check its internet and try again.");
     expect(details).toContain("ENOTFOUND registry.npmjs.org");
     expect(details).toContain(`--prefix ${prefix}`);
-    const denied = splitDetails(await npmInstall({ npm: fakeNpm(h, "eacces"), env: { PATH: "/usr/bin:/bin" }, prefix, pkg: "x", label: "Codex", device: "Mac" }).catch((e: Error) => e.message));
+    const denied = splitDetails(await npmInstall({ npm: fakeNpm(h, "eacces"), env, prefix, pkg: "x", label: "Codex", device: "Mac" }).catch((e: Error) => e.message));
     expect(denied.text).toBe("Bubble AI couldn't write to its harness folder on Mac.");
     expect(denied.text).not.toContain("npm install -g");
+    // no npm at all: said as such, not as a failed install
+    await expect(npmInstall({ npm: path.join(h, "no-npm"), env, prefix, pkg: "x", label: "Codex", device: "Mac" })).rejects.toThrow(/Node\.js isn't installed/);
   });
 
   it("names the usual causes", () => {

@@ -9,7 +9,9 @@ function fakeChild(pid: number | undefined = 4242) {
 }
 
 const HANG = ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"];
-/** Stands in for taskkill /T /F on this (non-Windows) computer. */
+/** What a program that was ended says: a signal, so no code; Windows has no signals and says 1. */
+const ENDED = process.platform === "win32" ? 1 : null;
+/** Stands in for taskkill /T /F, which only Windows has. */
 const forceKill = (pid: number): void => {
   process.kill(pid, "SIGKILL");
 };
@@ -47,7 +49,7 @@ describe("stopping a harness on Windows", () => {
     setTimeout(() => ac.abort(), 200);
     const res = await proc;
     expect(killTree).toHaveBeenCalledTimes(1);
-    expect(res.exitCode).toBeNull();
+    expect(res.exitCode).toBe(ENDED);
   }, 10_000);
 
   it("closing an ACP connection ends the tree once, however often it's closed", async () => {
@@ -97,7 +99,6 @@ describe("stopping a harness on Windows", () => {
 
   it("a --version that hangs on Windows is ended as a tree", async () => {
     const killTree = vi.fn(forceKill);
-    // a shell is how Windows starts the .cmd shim; here it just runs node
     await expect(execCommand(process.execPath, HANG, { timeout: 300, kill: { platform: "win32", killTree } })).rejects.toMatchObject({ code: "ETIMEDOUT" });
     expect(killTree).toHaveBeenCalledTimes(1);
   }, 10_000);

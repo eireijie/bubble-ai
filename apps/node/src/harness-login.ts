@@ -1,7 +1,7 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import type { HarnessLogin } from "@bubble-ai/core";
-import { stopProcess } from "@bubble-ai/adapters";
+import { spawnCommand, stopProcess } from "@bubble-ai/adapters";
 
 /**
  * Signing a harness account in from Bubble AI: the device runs the harness's own sign-in command
@@ -47,9 +47,7 @@ export class HarnessLogins {
     for (const [id, l] of this.live) if (l.state.harness === harness && l.state.account === account) this.cancel(id);
     const id = `login_${crypto.randomBytes(6).toString("hex")}`;
     const state: HarnessLogin = { id, harness, account, status: "running", output: "" };
-    // On Windows a harness is a .cmd shim, which needs the shell; a path with spaces must be quoted for it
-    const win = process.platform === "win32";
-    const child = spawn(win && !cmd.command.startsWith('"') ? `"${cmd.command}"` : cmd.command, cmd.args, { env: { ...process.env, ...cmd.env, NO_COLOR: "1", BROWSER: "none" }, stdio: ["pipe", "pipe", "pipe"], shell: process.platform === "win32" });
+    const child = spawnCommand(cmd.command, cmd.args, { env: { ...process.env, ...cmd.env, NO_COLOR: "1", BROWSER: "none" }, stdio: ["pipe", "pipe", "pipe"] });
     const timer = setTimeout(() => this.finish(id, "failed", "The sign-in took too long, so it was stopped. Start it again."), timeoutMs);
     const l: Live = { state, child, timer, answerMs: opts.answerMs ?? 60_000, answer: null, retried: false, onChange: opts.onChange };
     this.live.set(id, l);
@@ -153,7 +151,7 @@ export class HarnessLogins {
     this.live.delete(id);
     clearTimeout(l.timer);
     clearTimeout(l.answerTimer);
-    // on Windows the sign-in runs through cmd.exe; this ends the harness under it too
+    // on Windows this ends what the harness started too
     stopProcess(l.child);
     l.state.status = status;
     if (error && status === "failed") l.state.error = error.slice(0, 1000);

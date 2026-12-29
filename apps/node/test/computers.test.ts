@@ -136,7 +136,10 @@ describe("discovering existing agents", () => {
   });
 });
 
-describe("moving files to and from a VM", () => {
+// what runs inside a VM is for the Linux there: Windows has no sh, and Git's would write its own kind of paths
+const describeInVm = describe.skipIf(process.platform === "win32");
+
+describeInVm("moving files to and from a VM", () => {
   // the same scripts run inside VMs; here with this device's sh, HOME pointing at a scratch folder
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "wisp-vmfiles-"));
   const files = shellFiles((script, args, input) => exec("sh", ["-c", script, "sh", ...args], { input, env: { HOME: home } }));
@@ -171,12 +174,12 @@ describe("files on a device's own screen", () => {
     expect((await files.list("~")).parent).toBeNull();
     await expect(files.list(os.tmpdir())).rejects.toThrow(/home folder/);
     await expect(files.read("~/../../etc/hosts")).rejects.toThrow(/home folder|no hosts/);
-    fs.symlinkSync("/etc", path.join(home, "sneaky"));
+    fs.symlinkSync(os.tmpdir(), path.join(home, "sneaky"), "junction");
     await expect(files.list("~/sneaky")).rejects.toThrow(/home folder/);
   });
 });
 
-describe("secrets written inside a VM", () => {
+describeInVm("secrets written inside a VM", () => {
   it("are never readable by others, even while being written, and folders made for them are private", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wisp-vmwrite-"));
     const file = path.join(dir, "conn", "auth.json");

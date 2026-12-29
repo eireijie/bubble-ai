@@ -11,6 +11,19 @@ interface Opened {
 }
 
 /**
+ * The longest to wait for notes being saved: a git that hangs mustn't hold up deleting an organization, or
+ * stopping (the desktop app ends a hub that takes 8 seconds to stop, and Docker one that takes 10).
+ */
+const DRAIN_MS = 5_000;
+
+/** Let what's being saved in these vaults finish. */
+async function drained(vaults: Vault[]) {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([Promise.all(vaults.map((v) => v.drain())), new Promise((r) => (timer = setTimeout(r, DRAIN_MS)))]);
+  clearTimeout(timer);
+}
+
+/**
  * Every organization has its own memory vault. The first one keeps the vault the hub always had
  * (<data>/vault, or the folder the owner chose); the others live under <data>/orgs/<id>/vault, each
  * with its own search index, so notes never mix between organizations.
@@ -101,17 +114,20 @@ export class Vaults {
     const o = this.others.get(workspaceId);
     if (o) {
       o.stopWatching();
-      o.db.close();
       this.others.delete(workspaceId);
+      await drained([o.vault]);
+      o.db.close();
     }
-    fs.rmSync(this.orgDir(workspaceId), { recursive: true, force: true });
+    // on Windows a virus scanner can hold a file for a moment
+    await fs.promises.rm(this.orgDir(workspaceId), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 
-  close() {
-    for (const o of this.others.values()) {
-      o.stopWatching();
-      o.db.close();
-    }
+  /** Stop watching, let notes being saved finish, then close the indexes. */
+  async close() {
+    const others = [...this.others.values()];
     this.others.clear();
+    for (const o of others) o.stopWatching();
+    await drained([this.primary, ...others.map((o) => o.vault)]);
+    for (const o of others) o.db.close();
   }
 }

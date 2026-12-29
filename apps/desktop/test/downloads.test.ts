@@ -36,9 +36,9 @@ describe("safeName", () => {
 
 describe("uniquePath", () => {
   it("numbers the name when it's taken, before the extension", () => {
-    const taken = new Set(["/d/site files.zip", "/d/site files (1).zip"]);
+    const taken = new Set(["site files.zip", "site files (1).zip"].map((f) => path.join("/d", f)));
     expect(uniquePath("/d", "site files.zip", (f: string) => taken.has(f))).toBe(path.join("/d", "site files (2).zip"));
-    expect(uniquePath("/d", "README", (f: string) => f === "/d/README")).toBe(path.join("/d", "README (1)"));
+    expect(uniquePath("/d", "README", (f: string) => f === path.join("/d", "README"))).toBe(path.join("/d", "README (1)"));
   });
 });
 
