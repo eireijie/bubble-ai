@@ -325,8 +325,9 @@ const alive = (pid) => {
 /** A process's command line, or "" when it can't be read. */
 function commandOf(pid) {
   try {
+    // a busy PC can take seconds to start PowerShell; giving up early would start a second copy beside this one
     if (isWin)
-      return execFileSync("powershell.exe", ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: "utf8", timeout: 5000, windowsHide: true }).trim();
+      return execFileSync("powershell.exe", ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: "utf8", timeout: 20_000, windowsHide: true }).trim();
     return execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: 3000 }).trim();
   } catch {
     return "";

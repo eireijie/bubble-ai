@@ -147,7 +147,8 @@ describe("WebDAV", () => {
     expect(row.secret_enc).toMatch(/^v1:/);
     expect(row.secret_enc).not.toContain(davPass);
     expect(fs.readFileSync(path.join(dir, "wisp.db")).toString("latin1")).not.toContain(davPass);
-    expect(fs.statSync(path.join(dir, "storage.key")).mode & 0o777).toBe(0o600);
+    // Windows has no file modes to look at
+    if (process.platform !== "win32") expect(fs.statSync(path.join(dir, "storage.key")).mode & 0o777).toBe(0o600);
   });
 
   it("gives agents nothing until a person picks folders and agents", async () => {

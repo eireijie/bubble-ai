@@ -98,8 +98,9 @@ export function stopProcess(child: Stoppable, killAfterMs = KILL_AFTER_MS, opts:
 }
 
 /**
- * `execFile` that goes through the shell on Windows (so .cmd shims work) and, when it runs out of
- * time, ends the whole process tree rather than only the shell. A timeout fails with code "ETIMEDOUT".
+ * `execFile` that starts a harness the way `spawnCommand` does (so .cmd shims work on Windows, and a
+ * space in the program's folder or in an argument survives) and, when it runs out of time, ends the
+ * whole process tree rather than only its first process. A timeout fails with code "ETIMEDOUT".
  */
 export function execFileTree(
   file: string,
@@ -109,7 +110,8 @@ export function execFileTree(
 ): void {
   const { timeout, kill, ...rest } = opts;
   let timedOut = false;
-  const child = execFile(file, args, { windowsHide: true, ...rest, shell: process.platform === "win32" }, (err, stdout, stderr) => {
+  const at = process.platform === "win32" ? windowsStart(file, args, rest.env ?? process.env) : { file, args, opts: {} };
+  const child = execFile(at.file, at.args, { windowsHide: true, ...rest, ...at.opts }, (err, stdout, stderr) => {
     clearTimeout(timer);
     if (timedOut) done(Object.assign(new Error(`${file} took longer than ${timeout}ms`), { code: "ETIMEDOUT" }), String(stdout), String(stderr));
     else done(err, String(stdout), String(stderr));
@@ -163,25 +165,29 @@ export function escapeForCmd(arg: string): string {
 }
 
 /**
- * Start a harness (or any command) the same way on every platform. On Windows it's started by its full
- * path, and what it starts by name comes from PATH too, as Claude Code sees to for itself: a script in
- * the project needs its folder there (.\build.bat). An npm-installed harness is a .cmd shim, which
- * `spawn` can't start by itself: what npm's own run is started instead, and any other goes through
- * cmd.exe with every argument quoted, so JSON and spaces in arguments survive.
+ * What starts on Windows for a command. It's found by its full path, and what it starts by name comes
+ * from PATH too, as Claude Code sees to for itself: a script in the project needs its folder there
+ * (.\build.bat). An npm-installed harness is a .cmd shim, which `spawn` can't start by itself: what
+ * npm's own run is started instead, and any other goes through cmd.exe with every argument quoted, so
+ * JSON and spaces in arguments survive.
  */
-export function spawnCommand(command: string, args: string[], opts: SpawnOptions & { env?: NodeJS.ProcessEnv }): ChildProcessWithoutNullStreams {
-  if (process.platform !== "win32") return spawn(command, args, opts) as ChildProcessWithoutNullStreams;
-  const env = { ...(opts.env ?? process.env), NoDefaultCurrentDirectoryInExePath: "1" };
-  const start = (file: string, args: string[], more: SpawnOptions = {}) => spawn(file, args, { ...opts, env, ...more }) as ChildProcessWithoutNullStreams;
+function windowsStart(command: string, args: string[], given: NodeJS.ProcessEnv): { file: string; args: string[]; opts: Pick<SpawnOptions, "cwd" | "env" | "windowsVerbatimArguments"> } {
+  const env = { ...given, NoDefaultCurrentDirectoryInExePath: "1" };
   const file = findProgram(command, { env, scripts: true });
   // nowhere on PATH: Node says so itself, with no PATH and in its own folder
-  if (!file) return start(command, args, { cwd: path.dirname(process.execPath), env: { PATH: "" } });
-  if (!isScript(file)) return start(file, args);
+  if (!file) return { file: command, args, opts: { cwd: path.dirname(process.execPath), env: { PATH: "" } } };
+  if (!isScript(file)) return { file, args, opts: { env } };
   const npm = npmCommand(file, textOf(file), () => findProgram("node", { env, scripts: true }));
-  if (npm) return start(npm[0], [...npm.slice(1), ...args]);
+  if (npm) return { file: npm[0], args: [...npm.slice(1), ...args], opts: { env } };
   // the script's own path is escaped without quotes: inside escaped ones, a space would end it
   const line = [file.replace(/[^\w:\\.-]/gu, "^$&"), ...args.map(escapeForCmd)].join(" ");
-  return start(process.env.comspec || path.join(process.env.SystemRoot || "C:\\Windows", "System32", "cmd.exe"), ["/d", "/s", "/c", `"${line}"`], { windowsVerbatimArguments: true });
+  return { file: process.env.comspec || path.join(process.env.SystemRoot || "C:\\Windows", "System32", "cmd.exe"), args: ["/d", "/s", "/c", `"${line}"`], opts: { env, windowsVerbatimArguments: true } };
+}
+
+/** Start a harness (or any command) the same way on every platform (see windowsStart). */
+export function spawnCommand(command: string, args: string[], opts: SpawnOptions & { env?: NodeJS.ProcessEnv }): ChildProcessWithoutNullStreams {
+  const at = process.platform === "win32" ? windowsStart(command, args, opts.env ?? process.env) : { file: command, args, opts: {} };
+  return spawn(at.file, at.args, { ...opts, ...at.opts }) as ChildProcessWithoutNullStreams;
 }
 
 export interface JsonlProcess {
@@ -263,7 +269,7 @@ export function runJsonl(
   });
 }
 
-/** Run a command with simple arguments (no quoting needed) and get its stdout. On Windows it goes through the shell so .cmd shims work. */
+/** Run a command and get its stdout. */
 export function execCommand(binary: string, args: string[], opts: { timeout?: number; maxBuffer?: number; kill?: KillOptions } = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     execFileTree(binary, args, { timeout: opts.timeout ?? 10_000, maxBuffer: opts.maxBuffer, kill: opts.kill }, (err, stdout) => (err ? reject(err) : resolve(stdout)));

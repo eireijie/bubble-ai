@@ -147,12 +147,16 @@ describe("which shell opens", () => {
     expect(sessionName("")).toBe("main");
   });
 
-  it("uses tmux on the device when it's there, otherwise the person's shell", () => {
+  it("is PowerShell on Windows", () => {
+    expect(deviceShell("main", { platform: "win32", env: {}, has: () => false }).file).toBe("powershell.exe");
+  });
+
+  // it looks whether the person's shell is really there, and Windows has no /bin/sh
+  it.skipIf(process.platform === "win32")("uses tmux on the device when it's there, otherwise the person's shell", () => {
     const env = { SHELL: "/bin/sh" };
     const end = (name: string) => [";", "set-option", "-t", name, "status", "off", ";", "set-option", "-t", name, "remain-on-exit", "off"];
     expect(deviceShell("main", { platform: "linux", env, has: () => true, socket: "bubble-ai-x" })).toMatchObject({ file: "tmux", args: ["-L", "bubble-ai-x", "new-session", "-A", "-s", "bubble-main", ...end("bubble-main")] });
     expect(deviceShell("main", { platform: "linux", env, has: () => false })).toMatchObject({ file: "/bin/sh", args: ["-l"] });
-    expect(deviceShell("main", { platform: "win32", env, has: () => false }).file).toBe("powershell.exe");
     // an AI app's setup screen on a person's computer: that app and nothing after it, and no tmux, whose own keys open a shell
     for (const has of [() => true, () => false]) expect(deviceShell("codex-settings", { platform: "linux", env, has, launch: "codex", only: true })).toMatchObject({ file: "/bin/sh", args: ["-lc", "codex"] });
     expect(deviceShell("codex-settings", { platform: "win32", env, has: () => false, launch: "codex", only: true }).args).toEqual(["-NoLogo", "-Command", "codex"]);

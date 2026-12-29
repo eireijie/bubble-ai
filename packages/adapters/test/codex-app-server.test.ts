@@ -1,11 +1,14 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { codex, codexAppServerArgs, codexServerEvent, newServerRunState, parseCodexLine, withoutImages, type AdapterEvent } from "../src/index.ts";
+import { fakeProgram } from "./fake-program.ts";
 
-const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-codex-app-server.mjs");
+const dir = mkdtempSync(path.join(os.tmpdir(), "wisp-fake-codex-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const FAKE = fakeProgram(dir, "codex", `import ${JSON.stringify(new URL("./fake-codex-app-server.mjs", import.meta.url).href)};\n`);
 const text = (events: AdapterEvent[]) => events.filter((e) => e.type === "text").map((e) => (e as { text: string }).text);
 
 afterEach(() => {

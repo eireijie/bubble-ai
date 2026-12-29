@@ -8,10 +8,11 @@ describe("bubble-ai service", () => {
     const s = spec("node", "/home/sam/.bubble-ai");
     expect(s.args).toEqual([process.execPath, path.join(REPO_ROOT, "bin", "bubble-ai.mjs"), "node", "start"]);
     expect(s.env.PATH).toBe(process.env.PATH);
-    expect(s.log).toBe("/home/sam/.bubble-ai/node.log");
+    expect(s.log).toBe(path.join("/home/sam/.bubble-ai", "node.log"));
   });
 
-  it("writes a user systemd unit that logs to a file, and a system one that runs as a person", () => {
+  // systemd is Linux's, and so are the paths in its files
+  it.skipIf(process.platform === "win32")("writes a user systemd unit that logs to a file, and a system one that runs as a person", () => {
     const s = spec("hub", "/home/sam/.bubble-ai");
     const user = systemdUnit(s, false);
     expect(user).toContain(`ExecStart=${process.execPath} ${path.join(REPO_ROOT, "bin", "bubble-ai-hub.mjs")}`);

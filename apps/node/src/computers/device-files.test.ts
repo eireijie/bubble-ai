@@ -61,7 +61,8 @@ describe("device files", () => {
     await expect(f.read("Documents")).rejects.toThrow(/is a folder/);
   });
 
-  for (const platform of ["linux", "win32"] as const) {
+  // Windows has no find or grep like Linux's; its own way works everywhere
+  for (const platform of process.platform === "win32" ? (["win32"] as const) : (["linux", "win32"] as const)) {
     it(`searches by name and by content with ${platform === "linux" ? "find and grep" : "its own walk"}`, async () => {
       const f = deviceFiles(home, { has: noTools, platform });
       const byName = await f.search("return", "name");
@@ -188,7 +189,7 @@ describe("device files", () => {
 
   it("stops at the limit and says there may be more", async () => {
     for (let i = 0; i < 5; i++) await fs.writeFile(path.join(home, `many-${i}.log`), "x");
-    const f = deviceFiles(home, { has: noTools, platform: "linux" });
+    const f = deviceFiles(home, { has: noTools, platform: process.platform === "win32" ? "win32" : "linux" });
     const r = await f.search("many-", "name", undefined, 3);
     expect(r.matches).toHaveLength(3);
     expect(r.truncated).toBe(true);

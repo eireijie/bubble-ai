@@ -110,6 +110,8 @@ const telling = (allow?: (path: string) => boolean) => (save: { message: string;
  */
 export class Vault {
   private gitQueue: Promise<unknown> = Promise.resolve();
+  /** saves under way, and git programs running in the folder (also those that only read) */
+  private busy = new Set<Promise<unknown>>();
   /** notes Bubble AI is in the middle of saving: the watcher must not mistake them for outside edits */
   private pending = new Map<string, number>();
   /** told after Bubble AI itself saves, moves or deletes notes (watch() hears outside edits only through these) */
@@ -1071,12 +1073,6 @@ export class Vault {
     return (await this.git(["rev-parse", "--path-format=absolute", "--git-path", "objects"])).stdout.trim();
   }
 
-  /** Wait for queued commits/syncs before closing the index or moving the vault folder. */
-  async drain(): Promise<void> {
-    let queued: Promise<unknown>;
-    do { queued = this.gitQueue; await queued; } while (queued !== this.gitQueue);
-  }
-
   /**
    * Run `fn` while nothing else changes the vault's git state (no other commits, merges or
    * syncs). Used to take in a push from another computer.
@@ -1110,7 +1106,11 @@ export class Vault {
   }
 
   /** Mark notes as being saved by Bubble AI while `fn` runs. */
-  private async saving<T>(paths: string[], fn: () => Promise<T>): Promise<T> {
+  private saving<T>(paths: string[], fn: () => Promise<T>): Promise<T> {
+    return this.track(this.savingNow(paths, fn));
+  }
+
+  private async savingNow<T>(paths: string[], fn: () => Promise<T>): Promise<T> {
     for (const p of paths) this.pending.set(p, (this.pending.get(p) ?? 0) + 1);
     try {
       const result = await fn();
@@ -1180,7 +1180,31 @@ export class Vault {
     return next;
   }
 
-  private async git(args: string[], author?: CommitAuthor) {
+  /**
+   * Resolves once every save so far is in git and no git program works in the folder any more: for
+   * stopping, and before the folder is moved or deleted (Windows refuses that while a program is in it).
+   */
+  async drain(): Promise<void> {
+    for (let seen: unknown; seen !== this.gitQueue || this.busy.size; ) {
+      seen = this.gitQueue;
+      await Promise.allSettled([seen, ...this.busy]);
+    }
+  }
+
+  private async track<T>(work: Promise<T>): Promise<T> {
+    this.busy.add(work);
+    try {
+      return await work;
+    } finally {
+      this.busy.delete(work);
+    }
+  }
+
+  private git(args: string[], author?: CommitAuthor) {
+    return this.track(this.runGit(args, author));
+  }
+
+  private async runGit(args: string[], author?: CommitAuthor) {
     const who = author ?? { name: "Bubble AI", email: "wisp@localhost" };
     try {
       return await exec(programPath("git"), args, {

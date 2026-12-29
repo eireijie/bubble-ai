@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { MAX_PINS, harnessInfo, harnessLabel, oneTapInstall, splitDetails, type UserPrefs } from "@bubble-ai/core";
@@ -36,6 +37,8 @@ const TIMEZONE = z
     }
   }, "unknown time zone");
 const ROLE = z.enum(["owner", "member", "guest"]);
+/** What a computer gets, from the moment it's added, to start its device program and connect. */
+const DEVICE_START_MS = 2 * 60_000;
 const sha = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
 
 /** "Chrome on Mac", "Safari on iPhone": enough to recognize a sign-in. */
@@ -463,10 +466,15 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
 
   // --- harnesses on devices ------------------------------------------------------------------------------
 
-  const deviceFor = (c: Caller, nodeId: string, reply: FastifyReply, opts: { ownerOnly?: boolean } = {}) => {
+  /** `starting`: one that was only just added is waited for, not called offline. */
+  const deviceFor = async (c: Caller, nodeId: string, reply: FastifyReply, opts: { ownerOnly?: boolean; starting?: boolean } = {}) => {
     const n = store.node(nodeId);
     if (!n || n.workspaceId !== c.workspaceId) return void reply.code(404).send({ error: "device not found" });
     if (n.ownerId !== c.actor.id && (opts.ownerOnly || !n.shared)) return void reply.code(403).send({ error: `only the person who connected ${n.name} can do that` });
+    if (opts.starting) {
+      const added = Date.parse(store.nodes(c.workspaceId).find((x) => x.id === n.id)!.createdAt);
+      while (!hub.isNodeOnline(n.id) && Date.now() - added < DEVICE_START_MS) await sleep(250);
+    }
     if (!hub.isNodeOnline(n.id)) return void reply.code(503).send({ error: `${n.name} is offline` });
     return n;
   };
@@ -475,7 +483,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   app.post("/api/nodes/:id/refresh", async (req, reply) => {
     const c = need(req, reply, { member: true });
     if (!c) return;
-    const n = deviceFor(c, (req.params as { id: string }).id, reply);
+    const n = await deviceFor(c, (req.params as { id: string }).id, reply);
     if (!n) return;
     hub.sendToNode(n.id, { type: "refresh" });
     return { ok: true };
@@ -485,11 +493,13 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
    * Install a harness on your device. The device runs its own recipe for it (npm, or a harness's
    * official installer pinned in the device's code), nothing the hub sends. A harness that keeps its
    * model in its own config (Hermes) also gets your model connection, so it's ready to run.
+   * First-run setup asks for this within seconds of adding the computer, before a slow PC has
+   * started its device program.
    */
   app.post("/api/nodes/:id/install", async (req, reply) => {
     const c = need(req, reply, { member: true });
     if (!c) return;
-    const n = deviceFor(c, (req.params as { id: string }).id, reply, { ownerOnly: true });
+    const n = await deviceFor(c, (req.params as { id: string }).id, reply, { ownerOnly: true, starting: true });
     if (!n) return;
     const body = parse(z.object({ harness: z.string().max(60) }), req.body, reply);
     if (!body) return;

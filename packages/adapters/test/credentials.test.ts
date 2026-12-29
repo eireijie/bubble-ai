@@ -17,6 +17,8 @@ afterAll(async () => {
 const cred = (provider: RunCredential["provider"], kind: RunCredential["kind"], secret: RunCredential["secret"]): RunCredential => ({ connectionId: "mc_test", provider, kind, secret });
 const chatgpt = (refresh: string, at = "2026-10-28T00:00:00.000Z") => ({ auth_mode: "chatgpt", OPENAI_API_KEY: null, tokens: { id_token: "id", access_token: `a-${refresh}`, refresh_token: refresh, account_id: "acct" }, last_refresh: at });
 const read = (f: string) => fs.readFile(f, "utf8");
+/** Only its owner may read it (Windows has no file modes to look at). */
+const expectPrivate = async (f: string) => process.platform === "win32" || expect((await fs.stat(f)).mode & 0o777).toBe(0o600);
 
 /** a harness folder like the agent's own, with settings and a login of its own that must not be copied */
 async function base(name: string, files: Record<string, string>) {
@@ -54,7 +56,7 @@ describe("handing a connection to Codex", () => {
     const p = await prepareCredential("codex", cred("openai", "oauth", { auth: chatgpt("r1") }), { fs: localCredentialFs, baseHome, connectionHome });
     expect(p.env).toEqual({ CODEX_HOME: connectionHome });
     expect(JSON.parse(await read(path.join(connectionHome, "auth.json"))).tokens.refresh_token).toBe("r1");
-    expect((await fs.stat(path.join(connectionHome, "auth.json"))).mode & 0o777).toBe(0o600);
+    await expectPrivate(path.join(connectionHome, "auth.json"));
     expect(await read(path.join(connectionHome, "config.toml"))).toContain("gpt-6.1-sol");
     expect((await fs.lstat(path.join(connectionHome, "skills"))).isSymbolicLink()).toBe(true);
     // nothing renewed: nothing to send back
@@ -102,7 +104,7 @@ describe("handing a connection to Codex", () => {
     // a new file swapped in, so a harness reading at that moment never sees half of one
     expect((await fs.stat(path.join(connectionHome, "auth.json"))).ino).not.toBe(before);
     expect(JSON.parse(await read(path.join(connectionHome, "auth.json"))).tokens.refresh_token).toBe("r3");
-    expect((await fs.stat(path.join(connectionHome, "auth.json"))).mode & 0o777).toBe(0o600);
+    await expectPrivate(path.join(connectionHome, "auth.json"));
     expect((await fs.readdir(connectionHome)).filter((f) => f.endsWith(".tmp"))).toEqual([]);
     const failing = path.join(dir, "conns", "mc_whole", "a-folder");
     await fs.mkdir(failing, { recursive: true });
@@ -236,7 +238,7 @@ describe("connecting Hermes's own model after Bubble AI installs it", () => {
     expect(config).not.toMatch(/base_url/);
     expect(config).toMatch(/terminal:\n  backend: local/);
     expect(await read(path.join(home, ".env"))).toBe("# keys\nANTHROPIC_API_KEY=sk-ant-api-9\n");
-    expect((await fs.stat(path.join(home, ".env"))).mode & 0o777).toBe(0o600);
+    await expectPrivate(path.join(home, ".env"));
     // now it has one, so a second install leaves it alone
     expect(await hermesHasModel(home)).toBe(true);
   });

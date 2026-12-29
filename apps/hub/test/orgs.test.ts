@@ -359,6 +359,15 @@ describe("organizations", () => {
     expect((await api("GET", "/api/me", undefined, back)).status).toBe(200);
   });
 
+  it("deletes an organization's memory also while notes in it are being saved", async () => {
+    const made = (await api("POST", "/api/orgs", { name: "Busy" }, await login("me@example.com"))).data;
+    const vault = hub.vaults.get(made.org.id);
+    const saves = Promise.allSettled([1, 2, 3, 4].map((n) => vault.write(`shared/${n}.md`, `# ${n}\n`, { name: "Alex", email: "me@example.com" })));
+    expect((await api("DELETE", `/api/orgs/${made.org.id}`, { name: "Busy" }, made.token)).status).toBe(200);
+    await saves;
+    await expect(fs.stat(path.join(dir, "orgs", made.org.id))).rejects.toThrow();
+  });
+
   it("won't delete your only organization", async () => {
     const t = await login("me@example.com");
     const solo = (await api("POST", "/api/members", { email: "solo@example.com", name: "Solo", password: "password123" }, (await api("POST", `/api/orgs/${firstOrg}/switch`, undefined, t)).data.token)).data;

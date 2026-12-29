@@ -28,3 +28,15 @@ it("waits for queued vault work before closing its database and returns with a r
   await reopened.app.close();
   await fs.rm(root,{recursive:true,force:true});
 });
+
+it("closes a workspace's memory that was still being opened", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "bubble-shutdown-opening-"));
+  const { app, hub } = await buildHub({ dataDir: root, setupCode: false });
+  hub.store.createWorkspace("First");
+  const second = hub.store.createWorkspace("Second").id;
+  const opening = hub.vaults.open(second);
+  await app.close();
+  await opening;
+  expect(() => hub.vaults.get(second)).toThrow("isn't open");
+  await fs.rm(root, { recursive: true, force: true });
+});
