@@ -552,31 +552,40 @@ export const SEND_FILE = `INSERT OR IGNORE INTO file_chats (file_id, channel_id)
     SELECT 1 FROM channels own JOIN channel_members m ON m.channel_id = own.id AND m.member_kind = sent.kind AND m.member_id = sent.id WHERE own.id = f.channel_id AND own.kind = 'dm' AND sent.kind = 'user')))`;
 
 /**
- * The chats a file was sent in, besides the one it was put up in (files.channel_id): people there may open it. Made once,
- * with what was sent before: files in messages, and the screenshots of a task somebody taught, which go with the chat
- * where they handed it over.
+ * The chats a file was sent in, besides the one it was put up in (files.channel_id): people there may open it. Each start
+ * adds what was sent since the start before (at first, everything), for messages an older version saved in between, which
+ * doesn't keep this: files in messages, and the screenshots of a task somebody taught, which go with the chat where they
+ * handed it over.
  */
 function rememberFileChats(db: Database.Database) {
-  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'file_chats'").get()) return;
   db.transaction(() => {
-    db.exec(`CREATE TABLE file_chats (
+    db.exec(`CREATE TABLE IF NOT EXISTS file_chats (
       file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
       PRIMARY KEY (file_id, channel_id)
-    ) WITHOUT ROWID`);
-    db.exec("CREATE INDEX file_chats_channel ON file_chats(channel_id)");
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS file_chats_channel ON file_chats(channel_id);
+    CREATE TABLE IF NOT EXISTS file_chats_upto (at TEXT NOT NULL);`);
+    const started = new Date().toISOString();
+    const { since } = db.prepare("SELECT COALESCE(MAX(at), '') AS since FROM file_chats_upto").get() as { since: string };
+    db.exec("DELETE FROM file_chats_upto");
+    db.prepare("INSERT INTO file_chats_upto (at) VALUES (?)").run(started);
     const add = db.prepare(SEND_FILE);
     const sent: string[][] = [];
-    const lessons: { channel: string; by: string; at: string }[] = [];
-    const rows = db.prepare(`SELECT channel_id, author_kind, author_id, parts_json, created_at FROM messages WHERE parts_json LIKE '%"type":"file"%' OR parts_json LIKE '%"type":"lesson"%' ORDER BY created_at`);
-    for (const m of rows.iterate() as Iterable<{ channel_id: string; author_kind: string; author_id: string; parts_json: string; created_at: string }>)
+    const lessons: { channel: string; by: string; at: string; type: string }[] = [];
+    // (the first desktop apps handed a taught task over as a routine, in the person's own chat with the agent)
+    const rows = db.prepare(`SELECT channel_id, author_kind, author_id, parts_json, created_at FROM messages WHERE created_at >= ? AND (parts_json LIKE '%"type":"file"%' OR parts_json LIKE '%"type":"lesson"%'
+      OR (parts_json LIKE '%"type":"routine"%' AND channel_id IN (SELECT id FROM channels WHERE kind = 'dm'))) ORDER BY created_at`);
+    for (const m of rows.iterate(since) as Iterable<{ channel_id: string; author_kind: string; author_id: string; parts_json: string; created_at: string }>)
       for (const p of JSON.parse(m.parts_json) as { type: string; fileId?: string }[]) {
         if (p.type === "file" && p.fileId) sent.push([m.channel_id, p.fileId, m.author_kind, m.author_id]);
-        else if (p.type === "lesson" && m.author_kind === "user") lessons.push({ channel: m.channel_id, by: m.author_id, at: m.created_at });
+        else if ((p.type === "lesson" || p.type === "routine") && m.author_kind === "user") lessons.push({ channel: m.channel_id, by: m.author_id, at: m.created_at, type: p.type });
       }
     for (const s of sent) add.run(...s);
     // (they're put up one by one, right before the lesson is handed over)
-    for (const f of lessons.length ? (db.prepare("SELECT id, uploader_id AS by, created_at AS at FROM files WHERE channel_id IS NULL AND uploader_kind = 'user' AND name GLOB 'step-[0-9]*.jpg'").all() as { id: string; by: string; at: string }[]) : []) {
-      const lesson = lessons.find((l) => l.by === f.by && l.at >= f.at);
+    const shots = db.prepare("SELECT id, uploader_id AS by, created_at AS at FROM files WHERE created_at >= ? AND channel_id IS NULL AND uploader_kind = 'user' AND name GLOB 'step-[0-9]*.jpg'");
+    for (const f of lessons.length ? (shots.all(since) as { id: string; by: string; at: string }[]) : []) {
+      const next = lessons.filter((l) => l.by === f.by && l.at >= f.at && Date.parse(l.at) - Date.parse(f.at) < 30 * 60_000);
+      const lesson = next.find((l) => l.type === "lesson") ?? next[0];
       if (lesson) add.run(lesson.channel, f.id, "user", f.by);
     }
   })();

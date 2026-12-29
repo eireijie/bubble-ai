@@ -103,8 +103,8 @@ export class ChatPlacements {
 
   /**
    * A chat works on somebody's computer as long as they can open that chat. When they can't any more (they left, or were
-   * taken out of a private team) it goes back to where its agent lives: what that computer was doing in it ends, what
-   * waited for it goes out again, and it keeps no key for the agent.
+   * taken out of a private team) it goes back to where its agent lives: what that computer was doing in it ends (also when
+   * the chat has moved on since), what waited for it goes out again, and it keeps no key for the agent.
    */
   endStray(workspaceId: string) {
     const { store } = this.hub;
@@ -117,7 +117,9 @@ export class ChatPlacements {
       for (const { id } of there) this.hub.stopOn(r.node_id, id);
       for (const { id } of ids) this.hub.dispatchRun(id);
     }
-    if (stray.length) this.hub.connections.recheck(workspaceId);
+    const left = this.hub.onMovedChats().filter((r) => store.channel(r.channelId)?.workspaceId === workspaceId && !this.opens(r.nodeId, r.channelId));
+    for (const r of left) this.hub.stopOn(r.nodeId, r.id);
+    if (stray.length || left.length) this.hub.connections.recheck(workspaceId);
   }
 
   /** Its owner answered: a yes moves the chat; the agent hears either way (the returned line). */

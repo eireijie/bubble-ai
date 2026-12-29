@@ -110,8 +110,10 @@ export class Hub {
   private replyRetry = new Map<string, NodeJS.Timeout>();
   /** When each run went to its device (this hub process only; runs from before a restart count as long ago). */
   private sentAt = new Map<string, number>();
-  /** the computer each run was handed to: it stays there, also when its chat or its agent moves meanwhile */
-  private givenTo = new Map<string, string>();
+  /** the computer each run was handed to (`moved`: because its chat was moved there): it stays there, also when its chat or its agent moves meanwhile */
+  private givenTo = new Map<string, { nodeId: string; moved: boolean }>();
+  /** when a computer's connection dropped */
+  private leftAt = new Map<string, number>();
   private taskReplies = new Map<string, { messageId: string; result: string }>();
   /** a run that posted an approval card: the card's message, which its tool calls join when it ends */
   private askedIn = new Map<string, string>();
@@ -433,12 +435,12 @@ export class Hub {
       for (const c of codes) {
         this.store.db.prepare("DELETE FROM tokens WHERE hash = ?").run(c.hash);
         revokeHarnessTokens(this.store.db, c.nodeId);
-        this.disconnectNode(c.nodeId, "the person who made its code can't any more; connect it again");
+        this.cutOff(c.nodeId, "was disconnected", "the person who made its code can't any more; connect it again");
       }
     }
     this.starts.endLinks(workspaceId);
     this.terminals.recheck(workspaceId);
-    this.computers.recheckViews(workspaceId, userId);
+    this.computers.recheckViews(workspaceId);
     this.disconnectRevokedSessions(userId);
   }
 
@@ -818,6 +820,7 @@ export class Hub {
       // "last seen" is when it went away, not when it last said hello
       this.store.touchNode(nodeId);
       this.nodes.delete(nodeId);
+      this.leftAt.set(nodeId, Date.now());
       // pause stays: the device is still paused while it's offline, and hello must not hand it work
       // before the next capabilities message says otherwise
       for (const a of this.store.agentsOnNode(nodeId)) this.broadcast(workspaceId, { type: "agent_status", agentId: a.id, status: "offline" });
@@ -1339,10 +1342,13 @@ export class Hub {
     }
   }
 
-  /** The computer a reply is on: the one it was handed to (while that's connected), also when its chat or its agent moved since. */
+  /** Whether a computer is connected, or only dropped out a moment ago. */
+  private isHere = (nodeId: string): boolean => this.nodes.has(nodeId) || Date.now() - (this.leftAt.get(nodeId) ?? 0) < LOST_RUN_GRACE_MS;
+
+  /** The computer a reply is on: the one it was handed to (while that's there), also when its chat or its agent moved since. */
   nodeOf(runId: string): string | null {
-    const given = this.givenTo.get(runId);
-    if (given && this.nodes.has(given)) return given;
+    const given = this.givenTo.get(runId)?.nodeId;
+    if (given && this.isHere(given)) return given;
     const run = this.store.run(runId);
     const agent = run && this.store.agent(run.agentId);
     return agent ? this.placements.nodeFor(agent, run) : null;
@@ -1354,11 +1360,19 @@ export class Hub {
 
   /** Whether an agent is answering something on that computer right now. */
   workingOn = (agentId: string, nodeId: string): boolean =>
-    this.nodes.has(nodeId) &&
+    this.isHere(nodeId) &&
     [...this.givenTo].some(([id, on]) => {
-      const run = on === nodeId ? this.store.run(id) : undefined;
+      const run = on.nodeId === nodeId ? this.store.run(id) : undefined;
       return run?.agentId === agentId && run.status === "running";
     });
+
+  /** Replies going on right now on a computer their chat was moved to, also when it moved on since. */
+  onMovedChats(): { id: string; channelId: string; nodeId: string }[] {
+    return [...this.givenTo].flatMap(([id, on]) => {
+      const run = on.moved ? this.store.run(id) : undefined;
+      return run?.status === "running" ? [{ id, channelId: run.channelId, nodeId: on.nodeId }] : [];
+    });
+  }
 
   /** Organizations where a computer still has a key for a reply that was going on when its agent left: asked again when one ends. */
   readonly recheckAfterRun = new Set<string>();
@@ -1367,9 +1381,21 @@ export class Hub {
   stopOn(nodeId: string, runId: string) {
     const conn = this.nodes.get(nodeId);
     if (conn) this.send(conn, { type: "cancel", runId });
+    this.endRun(runId, (agent) => `${this.store.node(nodeId)?.name ?? "Its device"} stopped working in this chat while ${agent} was on this.`);
+  }
+
+  /** A computer goes for good (it was removed, or its code was taken back), and what it was working on won't come back: that ends too. `how`: what happened to it. */
+  cutOff(nodeId: string, how: string, why?: string) {
+    const running = this.store.db.prepare("SELECT id FROM runs WHERE status = 'running'").all() as { id: string }[];
+    const lost = running.filter(({ id }) => this.nodeOf(id) === nodeId);
+    this.disconnectNode(nodeId, why);
+    for (const { id } of lost) this.endRun(id, (agent) => `${this.store.node(nodeId)?.name ?? "Its device"} ${how} while ${agent} was on this.`);
+  }
+
+  private endRun(runId: string, why: (agent: string) => string) {
     const run = this.store.run(runId);
     const agent = run && this.store.agent(run.agentId);
-    if (agent && run.status === "running") this.finishRun(agent.workspaceId, run, { error: `${this.store.node(nodeId)?.name ?? "Its device"} stopped working in this chat while ${agent.name} was on this.` });
+    if (agent && run.status === "running") this.finishRun(agent.workspaceId, run, { error: why(agent.name) });
   }
 
   private send(conn: NodeConn, msg: HubToNode) {
@@ -1987,7 +2013,7 @@ export class Hub {
     // mark it running before the (async) prompt build so it can't be dispatched twice
     this.store.setRunStatus(run.id, "running");
     this.sentAt.set(run.id, Date.now());
-    this.givenTo.set(run.id, conn.nodeId);
+    this.givenTo.set(run.id, { nodeId: conn.nodeId, moved: conn.nodeId !== home.nodeId });
     if (!run.kind && !run.discussionId) this.replying.set(this.replyKey(run), { runId: run.id, nodeId: conn.nodeId, at: Date.now() });
     this.broadcast(conn.workspaceId, { type: "agent_status", agentId: agent.id, status: "busy" });
     if (run.kind === "background") this.background.started(run);

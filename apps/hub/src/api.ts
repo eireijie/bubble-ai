@@ -1323,12 +1323,15 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // runs in a DM the caller isn't part of show as runs, but not where or what was said
     return store.agentRuns(agent.id, limit).map((r) => {
       const hidden = !channelVisible(c, r.channelId);
+      const note = hidden ? null : r.note;
       return {
         ...r,
+        note,
+        error: hidden ? null : r.error,
         channelName: hidden ? null : r.channelName,
         // a background check has no message behind it, so it's named for what it is
         // a sort is named for what it is too, with what it decided ("no: a small edit")
-        trigger: r.kind === "background" ? `Background check · ${agent.name}` : r.kind === "memory" ? `Saving to memory · ${agent.name}` : r.kind === "triage" ? `Sorting what changed · ${agent.name}${r.note ? ` (${r.note})` : ""}` : hidden ? null : (r.trigger?.slice(0, 280) ?? null),
+        trigger: r.kind === "background" ? `Background check · ${agent.name}` : r.kind === "memory" ? `Saving to memory · ${agent.name}` : r.kind === "triage" ? `Sorting what changed · ${agent.name}${note ? ` (${note})` : ""}` : hidden ? null : (r.trigger?.slice(0, 280) ?? null),
         // a failure in plain words when it's a known one (the harness needs signing in on its device), with times on the reader's clock
         hint: r.status === "failed" && r.error ? (hub.explainFailure(agent, r.error, viewerId) !== r.error ? hub.explainFailure(agent, r.error, viewerId) : null) : null,
       };
@@ -1464,7 +1467,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const c = need(req, reply, { member: true });
     if (!c) return;
     const run = store.run((req.params as { id: string }).id);
-    if (!run || store.agent(run.agentId)?.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "run not found" });
+    if (!run || store.agent(run.agentId)?.workspaceId !== c.workspaceId || !channelVisible(c, run.channelId)) return reply.code(404).send({ error: "run not found" });
     return { ok: hub.cancelRun(run.id) };
   });
 
@@ -2029,6 +2032,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (body.shared !== undefined) {
       store.setNodeShared(node.id, body.shared);
       hub.connections.recheck(c.workspaceId);
+      hub.computers.recheckViews(c.workspaceId);
     }
     if (body.remoteDesktop !== undefined) store.setNodeRemoteDesktop(node.id, body.remoteDesktop);
     if (body.role !== undefined) store.setNodeRole(node.id, body.role);
@@ -2045,7 +2049,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     revokeHarnessTokens(db, node.id);
     for (const comp of store.computersOnNode(node.id)) await hub.computers.remove(comp);
     // still connected, it would keep running as a device nobody can see, and couldn't be added again
-    hub.disconnectNode(node.id, DEVICE_FORGOTTEN);
+    hub.cutOff(node.id, "was removed", DEVICE_FORGOTTEN);
     // the only device: its agents wait for the next one (this computer added again, say). With others
     // left, where they run now is the person's choice.
     if (store.nodes(c.workspaceId).length === 1)

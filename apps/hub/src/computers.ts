@@ -791,12 +791,12 @@ export class Computers {
     socket.on("close", () => this.views.delete(socket));
   }
 
-  /** Screens somebody has open that they may not see any more, now that their role changed. */
-  recheckViews(workspaceId: string, userId: string) {
+  /** Screens people have open that they may not see any more: their role changed, or a computer isn't shared now. */
+  recheckViews(workspaceId: string) {
     for (const [socket, ticket] of this.views) {
-      if (ticket.userId !== userId || ticket.workspaceId !== workspaceId) continue;
+      if (ticket.workspaceId !== workspaceId) continue;
       const c = this.hub.store.computer(ticket.computerId);
-      if (c && (ticket.kind === "vnc" ? this.canUse(c, userId) : this.canSee(c, userId))) continue;
+      if (c && (ticket.kind === "vnc" ? this.canUse(c, ticket.userId) : this.canSee(c, ticket.userId))) continue;
       this.views.delete(socket);
       socket.close(4403, "forbidden");
     }

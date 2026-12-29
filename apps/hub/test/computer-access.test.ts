@@ -151,6 +151,15 @@ describe("a screen somebody has open", () => {
     expect((await api("DELETE", `/api/members/${eve.id}`, undefined, owner)).status).toBe(200);
     expect(await hers.over).toBe(4403);
     expect(mine.ws.readyState).toBe(WebSocket.OPEN);
+    // it isn't shared any more
+    const fay = await joins("member", "fay");
+    const theirs = await watches(fay.token);
+    expect((await api("PATCH", `/api/nodes/${sharedVm.nodeId}`, { name: "Box" }, owner)).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(theirs.ws.readyState).toBe(WebSocket.OPEN);
+    expect((await api("PATCH", `/api/nodes/${sharedVm.nodeId}`, { shared: false }, owner)).status).toBe(200);
+    expect(await theirs.over).toBe(4403);
+    expect(mine.ws.readyState).toBe(WebSocket.OPEN);
     mine.ws.close();
   });
 });

@@ -349,10 +349,10 @@ describe("files", () => {
       const file = path.join(old, "wisp.db");
       const db = openDb(file);
       const at = (minute: number) => `2026-12-01T00:0${minute}:00.000Z`;
-      db.exec(`DROP TABLE file_chats; INSERT INTO workspaces (id, name, created_at) VALUES ('ws', 'W', '${at(0)}'), ('ws2', 'X', '${at(0)}')`);
-      for (const [c, ws] of [["c1", "ws"], ["c2", "ws"], ["c3", "ws2"]]) db.prepare("INSERT INTO channels (id, workspace_id, name, kind, created_at) VALUES (?, ?, ?, 'channel', ?)").run(c, ws, c, at(0));
+      db.exec(`DROP TABLE file_chats; DROP TABLE file_chats_upto; INSERT INTO workspaces (id, name, created_at) VALUES ('ws', 'W', '${at(0)}'), ('ws2', 'X', '${at(0)}')`);
+      for (const [c, ws, kind] of [["c1", "ws", "channel"], ["c2", "ws", "channel"], ["c3", "ws2", "channel"], ["dm:w:a", "ws", "dm"]]) db.prepare("INSERT INTO channels (id, workspace_id, name, kind, created_at) VALUES (?, ?, ?, ?, ?)").run(c, ws, c, kind, at(0));
       const put = db.prepare("INSERT INTO files (id, workspace_id, sha256, name, mime, size, uploader_kind, uploader_id, channel_id, created_at) VALUES (?, 'ws', 'x', ?, 'text/plain', 1, ?, ?, ?, ?)");
-      for (const [id, name, kind, by, channel] of [["f_sent", "a.txt", "user", "u", null], ["f_reply", "b.txt", "agent", "a", null], ["f_others", "c.txt", "user", "v", null], ["f_never", "d.txt", "user", "u", null], ["f_here", "e.txt", "user", "u", "c1"], ["f_theirs", "g.txt", "user", "v", "c1"], ["f_step", "step-2.jpg", "user", "u", null]]) put.run(id, name, kind, by, channel, at(1));
+      for (const [id, name, kind, by, channel] of [["f_sent", "a.txt", "user", "u", null], ["f_reply", "b.txt", "agent", "a", null], ["f_others", "c.txt", "user", "v", null], ["f_never", "d.txt", "user", "u", null], ["f_here", "e.txt", "user", "u", "c1"], ["f_theirs", "g.txt", "user", "v", "c1"], ["f_step", "step-2.jpg", "user", "u", null], ["f_first", "step-1.jpg", "user", "w", null]]) put.run(id, name, kind, by, channel, at(1));
       const say = db.prepare("INSERT INTO messages (id, channel_id, author_kind, author_id, body, parts_json, hop, created_at, conversation_id) VALUES (?, ?, ?, ?, '', ?, 0, ?, 'x')");
       const parts = (...ids: string[]) => JSON.stringify(ids.map((fileId) => ({ type: "file", fileId, name: "x" })));
       say.run("m0", "c1", "user", "u", JSON.stringify([{ type: "lesson", name: "earlier", recordingPath: "x" }]), at(0));
@@ -361,16 +361,32 @@ describe("files", () => {
       say.run("m3", "c2", "agent", "a", parts("f_reply"), at(4));
       say.run("m4", "c2", "user", "u", JSON.stringify([{ type: "lesson", name: "L", recordingPath: "x" }]), at(5));
       say.run("m5", "c3", "user", "u", parts("f_never"), at(6));
+      // (the first desktop apps handed a taught task over as a routine, right in the person's chat with the agent; one also says it when it runs)
+      const routine = JSON.stringify([{ type: "routine", routineId: "r" }]);
+      say.run("m6", "c1", "user", "w", routine, at(2));
+      say.run("m7", "dm:w:a", "user", "w", routine, at(3));
       db.close();
       const chats = (d: ReturnType<typeof openDb>) => (d.prepare("SELECT file_id AS f, channel_id AS c FROM file_chats ORDER BY f, c").all() as { f: string; c: string }[]).map((r) => `${r.f} ${r.c}`);
       const again = openDb(file);
-      expect(chats(again)).toEqual(["f_others c1", "f_reply c2", "f_sent c1", "f_sent c2", "f_step c2"]);
+      expect(chats(again)).toEqual(["f_first dm:w:a", "f_others c1", "f_reply c2", "f_sent c1", "f_sent c2", "f_step c2"]);
       // once: what's taken out later stays out, and a chat that's deleted takes its line along
       again.exec("DELETE FROM file_chats WHERE file_id = 'f_reply'; DELETE FROM channels WHERE id = 'c1'");
       again.close();
       const third = openDb(file);
-      expect(chats(third)).toEqual(["f_sent c2", "f_step c2"]);
+      expect(chats(third)).toEqual(["f_first dm:w:a", "f_sent c2", "f_step c2"]);
+      // an older version ran for a while, which doesn't keep this: what was sent then is added at the next start
+      const later = (s: number) => new Date(Date.now() + s * 1000).toISOString();
+      const [putLate, sayLate] = [third.prepare("INSERT INTO files (id, workspace_id, sha256, name, mime, size, uploader_kind, uploader_id, created_at) VALUES (?, 'ws', 'x', ?, 'text/plain', 1, 'user', ?, ?)"), third.prepare("INSERT INTO messages (id, channel_id, author_kind, author_id, body, parts_json, hop, created_at, conversation_id) VALUES (?, 'c2', 'user', ?, '', ?, 0, ?, 'x')")];
+      putLate.run("f_late", "h.txt", "v", later(1));
+      putLate.run("f_shot", "step-1.jpg", "v", later(1));
+      putLate.run("f_left", "step-1.jpg", "u", at(7));
+      sayLate.run("m8", "v", parts("f_late"), later(2));
+      for (const who of ["u", "v"]) sayLate.run(`m9${who}`, who, JSON.stringify([{ type: "lesson", name: "L", recordingPath: "x" }]), later(3));
       third.close();
+      const fourth = openDb(file);
+      // (not the screenshot left from a lesson that never was)
+      expect(chats(fourth)).toEqual(["f_first dm:w:a", "f_late c2", "f_sent c2", "f_shot c2", "f_step c2"]);
+      fourth.close();
     } finally {
       await fs.rm(old, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
@@ -567,11 +583,26 @@ describe("a chat that works on somebody's computer", () => {
       expect([await works(t.key), hub.store.run(run)!.status], how).toEqual([[false], "failed"]);
       if (how === "taken out") expect(t.laptop.got("cancel")).toEqual([run]);
       const said = hub.store.db.prepare("SELECT parts_json AS parts FROM messages WHERE channel_id = ? AND parts_json LIKE '%run_failed%'").all(t.room.id) as { parts: string }[];
-      expect(said.map((m) => /stopped working in this chat/.test(m.parts)), how).toEqual([true]);
+      expect(said.map((m) => /stopped working in this chat|was disconnected while/.test(m.parts)), how).toEqual([true]);
       // Try again goes to the server
       const again = hub.retryRun(hub.store.run(run)!, owner.id);
       await vi.waitFor(() => expect(t.server.got("run"), how).toEqual([again]), 5000);
     }
+  });
+
+  it("stops it there also when the chat has moved on since", async () => {
+    const t = await onDansLaptop("taken out");
+    t.laptop.connect();
+    const run = await asks(owner, t.room.id, `@${t.agent.handle} three`);
+    await vi.waitFor(() => expect(t.laptop.got("run")).toEqual([run]), 5000);
+    moveChat(t.agent, t.room.id, t.server);
+    await ok("PATCH", `/api/channels/${t.room.id}`, owner, { topic: "Plans" });
+    expect([hub.store.run(run)!.status, await works(t.key)]).toEqual(["running", [true]]);
+    await t.lose();
+    expect([hub.store.run(run)!.status, t.laptop.got("cancel"), await works(t.key)]).toEqual(["failed", [run], [false]]);
+    const said = hub.store.messages(t.room.id).length;
+    t.laptop.say({ type: "run_done", runId: run, finalText: "What Dan shouldn't know." });
+    expect(hub.store.messages(t.room.id)).toHaveLength(said);
   });
 
   it("isn't moved to one whose person can't open it, also with a yes they were asked for before", async () => {
@@ -620,25 +651,26 @@ describe("a chat that works on somebody's computer", () => {
     const gone = await movedMeanwhile();
     const next = await asks(owner, gone.dm.id, "are you there?");
     await ok("DELETE", `/api/nodes/${gone.laptop.id}`, owner);
-    expect(await works(gone.key)).toEqual([false]);
-    // the computer where the chat works now doesn't have it either: it's over, and what waited is answered there
-    long(gone.run);
-    gone.server.say({ type: "runs_held", runIds: [] });
-    expect(hub.store.run(gone.run)!.status).toBe("failed");
+    expect([hub.store.run(gone.run)!.status, await works(gone.key)]).toEqual(["failed", [false]]);
     await vi.waitFor(() => expect(gone.server.got("run")).toEqual([next]), 5000);
   });
 
-  it("keeps a reply that has begun when the computer it's on drops out for a moment, but no key while it's away", async () => {
+  it("keeps a reply that has begun when the computer it's on drops out for a moment, not when it stays away", async () => {
     const t = await movedMeanwhile();
+    long(t.run);
     t.laptop.drop();
+    // whatever else goes on in that moment
+    t.server.say({ type: "runs_held", runIds: [] });
+    await ok("PATCH", `/api/agents/${t.agent.id}`, owner, { name: "Renamed meanwhile" });
     t.laptop.connect();
-    expect(await works(t.key)).toEqual([true]);
+    expect([hub.store.run(t.run)!.status, await works(t.key)]).toEqual(["running", [true]]);
     t.laptop.say({ type: "run_done", runId: t.run, finalText: "Back, and done." });
     expect([hub.store.run(t.run)!.status, hub.store.messages(t.dm.id).at(-1)!.body, await works(t.key)]).toEqual(["done", "Back, and done.", [false]]);
 
     // it doesn't come back: whatever happens next ends its key, and the reply is over once the other computer says it doesn't have it
     const away = await movedMeanwhile();
     away.laptop.drop();
+    (hub as unknown as { leftAt: Map<string, number> }).leftAt.set(away.laptop.id, Date.now() - 10 * 60_000);
     await ok("PATCH", `/api/agents/${away.agent.id}`, owner, { name: "Renamed meanwhile" });
     expect(await works(away.key)).toEqual([false]);
     long(away.run);
@@ -659,6 +691,26 @@ describe("a chat that works on somebody's computer", () => {
     expect([hub.store.messages(dm.id).at(-1)!.body, await works(key)]).toEqual(["All done.", [false]]);
     const next = await asks(owner, dm.id, "and now?");
     await vi.waitFor(() => expect(server.got("run")).toEqual([next]), 5000);
+  });
+});
+
+describe("a computer whose code is taken back", () => {
+  it("ends what it was working on, and says so", async () => {
+    for (const how of ["whoever made its code isn't an owner now", "its person was removed", "it was removed"]) {
+      const [second, dan] = [await join("owner"), await join("member")];
+      const mac = await computer(how === "its person was removed" ? dan : owner);
+      const agent = await newAgent({ nodeId: mac.id });
+      if (how.startsWith("whoever")) await ok("POST", `/api/nodes/${mac.id}/token`, second);
+      mac.connect();
+      const dm = await ok("POST", `/api/dm/${agent.id}`, owner);
+      const run = await asks(owner, dm.id, "a long job");
+      await vi.waitFor(() => expect(mac.got("run"), how).toEqual([run]), 5000);
+      if (how.startsWith("whoever")) await ok("PATCH", `/api/members/${second.id}`, owner, { role: "member" });
+      else if (how === "its person was removed") await ok("DELETE", `/api/members/${dan.id}`, owner);
+      else await ok("DELETE", `/api/nodes/${mac.id}`, owner);
+      expect([hub.isNodeOnline(mac.id), hub.store.run(run)!.status], how).toEqual([false, "failed"]);
+      expect(JSON.stringify(hub.store.messages(dm.id).at(-1)!.parts), how).toMatch(/run_failed.*was (disconnected|removed) while/);
+    }
   });
 });
 
@@ -716,6 +768,18 @@ describe("what goes on in a chat somebody can't open", () => {
     expect((await call("POST", "/api/tasks", ben, { to: `#${room.name}`, title: "Do this", brief: "For me" })).status).toBe(200);
     expect((await call("PATCH", `/api/tasks/${inTeam.id}`, worker, { status: "done", result: "Whispered" })).status).toBe(200);
     expect((await call("POST", `/api/tasks/${inDm.id}/cancel`, ben)).status).toBe(200);
+  });
+
+  it("its replies are not theirs to stop, or to read about", async () => {
+    const dm = await ok("POST", `/api/dm/${worker.id}`, ben);
+    const run = await asks(ben, dm.id, "How much does Ann earn?");
+    // (what a sort decided says what it was about, and so may an error)
+    hub.store.db.prepare("UPDATE runs SET status = 'running', kind = 'triage', note = 'no: Ann earns 200k', error = 'Ann earns 200k' WHERE id = ?").run(run);
+    const listed = async (who: { token: string }) => JSON.stringify(((await ok("GET", `/api/agents/${worker.id}/runs`, who)) as { id: string }[]).find((r) => r.id === run));
+    for (const who of [owner, ben]) expect(await listed(who)).toContain("200k");
+    for (const who of [cleo, guest]) expect(await listed(who)).toMatch(/^(?!.*(200k|Ann)).*"status":"running"/);
+    expect([(await call("POST", `/api/runs/${run}/cancel`, cleo)).status, (await call("POST", `/api/runs/${run}/cancel`, guest)).status, hub.store.run(run)!.status]).toEqual([404, 403, "running"]);
+    expect([await ok("POST", `/api/runs/${run}/cancel`, ben), hub.store.run(run)!.status]).toEqual([{ ok: true }, "cancelled"]);
   });
 
   it("its routines are not theirs to see, run, change or make", async () => {

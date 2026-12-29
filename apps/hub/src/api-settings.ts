@@ -312,7 +312,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       revokeSubjectTokens(db, "node", n.id);
       revokeHarnessTokens(db, n.id);
       store.setNodeOwner(n.id, null);
-      hub.disconnectNode(n.id);
+      hub.cutOff(n.id, "was disconnected");
     }
     store.removeMember(c.workspaceId, m.id);
     hub.roleChanged(c.workspaceId, m.id);
