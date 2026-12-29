@@ -293,10 +293,13 @@ export class AutoMemory {
 
   /** The prompt for a memory pass. */
   prompt(run: { id: string; agentId: string }): string {
-    const { store } = this.hub;
+    const { store, access } = this.hub;
     const agent = store.agent(run.agentId)!;
     const p = this.passes.get(run.id);
-    const merges = this.merges.get(run.agentId) ?? [];
+    // who may open them can have changed since the tidy found them, and the list outlives a restart
+    const may = access.checker(agent.workspaceId, access.agentViewer(agent));
+    const sameReaders = access.sameReaders(agent.workspaceId);
+    const merges = (this.merges.get(run.agentId) ?? []).filter(([a, b]) => [a, b].every((n) => atLeast(may(n).level, "edit")) && sameReaders(a, b) && sameReaders(b, a));
     this.merges.delete(run.agentId);
     this.persist();
     const items = (p?.items ?? []).map((i, n) =>

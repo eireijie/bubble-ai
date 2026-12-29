@@ -216,14 +216,13 @@ export class MemoryAccess {
 
   /**
    * Whether everyone who may open the note at `path` may open the one at `other` too, so that naming it there tells
-   * nobody anything. Counts everyone a rule is about, so also the people and agents still to come, and agents let in
-   * from another workspace. It goes by the rules there are when it's first asked.
+   * nobody anything. Counts everyone a rule is about and agents let in from another workspace, so also those still to
+   * come. It goes by the rules there are when it's first asked.
    */
   sameReaders(workspaceId: string): (path: string, other: string) => boolean {
     const look = () => {
       const rules = this.rules(workspaceId);
-      const visitors = this.store.agentGrants(workspaceId).length ? [VISITOR] : [];
-      return [...this.everyone(workspaceId, rules), ...visitors].map((v) => accessChecker(v, rules));
+      return [...this.everyone(workspaceId, rules), VISITOR].map((v) => accessChecker(v, rules));
     };
     let checks: ReturnType<typeof look> | undefined;
     const known = new Map<string, boolean[]>();

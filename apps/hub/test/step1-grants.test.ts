@@ -256,18 +256,16 @@ describe("closed notes, with an agent let in", () => {
     clerk = { id: a.id, api: new WispClient({ url, token: (await ownerShop.request("POST", `/api/agents/${a.id}/token`)).token }) };
   });
 
-  it("names no note in shared/ that everyone there may open, but not the visitor", async () => {
+  it("names no note in shared/ that a visitor couldn't open, also when none is let in yet", async () => {
     const about = (title: string, more: string) => `# ${title}\n\nThe harbour contract with Northwind needs signing by the quarterly review${more}.\n`;
     await ownerShop.writeNote("deals/Harbour contract.md", about("Harbour contract", ""));
     for (const who of [agents, { kind: "guests" }]) await rule("deals", who, "read");
-    const save = async (name: string, more: string) => {
-      await clerk.api.writeNote(`shared/${name}.md`, about(name, more));
-      return (await ownerShop.readNote(`shared/${name}.md`)).content;
-    };
-    // everyone who reads shared/ may open that folder too, until somebody is let in who may not
-    expect(await save("Pier paperwork", ", says the office downstairs beside the pier")).toMatch(/Related: .*\[\[Harbour contract\]\]/);
-    await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "read" });
-    expect(await save("Dock errands", ", so ring the lawyers about it tomorrow morning")).not.toMatch(/\[\[Harbour contract/);
+    await ownerShop.writeNote("shared/Quarterly review.md", "# Quarterly review\n\nHeld in March.\n");
+    expect(hub.store.agentGrants(shop)).toEqual([]);
+    await clerk.api.writeNote("shared/Dock errands.md", about("Dock errands", ", so ring the lawyers about it tomorrow morning"));
+    const [line] = (await ownerShop.readNote("shared/Dock errands.md")).content.match(/^Related: .*$/m) ?? [];
+    expect(line).toContain("[[Quarterly review]]");
+    expect(line).not.toContain("Harbour contract");
   });
 
   it("goes by who the visitor is, not by its handle, when it makes a note under a used name", async () => {

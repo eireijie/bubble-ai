@@ -291,6 +291,18 @@ describe("the daily tidy", () => {
     await later();
     expect(prompts[0]).toMatch(/may say the same thing: agents\/[^ ]+\/standup-time\.md and agents\/[^ ]+\/standup\.md/);
   });
+
+  it("hands over no pair that isn't open to the same people and agents by then, also one kept from before a restart", async () => {
+    const p = (name: string) => `agents/${agentId}/${name}.md`;
+    for (const name of ["rota", "rota-new", "pay", "pay-new", "trip", "trip-new"]) await vault().write(p(name), `# ${name}\n\nWho does what.\n`, { name: "@ghosty", email: "ghosty@agents.wisp" });
+    // one is closed to the agent, another to people who may open the note it would be merged with
+    await owner.request("PUT", "/api/access", { path: p("pay"), subject: { kind: "agent", id: agentId }, level: "none" });
+    await owner.request("PUT", "/api/access", { path: p("trip"), subject: { kind: "members" }, level: "none" });
+    const pairs = ["rota", "pay", "trip"].map((name) => [p(name), p(`${name}-new`)]);
+    hub.store.db.prepare("INSERT OR REPLACE INTO auto_memory_state (key, value_json) VALUES ('state', ?)").run(JSON.stringify({ merges: [[agentId, pairs]] }));
+    const prompt = new AutoMemory(hub).prompt({ id: "run_restored", agentId });
+    expect(prompt).toContain(`may say the same thing: ${p("rota")} and ${p("rota-new")}. If`);
+  });
 });
 
 describe("memory passes and chats that split after a quiet break", () => {
