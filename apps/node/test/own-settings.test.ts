@@ -139,7 +139,12 @@ console.log(JSON.stringify({ looked, cache: process.env.TSX_DISABLE_CACHE ?? nul
   const older = major === 22 ? minor < 23 : major === 24 && minor < 12;
   it.skipIf(older || process.platform === "win32")("leave no compiler running once everything is loaded", async () => {
     const child = start({ args: [bin("bubble-ai-mcp.mjs")], ...answered });
-    const compilers = () => execFileSync("ps", ["-Ao", "ppid=,command="], { encoding: "utf8" }).split("\n").filter((line) => line.trim().startsWith(`${child.pid} `) && line.includes("esbuild")).length;
+    // one that has ended stays listed, in state Z, until the program that started it ends too
+    const compilers = () =>
+      execFileSync("ps", ["-Ao", "ppid=,stat=,command="], { encoding: "utf8" })
+        .split("\n")
+        .map((line) => line.trim().split(/\s+/))
+        .filter(([parent, state, ...command]) => parent === String(child.pid) && !state.startsWith("Z") && command.join(" ").includes("esbuild")).length;
     try {
       await vi.waitFor(() => expect(compilers()).toBe(1), { timeout: 20_000, interval: 50 });
       await vi.waitFor(() => expect(compilers()).toBe(0), { timeout: 20_000, interval: 200 });
