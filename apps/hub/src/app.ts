@@ -87,6 +87,8 @@ export async function buildHub(opts: HubOptions) {
   hubRef = hub;
   // memory notes never keep a secret the hub knows about
   vaults.redact = (wsId, text) => hub.redact(wsId, text);
+  // nor is one open to whoever an earlier note by its name was opened to
+  vaults.making = (wsId, p, author) => hub.making(wsId, p, author);
   hub.id = stableHubId(path.resolve(opts.dataDir));
   hub.reach.cloudflare.configure(path.resolve(opts.dataDir));
   hub.reach.configureOwn(path.resolve(opts.dataDir));

@@ -246,6 +246,45 @@ describe("taking a grant back", () => {
   });
 });
 
+describe("closed notes, with an agent let in", () => {
+  const rule = (path: string, subject: object, level: string) => ownerShop.request("PUT", "/api/access", { path, subject, level });
+  const agents = { kind: "all_agents" };
+  let clerk: { id: string; api: WispClient }; // Shop's own agent, with the visitor's handle
+
+  beforeAll(async () => {
+    const a = await ownerShop.request("POST", "/api/agents", { handle: "scout", name: "Clerk", harness: "custom", greet: "later" });
+    clerk = { id: a.id, api: new WispClient({ url, token: (await ownerShop.request("POST", `/api/agents/${a.id}/token`)).token }) };
+  });
+
+  it("names no note in shared/ that everyone there may open, but not the visitor", async () => {
+    const about = (title: string, more: string) => `# ${title}\n\nThe harbour contract with Northwind needs signing by the quarterly review${more}.\n`;
+    await ownerShop.writeNote("deals/Harbour contract.md", about("Harbour contract", ""));
+    for (const who of [agents, { kind: "guests" }]) await rule("deals", who, "read");
+    const save = async (name: string, more: string) => {
+      await clerk.api.writeNote(`shared/${name}.md`, about(name, more));
+      return (await ownerShop.readNote(`shared/${name}.md`)).content;
+    };
+    // everyone who reads shared/ may open that folder too, until somebody is let in who may not
+    expect(await save("Pier paperwork", ", says the office downstairs beside the pier")).toMatch(/Related: .*\[\[Harbour contract\]\]/);
+    await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "read" });
+    expect(await save("Dock errands", ", so ring the lawyers about it tomorrow morning")).not.toMatch(/\[\[Harbour contract/);
+  });
+
+  it("goes by who the visitor is, not by its handle, when it makes a note under a used name", async () => {
+    await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "edit" });
+    await rule("shared/board", agents, "none");
+    await ownerShop.writeNote("shared/board/Plan.md", "# Plan\n\nThe first one.\n");
+    await rule("shared/board/Plan.md", agents, "edit");
+    await rule("shared/board/Plan.md", { kind: "agent", id: clerk.id }, "edit");
+    await ownerShop.request("DELETE", "/api/vault/note?path=" + encodeURIComponent("shared/board/Plan.md"));
+    // what lets the visitor make it stays, or it couldn't go on with its own note
+    await scoutIn(shop).writeNote("shared/board/Plan.md", "# Plan\n\nAnother one.\n");
+    await scoutIn(shop).appendNote("shared/board/Plan.md", "And more.");
+    expect((await scoutIn(shop).readNote("shared/board/Plan.md")).content).toContain("And more.");
+    await owner.request("DELETE", `/api/agents/${scout.id}/grants/${shop}`);
+  });
+});
+
 describe("the agent's own tools", () => {
   const connect = async (api: WispClient) => {
     const server = await createWispMcp(api);

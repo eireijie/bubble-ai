@@ -724,7 +724,10 @@ export class Store {
 
   channelByName(workspaceId: string, name: string): Channel | undefined {
     // names keep the case they were typed in ("Release crew"); finding one doesn't care
-    return this.toChannel(this.db.prepare(`SELECT ${Store.CHANNEL_COLS} FROM channels WHERE workspace_id = ? AND lower(name) = lower(?)`).get(workspaceId, name.trim()) as never);
+    const named = this.toChannel(this.db.prepare(`SELECT ${Store.CHANNEL_COLS} FROM channels WHERE workspace_id = ? AND lower(name) = lower(?)`).get(workspaceId, name.trim()) as never);
+    // SQLite only knows the capitals of plain letters, rules about a team go by all of them ("Équipe", "équipe")
+    const key = name.trim().toLowerCase();
+    return named ?? (/^[\x00-\x7f]*$/.test(key) ? undefined : this.channels(workspaceId).find((ch) => ch.name.toLowerCase() === key));
   }
 
   channels(workspaceId: string): Channel[] {

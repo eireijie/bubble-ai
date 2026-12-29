@@ -1,4 +1,4 @@
-import { personDir } from "@bubble-ai/core";
+import { pathKey, personDir } from "@bubble-ai/core";
 import { parseNote, type CommitAuthor, type Vault } from "@bubble-ai/vault";
 
 /** What agents remember about a person. "did" is a dated journal of what they did. */
@@ -86,10 +86,11 @@ function render(kind: MemoryKind, text: string, meta: { title: string; origin: O
 export class Profiles {
   constructor(private vault: Vault) {}
 
-  async items(userId: string): Promise<MemoryItem[]> {
+  /** What's saved about a person, as far as `canRead` goes: single notes in there can be closed to someone who may open the rest. */
+  async items(userId: string, canRead: (path: string) => boolean): Promise<MemoryItem[]> {
     const dir = personDir(userId) + "/";
     const out: MemoryItem[] = [];
-    for (const meta of this.vault.list((p) => p.startsWith(dir))) {
+    for (const meta of this.vault.list((p) => p.startsWith(dir) && canRead(p))) {
       const folder = meta.path.slice(dir.length).split("/")[0];
       const kind = KIND_OF_FOLDER[folder];
       if (!kind) continue;
@@ -120,20 +121,21 @@ export class Profiles {
   /**
    * Save one memory about a person. A new preference, plan or detail that reads like one already
    * saved is not written; the caller gets the similar ones back and can pass `replaces` instead.
+   * Every answer goes by what the caller may do there first, so none tells of a memory they can't open.
    */
   async remember(
     userId: string,
     m: { kind: MemoryKind; text?: string; title?: string; status?: string | null; due?: string | null; pinned?: boolean; replaces?: string; force?: boolean },
     origin: Origin,
     author: CommitAuthor,
-    canEdit: (path: string) => boolean,
+    can: { read: (path: string) => boolean; edit: (path: string) => boolean },
   ): Promise<{ saved: true; path: string } | { saved: false; similar: MemoryItem[]; error?: string }> {
     const dir = personDir(userId);
     const text = m.text?.trim() ?? "";
     if (m.kind === "did") {
       if (!text) return { saved: false, similar: [], error: "say what they did" };
       const path = `${dir}/journal/${today()}.md`;
-      if (!canEdit(path)) return { saved: false, similar: [], error: `no edit access to ${path}` };
+      if (!can.edit(path)) return { saved: false, similar: [], error: `no edit access to ${path}` };
       let existing = "";
       try {
         existing = (await this.vault.read(path)).content;
@@ -144,9 +146,10 @@ export class Profiles {
     }
 
     if (m.replaces) {
-      const old = (await this.items(userId)).find((i) => i.path.toLowerCase() === m.replaces!.replace(/^\/+/, "").toLowerCase() && i.kind !== "did");
+      // one memory in there closed to them reads like one that isn't there
+      if (!can.edit(can.read(m.replaces) ? m.replaces : dir)) return { saved: false, similar: [], error: `no edit access to ${m.replaces}` };
+      const old = (await this.items(userId, can.read)).find((i) => pathKey(i.path) === pathKey(m.replaces!) && i.kind !== "did");
       if (!old) return { saved: false, similar: [], error: `no ${m.kind} at ${m.replaces} to replace` };
-      if (!canEdit(old.path)) return { saved: false, similar: [], error: `no edit access to ${old.path}` };
       const body = text || old.text;
       const keep: Origin | null = old.by ? { by: old.by, source: old.source, messageId: old.messageId, channelId: old.channelId } : origin;
       const content = render(old.kind, body, {
@@ -163,13 +166,15 @@ export class Profiles {
     }
 
     if (!text) return { saved: false, similar: [], error: "nothing to remember" };
+    const folder = `${dir}/${FOLDER[m.kind]}`;
+    if (!can.edit(folder)) return { saved: false, similar: [], error: `no edit access to ${folder}` };
     if (!m.force) {
-      const similar = (await this.items(userId)).filter((i) => i.kind === m.kind && similarity(i.text, text) >= 0.6);
+      const similar = (await this.items(userId, can.read)).filter((i) => i.kind === m.kind && similarity(i.text, text) >= 0.6);
       if (similar.length) return { saved: false, similar };
     }
-    let path = `${dir}/${FOLDER[m.kind]}/${slug(m.title ?? text)}.md`;
-    for (let n = 2; this.vault.list((p) => p.toLowerCase() === path.toLowerCase()).length; n++) path = `${dir}/${FOLDER[m.kind]}/${slug(m.title ?? text)}-${n}.md`;
-    if (!canEdit(path)) return { saved: false, similar: [], error: `no edit access to ${path}` };
+    let path = `${folder}/${slug(m.title ?? text)}.md`;
+    // a name that's taken, or closed to them on its own
+    for (let n = 2; !can.edit(path) || this.vault.list((p) => p.toLowerCase() === path.toLowerCase()).length; n++) path = `${folder}/${slug(m.title ?? text)}-${n}.md`;
     const content = render(m.kind, text, { title: m.title ?? oneLine(text).slice(0, 80), origin, created: new Date().toISOString(), pinned: m.pinned, status: m.kind === "plan" ? (m.status ?? "active") : null, due: m.due ?? null });
     await this.vault.write(path, content, author, `Remember: ${oneLine(text).slice(0, 60)}`);
     return { saved: true, path };
@@ -179,8 +184,8 @@ export class Profiles {
    * What an agent should know about a person when it starts working: every preference, active
    * plans, the last week of what they did, and the details most related to the message.
    */
-  async context(userId: string, query: string, budget = 6000, opts: { readable?: (path: string) => boolean; shown?: Set<string> } = {}): Promise<string> {
-    const items = (await this.items(userId)).filter((i) => !opts.readable || opts.readable(i.path));
+  async context(userId: string, query: string, canRead: (path: string) => boolean, budget = 6000, shown?: Set<string>): Promise<string> {
+    const items = await this.items(userId, canRead);
     if (!items.length) return "";
     const line = (i: MemoryItem, extra = "") => ({ text: `- ${oneLine(i.text)}${extra} (${i.path})`, path: i.path });
     const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
@@ -207,7 +212,7 @@ export class Profiles {
       for (const l of lines) {
         if (l.text.length + 1 > left) break;
         kept.push(l.text);
-        opts.shown?.add(l.path.toLowerCase());
+        shown?.add(l.path.toLowerCase());
         left -= l.text.length + 1;
       }
       if (kept.length) out.push(`### ${title}\n${kept.join("\n")}${kept.length < lines.length ? `\n- …and ${lines.length - kept.length} more in ${personDir(userId)}/` : ""}`);
