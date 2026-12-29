@@ -658,6 +658,11 @@ describe("a chat that works on somebody's computer", () => {
     expect([hub.store.run(run)!.status, t.laptop.got("cancel")]).toEqual(["running", []]);
     t.laptop.say({ type: "run_done", runId: run, finalText: "Here you go." });
     expect(hub.store.messages(t.room.id).at(-1)!.body).toBe("Here you go.");
+    // and once the agent lives elsewhere again, so does the chat
+    await ok("PATCH", `/api/agents/${t.agent.id}`, owner, { nodeId: t.server.id });
+    const next = await asks(owner, t.room.id, `@${t.agent.handle} five`);
+    await vi.waitFor(() => expect(t.server.got("run")).toEqual([next]), 5000);
+    expect([t.laptop.got("run"), await works(await t.server.key(t.agent.id))]).toEqual([[run], [true]]);
   });
 
   it("goes on where its agent lives when that computer is removed, with what waited there", async () => {

@@ -383,8 +383,12 @@ export class Hub {
   broadcast(workspaceId: string, event: ClientEvent, only?: (userId: string) => boolean) {
     // Code switched off: its terminals close now, not on the next keypress
     if (event.type === "features") this.terminals.recheck(workspaceId);
-    // an agent moved, or its computer went: what somebody connected to it there may be over
-    if (event.type === "agents_changed") this.connections.recheck(workspaceId);
+    // an agent moved, or its computer went: what somebody connected to it there may be over, and a chat of its that works
+    // on the computer it left may not be that person's to open
+    if (event.type === "agents_changed") {
+      this.connections.recheck(workspaceId);
+      this.placements.endStray(workspaceId);
+    }
     // somebody was taken out of a team, or it was made private: a web link they made for it is over
     // and a chat that works on their computer goes back to its agent's
     if (event.type === "channels_changed") {
