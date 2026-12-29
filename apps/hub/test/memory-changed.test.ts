@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -57,4 +57,30 @@ it("tells an agent which matching note someone else changed since it last spoke 
   await past("shared/flour.md");
   hub.postMessage({ channelId: dm, threadId: null, author: { kind: "agent", id: ada.id }, body: "Tuesday at noon.", route: false });
   expect(await ask()).not.toContain("since you last spoke");
+});
+
+it("doesn't quote a closed note that got the matching one's name while it was being read", async () => {
+  const bea = await api("POST", "/api/agents", { name: "Bea", handle: "bea", harness: "codex", greet: "later" });
+  const ws = hub.store.agent(bea.id)!.workspaceId;
+  const me = (await api("GET", "/api/me")).user.id as string;
+  const dm = hub.store.dmChannel(ws, me, bea.id).id;
+  const vault = hub.vault(ws);
+  hub.postMessage({ channelId: dm, threadId: null, author: { kind: "agent", id: bea.id }, body: "Hello.", route: false });
+  await vault.write("shared/rent.md", "# Rent\n\nThe rent is due on the first.\n", { name: "@bo", email: "bo@agents.wisp" }, "note");
+  const m = hub.postMessage({ channelId: dm, threadId: null, author: { kind: "user", id: me }, body: "When is the rent due?", route: false });
+  const read = vault.read.bind(vault);
+  let swapped = false;
+  const spy = vi.spyOn(vault, "read").mockImplementation(async (at) => {
+    if (at !== "shared/rent.md" || swapped) return read(at);
+    swapped = true;
+    await fs.writeFile(path.join(vault.root, at), "# Rent\n\nThe landlord wants to sell.\n");
+    hub.store.setAccessRule(ws, { path: at, subject: { kind: "all_agents" }, level: "none", createdBy: { kind: "user", id: me } });
+    return read(at);
+  });
+  const said = (await hub.buildPrompt(bea.id, dm, null, m.id)) as string;
+  spy.mockRestore();
+  expect(swapped).toBe(true);
+  expect(said).not.toContain("landlord");
+  // nor is it named, with what the earlier one said
+  expect(said).not.toContain("shared/rent.md");
 });

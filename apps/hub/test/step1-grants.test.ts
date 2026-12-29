@@ -214,6 +214,25 @@ describe("taking a grant back", () => {
     expect(await code(there.channels())).toBe(403);
   });
 
+  it("stops a save it has already asked for", async () => {
+    await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "edit" });
+    const vault = hub.vault(shop);
+    for (const [now, level] of [["taken back", null], ["turned down to read", "read"]] as const) {
+      await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "edit" });
+      const read = vault.read.bind(vault);
+      const spy = vi.spyOn(vault, "read").mockImplementationOnce(async (at) => {
+        if (level) await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: level });
+        else await ownerShop.request("DELETE", `/api/agents/${scout.id}/grants/${shop}`);
+        return read(at);
+      });
+      expect(await code(scoutIn(shop).writeNote("shared/Too late.md", "# Too late\n\nWaffles.\n")), now).toBe(403);
+      expect(spy, now).toHaveBeenCalled();
+      spy.mockRestore();
+      expect(vault.has("shared/Too late.md"), now).toBe(false);
+    }
+    await owner.request("DELETE", `/api/agents/${scout.id}/grants/${shop}`);
+  });
+
   it("keeps who wrote the visitor's old messages, without letting it back in", async () => {
     const homeName = hub.store.workspace(home)!.name;
     const told = vi.spyOn(hub, "broadcast");

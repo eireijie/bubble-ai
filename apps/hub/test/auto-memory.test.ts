@@ -303,6 +303,20 @@ describe("the daily tidy", () => {
     const prompt = new AutoMemory(hub).prompt({ id: "run_restored", agentId });
     expect(prompt).toContain(`may say the same thing: ${p("rota")} and ${p("rota-new")}. If`);
   });
+
+  it("leaves a note alone that somebody is writing in", async () => {
+    const who = { name: "@ghosty", email: "ghosty@agents.wisp" };
+    await vault().write("shared/kettle.md", "# Kettle\n\nThe kettle needs descaling monthly.\n", who);
+    await vault().write("shared/teapot.md", "# Teapot\n\nIt stands beside the kettle in the kitchen.\n", who);
+    const real = vault().history.bind(vault());
+    const spy = vi.spyOn(vault(), "history").mockImplementation(async (p, ...rest) => {
+      if (p === "shared/teapot.md") await vault().write(p, "# Teapot\n\nIt stands beside the kettle in the kitchen.\n\nA new paragraph.\n", who);
+      return real(p, ...rest);
+    });
+    await hub.autoMemory.tidy(wsId);
+    spy.mockRestore();
+    expect((await vault().read("shared/teapot.md")).content).toContain("A new paragraph.");
+  });
 });
 
 describe("memory passes and chats that split after a quiet break", () => {

@@ -68,7 +68,7 @@ import {
 } from "@bubble-ai/core";
 import { HOOK_MAX_BODY, newHookToken } from "./team-starts.ts";
 import { HOOK_PATH } from "./reach.ts";
-import { VaultError, mentions as namesIn, notePath } from "@bubble-ai/vault";
+import { VaultError, mentions as namesIn, notePath, unlessChanged, type NoteMeta } from "@bubble-ai/vault";
 import { handedTo } from "./memory.ts";
 import { MEMORY_KINDS } from "./profile.ts";
 import { MAX_ROUNDS } from "./discussions.ts";
@@ -399,9 +399,14 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
 
   /** What this caller may do with each memory path. */
   const memory = (c: Caller) => hub.access.checker(c.workspaceId, c.viewer);
-  const readable = (c: Caller) => {
-    const check = memory(c);
-    return (p: string) => atLeast(check(p).level, "read");
+  const readable = (c: Caller) => hub.access.may(c.workspaceId, c.viewer, "read");
+  const editable = (c: Caller) => hub.access.may(c.workspaceId, c.viewer, "edit");
+  /** For right before something is saved: throws when the caller may not edit the notes at these paths any more. */
+  const stillEdits = (c: Caller, ...paths: string[]) => () => {
+    const may = editable(c);
+    // a visiting agent's grant may have been taken back meanwhile
+    if (c.visit && store.agentGrantAccess(c.actor.id, c.workspaceId) !== "edit") throw new VaultError("This agent can't change anything in that workspace any more.", 403);
+    for (const p of paths) if (!may(p) || !may(vaultOf(c).onDisk(p))) throw new VaultError(`no edit access to ${p}`, 403);
   };
 
   /** Notes with a format of their own (souls, skills, what's remembered about people): no front matter is added. */
@@ -442,6 +447,14 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // as it was typed: the spelling on disk would say that the note is there
     reply.code(403).send({ error: lockedSoul ? "your personality is locked by your owner" : `no ${need} access to ${typed}` });
     return null;
+  }
+
+  /** What `get` finds about a note the caller may read, which is asked again once it's found. */
+  async function readNote<T>(c: Caller, raw: string, reply: FastifyReply, get: (p: string) => Promise<T> | T): Promise<T | undefined> {
+    const p = noteFor(c, raw, "read", reply);
+    if (!p) return undefined;
+    const found = await get(p);
+    return noteFor(c, raw, "read", reply) ? found : undefined;
   }
 
   /** A folder or note path for an access rule ("" is the whole vault). */
@@ -2946,9 +2959,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.get("/api/vault/note", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
-    const p = noteFor(c, (req.query as { path?: string }).path ?? "", "read", reply);
-    if (!p) return;
-    const [note, [last]] = await Promise.all([vaultOf(c).read(p), vaultOf(c).history(p, 1).catch(() => [])]);
+    const found = await readNote(c, (req.query as { path?: string }).path ?? "", reply, async (p) => ({ p, all: await Promise.all([vaultOf(c).read(p), vaultOf(c).history(p, 1).catch(() => [])]) }));
+    if (!found) return;
+    const { p, all: [note, [last]] } = found;
     // an agent reading one of its skills during a run is using it (its own workspace's notes only)
     if (c.actor.kind === "agent" && !c.visit) hub.skillRead(c.actor.id, note.path, req.headers["x-wisp-run"]);
     // a handoff (memory_handoff) leaves the reader's "Handed to you" list once it's opened
@@ -2966,7 +2979,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // agents get front matter filled in, a link when the note links nothing, and hints back (similar notes, names to link);
     // a new note repeating one, or one holding a secret, is refused. People's edits are saved as typed
     if (c.actor.kind === "agent") return agentSave(c, req, reply, p, body.content, { message: body.message });
-    return vaultOf(c).write(p, body.content, commitAuthor(c), body.message);
+    return vaultOf(c).write(p, body.content, commitAuthor(c), body.message, { before: stillEdits(c, p) });
   });
 
   app.post("/api/vault/append", async (req, reply) => {
@@ -2976,7 +2989,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const p = body && noteFor(c, body.path, "edit", reply);
     if (!body || !p) return;
     if (c.actor.kind === "agent") return agentSave(c, req, reply, p, body.text, { append: true });
-    return vaultOf(c).append(p, body.text, commitAuthor(c));
+    return vaultOf(c).append(p, body.text, commitAuthor(c), { before: stillEdits(c, p) });
   });
 
   /** An agent's memory_write or memory_append: no secrets, guarded against duplicates and islands, noted for its run. */
@@ -2985,7 +2998,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // a visiting agent's run belongs to its own workspace, so it isn't credited with notes saved here
     const run = c.visit ? undefined : hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
     const sameReaders = hub.access.sameReaders(c.workspaceId);
-    const saved = await vaultOf(c).save(p, text, commitAuthor(c), { ...opts, message: hub.autoMemory.commitMessage(run, p, opts.message), fill: !ownFormat(p), allow: readable(c), nameable: (q) => sameReaders(p, q), guard: true });
+    const saved = await vaultOf(c).save(p, text, commitAuthor(c), { ...opts, message: hub.autoMemory.commitMessage(run, p, opts.message), fill: !ownFormat(p), allow: readable(c), nameable: (q) => sameReaders(p, q), guard: true, before: stillEdits(c, p) });
     hub.autoMemory.saved(run?.id, saved.path);
     return saved;
   }
@@ -3004,12 +3017,12 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const set = was !== key && store.accessRules(c.workspaceId).some((r) => [was, key].includes(pathKey(r.path)));
     const had = set ? await vault.hadName((await vault.pathsEver()).filter((p) => pathKey(p) === key), from) : undefined;
     // links to it are updated in the notes the mover may edit; the rest are named (if they can see them)
-    const check = memory(c);
+    const may = editable(c);
     return vault.move(from, to, commitAuthor(c), {
-      relink: (p) => atLeast(check(p).level, "edit") && mayShape(c, p),
+      relink: (p) => may(p) && mayShape(c, p),
       see: readable(c),
       // in one go, or a closed note would be open for a moment
-      around: (rename) => db.transaction(() => (hub.access.moveRules(c.workspaceId, c.viewer, from, to, had, body.folder), rename()))(),
+      around: (rename) => db.transaction(() => (stillEdits(c, from, to)(), hub.access.moveRules(c.workspaceId, c.viewer, from, to, had, body.folder), rename()))(),
     });
   });
 
@@ -3038,8 +3051,6 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const dir = `agents/${me.id}/handoffs`;
     // a name that's taken, or that an earlier one had, whose old versions weren't for them
     const taken = new Set([...vault.list().map((n) => n.path), ...(await vault.pathsEver())].map((p) => p.toLowerCase()));
-    let p = `${dir}/${today}-${slug}.md`;
-    for (let i = 2; taken.has(p.toLowerCase()); i++) p = `${dir}/${today}-${slug}-${i}.md`;
     const canRead = readable(c);
     const links = (body.links ?? []).map((l) => l.trim().replace(/^\[\[|\]\]$/g, "").replace(/\.md$/i, "")).filter(Boolean);
     const content = [
@@ -3051,7 +3062,12 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       .filter(Boolean)
       .join("\n\n");
     const run = hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
-    const saved = await vault.write(p, content + "\n", commitAuthor(c), `Hand "${body.title.slice(0, 80)}" to ${to}`);
+    let saved: NoteMeta | undefined;
+    for (let i = 1; !saved; i++) {
+      const p = `${dir}/${today}-${slug}${i > 1 ? `-${i}` : ""}.md`;
+      if (taken.has(p.toLowerCase())) continue;
+      saved = await vault.write(p, content + "\n", commitAuthor(c), `Hand "${body.title.slice(0, 80)}" to ${to}`, { was: null }).catch(unlessChanged);
+    }
     hub.autoMemory.saved(run?.id, saved.path);
     const shared = shareWith(c, saved.path, to);
     if ("error" in shared) return reply.code(shared.status).send({ error: shared.error });
@@ -3068,9 +3084,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.get("/api/vault/mentions", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
-    const p = noteFor(c, (req.query as { path?: string }).path ?? "", "read", reply);
-    if (!p) return;
-    return vaultOf(c).mentions(p, readable(c));
+    return readNote(c, (req.query as { path?: string }).path ?? "", reply, (p) => vaultOf(c).mentions(p, readable(c)));
   });
 
   /** Turn the first unlinked mention of `target` in the note at `path` into a [[link]]. */
@@ -3081,7 +3095,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const p = body && noteFor(c, body.path, "edit", reply);
     const target = p && noteFor(c, body.target, "read", reply);
     if (!p || !target) return;
-    const saved = await vaultOf(c).linkMention(p, target, commitAuthor(c), readable(c));
+    const saved = await vaultOf(c).linkMention(p, target, commitAuthor(c), readable(c), { before: stillEdits(c, p) });
     return { ok: true, path: saved.path };
   });
 
@@ -3099,7 +3113,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const teams = me ? store.teams(c.workspaceId) : [];
     const person = c.actor.kind === "user" ? store.user(c.actor.id) : undefined;
     const out: { path: string; title: string; from: string; to: string; created: string; updatedAt: number; excerpt: string; readBy: string[]; forYou: boolean }[] = [];
-    for (const h of vault.ofType("handoff", readable(c))) {
+    const canRead = readable(c);
+    for (const h of vault.ofType("handoff", canRead)) {
       const note = await vault.read(h.path).catch(() => null);
       if (!note) continue;
       const field = (k: string) => (typeof note.frontmatter[k] === "string" ? (note.frontmatter[k] as string) : "");
@@ -3114,7 +3129,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
         : !!person?.name.trim() && namesIn(to.toLowerCase(), person.name.trim().toLowerCase().replace(/\s+/g, " "));
       out.push({ path: h.path, title: h.title, from, to, created: field("created"), updatedAt: h.updatedAt, excerpt: gist.length > 200 ? gist.slice(0, 200) + "…" : gist, readBy, forYou });
     }
-    return out.sort((a, b) => b.created.localeCompare(a.created) || b.updatedAt - a.updatedAt);
+    return out.filter((h) => canRead(h.path)).sort((a, b) => b.created.localeCompare(a.created) || b.updatedAt - a.updatedAt);
   });
 
   app.delete("/api/vault/note", async (req, reply) => {
@@ -3144,18 +3159,14 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.get("/api/vault/history", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
-    const p = noteFor(c, (req.query as { path?: string }).path ?? "", "read", reply);
-    if (!p) return;
-    return vaultOf(c).history(p, 50, readable(c));
+    return readNote(c, (req.query as { path?: string }).path ?? "", reply, (p) => vaultOf(c).history(p, 50, readable(c)));
   });
 
   app.get("/api/vault/at", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
     const q = req.query as { path?: string; rev?: string };
-    const p = noteFor(c, q.path ?? "", "read", reply);
-    if (!p) return;
-    return { content: await vaultOf(c).readAt(p, q.rev ?? "", readable(c)) };
+    return readNote(c, q.path ?? "", reply, async (p) => ({ content: await vaultOf(c).readAt(p, q.rev ?? "", readable(c)) }));
   });
 
   /** Pick up edits made outside Bubble AI (Obsidian, git pull). */
@@ -3171,9 +3182,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.get("/api/vault/blame", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
-    const p = noteFor(c, (req.query as { path?: string }).path ?? "", "read", reply);
-    if (!p) return;
-    return vaultOf(c).blame(p);
+    return readNote(c, (req.query as { path?: string }).path ?? "", reply, (p) => vaultOf(c).blame(p));
   });
 
   /** Recent edits across memory that you can see: who changed which notes, newest first. */
@@ -3254,8 +3263,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       channelId: channel?.id ?? null,
       messageId: run?.triggerMessageId ?? null,
     };
-    const check = memory(c);
-    const result = await hub.memory.profiles(c.workspaceId).remember(person.id, body, origin, commitAuthor(c), { read: readable(c), edit: (p) => atLeast(check(p).level, "edit") });
+    const result = await hub.memory.profiles(c.workspaceId).remember(person.id, body, origin, commitAuthor(c), { read: readable(c), edit: editable(c) });
     if (!result.saved && result.error) return reply.code(result.error.startsWith("no edit access") ? 403 : 400).send({ error: result.error });
     if (result.saved && run) hub.autoMemory.saved(run.id, result.path ?? "");
     return { ...result, person: { id: person.id, name: person.name } };

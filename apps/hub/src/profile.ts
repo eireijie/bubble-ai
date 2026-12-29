@@ -1,5 +1,5 @@
 import { pathKey, personDir } from "@bubble-ai/core";
-import { parseNote, type CommitAuthor, type Vault } from "@bubble-ai/vault";
+import { VaultError, parseNote, unlessChanged, type CommitAuthor, type Vault } from "@bubble-ai/vault";
 
 /** What agents remember about a person. "did" is a dated journal of what they did. */
 export const MEMORY_KINDS = ["preference", "plan", "did", "detail"] as const;
@@ -82,12 +82,15 @@ function render(kind: MemoryKind, text: string, meta: { title: string; origin: O
   return `---\n${fm.join("\n")}\n---\n${text.trim()}\n`;
 }
 
+/** What's being saved about somebody, one at a time: each looks first at what's there already, and another one would change that. */
+const turns = new WeakMap<Vault, Map<string, Promise<unknown>>>();
+
 /** Notes under people/<id>/: one note per preference, plan and detail, and a journal note per day. */
 export class Profiles {
   constructor(private vault: Vault) {}
 
-  /** What's saved about a person, as far as `canRead` goes: single notes in there can be closed to someone who may open the rest. */
-  async items(userId: string, canRead: (path: string) => boolean): Promise<MemoryItem[]> {
+  /** What's saved about a person, as far as `canRead` goes: single notes in there can be closed to someone who may open the rest. `texts` gets what each note said. */
+  async items(userId: string, canRead: (path: string) => boolean, texts = new Map<string, string>()): Promise<MemoryItem[]> {
     const dir = personDir(userId) + "/";
     const out: MemoryItem[] = [];
     for (const meta of this.vault.list((p) => p.startsWith(dir) && canRead(p))) {
@@ -100,6 +103,7 @@ export class Profiles {
       } catch {
         continue;
       }
+      texts.set(meta.path, raw);
       const { frontmatter: fm, body } = parseNote(meta.path, raw);
       const str = (k: string) => (typeof fm[k] === "string" && fm[k] ? (fm[k] as string) : null);
       const base = { path: meta.path, kind, by: str("by"), source: str("source"), messageId: str("message"), channelId: str("channel"), created: str("created"), updated: str("updated"), pinned: fm.pinned === "true", status: str("status"), due: str("due"), date: null, line: null };
@@ -115,7 +119,8 @@ export class Profiles {
         if (text) out.push({ ...base, text, title: str("title") ?? meta.title });
       }
     }
-    return out.sort((a, b) => (b.updated ?? b.created ?? "").localeCompare(a.updated ?? a.created ?? ""));
+    // by the rules there are now that they're read
+    return out.filter((i) => canRead(i.path)).sort((a, b) => (b.updated ?? b.created ?? "").localeCompare(a.updated ?? a.created ?? ""));
   }
 
   /**
@@ -123,7 +128,16 @@ export class Profiles {
    * saved is not written; the caller gets the similar ones back and can pass `replaces` instead.
    * Every answer goes by what the caller may do there first, so none tells of a memory they can't open.
    */
-  async remember(
+  remember(...memory: Parameters<Profiles["rememberNow"]>): ReturnType<Profiles["rememberNow"]> {
+    const [userId] = memory;
+    const waiting = turns.get(this.vault) ?? new Map<string, Promise<unknown>>();
+    turns.set(this.vault, waiting);
+    const turn = (waiting.get(userId) ?? Promise.resolve()).then(() => this.rememberNow(...memory));
+    waiting.set(userId, turn.catch(() => {}));
+    return turn;
+  }
+
+  private async rememberNow(
     userId: string,
     m: { kind: MemoryKind; text?: string; title?: string; status?: string | null; due?: string | null; pinned?: boolean; replaces?: string; force?: boolean },
     origin: Origin,
@@ -132,52 +146,65 @@ export class Profiles {
   ): Promise<{ saved: true; path: string } | { saved: false; similar: MemoryItem[]; error?: string }> {
     const dir = personDir(userId);
     const text = m.text?.trim() ?? "";
+    /** Right before it's saved: whether they still may. */
+    const still = (path: string) => ({
+      before: () => {
+        if (!can.edit(path)) throw new VaultError(`no edit access to ${path}`, 403);
+      },
+    });
     if (m.kind === "did") {
       if (!text) return { saved: false, similar: [], error: "say what they did" };
       const path = `${dir}/journal/${today()}.md`;
       if (!can.edit(path)) return { saved: false, similar: [], error: `no edit access to ${path}` };
-      let existing = "";
-      try {
-        existing = (await this.vault.read(path)).content;
-      } catch {}
-      const head = existing ? "" : render("did", "", { title: today(), origin: null, created: today() });
-      await this.vault.write(path, `${head || existing}${existing && !existing.endsWith("\n") ? "\n" : ""}- ${oneLine(text)} — ${origin.by}\n`, author, `Journal: ${oneLine(text).slice(0, 60)}`);
-      return { saved: true, path };
+      const head = render("did", "", { title: today(), origin: null, created: today() });
+      for (;;) {
+        const was = await this.vault.read(path).catch(() => null);
+        const existing = was?.content || head;
+        // once more when the note was changed meanwhile
+        if (await this.vault.write(path, `${existing}${existing.endsWith("\n") ? "" : "\n"}- ${oneLine(text)} — ${origin.by}\n`, author, `Journal: ${oneLine(text).slice(0, 60)}`, { ...still(path), was }).catch(unlessChanged)) return { saved: true, path };
+      }
     }
 
     if (m.replaces) {
       // one memory in there closed to them reads like one that isn't there
       if (!can.edit(can.read(m.replaces) ? m.replaces : dir)) return { saved: false, similar: [], error: `no edit access to ${m.replaces}` };
-      const old = (await this.items(userId, can.read)).find((i) => pathKey(i.path) === pathKey(m.replaces!) && i.kind !== "did");
-      if (!old) return { saved: false, similar: [], error: `no ${m.kind} at ${m.replaces} to replace` };
-      const body = text || old.text;
-      const keep: Origin | null = old.by ? { by: old.by, source: old.source, messageId: old.messageId, channelId: old.channelId } : origin;
-      const content = render(old.kind, body, {
-        title: m.title ?? (text ? oneLine(text).slice(0, 80) : old.title),
-        origin: keep,
-        created: old.created ?? today(),
-        updated: new Date().toISOString(),
-        pinned: m.pinned ?? old.pinned,
-        status: m.status ?? old.status,
-        due: m.due !== undefined ? m.due : old.due,
-      });
-      await this.vault.write(old.path, content, author, `Update memory: ${oneLine(body).slice(0, 60)}`);
-      return { saved: true, path: old.path };
+      for (;;) {
+        // once more when it was changed meanwhile
+        const texts = new Map<string, string>();
+        const alike = (await this.items(userId, can.read, texts)).filter((i) => pathKey(i.path) === pathKey(m.replaces!) && i.kind !== "did");
+        const old = alike.find((i) => i.path === m.replaces) ?? alike[0];
+        if (!old) return { saved: false, similar: [], error: `no ${m.kind} at ${m.replaces} to replace` };
+        const body = text || old.text;
+        const keep: Origin | null = old.by ? { by: old.by, source: old.source, messageId: old.messageId, channelId: old.channelId } : origin;
+        const content = render(old.kind, body, {
+          title: m.title ?? (text ? oneLine(text).slice(0, 80) : old.title),
+          origin: keep,
+          created: old.created ?? today(),
+          updated: new Date().toISOString(),
+          pinned: m.pinned ?? old.pinned,
+          status: m.status ?? old.status,
+          due: m.due !== undefined ? m.due : old.due,
+        });
+        if (await this.vault.write(old.path, content, author, `Update memory: ${oneLine(body).slice(0, 60)}`, { ...still(old.path), was: { content: texts.get(old.path)! } }).catch(unlessChanged)) return { saved: true, path: old.path };
+      }
     }
 
     if (!text) return { saved: false, similar: [], error: "nothing to remember" };
     const folder = `${dir}/${FOLDER[m.kind]}`;
-    if (!can.edit(folder)) return { saved: false, similar: [], error: `no edit access to ${folder}` };
+    const closed = { saved: false as const, similar: [], error: `no edit access to ${folder}` };
+    if (!can.edit(folder)) return closed;
     if (!m.force) {
       const similar = (await this.items(userId, can.read)).filter((i) => i.kind === m.kind && similarity(i.text, text) >= 0.6);
       if (similar.length) return { saved: false, similar };
     }
-    let path = `${folder}/${slug(m.title ?? text)}.md`;
-    // a name that's taken, or closed to them on its own
-    for (let n = 2; !can.edit(path) || this.vault.list((p) => p.toLowerCase() === path.toLowerCase()).length; n++) path = `${folder}/${slug(m.title ?? text)}-${n}.md`;
     const content = render(m.kind, text, { title: m.title ?? oneLine(text).slice(0, 80), origin, created: new Date().toISOString(), pinned: m.pinned, status: m.kind === "plan" ? (m.status ?? "active") : null, due: m.due ?? null });
-    await this.vault.write(path, content, author, `Remember: ${oneLine(text).slice(0, 60)}`);
-    return { saved: true, path };
+    for (let n = 1; ; n++) {
+      if (!can.edit(folder)) return closed; // by now: no name in there would do
+      const path = `${folder}/${slug(m.title ?? text)}${n > 1 ? `-${n}` : ""}.md`;
+      // a name that's taken, also just now, or closed to them on its own
+      if (!can.edit(path) || this.vault.list((p) => p.toLowerCase() === path.toLowerCase()).length) continue;
+      if (await this.vault.write(path, content, author, `Remember: ${oneLine(text).slice(0, 60)}`, { ...still(path), was: null }).catch(unlessChanged)) return { saved: true, path };
+    }
   }
 
   /**

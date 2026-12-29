@@ -72,10 +72,7 @@ export function registerAgentShareApi(app: FastifyInstance, hub: Hub, { need, pa
     return agent;
   };
 
-  const readableBy = (c: Caller) => {
-    const check = hub.access.checker(c.workspaceId, c.viewer);
-    return (p: string) => check(p).level !== "none";
-  };
+  const readableBy = (c: Caller) => hub.access.may(c.workspaceId, c.viewer, "read");
 
   app.get("/api/agents/:id/share", async (req, reply) => {
     const c = need(req, reply, { member: true });

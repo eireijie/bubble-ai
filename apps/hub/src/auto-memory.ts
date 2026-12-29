@@ -1,5 +1,5 @@
 import { atLeast } from "@bubble-ai/core";
-import { noteWords, overlap } from "@bubble-ai/vault";
+import { noteWords, overlap, unlessChanged } from "@bubble-ai/vault";
 import { SLOW_DOWN_AT } from "./background.ts";
 import { agentPolicy } from "./policy.ts";
 import type { Hub } from "./hub.ts";
@@ -369,7 +369,7 @@ export class AutoMemory {
           // a "Related:" line doesn't change who wrote the note: the tidy is credited to its last writer when that was an agent
           const last = (await vault.history(p, 1).catch(() => []))[0]?.author ?? "";
           const by = /^@[\w-]+$/.test(last) ? { name: last, email: `${last.slice(1)}@agents.wisp` } : { name: "Bubble AI", email: "wisp@localhost" };
-          await vault.write(p, `${note.content.replace(/\s+$/, "")}\n\nRelated: ${links.join(", ")}\n`, by, `Tidy: link ${p} to related notes`);
+          await vault.write(p, `${note.content.replace(/\s+$/, "")}\n\nRelated: ${links.join(", ")}\n`, by, `Tidy: link ${p} to related notes`, { was: note }).catch(unlessChanged); // somebody is at it: tomorrow, then
         }
       }
       // the agent that owns the folder merges, and only notes it can edit

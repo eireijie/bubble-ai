@@ -55,7 +55,11 @@ export async function exportAgent(hub: Hub, agent: Agent & { instructions: strin
     return out.slice(0, max);
   };
   const vault = hub.vault(ws);
-  const note = async (path: string) => (readable(path) ? await vault.read(path).then((n) => withoutFrontMatter(n.content), () => null) : null);
+  const note = async (path: string) => {
+    if (!readable(path)) return null;
+    const found = await vault.read(path).catch(() => null);
+    return found && readable(path) ? withoutFrontMatter(found.content) : null; // asked again now that it's read
+  };
 
   const name = oneLine(take("the name", agent.name, 80)) || "Agent";
   const look = agent.settings.appearance ? (({ photo: _photo, glow: _glow, ...rest }) => rest)(cleanLook(agent.settings.appearance as unknown as Record<string, unknown>) as Record<string, unknown>) : undefined;

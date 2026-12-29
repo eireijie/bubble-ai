@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -178,6 +179,76 @@ describe("Vault", () => {
     await fs.writeFile(path.join(dir, "shared/external.md"), "made in obsidian");
     expect(await vault.syncFromDisk(me)).toBe(1);
     expect(vault.search("obsidian")[0].path).toBe("shared/external.md");
+  });
+
+  it("keeps every line when several are added at the same moment, to a new note and to one that's there", async () => {
+    await vault.write("shared/There.md", "# There\n", me);
+    for (const p of ["shared/New.md", "shared/There.md"]) {
+      await Promise.all(["one", "two", "three"].map((l) => vault.append(p, l, me)));
+      await Promise.all(["four", "five", "six"].map((l) => vault.save(p, l, me, { append: true, guard: true })));
+      const { content } = await vault.read(p);
+      for (const l of ["one", "two", "three", "four", "five", "six"]) expect(content.split("\n").filter((x) => x === l), `${l} in ${p}`).toHaveLength(1);
+    }
+  });
+
+  it("doesn't save over a note that got the name while a new one was being saved", async () => {
+    vault.making = async () => {
+      vault.making = () => {};
+      await vault.write("shared/Taken.md", "# Taken\n", me);
+    };
+    await expect(vault.save("shared/Taken.md", "# Mine\n", me, { guard: true })).rejects.toMatchObject({ status: 409 });
+    expect((await vault.read("shared/Taken.md")).content).toBe("# Taken\n");
+  });
+
+  it("keeps what's written meanwhile in a note that's moved, and in those that link to it", async () => {
+    await vault.write("shared/Middle.md", "# Middle\n\nThis is [[Middle]].\n", me);
+    for (const n of ["One", "Two", "Three"]) await vault.write(`shared/${n}.md`, "See [[Middle]].\n", me);
+    const mayEdit = new Set(["shared/One.md", "shared/Two.md", "shared/Three.md"]);
+    const add = (p: string, text: string) => writeFileSync(path.join(dir, p), `${readFileSync(path.join(dir, p), "utf8")}${text}\n`);
+    const { relinked, notRelinked } = await vault.move("shared/Middle.md", "shared/Centre.md", me, {
+      relink: (p) => mayEdit.has(p),
+      around: (rename) => {
+        add("shared/Middle.md", "A line of its own.");
+        add("shared/One.md", "A line for One.");
+        // not theirs to change any more, and gone
+        writeFileSync(path.join(dir, "shared/Two.md"), "Another note, with [[Middle]] in it.\n");
+        mayEdit.delete("shared/Two.md");
+        rmSync(path.join(dir, "shared/Three.md"));
+        rename();
+      },
+    });
+    const says = async (p: string) => (await vault.read(p)).content;
+    expect(await says("shared/Centre.md")).toBe("# Middle\n\nThis is [[Centre]].\nA line of its own.\n");
+    expect(await says("shared/One.md")).toBe("See [[Centre]].\nA line for One.\n");
+    expect(await says("shared/Two.md")).toBe("Another note, with [[Middle]] in it.\n");
+    expect([relinked, notRelinked]).toEqual([["shared/One.md"], ["shared/Two.md"]]);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("moves a note all the same when one that links to it can't be read", async () => {
+    await vault.write("shared/Hub.md", "# Hub\n", me);
+    for (const n of ["A", "B", "C"]) await vault.write(`shared/${n}.md`, "See [[Hub]].\n", me);
+    await fs.chmod(path.join(dir, "shared/B.md"), 0);
+    const { relinked, notRelinked } = await vault.move("shared/Hub.md", "shared/Centre.md", me).finally(() => fs.chmod(path.join(dir, "shared/B.md"), 0o644));
+    expect([relinked, notRelinked]).toEqual([["shared/A.md", "shared/C.md"], ["shared/B.md"]]);
+    expect(vault.list().map((n) => n.path).sort()).toEqual(["shared/A.md", "shared/B.md", "shared/C.md", "shared/Centre.md"]);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("moves a note that can't be written to, with the links in it as they were", async () => {
+    await vault.write("shared/Rules.md", "# Rules\n\nThese are [[Rules]].\n", me);
+    await vault.write("shared/Else.md", "See [[Rules]].\n", me);
+    await fs.chmod(path.join(dir, "shared/Rules.md"), 0o444);
+    const { relinked } = await vault.move("shared/Rules.md", "shared/House rules.md", me);
+    await fs.chmod(path.join(dir, "shared/House rules.md"), 0o644);
+    expect(relinked).toEqual(["shared/Else.md"]);
+    expect(vault.list().map((n) => n.path).sort()).toEqual(["shared/Else.md", "shared/House rules.md"]);
+    expect((await vault.read("shared/House rules.md")).content).toContain("These are [[Rules]].");
+  });
+
+  it("links two mentions in a note at once", async () => {
+    for (const n of ["Alpha", "Beta"]) await vault.write(`shared/${n}.md`, `# ${n}\n`, me);
+    await vault.write("shared/Talk.md", "On Alpha and Beta.\n", me);
+    await Promise.all(["Alpha", "Beta"].map((n) => vault.linkMention("shared/Talk.md", `shared/${n}.md`, me)));
+    expect((await vault.read("shared/Talk.md")).content).toBe("On [[Alpha]] and [[Beta]].\n");
   });
 
   it("append and move", async () => {

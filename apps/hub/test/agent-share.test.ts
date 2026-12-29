@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -133,6 +133,22 @@ describe("sharing an agent: nothing private leaves", () => {
     expect(asMember.package.skills).toEqual([]);
     expect(asMember.package.routines).toEqual([]);
     expect(JSON.stringify(asMember.package)).not.toContain("Careful with money");
+  });
+
+  it("leaves out a note that's closed to them by the time it's read", async () => {
+    const rule = (level: "read" | "none") => hub.store.setAccessRule(ws, { path: `agents/${agent.id}`, subject: { kind: "members" }, level, createdBy: { kind: "user", id: ownerId } });
+    rule("read");
+    expect((await share("", member)).package.soul).toContain("Careful with money");
+    const vault = hub.vault(ws);
+    const read = vault.read.bind(vault);
+    const spy = vi.spyOn(vault, "read").mockImplementation(async (at) => {
+      const note = await read(at);
+      if (at === soulPath(agent.id)) rule("none");
+      return note;
+    });
+    const out = await share("", member);
+    spy.mockRestore();
+    expect(out.package).toMatchObject({ soul: "", skills: [], routines: [] });
   });
 
   it("is only for people who can edit the agent", async () => {

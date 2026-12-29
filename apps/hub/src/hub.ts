@@ -651,6 +651,7 @@ export class Hub {
     const opened = (r: AccessRule) => r.level !== "none" && !r.startup;
     if (!this.store.accessRules(workspaceId).some((r) => opened(r) && pathKey(r.path) === key)) return;
     if (!(await this.vault(workspaceId).pathsEver()).some((q) => pathKey(q) === key)) return; // set in advance, for this one
+    if (this.vault(workspaceId).has(p)) return; // one was moved there meanwhile, and what's set there is for that one
     const maker = (): Viewer | undefined => {
       if (author.visitor) return VISITOR;
       const agent = author.email.endsWith("@agents.wisp") ? this.store.agentByHandle(workspaceId, author.email.slice(0, -"@agents.wisp".length)) : undefined;
