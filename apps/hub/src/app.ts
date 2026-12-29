@@ -177,7 +177,7 @@ export async function buildHub(opts: HubOptions) {
     await hub.shutdown();
   });
   app.addHook("onClose", async () => {
-    vaults.close();
+    await vaults.close();
     db.close();
   });
   return { app, hub, setupCode };

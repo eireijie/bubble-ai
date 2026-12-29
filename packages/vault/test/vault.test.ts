@@ -15,7 +15,10 @@ beforeEach(async () => {
   vault = new Vault(dir, new Database(":memory:"));
   await vault.init();
 });
-afterEach(() => fs.rm(dir, { recursive: true, force: true }));
+afterEach(async () => {
+  await vault.drain();
+  await fs.rm(dir, { recursive: true, force: true });
+});
 
 describe("parseNote", () => {
   it("doesn't take numbers like order #1001 for tags", () => {
@@ -400,6 +403,19 @@ describe("a vault folder git thinks belongs to someone else", () => {
       else process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = before;
       await fs.rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("stopping", () => {
+  it("waits for notes that are being saved, and then no program is left in the folder", async () => {
+    const saves = [1, 2, 3].map((n) => vault.write(`shared/${n}.md`, `# ${n}\n`, me));
+    await vault.drain();
+    expect(gitOut(dir, "status", "--porcelain")).toBe("");
+    expect(gitOut(dir, "ls-files", "shared").split("\n")).toEqual(["shared/1.md", "shared/2.md", "shared/3.md"]);
+    await Promise.all(saves);
+    // Windows wouldn't rename it with a program in it
+    await fs.rename(dir, `${dir}-moved`);
+    await fs.rename(`${dir}-moved`, dir);
   });
 });
 
