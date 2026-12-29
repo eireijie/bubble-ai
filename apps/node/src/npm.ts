@@ -1,8 +1,7 @@
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { killProcessTree } from "@bubble-ai/adapters";
+import { killProcessTree, spawnCommand } from "@bubble-ai/adapters";
 import { withDetails } from "@bubble-ai/core";
 
 /** Shown when this computer has no Node.js; the setup screen recognises it and offers the download. */
@@ -87,11 +86,11 @@ export function installProblem(output: string, label: string, device: string): s
 export async function npmInstall(opts: { npm: string; env: NodeJS.ProcessEnv; prefix: string; pkg: string; label: string; device: string; timeoutMs?: number }): Promise<string> {
   fs.mkdirSync(opts.prefix, { recursive: true });
   const out = await new Promise<{ code: number | null; text: string }>((resolve) => {
-    const child = spawn(opts.npm, npmInstallArgs(opts.prefix, opts.pkg), { stdio: ["ignore", "pipe", "pipe"], shell: process.platform === "win32", env: opts.env });
+    const child = spawnCommand(opts.npm, npmInstallArgs(opts.prefix, opts.pkg), { stdio: ["ignore", "pipe", "pipe"], env: opts.env });
     let text = "";
     child.stdout.on("data", (d) => (text = (text + d).slice(-8000)));
     child.stderr.on("data", (d) => (text = (text + d).slice(-8000)));
-    // on Windows npm runs through cmd.exe: end npm and its scripts too, not only the shell
+    // on Windows npm runs through cmd.exe: end npm and its scripts too, not only cmd.exe
     const timer = setTimeout(() => killProcessTree(child), opts.timeoutMs ?? 15 * 60_000);
     child.on("error", (e) => (clearTimeout(timer), resolve({ code: -1, text: (e as NodeJS.ErrnoException).code === "ENOENT" ? "ENOENT" : e.message })));
     child.on("close", (code) => (clearTimeout(timer), resolve({ code, text })));
