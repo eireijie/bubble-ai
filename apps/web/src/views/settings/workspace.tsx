@@ -268,7 +268,7 @@ export function PeoplePage() {
                         label: `Remove ${m.name}`,
                         icon: <UserMinus size={14} />,
                         danger: true,
-                        onSelect: () => confirm(`Remove ${m.name} from ${me.workspace.name}? They're signed out, and connections they made for agents stop working.`) && run(() => api("DELETE", `/api/members/${m.id}`)),
+                        onSelect: () => confirm(`Remove ${m.name} from ${me.workspace.name}? They're signed out, and connections and team web links they made stop working.`) && run(() => api("DELETE", `/api/members/${m.id}`)),
                       },
                     ]}
                   />
@@ -697,6 +697,8 @@ interface Connection {
   agentId: string;
   kind: "connection" | "harness";
   device: string | null;
+  /** the app, when one signed in itself (Claude, ChatGPT…); older hubs don't say */
+  app?: string | null;
   createdBy: string | null;
   createdAt: string;
   lastUsed: string | null;
@@ -714,7 +716,8 @@ export function ConnectionsPage() {
   }, []);
   const agent = (id: string) => agents.find((a) => a.id === id);
   const groups: [string, Connection[]][] = [
-    ["Connection tokens", (list ?? []).filter((c) => c.kind === "connection")],
+    // (apps that signed in are right above, under Connected apps)
+    ["Connection tokens", (list ?? []).filter((c) => c.kind === "connection" && !c.app)],
     ["Harnesses on devices", (list ?? []).filter((c) => c.kind === "harness")],
   ];
   return (

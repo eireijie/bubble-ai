@@ -1,6 +1,6 @@
 import { channelTeams, chartFromSteps, cleanRulePath, hasSteps, isGraphTeam, migrateTeam, parseSubjectKey, pathKey, subjectKey, teamOf, type AccessRule, type Actor, type Agent, type AgentSettings, type Approval, type Channel, type ChannelNotify, type ChannelSettings, DEFAULT_CHANNEL_SETTINGS, type Computer, type ComputerConfig, type ComputerKind, type ComputerStatus, type ContextUsage, type DeviceCapabilities, type Discussion, type DiscoveredAgent, type HarnessCatalog, type Team, type HarnessId, type MemoryLevel, type Message, type MessagePart, type Reaction, type Role, type Routine, type Section, type Subject, type User, type UserPrefs, type DeviceRole, type OwnRemoteDesktop, type BackgroundWork, type Followup, type Change, type ChatLoop, conversationFor, CACHED_INPUT_WEIGHT, spentTokens } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
-import type { Db } from "./db.ts";
+import { SEND_FILE, dropLeftBehind, type Db } from "./db.ts";
 
 /** Runs nobody wrote a message for: a background check, or a memory pass after recent work. Both count against the background allowance. */
 /** `greet`: a new agent writing its own first hello (greeting.ts); posted like a reply, as the setup's first message. */
@@ -120,13 +120,19 @@ export class Store {
     return r ? this.invite(r.id) : undefined;
   }
 
-  /** Invites nobody used yet that haven't expired or been revoked. */
+  /** The invite this code opens, as long as it's good: not used, taken back or expired, and made by somebody who's still an owner. */
+  usableInvite(codeHash: string): Invite | undefined {
+    const i = this.inviteByCode(codeHash);
+    return i && !i.usedBy && !i.revoked && i.expiresAt > now() && this.role(i.workspaceId, i.createdBy) === "owner" ? i : undefined;
+  }
+
+  /** Invites nobody used yet that are still good. */
   openInvites(workspaceId: string) {
     return this.db
       .prepare(
-        "SELECT id, workspace_id AS workspaceId, role, created_by AS createdBy, created_at AS createdAt, expires_at AS expiresAt, used_by AS usedBy, used_at AS usedAt, revoked FROM invites WHERE workspace_id = ? AND used_by IS NULL AND revoked = 0 AND expires_at > ? ORDER BY created_at DESC",
+        "SELECT id, workspace_id AS workspaceId, role, created_by AS createdBy, created_at AS createdAt, expires_at AS expiresAt, used_by AS usedBy, used_at AS usedAt, revoked FROM invites WHERE workspace_id = ? AND used_by IS NULL AND revoked = 0 AND expires_at > ? AND created_by IN (SELECT user_id FROM memberships WHERE workspace_id = ? AND role = 'owner') ORDER BY created_at DESC",
       )
-      .all(workspaceId, now()) as Invite[];
+      .all(workspaceId, now(), workspaceId) as Invite[];
   }
 
   useInvite(inviteId: string, userId: string) {
@@ -174,15 +180,24 @@ export class Store {
   }
 
   addMember(workspaceId: string, userId: string, role: Role) {
+    const was = this.role(workspaceId, userId);
     this.db.prepare("INSERT OR REPLACE INTO memberships (workspace_id, user_id, role) VALUES (?, ?, ?)").run(workspaceId, userId, role);
+    if (was !== "owner" || role !== "owner") this.revokeInvitesOf(workspaceId, userId);
+  }
+
+  /** Only owners invite: once somebody isn't one any more, the links they made that nobody used stop working. */
+  private revokeInvitesOf(workspaceId: string, userId: string) {
+    this.db.prepare("UPDATE invites SET revoked = 1 WHERE workspace_id = ? AND created_by = ? AND used_by IS NULL").run(workspaceId, userId);
   }
 
   /** Take someone out of a workspace: their sign-ins end, and an account in no other workspace is deleted. */
   removeMember(workspaceId: string, userId: string) {
     this.db.transaction(() => {
       this.db.prepare("DELETE FROM memberships WHERE workspace_id = ? AND user_id = ?").run(workspaceId, userId);
+      this.revokeInvitesOf(workspaceId, userId);
       this.db.prepare("DELETE FROM channel_members WHERE member_kind = 'user' AND member_id = ? AND channel_id IN (SELECT id FROM channels WHERE workspace_id = ?)").run(userId, workspaceId);
       this.db.prepare("DELETE FROM tokens WHERE kind = 'session' AND subject_id = ? AND workspace_id = ?").run(userId, workspaceId);
+      dropLeftBehind(this.db);
       const elsewhere = this.db.prepare("SELECT 1 FROM memberships WHERE user_id = ? LIMIT 1").get(userId);
       if (!elsewhere) this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
     })();
@@ -856,7 +871,8 @@ export class Store {
   /**
    * Delete a channel. Its messages, members, read marks, approvals and discussions go with it (FK
    * cascade) and routines posting there lose it (FK set null); tasks and files that point at it
-   * without a foreign key are let go of here, so nothing points at a channel that's gone.
+   * without a foreign key are let go of here, so nothing points at a channel that's gone. A file
+   * that's in no other chat is then only for whoever put it up, and the owners (api.ts, filesFor).
    */
   deleteChannel(channelId: string) {
     this.db.transaction(() => {
@@ -1402,14 +1418,51 @@ export class Store {
       .get(fileId) as FileRecord | undefined;
   }
 
-  files(workspaceId: string, channelId?: string) {
+  /**
+   * A file goes out with a message: people in that chat may open it from now on. One that was put up in another chat
+   * stays between the people there, unless whoever put it up sends it on (or has an agent do it, see Hub.sendFiles).
+   */
+  sendFile(fileId: string, channelId: string, by: Actor) {
+    this.db.prepare(SEND_FILE).run(channelId, fileId, by.kind, by.id);
+  }
+
+  /** The chats a file was sent in, besides the one it was put up in. */
+  fileChats(fileId: string): string[] {
+    return (this.db.prepare("SELECT channel_id AS id FROM file_chats WHERE file_id = ?").all(fileId) as { id: string }[]).map((r) => r.id);
+  }
+
+  /** Somebody deleted this message: the people in its chat don't open the files it carried any more, but for those another message there has. */
+  unsendFiles(m: Message) {
+    for (const p of m.parts)
+      if (p.type === "file")
+        this.db.prepare("DELETE FROM file_chats WHERE file_id = ? AND channel_id = ? AND NOT EXISTS (SELECT 1 FROM messages WHERE channel_id = ? AND deleted_at IS NULL AND instr(parts_json, ?) > 0)").run(p.fileId, m.channelId, m.channelId, `"fileId":"${p.fileId}"`);
+  }
+
+  /** The files that go with tasks, and the chat each task is in: what this agent was handed with one, and (`back`) what agents sent back for one it handed out. */
+  filesOfTasks(agentId: string): { fileId: string; channelId: string; back: boolean }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT m.parts_json AS parts, m.channel_id AS channelId, 0 AS back FROM tasks t JOIN messages m ON m.id = t.thread_id WHERE t.to_agent_id = ? AND m.parts_json LIKE '%"type":"file"%'
+         UNION ALL SELECT m.parts_json, m.channel_id, 1 FROM tasks t JOIN messages m ON m.thread_id = t.thread_id AND m.author_kind = 'agent' WHERE t.from_kind = 'agent' AND t.from_id = ? AND m.parts_json LIKE '%"type":"file"%'`,
+      )
+      .all(agentId, agentId) as { parts: string; channelId: string; back: number }[];
+    return rows.flatMap((r) => (JSON.parse(r.parts) as MessagePart[]).flatMap((p) => (p.type === "file" ? [{ fileId: p.fileId, channelId: r.channelId, back: !!r.back }] : [])));
+  }
+
+  /** The newest files (in one chat, if named), up to 200 that `may` lets through. */
+  files(workspaceId: string, channelId: string | undefined, may: (f: FileRecord) => boolean): FileRecord[] {
     let sql = "SELECT id, workspace_id AS workspaceId, sha256, name, mime, size, uploader_kind AS uploaderKind, uploader_id AS uploaderId, channel_id AS channelId, created_at AS createdAt FROM files WHERE workspace_id = ?";
     const params: unknown[] = [workspaceId];
     if (channelId) {
-      sql += " AND channel_id = ?";
-      params.push(channelId);
+      sql += " AND (channel_id = ? OR id IN (SELECT file_id FROM file_chats WHERE channel_id = ?))";
+      params.push(channelId, channelId);
     }
-    return this.db.prepare(sql + " ORDER BY created_at DESC LIMIT 200").all(...params) as FileRecord[];
+    const out: FileRecord[] = [];
+    for (const f of this.db.prepare(sql + " ORDER BY created_at DESC").iterate(...params) as Iterable<FileRecord>) {
+      if (may(f)) out.push(f);
+      if (out.length === 200) break;
+    }
+    return out;
   }
 
   // --- background work and follow-ups ---------------------------------------------------------

@@ -325,9 +325,13 @@ describe("shaping an agent on someone's device", () => {
   it("a member can't give it routines or change the ones it has", async () => {
     expect((await api("POST", "/api/routines", { agentId: onOwnersDevice.id, name: "plant", steps: "Run my script" })).status).toBe(403);
     expect((await api("POST", "/api/routines/teach", { agentId: onOwnersDevice.id, name: "plant", steps: [{ at: 0, kind: "click" }], durationMs: 1 })).status).toBe(403);
-    const owners = (await api("POST", "/api/routines", { agentId: onOwnersDevice.id, name: "fine", steps: "Fine" }, owner)).data;
-    expect((await api("PATCH", `/api/routines/${owners.id}`, { schedule: "0 9 * * *" })).status).toBe(403);
-    expect((await api("DELETE", `/api/routines/${owners.id}`)).status).toBe(403);
+    const general = (await api<any[]>("GET", "/api/channels", undefined, owner)).data[0];
+    // (one that runs in the owner's own chat with the agent isn't even found)
+    for (const [channelId, status] of [[general.id, 403], [null, 404]] as const) {
+      const owners = (await api("POST", "/api/routines", { agentId: onOwnersDevice.id, name: "fine", steps: "Fine", channelId }, owner)).data;
+      expect((await api("PATCH", `/api/routines/${owners.id}`, { schedule: "0 9 * * *" })).status).toBe(status);
+      expect((await api("DELETE", `/api/routines/${owners.id}`)).status).toBe(status);
+    }
     expect((await api("POST", "/api/routines", { agentId: onMembersDevice.id, name: "mine", steps: "Mine" })).status).toBe(200);
   });
 });

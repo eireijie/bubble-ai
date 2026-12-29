@@ -1,12 +1,13 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { ComputerAction, DEVICE_HARNESS, FileName, MAX_TRANSFER_BYTES, HARNESS_IDS, SCREEN_OFF_HOW, loopbackHost, parseCron, runsInVm, soulPath, soulTemplate, type Agent, type Computer, type DiscoveredAgent, type FileData, type FolderListing, type RecordedStep } from "@bubble-ai/core";
+import { ComputerAction, DEVICE_HARNESS, FileName, MAX_TRANSFER_BYTES, HARNESS_IDS, SCREEN_OFF_HOW, loopbackHost, parseCron, runsInVm, soulPath, soulTemplate, type Agent, type Computer, type Routine, type DiscoveredAgent, type FileData, type FolderListing, type RecordedStep } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
 import { ComputerError } from "./computers.ts";
 import { decideModsApproval } from "./api-background.ts";
 import { OrgoClient, OrgoError } from "./orgo.ts";
 import { TeachRefused, routineSlug } from "./routines.ts";
 import type { Hub } from "./hub.ts";
+import type { FileRecord } from "./store.ts";
 import { sessionName } from "./terminals.ts";
 import { featureOn } from "./features.ts";
 import { VM_SIZES, computerDefaults } from "./policy.ts";
@@ -25,6 +26,7 @@ interface Helpers {
   requesterOf(c: Caller): string | null;
   /** the channel, when the caller may see it (DMs only for their members and owners) */
   channelVisible(c: Caller, channelId: string): unknown;
+  filesFor(c: Caller): (f: FileRecord | undefined) => boolean;
   deviceOwnerOf(agent: NonNullable<ReturnType<Hub["store"]["agent"]>>): string | null;
 }
 
@@ -757,9 +759,15 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
 
   // --- routines -------------------------------------------------------------------------------
 
+  /** Whether a routine is this caller's to see and change: the agent's own, or it runs in a chat they can open (with none of its own: the one between its agent and the person it works for). */
+  const seesRoutine = (c: Caller, r: Routine) => {
+    if (c.actor.kind === "agent") return r.agentId === c.actor.id;
+    if (r.channelId && store.channel(r.channelId)) return !!h.channelVisible(c, r.channelId);
+    return c.viewer.role === "owner" || hub.routines.personFor(r) === c.actor.id;
+  };
   const routineFor = (c: Caller, routineId: string, reply: FastifyReply) => {
     const r = store.routine(routineId);
-    if (!r || r.workspaceId !== c.workspaceId || (c.actor.kind === "agent" && r.agentId !== c.actor.id)) {
+    if (!r || r.workspaceId !== c.workspaceId || !seesRoutine(c, r)) {
       reply.code(404).send({ error: "routine not found" });
       return null;
     }
@@ -770,7 +778,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const c = need(req, reply);
     if (!c) return;
     const agentId = c.actor.kind === "agent" ? c.actor.id : (req.query as { agent?: string }).agent;
-    return store.routines(c.workspaceId, agentId || undefined);
+    return store.routines(c.workspaceId, agentId || undefined).filter((r) => seesRoutine(c, r));
   });
 
   /** A routine's steps run on the agent's device, so one on someone's own device only takes routines from them. Sends a 403 otherwise. */
@@ -791,7 +799,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const agent = store.agent(body.agentId);
     if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown agent" });
     if (!mayGiveRoutines(c, agent.id, reply)) return;
-    if (body.channelId && store.channel(body.channelId)?.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown channel" });
+    if (body.channelId && !h.channelVisible(c, body.channelId)) return reply.code(400).send({ error: "unknown channel" });
     const notePath = `agents/${agent.id}/routines/${routineSlug(body.name)}-${Date.now().toString(36)}.md`;
     await hub.vault(c.workspaceId).write(notePath, body.steps.trim().startsWith("#") ? body.steps : `# ${body.name}\n\n${body.steps}\n`, h.commitAuthor(c), `Routine "${body.name}" for @${agent.handle}`);
     const r = store.createRoutine({ workspaceId: c.workspaceId, agentId: agent.id, name: body.name, notePath, schedule: body.schedule, timezone: body.timezone, channelId: body.channelId, status: "ready", createdBy: c.actor });
@@ -806,7 +814,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!r || !mayGiveRoutines(c, r.agentId, reply)) return;
     const body = parse(z.object({ name: NAME, schedule: SCHEDULE.nullable(), timezone: TIMEZONE, channelId: z.string().nullable(), enabled: z.boolean() }).partial(), req.body, reply);
     if (!body) return;
-    if (body.channelId && store.channel(body.channelId)?.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown channel" });
+    if (body.channelId && !h.channelVisible(c, body.channelId)) return reply.code(400).send({ error: "unknown channel" });
     const updated = store.updateRoutine(r.id, body);
     hub.broadcast(c.workspaceId, { type: "routines_changed" });
     return updated;
@@ -844,7 +852,8 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown agent" });
     if (!mayGiveRoutines(c, agent.id, reply)) return;
     if (body.computerId && !own(c, body.computerId)) return reply.code(400).send({ error: "unknown computer" });
-    for (const s of body.steps) if (s.imageFileId && store.file(s.imageFileId)?.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown screenshot file" });
+    const mayOpen = h.filesFor(c);
+    for (const s of body.steps) if (s.imageFileId && !mayOpen(store.file(s.imageFileId))) return reply.code(400).send({ error: "unknown screenshot file" });
     try {
       return await hub.routines.teach({ workspaceId: c.workspaceId, agentId: agent.id, userId: c.actor.id, name: body.name, computerId: body.computerId, steps: body.steps as RecordedStep[], durationMs: body.durationMs, narration: body.narration });
     } catch (e) {

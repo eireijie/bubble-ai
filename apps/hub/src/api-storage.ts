@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Caller } from "./api.ts";
 import type { Hub } from "./hub.ts";
+import type { FileRecord } from "./store.ts";
 import { LoginError } from "./logins.ts";
 import { STORAGE_CALLBACK, StorageError } from "./storage.ts";
 
@@ -10,6 +11,7 @@ interface Helpers {
   parse<S extends z.ZodTypeAny>(schema: S, data: unknown, reply: FastifyReply): z.output<S> | null;
   requesterOf(c: Caller): string | null;
   channelVisible(c: Caller, channelId: string): unknown;
+  filesFor(c: Caller): (f: FileRecord | undefined) => boolean;
   dataDir: string;
   filesDir: string;
 }
@@ -232,7 +234,8 @@ export function registerStorageApi(app: FastifyInstance, hub: Hub, h: Helpers) {
   });
 
   agentRoute("/api/storage/agent/change", z.object({ storage: REF, action: z.enum(["put", "delete", "mkdir"]), path: PATH, fileId: z.string().optional() }), async (agent, b, c) => {
-    const r = await storage.agentChange(agent, b.storage, b.action, b.path, b.fileId ?? null, h.requesterOf(c));
+    const fileId = b.fileId && h.filesFor(c)(hub.store.file(b.fileId)) ? b.fileId : null;
+    const r = await storage.agentChange(agent, b.storage, b.action, b.path, fileId, h.requesterOf(c));
     if ("asked" in r) return { status: "asked", approvalId: r.asked, message: `Asked the person: "${r.summary}". The card already asks them, so end your turn now without a reply; you'll get a message with their answer.` };
     return { status: "done", message: r.done };
   });

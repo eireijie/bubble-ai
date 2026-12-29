@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { EventEmitter } from "node:events";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import WebSocket from "ws";
 import { FEATURE_PRESETS, resolveFeatures } from "@bubble-ai/core";
 import { buildHub } from "../src/app.ts";
 import { setWorkspaceFeatures } from "../src/features.ts";
@@ -121,5 +123,34 @@ describe("the Code mod switch", () => {
     expect(FEATURE_PRESETS.everything.code).toBe(true);
     expect(resolveFeatures({ tasks: true }).code).toBe(true);
     expect(resolveFeatures({ code: false }).code).toBe(false);
+  });
+});
+
+describe("a screen somebody has open", () => {
+  it("closes once they may not work that computer any more, and not before", async () => {
+    hub.addNode(Object.assign(new EventEmitter(), { readyState: 1, send: () => {}, ping: () => {}, close: () => {}, terminate: () => {} }) as unknown as WebSocket, sharedVm.nodeId!, sharedVm.workspaceId);
+    const joins = async (role: string, name: string) => {
+      const { code } = (await api("POST", "/api/invites", { role }, owner)).data;
+      const { token } = (await api("POST", "/api/invites/accept", { code, email: `${name}@example.com`, name, password: "password123" }, "")).data;
+      return { token: token as string, id: hub.store.userByEmail(`${name}@example.com`)!.id };
+    };
+    const watches = async (token: string) => {
+      const ws = new WebSocket(base.replace("http", "ws") + (await api("POST", `/api/computers/${sharedVm.id}/view`, {}, token)).data.url);
+      const over = new Promise<number>((r) => ws.on("close", r));
+      await new Promise((r, no) => ws.on("open", r).on("error", no));
+      return { ws, over };
+    };
+    const [dan, eve] = [await joins("owner", "dan"), await joins("member", "eve")];
+    const [his, hers, mine] = [await watches(dan.token), await watches(eve.token), await watches(owner)];
+    // still a member, and the computer is shared with those
+    expect((await api("PATCH", `/api/members/${dan.id}`, { role: "member" }, owner)).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 50));
+    expect([his.ws.readyState, hers.ws.readyState]).toEqual([WebSocket.OPEN, WebSocket.OPEN]);
+    expect((await api("PATCH", `/api/members/${dan.id}`, { role: "guest" }, owner)).status).toBe(200);
+    expect(await his.over).toBe(4403);
+    expect((await api("DELETE", `/api/members/${eve.id}`, undefined, owner)).status).toBe(200);
+    expect(await hers.over).toBe(4403);
+    expect(mine.ws.readyState).toBe(WebSocket.OPEN);
+    mine.ws.close();
   });
 });

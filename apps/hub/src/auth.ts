@@ -64,6 +64,28 @@ export function revokeSubjectTokens(db: Db, kind: TokenKind, subjectId: string) 
   db.prepare("DELETE FROM tokens WHERE kind = ? AND subject_id = ?").run(kind, subjectId);
 }
 
+/** The keys a computer got for its agents, with the code it had until now. With a new code it asks for new ones by itself. */
+export function revokeHarnessTokens(db: Db, nodeId: string) {
+  db.prepare("DELETE FROM tokens WHERE kind = 'agent' AND label = ?").run(`harness:${nodeId}`);
+}
+
+/**
+ * A computer's key for an agent lasts as long as that agent works there (it lives there, or a chat of its moved there) and
+ * the computer has its code. One the agent is still answering with there (`busy`) goes after that: returns whether there are any.
+ */
+export function sweepHarnessTokens(db: Db, workspaceId: string, busy: (agentId: string, nodeId: string) => boolean): boolean {
+  const stray = db
+    .prepare(
+      `SELECT hash, subject_id AS agent, substr(label, 9) AS node, substr(label, 9) IN (SELECT subject_id FROM tokens WHERE kind = 'node') AS coded
+       FROM tokens WHERE kind = 'agent' AND workspace_id = ? AND label LIKE 'harness:%' AND NOT (
+         coded AND (subject_id, substr(label, 9)) IN (SELECT id, node_id FROM agents WHERE node_id IS NOT NULL UNION SELECT agent_id, node_id FROM chat_placements))`,
+    )
+    .all(workspaceId) as { hash: string; agent: string; node: string; coded: 0 | 1 }[];
+  const over = stray.filter((k) => !k.coded || !busy(k.agent, k.node));
+  for (const k of over) db.prepare("DELETE FROM tokens WHERE hash = ?").run(k.hash);
+  return over.length < stray.length;
+}
+
 export function bearer(header: string | undefined): string | undefined {
   const m = header?.match(/^Bearer\s+(\S+)$/i);
   return m?.[1];

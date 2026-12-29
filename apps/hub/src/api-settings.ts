@@ -6,9 +6,10 @@ import { z } from "zod";
 import { MAX_PINS, harnessInfo, harnessLabel, oneTapInstall, splitDetails, type UserPrefs } from "@bubble-ai/core";
 import { programPath } from "@bubble-ai/core/src/programs.ts";
 import type { Caller } from "./api.ts";
-import { bearer, hashPassword, issueToken, revokeSubjectTokens, verifyPassword } from "./auth.ts";
+import { bearer, hashPassword, issueToken, revokeHarnessTokens, revokeSubjectTokens, verifyPassword } from "./auth.ts";
 import { ComputerError } from "./computers.ts";
 import type { Hub } from "./hub.ts";
+import type { FileRecord } from "./store.ts";
 import { ASK_BEFORE, agentPolicy } from "./policy.ts";
 import { DEFAULT_TOPIC } from "./apns.ts";
 import { parseServiceAccount } from "./fcm.ts";
@@ -22,6 +23,7 @@ interface Helpers {
   parse<S extends z.ZodTypeAny>(schema: S, data: unknown, reply: FastifyReply): z.output<S> | null;
   /** where the hub keeps its data (for the Data page) */
   dataDir: string;
+  filesFor(c: Caller): (f: FileRecord | undefined) => boolean;
 }
 
 const TIMEZONE = z
@@ -69,7 +71,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     );
     if (!body) return;
     if (body.photo) {
-      const why = personPhotoProblem(store, c.workspaceId, body.photo);
+      const why = personPhotoProblem(store, c.workspaceId, body.photo, h.filesFor(c));
       if (why) return reply.code(400).send({ error: why });
     }
     if (body.email) {
@@ -95,7 +97,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const body = parse(z.object({ sendWith: z.enum(["enter", "mod-enter"]), clock: z.enum(["auto", "12h", "24h"]), toolCalls: z.enum(["collapsed", "expanded", "hidden"]), experience: z.enum(["simple", "advanced"]), sidebar, learn, background: CHAT_BACKGROUND }).partial(), req.body, reply);
     if (!body) return;
     if (body.background) {
-      const why = backgroundProblem(store, c.workspaceId, body.background);
+      const why = backgroundProblem(store, c.workspaceId, body.background, h.filesFor(c));
       if (why) return reply.code(400).send({ error: why });
     }
     return store.setPrefs(c.actor.id, { ...store.prefs(c.actor.id), ...body } as UserPrefs);
@@ -292,6 +294,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!body) return;
     if (m.role === "owner" && body.role !== "owner" && owners(c.workspaceId).length === 1) return reply.code(409).send({ error: "a workspace needs at least one owner; make someone else an owner first" });
     store.addMember(c.workspaceId, m.id, body.role);
+    hub.roleChanged(c.workspaceId, m.id);
     return memberOf(c, m.id);
   });
 
@@ -301,17 +304,19 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const m = memberOf(c, (req.params as { id: string }).id);
     if (!m) return reply.code(404).send({ error: "not a member" });
     if (m.id === c.actor.id) return reply.code(409).send({ error: "you can't remove yourself; another owner can" });
-    // what they connected stops working too: their tokens, and the devices they own (with the
-    // harness tokens of the agents on them). The devices stay listed, owned by nobody, until an
-    // owner removes them; they can't reconnect without a new token.
-    db.prepare("DELETE FROM tokens WHERE created_by = ?").run(m.id);
+    // what they connected stops working too: their tokens (last, once roleChanged has closed what
+    // they opened), and the devices they own (with every key those got for agents, also ones that only
+    // had a chat there). The devices stay listed, owned by nobody, until an owner removes them; they
+    // can't reconnect without a new token.
     for (const n of store.nodes(c.workspaceId).filter((n) => n.ownerId === m.id)) {
       revokeSubjectTokens(db, "node", n.id);
-      for (const a of store.agentsOnNode(n.id)) db.prepare("DELETE FROM tokens WHERE kind = 'agent' AND subject_id = ? AND label LIKE 'harness:%'").run(a.id);
+      revokeHarnessTokens(db, n.id);
       store.setNodeOwner(n.id, null);
       hub.disconnectNode(n.id);
     }
     store.removeMember(c.workspaceId, m.id);
+    hub.roleChanged(c.workspaceId, m.id);
+    db.prepare("DELETE FROM tokens WHERE created_by = ? AND workspace_id = ?").run(m.id, c.workspaceId);
     hub.disconnectUser(m.id);
     return { ok: true };
   });
@@ -366,10 +371,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     return { ok: true };
   });
 
-  const usable = (code: string | undefined) => {
-    const i = code ? store.inviteByCode(sha(code)) : undefined;
-    return i && !i.usedBy && !i.revoked && i.expiresAt > new Date().toISOString() ? i : null;
-  };
+  const usable = (code: string | undefined) => (code ? store.usableInvite(sha(code)) : undefined);
 
   /** For the sign-up page: is this invite good, and to what? Anyone with the link can ask. */
   app.get("/api/invites/check", async (req, reply) => {
@@ -431,32 +433,50 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const c = need(req, reply, { user: true });
     if (!c) return;
     const rows = db
-      .prepare("SELECT t.hash, t.subject_id, t.label, t.created_by, t.created_at, t.last_used FROM tokens t JOIN agents a ON a.id = t.subject_id WHERE t.kind = 'agent' AND t.workspace_id = ? ORDER BY t.created_at DESC")
+      .prepare("SELECT t.hash, t.subject_id, t.label, t.created_by, t.created_at, t.last_used FROM tokens t JOIN agents a ON a.id = t.subject_id WHERE t.kind = 'agent' AND t.workspace_id = ? AND t.label NOT LIKE 'oauth:%'")
       .all(c.workspaceId) as { hash: string; subject_id: string; label: string; created_by: string | null; created_at: string; last_used: string | null }[];
-    return rows
-      .filter((r) => c.viewer.role === "owner" || r.created_by === c.actor.id)
-      .map((r) => {
+    // an app somebody signed in gets a new key every hour, and keeps the right to: what's connected is the app
+    const apps = db
+      .prepare("SELECT g.id, g.client_name, g.agent_id, g.user_id, g.created_at, MAX(COALESCE(g.last_used, ''), COALESCE((SELECT MAX(last_used) FROM tokens t WHERE t.label = 'oauth:' || g.id), '')) AS last_used FROM oauth_grants g JOIN agents a ON a.id = g.agent_id WHERE g.workspace_id = ?")
+      .all(c.workspaceId) as { id: string; client_name: string; agent_id: string; user_id: string; created_at: string; last_used: string }[];
+    return [
+      ...rows.map((r) => {
         const nodeId = r.label.startsWith("harness:") ? r.label.slice(8) : null;
         return {
           id: r.hash.slice(0, 16),
           agentId: r.subject_id,
           kind: nodeId ? ("harness" as const) : ("connection" as const),
           device: nodeId ? (store.node(nodeId)?.name ?? null) : null,
+          app: null as string | null,
           createdBy: r.created_by,
           createdAt: r.created_at,
           lastUsed: r.last_used,
         };
-      });
+      }),
+      ...apps.map((g) => ({ id: g.id, agentId: g.agent_id, kind: "connection" as const, device: null, app: g.client_name, createdBy: g.user_id as string | null, createdAt: g.created_at, lastUsed: g.last_used || null })),
+    ]
+      .filter((r) => c.viewer.role === "owner" || r.createdBy === c.actor.id)
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
   });
 
   app.delete("/api/connections/:id", async (req, reply) => {
     const c = need(req, reply, { member: true });
     if (!c) return;
     const id = (req.params as { id: string }).id;
-    const row = /^[0-9a-f]{16}$/.test(id) ? (db.prepare("SELECT t.created_by, t.workspace_id FROM tokens t WHERE t.kind = 'agent' AND t.hash LIKE ?").all(`${id}%`) as { created_by: string | null; workspace_id: string }[]) : [];
-    if (row.length !== 1 || row[0].workspace_id !== c.workspaceId) return reply.code(404).send({ error: "connection not found" });
-    if (c.viewer.role !== "owner" && row[0].created_by !== c.actor.id) return reply.code(403).send({ error: "only its creator or an owner can disconnect it" });
-    store.revokeTokenById("agent", id);
+    const key = /^[0-9a-f]{16}$/.test(id) ? (db.prepare("SELECT created_by, workspace_id, label FROM tokens WHERE kind = 'agent' AND hash LIKE ?").all(`${id}%`) as { created_by: string | null; workspace_id: string; label: string }[]) : [];
+    // one of an app's own keys, in a list from before: the app is what goes
+    const grantId = key.length === 1 && key[0].label.startsWith("oauth:") ? key[0].label.slice(6) : id;
+    const app = db.prepare("SELECT user_id AS created_by, workspace_id FROM oauth_grants WHERE id = ?").get(grantId) as { created_by: string; workspace_id: string } | undefined;
+    const it = app ?? (key.length === 1 ? key[0] : undefined);
+    if (!it || it.workspace_id !== c.workspaceId) return reply.code(404).send({ error: "connection not found" });
+    if (c.viewer.role !== "owner" && it.created_by !== c.actor.id) return reply.code(403).send({ error: "only its creator or an owner can disconnect it" });
+    if (app) {
+      hub.connections.end(grantId);
+      hub.broadcast(c.workspaceId, { type: "agents_changed" });
+    } else {
+      store.revokeTokenById("agent", id);
+      hub.connections.sweep();
+    }
     return { ok: true };
   });
 

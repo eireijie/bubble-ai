@@ -277,7 +277,8 @@ struct StartSheet: View {
       .background(Palette.card, in: RoundedRectangle(cornerRadius: Corner.card, style: .continuous))
       .overlay(RoundedRectangle(cornerRadius: Corner.card, style: .continuous).strokeBorder(Palette.cardBorder))
     } else {
-      Text(step.hookToken == "" && saved ? "The new link appears once the team is saved." : "The link appears once the team is saved.")
+      // a saved link without a secret ended with whoever made it
+      Text(step.hookToken == "" && saved ? "The new link appears once the team is saved." : saved && step.hookToken == nil ? "This link ended. The person who made it can't change this team any more." : "The link appears once the team is saved.")
         .font(.system(size: 15)).foregroundStyle(Palette.muted).padding(.horizontal, 4)
     }
     Text("What's sent to it becomes the first message.").font(.system(size: 15)).foregroundStyle(Palette.muted).padding(.horizontal, 4)

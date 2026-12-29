@@ -378,7 +378,8 @@ export function addStep(team: ChannelTeam, kind: AddKind, at: AddAt, agents: Pic
 
 /**
  * Add a start beside "A message comes in": a schedule, an app start or a web link. It leads to the
- * steps a message starts. A web link's secret comes from the hub when the team is saved.
+ * steps a message starts. A web link's secret comes from the hub when the team is saved ("" asks for
+ * one, also when an earlier link with this id was just removed).
  */
 export function addStart(team: ChannelTeam, kind: "schedule" | "watch" | "hook", patch: Partial<TeamStep> = {}): { team: ChannelTeam; id: string } {
   const id = freeStepId(team, kind === "schedule" ? "schedule" : kind === "watch" ? "app" : "link");
@@ -388,7 +389,7 @@ export function addStart(team: ChannelTeam, kind: "schedule" | "watch" | "hook",
       ? { ...base, kind, schedule: "0 9 * * 1", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", prompt: DEFAULT_SCHEDULE_PROMPT }
       : kind === "watch"
         ? { ...base, kind, watchService: "github", watchKinds: [] }
-        : { ...base, kind };
+        : { ...base, kind, hookToken: "" };
   let next = appending(team, { ...fresh, ...patch });
   for (const s of startSteps(stepsOf(team))) next = connecting(next, id, s.id);
   return { team: next, id };
