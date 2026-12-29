@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { AppleOp, type AppleContact } from "@bubble-ai/core";
 import { decodeAttributedBody, decodeAttributedBodyHex } from "./typedstream.ts";
 import { APPLE_EPOCH_MS, appleDateToMs, appleMsToIso, automationPermission, chatName, cleanText, contactsPermission, eventKitPermission, handleKey, likePattern, nameIndex, permissionHolder, resolveChat, searchContacts, sqlString, unixMsToAppleDate, type ChatRow } from "./util.ts";
@@ -289,7 +289,8 @@ describe.skipIf(process.platform !== "darwin" || !fs.existsSync(SQLITE))("readin
     ...rows.map(([id, h, text, body, me, date, , assoc, att]) => `INSERT INTO message VALUES (${id},${text === null ? "NULL" : sqlString(text)},${body ? `X'${body.toString("hex")}'` : "NULL"},${h},${me},${date},${assoc},0,${att});`),
     ...rows.map(([id, , , , , date, chat]) => `INSERT INTO chat_message_join VALUES (${chat},${id},${date});`),
   ].join("\n");
-  execFileSync(SQLITE, [db], { input: sql });
+  // not while the tests are only being listed, as they are where they're skipped
+  beforeAll(() => void execFileSync(SQLITE, [db], { input: sql }));
   const names = nameIndex(people);
 
   it("reports access", async () => {

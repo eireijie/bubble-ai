@@ -53,7 +53,8 @@ describe("SecretBox", () => {
 
   it("shares the Storage mod's key file (one key, mode 0600)", async () => {
     const st = await fs.stat(path.join(dir, "storage.key"));
-    expect(st.mode & 0o777).toBe(0o600);
+    // Windows has no file modes to look at
+    if (process.platform !== "win32") expect(st.mode & 0o777).toBe(0o600);
   });
 });
 

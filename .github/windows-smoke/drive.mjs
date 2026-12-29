@@ -1,8 +1,8 @@
 // Drives a freshly installed Bubble AI.exe through first-run setup (Self-Host), creates the account
-// with test values, walks onboarding up to the AI page ("Which AI app runs <name>?"; no model key on
-// CI), checks it offers no app that can only end in an error, installs Claude Code there with one tap
-// and checks it then says Windows needs an API key, and checks this computer joined the hub as a
-// device. Screenshot at every step. Used by windows-smoke.yml.
+// with test values, then does what a person does on each setup page up to the agent's chat (no model
+// key on CI, so its AI is left for later). On the page with the AI apps it installs Claude Code with
+// one tap and checks that it says Windows needs an API key. Last, it checks that this computer joined
+// the hub as a device. Screenshot at every step. Used by windows-smoke.yml.
 //   node drive.mjs <path to Bubble AI.exe> <screenshot folder>
 import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
@@ -38,7 +38,6 @@ const shot = async (page, name) => {
   await page.screenshot({ path: file }).catch(() => {});
 };
 const visibleText = (page) => page.locator("body").innerText({ timeout: 3000 }).catch(() => "");
-const heading = async (page) => ((await page.locator("h1").first().innerText({ timeout: 1000 }).catch(() => "")) || "").trim();
 
 const STEPS = ['[data-q="on"][data-v="yes"]', "#pick-create", "#welcome-go", "#create-go", "#ready-go"];
 const clicked = new Set();
@@ -81,110 +80,127 @@ async function hubPage() {
 }
 
 const page = await hubPage();
-await shot(page, "create-account");
-console.log(`PASS: first-run setup reached "Create your account" at ${page.url()}`);
-proven.push("desktop setup → Create your account");
+console.log(`PASS: first-run setup reached the account page at ${page.url()}`);
+proven.push("desktop setup → the account page");
 
-// 2. create the account with test values (a throwaway hub on the CI runner)
-await page.getByLabel("Your name").fill("Smoke Test");
-await page.getByLabel("Email").fill("smoke@example.test");
-await page.locator('input[type="password"]').first().fill(`Smoke-${crypto.randomBytes(6).toString("hex")}`);
-await shot(page, "create-account-filled");
-await page.locator('input[type="password"]').first().press("Enter");
-await sleep(1500);
-if (/Create your account|Make your Bubble AI/i.test(await visibleText(page))) await page.getByRole("button", { name: "Continue" }).first().click({ timeout: 5000 }).catch(() => {});
-await sleep(3000);
+// 2. the setup pages, each with what a person does there. They're known by the id WelcomeView gives
+// them, so a page with new words is fine and a new page stops the run and says so.
+const AGENT = "Pip";
+const setup = page.getByTestId("setup");
+/** the page on show; the one before it is still there for a moment, inert, sliding out */
+const at = setup.locator("[data-ob-page]:not([inert])");
+const press = (name) => at.getByRole("button", { name, exact: true }).click();
+const appears = (locator, ms = 60_000) => locator.first().waitFor({ state: "visible", timeout: ms }).then(() => true, () => false);
 
-// 3. onboarding pages up to the AI page; at each new page, log it, screenshot it, move on
-const FORWARD = /^(Continue|Skip|Skip for now|Not now|Next|Later|Maybe later|Use this|Done|Start|Only at home for now)$/i;
-let last = "";
-let same = 0;
-let aiPage = false;
-const until = Date.now() + 6 * 60_000;
-while (Date.now() < until) {
-  if (exited !== null) throw new Error(`Bubble AI.exe quit during onboarding (exit ${exited})`);
-  const text = await visibleText(page);
-  const h = await heading(page);
-  if (/Which AI app runs/i.test(text)) {
-    aiPage = true;
-    break;
-  }
-  if (h !== last) {
-    console.log(`\n=== page: "${h}" (${page.url()})\n${text.slice(0, 700)}`);
-    await shot(page, `onboarding-${h || "untitled"}`);
-    proven.push(`onboarding page "${h}"`);
-    last = h;
-    same = 0;
-  } else same++;
-  // fill an empty required text box (an agent's name) so Continue can go on
-  for (const input of await page.locator('input[type="text"]:visible, input:not([type]):visible').all()) {
-    if (!(await input.inputValue().catch(() => "x"))) await input.fill("Pip").catch(() => {});
-  }
-  const buttons = await page.locator("button:visible").all();
-  const labels = [];
-  for (const b of buttons) labels.push(((await b.innerText().catch(() => "")) || "").trim().split("\n")[0].trim());
-  let target = null;
-  // after a few tries on the same page, pick its first choice before moving on
-  if (same >= 2) {
-    const choice = page.locator('[role="radio"]:visible, [role="radiogroup"] button:visible, [aria-pressed]:visible').first();
-    if (await choice.count()) {
-      console.log("pick the first choice");
-      await choice.click({ timeout: 3000 }).catch(() => {});
-    }
-  }
-  for (const [i, label] of labels.entries()) {
-    if (!FORWARD.test(label)) continue;
-    if (await buttons[i].isDisabled().catch(() => true)) continue;
-    // prefer skipping optional things over setting them up
-    if (!target || /skip|not now|later|only at home/i.test(label)) target = { b: buttons[i], label };
-  }
-  if (target) {
-    console.log(`click "${target.label}" (buttons: ${labels.filter(Boolean).join(" | ")})`);
-    await target.b.click({ timeout: 5000 }).catch((e) => console.log(`  ${e.message.split("\n")[0]}`));
-  } else console.log(`no way forward yet (buttons: ${labels.filter(Boolean).join(" | ")})`);
-  if (same > 12) break;
-  await sleep(2000);
+const PAGES = {
+  // the account, with test values (a throwaway hub on the CI runner)
+  you: async () => {
+    await at.getByLabel("Your name").fill("Smoke Test");
+    await at.getByLabel("Email").fill("smoke@example.test");
+    const password = at.locator('input[type="password"]').first();
+    await password.fill(`Smoke-${crypto.randomBytes(6).toString("hex")}`);
+    await password.press("Enter");
+  },
+  agent: async () => {
+    await at.getByLabel("Name your agent").fill(AGENT);
+    await press("Continue");
+  },
+  // Advanced has the most pages
+  start: async () => {
+    await at.getByRole("radio", { name: /^Advanced/ }).click();
+    await press("Continue");
+  },
+  where: () => press("Continue"),
+  // only when this computer has joined by then
+  device: () => press("Allow"),
+  ai: aiPage,
+  can: () => press("Continue"),
+  away: () => press("Not now"),
+  goals: async () => {
+    await at.getByLabel(`Your answer to ${AGENT}`).fill("I run a small shop and want to answer customers sooner.");
+    await press(`Send to ${AGENT}`);
+  },
+  // it shows the apps the agent suggests, which the hub fills in for one without an AI
+  apps: async () => {
+    if (await appears(at.getByRole("button", { name: "Done", exact: true }))) return press("Done");
+    failures.push("the last setup page never showed the apps to connect");
+    await press("Skip");
+  },
+};
+
+/** Installs Claude Code from the list of AI apps, reads what it says about Windows, and leaves the AI for later. */
+async function aiPage() {
+  const apps = at.getByRole("list", { name: "Harnesses" });
+  const app = (name) => apps.getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
+  for (const want of ["Claude Code", "Codex", "Hermes", "Goose"]) if (!(await appears(app(want), 10_000))) failures.push(`the AI page has no "${want}"`);
+  // agents' apps go on a computer, so this one has to have been added; it may still be connecting
+  await at.getByText("No computer is connected yet.").waitFor({ state: "detached", timeout: 120_000 });
+  await app("Claude Code").click();
+  // opening it installs it, with the app's own Node.js and npm
+  const signIn = at.getByRole("radiogroup", { name: "Sign in with" });
+  const again = at.getByRole("button", { name: "Try again", exact: true });
+  const words = () => at.innerText({ timeout: 3000 }).then((t) => t.slice(0, 600), () => "");
+  await appears(signIn.or(again), 5 * 60_000);
+  await shot(page, "ai-claude-installed");
+  if (await signIn.isVisible()) {
+    proven.push("installed Claude Code with one tap on Windows");
+    // its own sign-in runs in a terminal, which Bubble AI can't do on Windows yet
+    if (await appears(at.getByText("needs a Mac or Linux device; or connect an API key instead"))) proven.push("Claude Code says that Windows needs an API key");
+    else failures.push(`Claude Code doesn't say that Windows needs an API key:\n${await words()}`);
+    await shot(page, "ai-claude-windows-note");
+    await signIn.getByRole("radio", { name: "API key" }).click();
+    if (await appears(at.getByLabel("Claude API key"), 10_000)) proven.push("Claude Code takes an API key");
+    else failures.push(`Claude Code has no place for an API key:\n${await words()}`);
+  } else failures.push(`installing Claude Code failed:\n${await words()}`);
+  await press("Harnesses");
+  if (!(await appears(app("Claude Code, installed"), 30_000))) failures.push("the AI page doesn't say that Claude Code is installed");
+  await shot(page, "ai-page-after");
+  await press("Set up later");
 }
 
-if (aiPage) {
-  const text = await visibleText(page);
-  console.log(`\n=== AI page (${page.url()})\n${text.slice(0, 1500)}`);
-  await shot(page, "ai-page");
-  proven.push("onboarding reached the AI page");
-  for (const want of ["Claude Code", "Codex", "Hermes", "Goose"]) if (!text.includes(want)) failures.push(`AI page has no "${want}"`);
-  // Cursor installs only by hand: offering it here would end in an error
-  if (/\bCursor\b/.test(text)) failures.push("AI page offers Cursor, which Bubble AI can't install");
-  // Claude Code: one tap installs it on this computer (with the app's own Node.js and npm)
-  await page.getByRole("radio", { name: /^Claude Code/ }).first().click({ timeout: 5000 }).catch((e) => failures.push(`couldn't pick Claude Code: ${e.message}`));
-  // the button shows once this computer has joined as a device
-  const install = page.getByRole("button", { name: "Install Claude Code" }).first();
-  for (let i = 0; i < 60 && !(await install.isVisible().catch(() => false)); i++) await sleep(1000);
-  if (await install.isVisible().catch(() => false)) {
-    console.log('click "Install Claude Code"');
-    await install.click({ timeout: 5000 });
-    let after = "";
-    for (let i = 0; i < 120; i++) {
-      after = await visibleText(page);
-      if (!/Installing Claude Code/.test(after)) break;
-      await sleep(2000);
-    }
-    await shot(page, "ai-claude-installed");
-    console.log(`\n=== after Install Claude Code\n${after.slice(0, 1500)}`);
-    if (/Try again|didn't|couldn't|isn't installed/i.test(after)) failures.push("installing Claude Code from the AI page failed (see screenshot)");
-    else proven.push("installed Claude Code with one tap on Windows");
-  } else console.log("NOTE: no Install Claude Code button (already installed on this runner?)");
-  // its sign-in runs in a terminal, which Windows can't do yet: the page says so up front
-  let upFront = false;
-  for (let i = 0; i < 20 && !upFront; i++) {
-    upFront = /Not on Windows yet\. Use an API key\./.test(await visibleText(page));
-    if (!upFront) await sleep(1000);
+const done = [];
+let ended = false;
+const until = Date.now() + 15 * 60_000;
+while (Date.now() < until) {
+  if (exited !== null) throw new Error(`Bubble AI.exe quit during onboarding (exit ${exited})`);
+  if (!(await setup.isVisible())) {
+    // between the account and the rest there's a moment without a page
+    ended = !/#\/(?:setup|welcome)\b/.test(page.url());
+    if (ended) break;
+    await sleep(500);
+    continue;
   }
-  await shot(page, "ai-claude-windows-note");
-  if (upFront) proven.push("Claude Code says up front that Windows needs an API key");
-  else failures.push("Claude Code doesn't say Windows needs an API key");
-} else failures.push(`onboarding never reached the AI page (stuck on "${last}")`);
+  const id = await at.getAttribute("data-ob-page", { timeout: 5000 }).catch(() => null);
+  if (!id || done.at(-1) === id) {
+    await sleep(500);
+    continue;
+  }
+  // it slides in
+  await sleep(1000);
+  const words = await at.innerText({ timeout: 5000 }).catch(() => "");
+  console.log(`\n=== page "${id}"\n${words.slice(0, 700)}`);
+  await shot(page, `setup-${id}`);
+  if (!PAGES[id]) {
+    failures.push(`first-run setup has a page this run doesn't know: "${id}". Add what to do there to PAGES in drive.mjs`);
+    break;
+  }
+  done.push(id);
+  try {
+    await PAGES[id]();
+    // each step ends by going on: the next page, or the app
+    await setup.locator(`[data-ob-page="${id}"]:not([inert])`).waitFor({ state: "detached", timeout: 90_000 });
+    proven.push(`setup page "${id}"`);
+  } catch (err) {
+    await shot(page, `stuck-${id}`);
+    failures.push(`stuck on the setup page "${id}": ${err.message.split("\n")[0]}\n${(await visibleText(page)).slice(0, 700)}`);
+    break;
+  }
+}
+if (ended && (await appears(page.getByPlaceholder(`Message ${AGENT}`)))) proven.push(`setup ended in ${AGENT}'s chat`);
+else failures.push(`setup didn't end in ${AGENT}'s chat`);
+await shot(page, "after-setup");
 
-// 4. this computer joined its hub as a device (the app runs `bubble-ai node start` once signed in)
+// 3. this computer joined its hub as a device (the app runs `bubble-ai node start` once signed in)
 let joined = null;
 for (let i = 0; i < 40 && !joined; i++) {
   joined = await page
