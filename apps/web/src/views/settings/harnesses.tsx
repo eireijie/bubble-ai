@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { useComputerMode } from "../../computerMode.ts";
 import { ArrowUp, ChevronLeft, Copy, ExternalLink, Loader2, Plus, Share2, UserPen, LogIn, UserMinus, FileCog } from "lucide-react";
-import { harnessLabel, type Connector, type HarnessCatalog, type HarnessLogin, type HarnessSettings, type HarnessSettingsChange, type HarnessSettingItem } from "@bubble-ai/core";
+import { harnessLabel, modelNames, type Connector, type HarnessCatalog, type HarnessLogin, type HarnessSettings, type HarnessSettingsChange, type HarnessSettingItem } from "@bubble-ai/core";
 import { api } from "../../api.ts";
 import { useDevices } from "../../devices.ts";
 import { href, useRoute } from "../../router.ts";
 import { useStore } from "../../store.ts";
 import { AgentAvatar, CopyBlock, cx } from "../../components/ui.tsx";
-import { useHarnessComputers } from "../../models.ts";
+import { prettyModel, useHarnessComputers } from "../../models.ts";
 import { MoreOptions } from "../../components/MoreOptions.tsx";
 import { HarnessLogo } from "../../components/HarnessLogo.tsx";
 import { Badge, Circle, Dlg, Item, Label, Panel, Pick, Prim, Sec, Seg, Switch, TextBox, Tile } from "../../components/MarketParts.tsx";
@@ -371,6 +371,7 @@ function HarnessPanel({ device, settings, agents, catalog, onChange, onLoad }: {
 
 function ModelRow({ settings, catalog, busy, onPick }: { settings: HarnessSettings; catalog: HarnessCatalog | undefined; busy: boolean; onPick: (model: string) => void }) {
   const models = [...(catalog?.models ?? []), ...(settings.modelChoices ?? []).filter((id) => !catalog?.models.some((m) => m.id === id)).map((id) => ({ id, label: id }))];
+  const names = modelNames(models);
   const fixed = !!settings.fixed?.some((f) => f === "model" || f === "file");
   // Hermes lists its models as "provider:model"
   const both = settings.provider && settings.model ? `${settings.provider}:${settings.model}` : null;
@@ -403,11 +404,11 @@ function ModelRow({ settings, catalog, busy, onPick }: { settings: HarnessSettin
       disabled={busy || fixed}
       onChange={(v) => (v === OTHER ? (setText(settings.model ?? ""), setTyping(true)) : onPick(v))}
     >
-      {!settings.model && <option value="">{catalog?.defaultModel ? `Default (${catalog.models.find((m) => m.id === catalog.defaultModel)?.label ?? catalog.defaultModel})` : "Default"}</option>}
-      {!known && <option value={value!}>{value}</option>}
+      {!settings.model && <option value="">{catalog?.defaultModel ? `Default (${prettyModel(catalog.models.find((m) => m.id === catalog.defaultModel)?.label ?? catalog.defaultModel)})` : "Default"}</option>}
+      {!known && <option value={value!}>{prettyModel(value!)}</option>}
       {models.map((m) => (
         <option key={m.id} value={m.id}>
-          {m.label}
+          {names.get(m.id)}
         </option>
       ))}
       {!settings.modelChoices && <option value={OTHER}>Other…</option>}

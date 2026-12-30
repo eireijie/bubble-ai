@@ -30,6 +30,19 @@ describe("thread loading", () => {
   });
 });
 
+describe("work under way when a page connects", () => {
+  it("shows at once, and goes on with what comes next", () => {
+    useStore.setState({ connected: false });
+    vi.mocked(api).mockResolvedValue([]);
+    useStore.getState().setConnected(true);
+    const { usedComputer: _u, ...said } = { ...run, text: "Two are ", tools: ["Read", "computer_click"], last: { name: "computer_click", input: { x: 1 } } };
+    useStore.getState().handle({ type: "running", runs: [said] }, false);
+    expect(useStore.getState().live).toEqual({ run: { ...said, usedComputer: true } });
+    event({ type: "text", text: "cheaper." });
+    expect(useStore.getState().live.run).toMatchObject({ text: "Two are cheaper.", tools: ["Read", "computer_click"] });
+  });
+});
+
 describe("reconnect", () => {
   it("refreshes loaded collections and empty threads, replaces stale secondary data, and clears live runs", async () => {
     const approval = { id: "approval", status: "approved" } as Approval;
@@ -96,6 +109,23 @@ describe("live events", () => {
     event({ type: "notice", text: "Still working" });
     event({ type: "text", text: "\n\nMore" });
     expect(useStore.getState().live.run).toMatchObject({ text: "Hello world\n\nMore", tools: ["computer_click"], last: { name: "computer_click", input: { x: 1 } }, usedComputer: true });
+  });
+
+  it("keeps an agent's two sessions in one chat apart: one answering leaves the other's live words", () => {
+    const said = (id: string, threadId: string | null) => ({ ...message(id, threadId), author: { kind: "agent", id: "agent" }, parts: [] }) as unknown as Message;
+    useStore.setState({ channels: [{ id: "channel", name: "dm", kind: "dm", unread: 0 }] as never, live: { main: { ...run, runId: "main", text: "Counting" }, side: { ...run, runId: "side", threadId: "poster", text: "Drawing" } } });
+    useStore.getState().handle({ type: "message", message: said("done", "poster") } as never, false);
+    expect(Object.keys(useStore.getState().live)).toEqual(["main"]);
+    useStore.getState().handle({ type: "message", message: said("counted", null) } as never, false);
+    expect(useStore.getState().live).toEqual({});
+  });
+
+  it("files a session's first message as the head of its thread, not as a reply or in the main chat", () => {
+    const first = { ...message("poster", "poster"), author: { kind: "user", id: "u" }, parts: [] } as unknown as Message;
+    useStore.setState({ channels: [{ id: "channel", name: "dm", kind: "dm", unread: 0 }] as never, messages: { channel: [] }, threads: { poster: [] } });
+    useStore.getState().handle({ type: "message", message: first } as never, false);
+    expect(useStore.getState()).toMatchObject({ roots: { poster: first }, messages: { channel: [] }, threads: { poster: [] } });
+    expect(useStore.getState().replyCounts.poster).toBeUndefined();
   });
 });
 
@@ -187,6 +217,15 @@ describe("cached thread roots", () => {
     expect(useStore.getState().roots.root).toBeUndefined();
     expect(useStore.getState().threads.outer).toEqual([]);
     expect(useStore.getState().removedRoots.root).toBe(true);
+  });
+});
+
+describe("a message with no words, only what was pointed at", () => {
+  it("counts as new in the chat list, and says what it was", () => {
+    useStore.setState({ messages: {}, activeChannel: null, channels: [{ id: "channel", unread: 0, last: null } as never] });
+    const parts = [{ type: "screen", picks: [{ name: "Export CSV" }, { name: "Prices" }] }] as unknown as Message["parts"];
+    useStore.getState().handle({ type: "message", message: { ...message("m"), body: "", parts, author: { kind: "user", id: "someone" } } }, false);
+    expect(useStore.getState().channels[0]).toMatchObject({ unread: 1, last: { body: "Pointed at Export CSV and 1 more" } });
   });
 });
 

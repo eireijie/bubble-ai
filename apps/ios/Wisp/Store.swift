@@ -42,10 +42,14 @@ final class Store {
   var memoryStorage: MemoryStorage?
   var agentPolicy: AgentPolicy?
   var routinesVersion = 0
+  /** bumped when agents' widgets change, for Settings › Widgets */
+  var widgetsVersion = 0
   var backgroundVersion = 0
   var allowance: Allowance?
   /** what setup has so far (GET /api/onboarding), for the Inbox's readiness card */
   var onboarding: OnboardingState?
+  /** whether this Bubble AI can send a problem to its developer (GET /api/reports); nil until asked */
+  var canReport: Bool?
   var changes: [Change]?
   /** computers waiting for an owner to let them join (see Store+Settings) */
   var joinRequests: [JoinRequest] = []
@@ -72,6 +76,8 @@ final class Store {
   /** bumped per channel when one of its requests moves through the team's steps */
   var flowVersions: [String: Int] = [:]
   var memoryVersion = 0
+  /** bumps when a file or folder in the Vault changed, here or anywhere else */
+  var driveVersion = 0
   /** bumps when a model connection is added, renamed, removed, renewed or reports plan usage */
   var modelsVersion = 0
   var agents: [Agent] = [] {
@@ -79,8 +85,14 @@ final class Store {
   }
   private var completedUntil: [String: Date] = [:]
   var members: [Member] = []
-  var computers: [Computer] = []
+  var computers: [Computer] = [] { didSet { controls.refresh() } }
+  /** who gives an agent's computer back, and when (ControlKeeper.swift) */
+  @ObservationIgnored lazy var controls = makeControls()
   var approvals: [Approval] = []
+  /** what agents are working on: each session, live (AgentSessions.swift) */
+  let work = SessionList()
+  /** taught tasks: lists, open plans and what's on its way (Store+Taught.swift) */
+  let taught = TaughtShelf()
   /** top-level messages per channel, oldest first */
   var messages: [String: [Message]] = [:]
   /** replies per thread root (a reply can be the root of a sub-thread) */
@@ -106,6 +118,13 @@ final class Store {
   /** the run each working agent is on, so it can be stopped */
   var activityRun: [String: String] = [:]
   var activitySince: [String: Date] = [:]
+  /**
+   * Each run and where it works (SessionRuns.swift): an agent can have several at once. A chat reads this,
+   * which changes only when a run starts, moves or ends.
+   */
+  var runPlaces: [RunPlace] = []
+  /** what each of those runs is doing; nothing draws from it directly */
+  @ObservationIgnored var runNow: [String: RunNow] = [:]
   /** replies being written right now, by run, until the posted message replaces them */
   var liveRuns: [String: LiveRun] = [:] {
     didSet {
@@ -121,9 +140,11 @@ final class Store {
    */
   private(set) var liveSlots: [LiveSlot] = []
   /** what each agent's bubble shows while its run writes; like liveSlots, no words, so they don't redraw every picture of it */
-  private(set) var liveLooks: [String: BubbleState] = [:]
+  private(set) var liveLooks: [LiveLook: BubbleState] = [:]
   /** the message each composer is replying to, by conversation (ComposerDrafts.key) */
   var replying: [String: ReplyTarget] = [:]
+  /** what's pointed at and waiting in a message box (PickStore.swift): in memory only */
+  let picks = PickStore()
   var connected = false
   /** the channel on screen, so new messages there don't count as unread */
   var openChannel: String?
@@ -271,18 +292,20 @@ final class Store {
   struct Stale: LocalizedError { var errorDescription: String? { "You signed out." } }
 
   private func clearData() {
+    endCall()
+    WidgetSync.shared.signedOut()
     connectedOnce = false
     hubUpdated = false; hubCommit = nil
     me = nil
     workspace = nil
     features = .everything; orgs = []; agentDefaults = nil
-    activitySteps = [:]; activityRun = [:]; activitySince = [:]
+    activitySteps = [:]; activityRun = [:]; activitySince = [:]; clearRuns()
     sections = []; nodes = []; teams = []; syncError = nil
-    onboarding = nil; allowance = nil
+    onboarding = nil; allowance = nil; canReport = nil
     tasks = []; notes = []; profiles = [:]; routines = []; backgrounds = [:]
     skills = []; connectors = []; sessions = []; invites = []; prefs = nil
     taskLead = nil; taskLeadOverride = nil; memoryStorage = nil; agentPolicy = nil; apple = nil
-    channels = []; agents = []; members = []; computers = []; screenCodes = [:]; approvals = []
+    channels = []; agents = []; members = []; computers = []; screenCodes = [:]; approvals = []; work.clear(); Self.forgetFiles()
     messages = [:]; threads = [:]; roots = [:]; replyCounts = [:]; activity = [:]; activityChannel = [:]
     activityThread = [:]; activityPath = [:]; discussions = [:]
     openChannel = nil; openThreads = [:]
@@ -290,6 +313,8 @@ final class Store {
     allowance = nil; changes = nil; joinRequests = []; pushAvailable = false; pushRegistrationError = nil
     pushRelay = nil; pushAsked = nil
     route = nil
+    picks.clear()
+    taught.clear()
   }
 
   // MARK: loading
@@ -317,9 +342,13 @@ final class Store {
       guard gen == session else { return }
       phase = .ready
       connect()
+      Task { await WidgetSync.shared.signedIn(api: api) }
+      Task { await fillTimeZone() }
       await refreshComputers()
       guard gen == session else { return }
       await refreshApprovals()
+      guard gen == session else { return }
+      await refreshWork()
       guard gen == session else { return }
       await refreshOrgs()
       guard gen == session else { return }
@@ -446,13 +475,26 @@ final class Store {
 
   // MARK: actions
 
-  func send(_ text: String, in channelId: String, thread: String? = nil, files: [String] = [], replyTo: String? = nil) async throws {
-    struct Body: Encodable { var body: String; var threadId: String?; var fileIds: [String]; var replyToId: String? }
+  /** `picks`: what was pointed at, whose pictures go up first (Store+Picks.swift). */
+  func send(_ text: String, in channelId: String, thread: String? = nil, files: [String] = [], replyTo: String? = nil, picks: [DraftPick] = []) async throws {
+    struct Body: Encodable { var body: String; var threadId: String?; var fileIds: [String]; var replyToId: String?; var picks: [ScreenPick]? }
     // its bubble turns to you and gets to work as you send (BubbleMotion.swift)
-    if let ch = channels.first(where: { $0.id == channelId }), let agent = dmAgent(ch), agent.status != .offline {
-      BubbleDirector.shared.sent(agent: agent.id, channel: channelId, store: self)
+    func working() {
+      if let ch = channels.first(where: { $0.id == channelId }), let agent = dmAgent(ch), agent.status != .offline, thread == nil {
+        BubbleDirector.shared.sent(agent: agent.id, channel: channelId, store: self)
+      }
     }
-    let m: Message = try await fetch { try await $0.post("/api/channels/\(channelId)/messages", Body(body: text, threadId: thread, fileIds: files, replyToId: replyTo)) }
+    if picks.isEmpty { working() }
+    let pointed = try await uploadPicks(picks, channelId: channelId)
+    let m: Message
+    do {
+      m = try await fetch { try await $0.post("/api/channels/\(channelId)/messages", Body(body: text, threadId: thread, fileIds: files, replyToId: replyTo, picks: pointed.isEmpty ? nil : pointed)) }
+    } catch {
+      takeBack(pointed)
+      throw error
+    }
+    // with pictures to send, only once it's taken: a refused one doesn't set the agent to work
+    if !picks.isEmpty { working() }
     insert(m)
     // a new agent's first chat asks about pings itself, after its first answer (FirstChatExtras)
     let firstChat = channels.first { $0.id == channelId }.flatMap(dmAgent).map { FirstChat.isFirstChat($0, channelId: channelId) } ?? false
@@ -492,11 +534,11 @@ final class Store {
    * Open a live view: the hub's one-time link, with the screen's code when it has one. The socket
    * keeps what the code opened open until it closes.
    */
-  func openView(_ computer: Computer, code: String?) async throws -> (LiveView, URLSessionWebSocketTask) {
-    struct Body: Encodable { var code: String? }
+  func openView(_ computer: Computer, code: String?, agent: String? = nil) async throws -> (LiveView, URLSessionWebSocketTask) {
+    struct Body: Encodable { var code: String?; var agent: String? }
     // one connection for both steps: signing out while this waits mustn't leave the second one without it
     let api = try connection()
-    let view: LiveView = try await fetch { try await $0.post("/api/computers/\(computer.id)/view", Body(code: code)) }
+    let view: LiveView = try await fetch { try await $0.post("/api/computers/\(computer.id)/view", Body(code: code, agent: agent)) }
     var comps = URLComponents(url: api.base, resolvingAgainstBaseURL: false)!
     comps.scheme = comps.scheme == "https" ? "wss" : "ws"
     guard let base = comps.url, let url = URL(string: view.url, relativeTo: base), ["ws", "wss"].contains(url.absoluteURL.scheme?.lowercased()) else { throw API.Failure(status: 0, message: "The hub sent a live view this app doesn't understand.") }
@@ -505,16 +547,20 @@ final class Store {
     return (view, ws)
   }
 
-  func control(_ computer: Computer, take: Bool) async throws {
-    struct Body: Encodable { var take: Bool }
-    let c: Computer = try await fetch { try await $0.post("/api/computers/\(computer.id)/control", Body(take: take)) }
+  /** Take control of a computer, or hand it back. `agent`: where each agent has a screen of its own, whose. */
+  func control(_ computer: Computer, take: Bool, agent: String? = nil, note: String? = nil) async throws {
+    try await control(computer, ControlAsk(take: take, agent: agent, note: note))
+  }
+
+  func control(_ computer: Computer, _ ask: ControlAsk) async throws {
+    let c: Computer = try await fetch { try await $0.post("/api/computers/\(computer.id)/control", ask) }
     upsert(c)
   }
 
-  /** Click, type or press keys on a computer someone has taken control of. */
-  func act(_ computer: Computer, _ action: [String: AnyEncodable]) async throws {
-    struct Body: Encodable { var action: [String: AnyEncodable] }
-    try await fetch { try await $0.post("/api/computers/\(computer.id)/act", Body(action: action)) }
+  /** Click, type or press keys on a computer someone has taken control of; `agent`: on that agent's own screen. */
+  func act(_ computer: Computer, _ action: [String: AnyEncodable], agent: String? = nil) async throws {
+    struct Body: Encodable { var action: [String: AnyEncodable]; var agent: String? }
+    try await fetch { try await $0.post("/api/computers/\(computer.id)/act", Body(action: action, agent: agent)) }
   }
 
   /** The keys that paste on a computer: ⌘V on a Mac's own screen, Ctrl+V everywhere else. */
@@ -529,20 +575,28 @@ final class Store {
     return nodes.first { $0.id == nodeId }?.capabilities?.platform == "darwin" ? "cmd+v" : "ctrl+v"
   }
 
-  /** The text on a computer's clipboard. */
-  func clipboard(_ computer: Computer) async throws -> String {
+  /** The text on a computer's clipboard. `agent`: where each agent has a screen of its own, that one's, which has a clipboard of its own too. */
+  func clipboard(_ computer: Computer, agent: String? = nil) async throws -> String {
     struct Clip: Decodable { var text: String }
+    if let agent {
+      struct Body: Encodable { var action = ["action": "clipboard_get"]; var agent: String }
+      let c: Clip = try await fetch { try await $0.post("/api/computers/\(computer.id)/act", Body(agent: agent)) }
+      return c.text
+    }
     let c: Clip = try await fetch { try await $0.get("/api/computers/\(computer.id)/clipboard") }
     return c.text
   }
 
-  func setClipboard(_ computer: Computer, _ text: String) async throws {
+  func setClipboard(_ computer: Computer, _ text: String, agent: String? = nil) async throws {
+    if let agent { return try await act(computer, ["action": AnyEncodable("clipboard_set"), "text": AnyEncodable(text)], agent: agent) }
     struct Body: Encodable { var text: String }
     let _: Data = try await fetch { try await $0.request("PUT", "/api/computers/\(computer.id)/clipboard", body: Body(text: text)) }.0
   }
 
-  func screen(_ computer: Computer, maxAge: Int = 1500) async throws -> Frame {
-    let (data, resp) = try await fetch { try await $0.request("GET", "/api/computers/\(computer.id)/screen", query: ["maxAge": String(maxAge)], body: Optional<Empty>.none) }
+  func screen(_ computer: Computer, maxAge: Int = 1500, agent: String? = nil) async throws -> Frame {
+    var query = ["maxAge": String(maxAge)]
+    if let agent { query["agent"] = agent }
+    let (data, resp) = try await fetch { [query] in try await $0.request("GET", "/api/computers/\(computer.id)/screen", query: query, body: Optional<Empty>.none) }
     let w = Int(resp.value(forHTTPHeaderField: "x-frame-width") ?? "") ?? 0
     let h = Int(resp.value(forHTTPHeaderField: "x-frame-height") ?? "") ?? 0
     return Frame(image: data, width: w, height: h)
@@ -650,6 +704,7 @@ final class Store {
     // the new socket's "ready" does the catch-up, so it isn't done twice
     connect()
     Task { await setUpPush() }
+    if let api { Task { await WidgetSync.shared.signedIn(api: api) } }
     // Apple settings may have changed while away; a fresh copy also sends the "app opened" location
     if features.apple { Task { await refreshApple() } }
   }
@@ -665,6 +720,7 @@ final class Store {
     if !activitySteps.isEmpty { activitySteps = [:] }
     if !activityRun.isEmpty { activityRun = [:] }
     if !activitySince.isEmpty { activitySince = [:] }
+    clearRuns()
     func refresh(_ work: () async throws -> Void) async {
       guard gen == session else { return }
       do { try await work() }
@@ -686,6 +742,7 @@ final class Store {
     await refresh { await refreshOpen() }
     await refresh { await refreshComputers() }
     await refresh { await refreshApprovals() }
+    await refresh { await refreshWork() }
     await refresh { try await refreshTaskLead() }
     await refresh { try await refreshTasks() }
     await refresh { try await refreshRoutines() }
@@ -699,6 +756,7 @@ final class Store {
     channelVersion += 1
     memoryVersion += 1
     routinesVersion += 1
+    widgetsVersion += 1
     backgroundVersion += 1
   }
 
@@ -714,7 +772,9 @@ final class Store {
       /** the file a tool works on, when its input names one */
       var file: String?
       private enum Keys: String, CodingKey { case type, text, name, message, input }
-      private struct Input: Decodable { var file_path: String?; var path: String? }
+      private struct Input: Decodable { var file_path: String?; var path: String?; var query: String? }
+      /** what a search was for, when its input says */
+      var query: String?
       init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         type = try c.decode(String.self, forKey: .type)
@@ -723,6 +783,7 @@ final class Store {
         message = try? c.decode(String.self, forKey: .message)
         let input = try? c.decode(Input.self, forKey: .input)
         file = input?.file_path ?? input?.path
+        query = input?.query
       }
     }
     var runId: String?
@@ -733,6 +794,7 @@ final class Store {
     var threadPath: [String]?
     var event: E
   }
+  private struct SessionEvent: Decodable { struct S: Decodable { var runId: String; var state: String }; var session: S? }
   private struct FeaturesEvent: Decodable { var features: Features }
   private struct ReactionsEvent: Decodable { var messageId: String; var channelId: String; var threadId: String?; var reactions: [Reaction] }
   private struct ComputerEvent: Decodable { var computer: Computer }
@@ -742,25 +804,60 @@ final class Store {
   /** Set by an open voice call so it sees the agent's run as it happens. */
   @ObservationIgnored var onCallRunEvent: ((CallRunEvent) -> Void)?
 
+  // MARK: the call
+
+  /** the voice call in progress: held here, so it goes with you anywhere in the app */
+  private(set) var call: CallController?
+
+  func startCall(agent: Agent, channel: Channel) {
+    guard call == nil else { return }
+    let started = CallController(agent: agent, channel: channel)
+    call = started
+    Task { await started.begin(store: self) }
+  }
+
+  #if DEBUG
+  /** tests draw the bar around a call they made with a pretend microphone */
+  func startCallForTests(_ made: CallController) { call = made }
+  #endif
+
+  func endCall() {
+    guard let ended = call else { return }
+    call = nil
+    ended.end(store: self)
+  }
+
   /**
    * Set what's known about an agent's work, only when it changed. A run event comes with every few words of a
    * reply, and writing the same value back still tells SwiftUI it changed: the open chat reads these, so each
    * chunk redrew its whole message list.
    */
-  private func note<V: Equatable>(_ values: ReferenceWritableKeyPath<Store, [String: V]>, _ agentId: String, _ value: V?) {
+  func note<V: Equatable>(_ values: ReferenceWritableKeyPath<Store, [String: V]>, _ agentId: String, _ value: V?) {
     if self[keyPath: values][agentId] != value { self[keyPath: values][agentId] = value }
   }
 
   func handle(_ data: Data) {
     guard let env = try? Wire.decoder.decode(Envelope.self, from: data) else { return }
     let d = Wire.decoder
+    if env.type.hasPrefix("session_"), work.handle(env.type, data) {
+      if env.type == "session_changed", let e = try? d.decode(SessionEvent.self, from: data), let s = e.session {
+        // paused, stopped or done: that run shows nowhere any more, whatever else its agent is on
+        // (waiting on you is not over: its run is still there)
+        if ["paused", "done", "failed", "stopped"].contains(s.state) { endRun(s.runId) }
+      }
+      WidgetSync.shared.changed()
+      return
+    }
+    // what widgets show: agents' states, what's waiting on you and custom widgets
+    if ["message", "approval", "agent_status", "session_changed", "session_removed", "widgets_changed", "computer", "computer_removed", "agents_changed"].contains(env.type) { WidgetSync.shared.changed() }
     switch env.type {
     case "ready":
       connected = true
       retry = 0
       liveRuns = [:]
+      clearRuns()
       // the first connect follows a full load; only a reconnect has events to catch up on
-      if connectedOnce { Task { await refreshAfterReconnect(); await checkHubUpdated() } }
+      if connectedOnce { Task { await refreshAfterReconnect(); await checkHubUpdated() }; taughtReconnected() }
       else {
         connectedOnce = true
         Task {
@@ -768,23 +865,23 @@ final class Store {
           do { try await refreshAgents(); try await refreshManagement() } catch { recordSyncError(error) }
           await refreshChannels()
           await refreshOpen()
+          await refreshWork()
         }
       }
     case "message":
       guard let e = try? d.decode(MessageEvent.self, from: data) else { return }
       insert(e.message)
       // bubbles react: its reply landed (or it messaged you), or you sent from another device
+      // a session's own words stay in the session: the chat's bubble doesn't act them out
+      let onChat = showsOnChat(e.message.channelId, thread: e.message.threadId)
       if e.message.author.kind == .agent {
-        BubbleDirector.shared.landed(agent: e.message.author.id, channel: e.message.channelId, inFront: openChannel == e.message.channelId, store: self)
-      } else if e.message.author == Actor(kind: .user, id: me?.id ?? ""), let ch = channels.first(where: { $0.id == e.message.channelId }), let agent = dmAgent(ch), agent.status != .offline {
+        if onChat { BubbleDirector.shared.landed(agent: e.message.author.id, channel: e.message.channelId, inFront: openChannel == e.message.channelId, store: self) }
+      } else if onChat, e.message.author == Actor(kind: .user, id: me?.id ?? ""), let ch = channels.first(where: { $0.id == e.message.channelId }), let agent = dmAgent(ch), agent.status != .offline {
         BubbleDirector.shared.sent(agent: agent.id, channel: ch.id, store: self)
       }
       if e.message.author.kind == .agent {
-        clearLive(agent: e.message.author.id, channel: e.message.channelId)
-        activity[e.message.author.id] = nil
-        activityChannel[e.message.author.id] = nil
-        activityThread[e.message.author.id] = nil
-        activityPath[e.message.author.id] = nil
+        clearLive(agent: e.message.author.id, channel: e.message.channelId, thread: e.message.threadId)
+        leftRun(agent: e.message.author.id, channel: e.message.channelId, thread: e.message.threadId)
       }
       let mine = e.message.author == Actor(kind: .user, id: me?.id ?? "") || e.message.author.id == "system"
       if !mine, let i = channels.firstIndex(where: { $0.id == e.message.channelId }) {
@@ -818,43 +915,33 @@ final class Store {
       agents[i].status = e.status
       if e.status != .busy {
         clearLive(agent: e.agentId)
-        activity[e.agentId] = nil
-        activityChannel[e.agentId] = nil
-        activityThread[e.agentId] = nil
-        activityPath[e.agentId] = nil
-        activitySteps[e.agentId] = nil
-        activityRun[e.agentId] = nil
-        activitySince[e.agentId] = nil
+        endRuns(agent: e.agentId)
       } else if activitySince[e.agentId] == nil {
         activitySince[e.agentId] = Date()
       }
     case "run_event":
       guard let e = try? d.decode(RunEvent.self, from: data) else { return }
-      onCallRunEvent?(CallRunEvent(runId: e.runId, agentId: e.agentId, channelId: e.channelId, threadId: e.threadId, type: e.event.type, text: e.event.text, tool: e.event.name, file: e.event.file))
-      note(\.activityChannel, e.agentId, e.channelId)
-      note(\.activityThread, e.agentId, e.threadId)
-      note(\.activityPath, e.agentId, e.threadPath ?? [])
-      if let run = e.runId, activityRun[e.agentId] != run {
-        activityRun[e.agentId] = run
-        activitySteps[e.agentId] = []
-        // a new run here: its bubble gets to work if it isn't already
+      onCallRunEvent?(CallRunEvent(runId: e.runId, agentId: e.agentId, channelId: e.channelId, threadId: e.threadId, type: e.event.type, text: e.event.text, tool: e.event.name, file: e.event.file, detail: e.event.query.map { String($0.prefix(60)) }))
+      // an event without a run id is that place's one run
+      let run = e.runId ?? "\(e.agentId)/\(e.channelId)/\(e.threadId ?? "")"
+      // a new run here: its bubble gets to work if it isn't already
+      if trackRun(RunPlace(runId: run, agentId: e.agentId, channelId: e.channelId, threadId: e.threadId, path: e.threadPath ?? [])),
+         showsOnChat(e.channelId, thread: e.threadId) {
         BubbleDirector.shared.runSeen(agent: e.agentId, channel: e.channelId, store: self)
-        activitySince[e.agentId] = Date()
       }
-      if let run = e.runId {
-        applyLive(runId: run, agentId: e.agentId, channelId: e.channelId, threadId: e.threadId, type: e.event.type, text: e.event.text ?? e.event.message, tool: e.event.name, file: e.event.file)
+      if let id = e.runId {
+        applyLive(runId: id, agentId: e.agentId, channelId: e.channelId, threadId: e.threadId, type: e.event.type, text: e.event.text ?? e.event.message, tool: e.event.name, file: e.event.file)
       }
       switch e.event.type {
       case "status":
-        note(\.activity, e.agentId, e.event.text)
-        if let text = e.event.text, text != "started" { addStep(text, for: e.agentId) }
+        noteRun(run, activity: e.event.text, step: e.event.text == "started" ? nil : e.event.text)
       case "tool_call":
         let line = CallActivity.line(tool: e.event.name ?? "", file: e.event.file)
-        note(\.activity, e.agentId, line)
-        addStep(line, for: e.agentId)
-      case "text": note(\.activity, e.agentId, "Writing…")
+        noteRun(run, activity: line, step: line)
+      case "text": noteRun(run, activity: "Writing…", step: nil)
       default: break
       }
+      projectRun(e.agentId)
     case "features":
       if let e = try? d.decode(FeaturesEvent.self, from: data) { features = e.features }
     case "reactions":
@@ -869,6 +956,8 @@ final class Store {
       Task { do { try await refreshSections() } catch { recordSyncError(error) } }
     case "agent_created", "agent_updated", "agent_removed", "agents_changed":
       Task { do { try await refreshAgents() } catch { recordSyncError(error) } }
+      // someone gave an agent full access at a computer, or took it back: the computer says which agents have it
+      if env.type == "agents_changed" { Task { try? await refreshNodes() } }
     case "lead_changed":
       Task { do { try await refreshTaskLead() } catch { recordSyncError(error) } }
     case "prefs_changed":
@@ -884,6 +973,7 @@ final class Store {
       }
     case "routines_changed":
       routinesVersion += 1
+      taughtChanged(nil)
       Task { do { try await refreshRoutines() } catch { recordSyncError(error) } }
     case "background_changed":
       backgroundVersion += 1
@@ -899,11 +989,17 @@ final class Store {
       Task { await refreshApple() }
     case "changes_changed":
       Task { try? await refreshChanges() }
+    case "taught_changed":
+      if let e = try? d.decode(TaughtEvent.self, from: data) { taughtChanged(e.taskId) }
     case "skills_changed":
       SlashMenuModel.forget()
       Task { try? await refreshSkills(); try? await refreshConnectors() }
     case "model_connections_changed":
       modelsVersion += 1
+    case "widgets_changed":
+      widgetsVersion += 1
+    case "drive_changed":
+      driveVersion += 1
     case "memory_changed":
       memoryVersion += 1
       Task { do { try await refreshNotes() } catch { recordSyncError(error) } }
@@ -919,14 +1015,9 @@ final class Store {
     }
   }
 
-  private func addStep(_ text: String, for agentId: String) {
-    var steps = activitySteps[agentId] ?? []
-    guard steps.last != text else { return }
-    steps.append(text)
-    activitySteps[agentId] = Array(steps.suffix(30))
-  }
-
   private func insert(_ m: Message) {
+    // a session's first message is its own thread's root, not a reply to it and not part of the chat
+    if m.threadId == m.id { roots[m.id] = m; return }
     if let root = m.threadId {
       let cached = threads[root]?.contains { $0.id == m.id } == true
       let unseen = seenReplies.insert(m.id).inserted && !cached && !removedReplies.contains(m.id)

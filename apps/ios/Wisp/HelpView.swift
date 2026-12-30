@@ -5,6 +5,9 @@ struct HelpView: View {
   @Environment(Store.self) private var store
   @State private var addingAgent = false
   @State private var action = FormAction()
+  @State private var report: ReportDraft.Request?
+  /** the newest reply that failed: it goes with a report, since it's most likely why they came here */
+  @State private var failed: StandingFailure?
 
   static let examples = [
     "Plan your meals for the week and write the shopping list.",
@@ -73,13 +76,21 @@ struct HelpView: View {
       CardGroup {
         NavigationLink { HelpExamplesView() } label: { RowLabel(title: "What can Bubble AI do?") }.accessibilityIdentifier("help-examples")
         NavigationLink { HelpWordsView() } label: { RowLabel(title: "Words you'll see") }.accessibilityIdentifier("help-words")
-        if let url = URL(string: "\(WispRepo.url)/issues") {
+        if store.offersReport {
+          Button { report = .init(about: failed.map { .init(runId: $0.runId, name: store.agent($0.agentId)?.name ?? "an agent", at: Wire.date($0.at)) }) } label: { RowLabel(title: "Report a problem") }
+            .buttonStyle(.plain).accessibilityIdentifier("help-report")
+        } else if let url = URL(string: "\(WispRepo.url)/issues") {
           Link(destination: url) { RowLabel(title: "Report a problem", chevron: false) }.accessibilityIdentifier("help-report")
         }
       }
-      CardHint("Something broken or confusing? Tell us what you were trying to do, what you expected, and what happened instead. Leave out passwords and private details.")
+      if !store.offersReport { CardHint("Something broken or confusing? Tell us what you were trying to do, what you expected, and what happened instead. Leave out passwords and private details.") }
     }
     .task { try? await store.refreshOnboarding() }
+    .task {
+      await store.askCanReport()
+      if store.offersReport { failed = await store.standingFailures().max { $0.at < $1.at } }
+    }
+    .sheet(item: $report) { ReportSheet(about: $0.about) }
     .sheet(isPresented: $addingAgent) { AddAgent { _ in } }
     .managementAlert(action)
   }

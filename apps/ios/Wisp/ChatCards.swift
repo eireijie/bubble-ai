@@ -9,6 +9,8 @@ struct FileChip: View {
   @Environment(Store.self) private var store
   var id: String
   var name: String
+  /** said by VoiceOver in place of the file's name */
+  var spoken: String? = nil
   @State private var image: UIImage?
   @State private var preview: URL?
   @State private var loading = false
@@ -39,7 +41,7 @@ struct FileChip: View {
       }
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(failed ? "\(name), couldn't open" : "Open \(name)")
+    .accessibilityLabel(failed ? "\(spoken ?? name), couldn't open" : "Open \(spoken ?? name)")
     .quickLookPreview($preview)
     .alert("Couldn't open \(name)", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
       Button("Try again") { open() }

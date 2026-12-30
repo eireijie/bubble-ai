@@ -182,6 +182,20 @@ describe("agents making agents", () => {
     expect(notLead.status).toBe(403);
     expect(notLead.data.error).toMatch(/only leads/);
 
+    // but anyone here may ask any agent for one: only then, never from a background check, a guest or another agent's request
+    const me = hub.store.members(hub.store.agent(cy.id)!.workspaceId).find((m) => m.role === "owner")!.id;
+    const forWhom = async (run: { requestedBy: string | null; kind?: "background"; hop?: number }) => {
+      const id = hub.store.createRun({ agentId: cy.id, channelId: ch.id, threadId: null, triggerMessageId: "x", hop: run.hop ?? 0, requestedBy: run.requestedBy, ...(run.kind ? { kind: run.kind } : {}) });
+      hub.store.setRunStatus(id, "running");
+      const r = await api("POST", "/api/agents/spawn", { name: "Penny" }, await tokenOf(cy.id));
+      hub.store.setRunStatus(id, "done");
+      return r;
+    };
+    for (const run of [{ requestedBy: null }, { requestedBy: me, kind: "background" as const }, { requestedBy: me, hop: 1 }]) expect((await forWhom(run)).status, JSON.stringify(run)).toBe(403);
+    const asked = await forWhom({ requestedBy: me });
+    expect(asked.data).toMatchObject({ handle: "penny", settings: { parentAgentId: cy.id, createdBy: me } });
+    await api("DELETE", `/api/agents/${asked.data.id}`);
+
     const msg = await post(ch.id, "research the competition");
     const done = working(ada.id, ch.id, msg.id);
     const made = await api("POST", "/api/agents/spawn", { name: "Scout", role: "Researcher", instructions: "Find sources." }, adaToken);

@@ -1,14 +1,18 @@
 import { isLocalOnlyHost } from "../../loopback.ts";
 import { useEffect, useState } from "react";
-import { Download, KeyRound, Link2, MoreHorizontal, Pin, Plus, Trash2, UserMinus } from "lucide-react";
+import { Check, Copy, Download, KeyRound, Link2, MoreHorizontal, Pin, Plus, Trash2, UserMinus } from "lucide-react";
 import type { AccessRule, Agent, MemoryLevel, Subject } from "@bubble-ai/core";
 import { api, getToken } from "../../api.ts";
 import { useStore, useTeams } from "../../store.ts";
 import { href } from "../../router.ts";
 import { originReach, shareOrigin, useAccess } from "../../access.ts";
+import { copyText } from "../../clipboard.ts";
+import { useOwnPassword } from "../../components/ConfirmPassword.tsx";
 import { deleteOrg, listOrgs, type Org } from "../../orgs.ts";
 import { AgentAvatar, Button, CopyBlock, Field, IconButton, Input, Menu, Modal, Pill, UserAvatar, cx, timeAgo, touchFirst } from "../../components/ui.tsx";
 import { LEVEL_LABEL, folderPaths, pathLabel, subjectLabel } from "../../components/AccessDialog.tsx";
+import { AtAGlance, KindRow, useOverview } from "./workspaceGlance.tsx";
+import { VisitingAgents } from "./visitingAgents.tsx";
 import { Card, Row, SavedNote, Section, Select, Toggle, useSavedFlash } from "./parts.tsx";
 
 const useIsOwner = () => useStore((s) => s.me)?.role === "owner";
@@ -22,6 +26,19 @@ export function GeneralPage() {
   const [name, setName] = useState(me.workspace.name);
   const [error, setError] = useState<string | null>(null);
   const [saved, flash] = useSavedFlash();
+  const [overview, setOverview] = useOverview();
+  const setKind = async (kind: "personal" | "business") => {
+    if (!overview || kind === overview.kind) return;
+    setError(null);
+    try {
+      await api("PATCH", "/api/workspace", { kind });
+      setOverview({ ...overview, kind });
+      await useStore.getState().refreshOrgs();
+      flash();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
   const save = async () => {
     if (!name.trim() || name.trim() === me.workspace.name) return;
     setError(null);
@@ -46,12 +63,15 @@ export function GeneralPage() {
             <span className="text-body shrink-0">Name</span>
             <input className="h-9 w-full min-w-0 bg-transparent border-0 outline-none text-right text-body text-muted focus:text-ink disabled:text-muted" value={name} onChange={(e) => setName(e.target.value)} onBlur={() => void save()} disabled={!isOwner} maxLength={60} required aria-label="Workspace name" />
           </label>
+          {overview && <KindRow kind={overview.kind} owner={isOwner} onChange={(k) => void setKind(k)} />}
         </Card>
         <div className="mt-2 px-1 flex items-center gap-3">
           <SavedNote shown={saved} />
           {error && <p className="text-sm text-bad">{error}</p>}
         </div>
       </form>
+      {overview && <AtAGlance overview={overview} />}
+      <VisitingAgents />
       {isOwner && <DeleteOrgSection />}
     </div>
   );
@@ -154,6 +174,7 @@ export function PeoplePage() {
   const [adding, setAdding] = useState(false);
   const [resetting, setResetting] = useState<{ id: string; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { withPassword, prompt } = useOwnPassword("Continue");
   const reload = () => {
     useStore.getState().load();
     if (isOwner) api<Invite[]>("GET", "/api/invites").then(setInvites, () => {});
@@ -188,10 +209,12 @@ export function PeoplePage() {
             <Button
               variant="primary"
               onClick={() =>
-                run(async () => {
-                  const r = await api<Invite & { code: string }>("POST", "/api/invites", { role: inviteRole, days: Number(days) });
-                  setMade({ url: `${shareOrigin()}/#/join/${r.code}`, role: r.role, expiresAt: r.expiresAt });
-                })
+                run(() =>
+                  withPassword(async (own) => {
+                    const r = await api<Invite & { code: string }>("POST", "/api/invites", { role: inviteRole, days: Number(days), ...own });
+                    setMade({ url: `${shareOrigin()}/#/join/${r.code}`, role: r.role, expiresAt: r.expiresAt });
+                  }),
+                )
               }
             >
               <Link2 size={15} /> Create invite link
@@ -243,7 +266,7 @@ export function PeoplePage() {
                   <div className="text-xs text-muted truncate">{m.email}</div>
                 </div>
                 {isOwner && !(self && lastOwner) ? (
-                  <Select label={`${m.name}'s role`} value={m.role} onChange={(role) => run(() => api("PATCH", `/api/members/${m.id}`, { role }))}>
+                  <Select label={`${m.name}'s role`} value={m.role} onChange={(role) => run(() => withPassword((own) => api("PATCH", `/api/members/${m.id}`, { role, ...own })))}>
                     <option value="owner">Owner</option>
                     <option value="member">Member</option>
                     <option value="guest">Guest</option>
@@ -262,13 +285,13 @@ export function PeoplePage() {
                       </button>
                     )}
                     items={[
-                      { label: "Set a temporary password", icon: <KeyRound size={14} />, onSelect: () => setResetting({ id: m.id, name: m.name }) },
+                      { label: "Reset password", icon: <KeyRound size={14} />, onSelect: () => setResetting({ id: m.id, name: m.name }) },
                       "divider",
                       {
                         label: `Remove ${m.name}`,
                         icon: <UserMinus size={14} />,
                         danger: true,
-                        onSelect: () => confirm(`Remove ${m.name} from ${me.workspace.name}? They're signed out, and connections they made for agents stop working.`) && run(() => api("DELETE", `/api/members/${m.id}`)),
+                        onSelect: () => confirm(`Remove ${m.name} from ${me.workspace.name}? They're signed out, and connections and team web links they made stop working.`) && run(() => withPassword((own) => api("DELETE", `/api/members/${m.id}`, own))),
                       },
                     ]}
                   />
@@ -279,7 +302,8 @@ export function PeoplePage() {
         </Card>
       </div>
       {adding && <AddMember onClose={() => (setAdding(false), reload())} />}
-      {resetting && <ResetPassword person={resetting} onClose={() => setResetting(null)} />}
+      {resetting && <LetBackIn person={resetting} onClose={() => setResetting(null)} />}
+      {prompt}
     </div>
   );
 }
@@ -287,6 +311,8 @@ export function PeoplePage() {
 function AddMember({ onClose }: { onClose: () => void }) {
   const [f, setF] = useState({ name: "", email: "", password: "", role: "member" });
   const [error, setError] = useState<string | null>(null);
+  const { withPassword, prompt } = useOwnPassword("Continue");
+  if (prompt) return prompt;
   return (
     <Modal title="Add someone" onClose={onClose}>
       <form
@@ -294,8 +320,7 @@ function AddMember({ onClose }: { onClose: () => void }) {
         onSubmit={async (e) => {
           e.preventDefault();
           try {
-            await api("POST", "/api/members", f);
-            onClose();
+            if (await withPassword((own) => api("POST", "/api/members", { ...f, ...own }))) onClose();
           } catch (err) {
             setError((err as Error).message);
           }
@@ -326,32 +351,46 @@ function AddMember({ onClose }: { onClose: () => void }) {
   );
 }
 
-function ResetPassword({ person, onClose }: { person: { id: string; name: string }; onClose: () => void }) {
-  const [password, setPassword] = useState("");
+/** Someone who's locked out gets a link to choose a new password with; what they had works until they use it. */
+export function LetBackIn({ person, onClose }: { person: { id: string; name: string }; onClose: () => void }) {
+  const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const { withPassword, prompt } = useOwnPassword("Continue");
+  const first = person.name.split(" ")[0];
+  useEffect(() => {
+    let gone = false;
+    void withPassword(async (own) => {
+      const r = await api<{ code: string }>("POST", `/api/members/${person.id}/reset-link`, own);
+      if (!gone) setUrl(`${shareOrigin()}/#/reset/${r.code}`);
+    }).then(
+      (made) => !gone && !made && onClose(),
+      (err) => !gone && setError((err as Error).message),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [person.id]);
+  const reach = url ? originReach(url) : "anywhere";
+  if (prompt) return prompt;
   return (
-    <Modal title={`New password for ${person.name}`} onClose={onClose}>
-      <form
-        className="space-y-4"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          try {
-            await api("POST", `/api/members/${person.id}/password`, { password });
-            onClose();
-          } catch (err) {
-            setError((err as Error).message);
-          }
-        }}
-      >
-        <p className="text-sm text-muted">They're signed out everywhere.</p>
-        <Field label="Temporary password" hint="At least 8 characters.">
-          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={8} autoComplete="new-password" required />
-        </Field>
-        {error && <p className="text-sm text-bad">{error}</p>}
+    <Modal title={`Let ${first} back in`} onClose={onClose}>
+      <div className="space-y-4">
+        <p className="text-sm text-muted">Send {first} this link to choose a new password. It works once, for an hour.</p>
+        {error ? (
+          <p role="alert" className="text-sm text-bad">
+            {error}
+          </p>
+        ) : (
+          <Input readOnly value={url ?? ""} placeholder="Making a link…" aria-label="Link" onFocus={(e) => e.target.select()} />
+        )}
+        {reach !== "anywhere" && <p className="text-xs text-muted">{reach === "this-computer" ? "Only works on this computer." : "Only works on this Wi-Fi."}</p>}
         <div className="flex justify-end">
-          <Button variant="primary">Set password</Button>
+          <Button variant="primary" disabled={!url} onClick={() => url && void copyText(url).then(() => setCopied(true), () => setError("Couldn't copy it. Select the link and copy it."))}>
+            {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />} {copied ? "Copied" : "Copy link"}
+          </Button>
         </div>
-      </form>
+      </div>
     </Modal>
   );
 }
@@ -466,7 +505,7 @@ export function RulesValue() {
   useEffect(() => {
     api<AccessRule[]>("GET", "/api/access/rules").then((r) => setN(r.length), () => {});
   }, []);
-  return <>{n === null ? "" : n === 0 ? "No rules" : `${n} rule${n === 1 ? "" : "s"}`}</>;
+  return <>{n === null ? "" : n === 0 ? "Using default access" : `${n} rule${n === 1 ? "" : "s"}`}</>;
 }
 
 /** Who can see and edit which notes: the rules, and adding one. */
@@ -504,7 +543,7 @@ export function MemoryRules() {
           ))}
         </Card>
       )}
-      {rules.length === 0 && <p className="px-1 text-sm text-muted">No rules</p>}
+      {rules.length === 0 && <p className="px-1 text-sm text-muted">Using default access. Agents can read and edit shared notes, your notes, and their own notes. Check a note’s Sharing panel for its effective access before adding sensitive information.</p>}
       {isOwner && (
         <Button onClick={() => setAdding(true)}>
           <Plus size={15} /> Add rule
@@ -697,6 +736,8 @@ interface Connection {
   agentId: string;
   kind: "connection" | "harness";
   device: string | null;
+  /** the app, when one signed in itself (Claude, ChatGPT…); older hubs don't say */
+  app?: string | null;
   createdBy: string | null;
   createdAt: string;
   lastUsed: string | null;
@@ -714,7 +755,8 @@ export function ConnectionsPage() {
   }, []);
   const agent = (id: string) => agents.find((a) => a.id === id);
   const groups: [string, Connection[]][] = [
-    ["Connection tokens", (list ?? []).filter((c) => c.kind === "connection")],
+    // (apps that signed in are right above, under Connected apps)
+    ["Connection tokens", (list ?? []).filter((c) => c.kind === "connection" && !c.app)],
     ["Harnesses on devices", (list ?? []).filter((c) => c.kind === "harness")],
   ];
   return (
@@ -829,7 +871,7 @@ export function DataPage() {
               </span>
             </Row>
           </Card>
-          <p className="px-1 text-[13px] text-muted">Your data lives on the computer Bubble AI runs on. Copy its folder there for a full backup, or download copies here.</p>
+          <p className="px-1 text-[13px] text-muted">Your data lives on the computer Bubble AI runs on. Copy its folder there for a server backup, or download notes and chats here. Agent desktop disks and execution-device work folders need their own backups.</p>
         </>
       )}
       {isOwner && info && !phone && (
@@ -854,20 +896,20 @@ export function DataPage() {
             </div>
           )}
           {/* the two sentences that keep a copy whole */}
-          <p className="px-1 text-[13px] text-muted">Quit Bubble AI before you copy the folder, so the copy is complete. To restore, quit Bubble AI and put the folder back in the same place.</p>
+          <p className="px-1 text-[13px] text-muted">Quit Bubble AI before you copy the folder, so the copy is complete. Keep storage.key with the database: encrypted connections need that key. To restore, quit Bubble AI and put the folder back in the same place. Agent desktop disks and execution-device work folders must be backed up separately.</p>
         </>
       )}
       {error && <p className="px-1 text-sm text-bad">{error}</p>}
       <Card>
         {isOwner && (
-          <Row label="Notes">
-            <Button disabled={!!busy} onClick={() => download("/api/export/vault.zip", `wisp-memory-${day}.zip`)}>
+          <Row label="Notes export (not a server backup)">
+            <Button disabled={!!busy} onClick={() => download("/api/export/vault.zip", `bubble-memory-${day}.zip`)}>
               <Download size={14} /> {busy === "/api/export/vault.zip" ? "Preparing…" : "Download"}
             </Button>
           </Row>
         )}
-        <Row label="Chats">
-          <Button disabled={!!busy} onClick={() => download("/api/export/conversations.json", `wisp-conversations-${day}.json`)}>
+        <Row label="Chats export">
+          <Button disabled={!!busy} onClick={() => download("/api/export/conversations.json", `bubble-conversations-${day}.json`)}>
             <Download size={14} /> {busy === "/api/export/conversations.json" ? "Preparing…" : "Download"}
           </Button>
         </Row>

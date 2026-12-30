@@ -168,7 +168,7 @@ function FollowupPill({ p, animate }: { p: Pill; animate: boolean }) {
 /** "Checking back" over an agent's check-back; after a quiet break it names the chat it came from, which opens it. */
 export function CheckbackLabel({ from, onFrom }: { from?: string; onFrom?: () => void }) {
   return (
-    <div className="px-1 pb-0.5 pt-1 text-[12px] text-faint flex items-start gap-1">
+    <div className="wall-label px-1 pb-0.5 pt-1 text-[12px] text-faint flex items-start gap-1">
       <CornerUpLeft size={12} aria-hidden className="mt-0.5 shrink-0" />
       <span>
         Checking back
@@ -262,7 +262,7 @@ export function LoopParts({ m, arrived }: { m: Message; arrived: boolean }) {
 export function ClosedLine({ animate }: { animate: boolean }) {
   return (
     <div className={cx("flex justify-center py-1.5 text-[12px] text-faint", animate && "m-fade-in")}>
-      <span className="inline-flex items-center gap-1.5">
+      <span className="wall-label inline-flex items-center gap-1.5">
         <Minus size={12} aria-hidden /> Closed · not answered
       </span>
     </div>

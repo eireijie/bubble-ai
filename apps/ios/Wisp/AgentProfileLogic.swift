@@ -13,15 +13,66 @@ enum AgentLine {
     }
   }
 
-  /** The Model row: "sol 6.1 · High", the model alone, or "Harness default". */
-  static func model(agent: Agent, catalog: AgentModels.Catalog?) -> String {
-    let id = agent.model ?? ""
-    let label = id.isEmpty ? nil : catalog?.models.first { $0.id == id }?.label ?? id
-    let effortValue = agent.settings?.effort ?? ""
-    let effortText = effortValue.isEmpty ? nil : effort(effortValue)
-    let fast = agent.settings?.fast == true ? "Fast" : nil
-    let parts = [label, effortText, fast].compactMap { $0 }
-    return parts.isEmpty ? "Harness default" : parts.joined(separator: " · ")
+  /** What it does and its app, and its state ("Researcher · Codex", "asleep"). An empty part is left out. */
+  static func profile(_ agent: Agent) -> (lead: String, state: String) {
+    let role = AgentShortList.does(agent)
+    let harness = agent.harness.trimmed.isEmpty ? nil : HarnessChoice.label(agent.harness)
+    return ([role, harness].compactMap { $0 }.joined(separator: " · "), state(agent))
+  }
+
+  /** Under the name: its app, and only when it can't answer, why. */
+  static func app(_ agent: Agent) -> String {
+    let harness = agent.harness.trimmed.isEmpty ? nil : HarnessChoice.label(agent.harness)
+    let state = state(agent)
+    let why = state == "needs sign-in" ? "Needs sign-in" : state == "asleep" ? "Asleep" : nil
+    return [harness, why].compactMap { $0 }.joined(separator: " · ")
+  }
+
+  /** Where it works: its window, its computer or the shared one, and whether there's something to open now. */
+  static func window(agent: Agent, computer: Computer?, sharedId: String?) -> (label: String, value: String, symbol: String) {
+    guard let c = computer else {
+      return agent.settings?.waitsForShared == true ? ("Shared computer", "Not yet", "desktopcomputer") : ("Computer", "None", "desktopcomputer")
+    }
+    let shared = c.id == sharedId
+    let label = shared ? "Shared computer" : c.kind == "window" ? "\(agent.name)'s window" : c.kind == "device" ? c.name : "\(agent.name)'s computer"
+    let value = c.online == false || c.status == "offline" ? "Offline" : c.paused == true ? "Off for agents" : c.status == "starting" ? "Starting"
+      : c.status == "stopped" ? "Off" : c.status == "error" ? "Didn't start" : "Open"
+    return (label, value, c.kind == "window" ? "macwindow" : "desktopcomputer")
+  }
+
+  /** The Runs on row: the device (or the shared computer) its AI is on. */
+  static func runsOn(_ agent: Agent, sharedId: String?, computers: [Computer], nodes: [AgentNode]) -> String {
+    RunsOn.title(RunsOn.current(agent, sharedComputerId: sharedId, computers: computers), nodes: nodes) ?? "Nothing yet"
+  }
+
+  /** The Computer row on Setup: the shared computer, its own, or the device it answers from. */
+  static func worksOn(_ agent: Agent, computer: Computer?, sharedId: String?, device: AgentNode?) -> String {
+    if let c = computer { return c.id == sharedId ? "Shared computer" : c.kind == "window" ? "Its own window" : c.kind == "vm" ? "Its own computer" : c.name }
+    return agent.settings?.waitsForShared == true ? "Shared computer" : device?.name ?? "None yet"
+  }
+
+  /** The Routines row on Setup: its one routine's time, how many when there are more, or that it checks in (routinesWord). */
+  static func byItself(_ routines: [Routine], checks: Bool) -> String {
+    let on = routines.filter { $0.enabled != false }
+    if on.count > 1 { return "\(on.count) on" }
+    if let one = on.first { return one.schedule.map { describeCron($0) } ?? "When asked" }
+    return checks ? "Checks in by itself" : routines.isEmpty ? "None" : "Paused"
+  }
+
+  /** "2 apps": the ones it keeps an eye on now. */
+  static func watching(_ info: WatchingInfo?) -> String {
+    let n = Set((info?.watching ?? []).filter { !$0.paused }.map(\.app)).count
+    return n == 0 ? "" : "\(n) \(n == 1 ? "app" : "apps")"
+  }
+
+  /** Why the app's own settings aren't here: they open on the computer it runs on. */
+  static func ownSettings(_ harness: String) -> String {
+    Readiness.runsOutside(harness) ? "Set up where it already runs" : "Its own settings open on your computer"
+  }
+
+  /** Its own notes: its folder, without who it is (SOUL.md, About.md). */
+  static func ownNote(_ agentId: String, _ path: String) -> Bool {
+    path.hasPrefix("agents/\(agentId)/") && !path.hasSuffix("/SOUL.md") && !path.hasSuffix("/About.md")
   }
 
   /** The Computer row: what state the agent's computer is in, or that it has none. */
@@ -50,19 +101,6 @@ enum AgentLine {
     if agent.needsSignIn { return "needs sign-in" }
     if agent.status == .offline { return "asleep" }
     return "idle"
-  }
-
-  /** The line under the name: "Researcher · Codex" and, fainter, "asleep". An empty part is left out. */
-  static func profile(_ agent: Agent) -> (lead: String, state: String) {
-    let role = AgentShortList.does(agent)
-    let harness = agent.harness.trimmed.isEmpty ? nil : HarnessChoice.label(agent.harness)
-    return ([role, harness].compactMap { $0 }.joined(separator: " · "), state(agent))
-  }
-
-  /** The Routines row: how many are on. */
-  static func routines(_ routines: [Routine]) -> String {
-    let on = routines.filter { $0.enabled != false }.count
-    return on == 0 ? (routines.isEmpty ? "None" : "All off") : "\(on) on"
   }
 
   /** The Skills row. */

@@ -5,6 +5,7 @@ import http2 from "node:http2";
 import { parseMentions, type ClientEvent, type Message } from "@bubble-ai/core";
 import type { Hub } from "./hub.ts";
 import { PushRelay } from "./push-relay.ts";
+import { canSeeChannel, viewOf } from "./widget-snapshot.ts";
 
 /**
  * Push notifications to Bubble AI's iOS app through Apple's push service (APNs), so people hear about
@@ -39,9 +40,9 @@ export interface PushDevice {
 
 export interface PushPayload {
   /** `category` "CHECKBACK": an agent checking back; the phone offers a Reply action */
-  aps: { alert: { title: string; body: string }; sound?: string; badge?: number; "thread-id"?: string; category?: string };
+  aps: { alert: { title: string; body: string }; sound?: string; badge?: number; "thread-id"?: string; category?: string; "content-available"?: 1 };
   /** `replies`: the check-back's quick answers */
-  wisp: { kind: "message" | "approval" | "computer" | "test"; category: "dm" | "reply" | "mention" | "channel" | "approval" | "help" | "other"; channelId?: string; threadId?: string | null; approvalId?: string; computerId?: string; replies?: string[] };
+  wisp: { kind: "message" | "approval" | "computer" | "test"; category: "dm" | "reply" | "mention" | "channel" | "approval" | "help" | "other"; channelId?: string; threadId?: string | null; approvalId?: string; computerId?: string; replies?: string[]; widgets?: true };
 }
 
 /** What a send came back with: APNs' status and reason ("BadDeviceToken", "Unregistered"…). */
@@ -176,6 +177,8 @@ export class Apns {
       if (!m.body.trim() || m.author.id === "system") return [];
       // approval and "needs you" cards: their own events below push for them
       if (m.parts.some((p) => p.type === "approval" || p.type === "computer")) return [];
+      // what its voice said on a live call: they just heard it
+      if (m.author.kind === "agent" && m.parts.some((p) => p.type === "status" && p.text === "Voice message")) return [];
       const ch = store.channel(m.channelId);
       if (!ch) return [];
       const members = store.channelMembers(ch.id).filter((a) => a.kind === "user" && !(m.author.kind === "user" && a.id === m.author.id));
@@ -239,7 +242,9 @@ export class Apns {
     }
     const devices = all.filter((d) => d.platform !== "android");
     const cfg = devices.length ? this.config(workspaceId) : null;
-    const full = { ...payload, aps: { sound: "default", badge, ...payload.aps } };
+    // a phone with widgets refreshes them with it, by whichever way it's sent
+    const ridden = devices.length ? this.hub.widgets.ride(workspaceId, userId, payload) : payload;
+    const full = { ...ridden, aps: { sound: "default", badge, ...ridden.aps } };
     const body = JSON.stringify(full);
     for (const d of devices) {
       if (d.via === "relay") {
@@ -293,13 +298,20 @@ export class Apns {
     return { sent };
   }
 
-  private post(cfg: ApnsConfig, env: "production" | "sandbox", d: PushDevice, body: string, background = false) {
+  /** A Live Activity start, update or end, to the token ActivityKit gave for it (live-activities.ts). Null without an APNs key. */
+  async sendActivity(workspaceId: string, d: Pick<PushDevice, "token" | "bundleId" | "environment">, body: string, priority: 5 | 10): Promise<PushResult | null> {
+    const cfg = this.config(workspaceId);
+    if (!cfg) return null;
+    return this.post(cfg, d.environment ?? cfg.environment, d, body, false, { type: "liveactivity", topic: `${d.bundleId || cfg.topic}.push-type.liveactivity`, priority });
+  }
+
+  private post(cfg: ApnsConfig, env: "production" | "sandbox", d: Pick<PushDevice, "token" | "bundleId">, body: string, background = false, as?: { type: string; topic: string; priority: number }) {
     const headers = {
       authorization: `bearer ${this.providerToken(cfg)}`,
-      "apns-topic": d.bundleId || cfg.topic,
+      "apns-topic": as?.topic ?? (d.bundleId || cfg.topic),
       // a background push must be priority 5, or APNs refuses it
-      "apns-push-type": background ? "background" : "alert",
-      "apns-priority": background ? "5" : "10",
+      "apns-push-type": as?.type ?? (background ? "background" : "alert"),
+      "apns-priority": as ? String(as.priority) : background ? "5" : "10",
       "content-type": "application/json",
     };
     return this.transport(this.origin ?? ORIGINS[env], `/3/device/${d.token}`, headers, body);
@@ -334,12 +346,15 @@ export class Apns {
     return u?.preferredName || u?.name || "Someone";
   }
 
-  /** Unread across the chats the app lists (every channel, and your DMs), as the app's badge. */
+  /** Unread across the chats the app lists (every team you can open, and your DMs), as the app's badge. */
   private unread(userId: string, workspaceId: string) {
     const { store } = this.hub;
+    const role = store.role(workspaceId, userId);
+    if (!role) return 0;
+    const view = viewOf(this.hub, { userId, workspaceId, role, sessionHash: "" });
     const ids = store
       .channels(workspaceId)
-      .filter((ch) => ch.kind === "channel" || store.isMember(ch.id, { kind: "user", id: userId }))
+      .filter((ch) => canSeeChannel(view, ch) && (ch.kind === "channel" || view.memberOf.has(ch.id)))
       .map((ch) => ch.id);
     return Object.values(store.readState(userId, ids)).reduce((n, r) => n + r.unread, 0);
   }

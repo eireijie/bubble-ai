@@ -69,9 +69,10 @@ import {
   type TeamTemplate,
 } from "@bubble-ai/core";
 import { api, observeEvents } from "../api.ts";
+import { useOwnPassword } from "../components/ConfirmPassword.tsx";
 import { useStore } from "../store.ts";
 import { markFeature, setFeatures, useFeatures } from "../features.ts";
-import { go, href, SETTINGS_CLOSING, type MarketSection, type Route } from "../router.ts";
+import { go, goBack, href, SETTINGS_CLOSING, type MarketSection, type Route } from "../router.ts";
 import { useInPopup } from "../components/SettingsDialog.tsx";
 import { Button, Loader, Menu, cx } from "../components/ui.tsx";
 import { AppTile, Dlg, FactRow, Item, ItemHead, NeedDot, Panel, RemoveBtn, RemoveConfirm, Rows, TextBtn, Tile, matchWords, queryWords, sectionWord, type AddSection } from "../components/MarketParts.tsx";
@@ -85,7 +86,7 @@ import { CatalogIcon } from "../components/ShopParts.tsx";
 import { PickApps, noAppsPicked } from "../components/ConnectCard.tsx";
 import { ConnectorForm, registryCatalog } from "./ConnectorsView.tsx";
 import { AppPage, ConnectSignIn, type AppItem } from "./AppPages.tsx";
-import { SkillDetail, SkillEditor, SkillShare, StoreSkillDetail, skillOrigin, type Open } from "./SkillsView.tsx";
+import { whatItsFor, SkillDetail, SkillEditor, SkillShare, StoreSkillDetail, skillOrigin, type Open } from "./SkillsView.tsx";
 import { LAYER } from "../components/layers.ts";
 import { useTemplates } from "../team/Templates.tsx";
 import type { NodeInfo } from "./AgentSettings.tsx";
@@ -113,7 +114,7 @@ const BUILT_IN_SHELF: Record<CatalogConnector["category"], AppCategory> = {
 };
 
 /** Which section of the page an address opens at (the old Marketplace sections, #/connectors, #/skills). */
-const SECTION_OF: Record<MarketSection, AddSection | null> = { all: null, apps: "apps", skills: "skills", agents: null, teams: null, devices: "found", installed: "added" };
+const SECTION_OF: Record<MarketSection, AddSection | null> = { all: null, apps: "apps", skills: "skills", agents: null, teams: null, devices: "found", installed: "added", mods: null };
 
 /** Each item that changes the whole app (what were mods), as its tile: Apple is its own logo. */
 const FEATURE_ICON: Record<FeatureKey, (size: number) => ReactNode> = {
@@ -138,9 +139,9 @@ const SECTION_ITEMS: Record<Exclude<FeatureSection, "apple">, FeatureKey[]> = {
 
 /** Where an item lives once it's added, as rows on its page (Apple and Storage hold their settings on the page itself). */
 const FEATURE_ROWS: Partial<Record<FeatureKey, { label: string; value?: string; to?: Route }[]>> = {
-  background: [{ label: "Checks", value: "Each agent, under More" }],
-  routines: [{ label: "Routines", value: "Each agent's profile, under Routines" }],
-  teach: [{ label: "Teach", value: "A computer's menu, Teach a task" }],
+  background: [{ label: "Checks", value: "Each agent, under Notifications" }],
+  routines: [{ label: "Routines", value: "Each agent's profile, under Setup" }],
+  teach: [{ label: "Teach", value: "On an agent's computer, and under + in its chat" }],
   tasks: [{ label: "Tasks", to: { view: "tasks" } }],
   buddy: [{ label: "Where", value: "On your desktop" }],
   invite: [{ label: "People", to: { view: "settings", page: "people" } }],
@@ -504,6 +505,8 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
     if (routed && !d && appKey) go(listRoute);
     setLocal(d);
   };
+  /** An item's Back: what was opened here just closes; one with its own address goes to the page before it, wherever that was. */
+  const leaveDetail = () => (local ? setLocal(null) : goBack(listRoute));
 
   // --- skills ---
   const skillItems: SkillItem[] = useMemo(
@@ -549,11 +552,13 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
     else setForm({ entry: shelfConnector(d.nodeId, i), presetEnv: i.env });
   };
   /** Everything found that needs nothing more, brought in for every agent; what needs a key stays, with "Set up". */
+  const { withPassword, prompt } = useOwnPassword("Continue");
   async function bringAllIn() {
     const ready = pending.filter((p) => p.item.kind === "skill" || readyAsIs(p.item));
     if (!ready.length || !confirm(`Bring in ${shelfSummary(ready.map((p) => p.item))} for every agent?`)) return;
     setError(null);
     const failed: string[] = [];
+    let own: { ownPassword?: string } | null = {};
     for (let n = 0; n < ready.length; n++) {
       setBringing(`${n + 1} of ${ready.length}`);
       const { device: d, item: i } = ready[n];
@@ -562,7 +567,14 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
         else {
           const kind = i.transport === "http" ? "mcp-http" : "mcp-stdio";
           const catalogId = `device:${d.nodeId}:${i.harness}:${i.name}`;
-          await api("POST", "/api/connectors", kind === "mcp-http" ? { kind, name: i.name, url: i.url, catalogId, agentIds: [], allAgents: true } : { kind, name: i.name, command: i.command, args: i.args ?? [], env: i.env ?? {}, catalogId, agentIds: [], allAgents: true });
+          const app = kind === "mcp-http" ? { kind, name: i.name, url: i.url, catalogId, agentIds: [], allAgents: true } : { kind, name: i.name, command: i.command, args: i.args ?? [], env: i.env ?? {}, catalogId, agentIds: [], allAgents: true };
+          // asked once for all of them; closing the question leaves the ones that run a command where they are
+          if (kind === "mcp-stdio" && own === null) continue;
+          const added = await withPassword(async (given) => {
+            await api("POST", "/api/connectors", { ...app, ...own, ...given });
+            own = { ...own, ...given };
+          });
+          if (!added) own = null;
         }
       } catch (e) {
         failed.push(`${i.name}: ${(e as Error).message}`);
@@ -729,7 +741,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
     ...addedApps,
     ...(skills ?? [])
       .filter((s) => hit("added", s.name, s.description, skillOrigin(s), "skill"))
-      .map((s) => ({ key: `k:${s.id}`, tile: lineTile(skillTile(s, 20)), name: s.name, desc: s.description || skillOrigin(s), status: <Done word="Added" />, onOpen: () => setDetail({ kind: "skill", open: { skill: s }, icon: skillTile(s, 26) }) })),
+      .map((s) => ({ key: `k:${s.id}`, tile: lineTile(skillTile(s, 20)), name: s.name, desc: whatItsFor(s.description) || skillOrigin(s), status: <Done word="Added" />, onOpen: () => setDetail({ kind: "skill", open: { skill: s }, icon: skillTile(s, 26) }) })),
   ];
 
   const foundRows: RowDef[] = canEdit
@@ -804,7 +816,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
       key: s.key,
       tile: lineTile(s.icon),
       name: s.name,
-      desc: s.description || `From ${s.who}`,
+      desc: whatItsFor(s.description) || `From ${s.who}`,
       status: have ? <Done word="Added" /> : undefined,
       action:
         canEdit &&
@@ -1076,7 +1088,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
 
   const list = (
     <>
-      <div className="flex shrink-0 items-center gap-3 pl-[30px] pr-[22px] pt-6 max-md:pl-5 max-md:pr-3 max-md:pt-[max(1rem,env(safe-area-inset-top))]">
+      <div className="flex shrink-0 items-center gap-3 pl-[30px] pr-[22px] pt-4 max-md:pl-5 max-md:pr-3 max-md:pt-[max(1rem,env(safe-area-inset-top))]">
         <h1 className="min-w-0 flex-1 truncate text-[21px] font-semibold leading-7">Marketplace</h1>
         <button
           type="button"
@@ -1109,7 +1121,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
           <Search size={16} strokeWidth={1.8} aria-hidden className="shrink-0" />
           <input type="search" value={q} onChange={(e) => ((auto.current = false), setQ(e.target.value))} placeholder={templatesHere ? "Search apps, skills, agents and teams" : "Search apps and skills"} aria-label="Search the Marketplace" className="min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-muted md:text-[14.5px]" />
         </label>
-        <nav aria-label="Filter" className="-mx-[30px] mt-3.5 flex gap-[7px] overflow-x-auto px-[30px] pb-1 [scrollbar-width:none] max-md:-mx-5 max-md:px-5">
+        <nav aria-label="Filter" className="-mx-[30px] mt-2 flex gap-[7px] overflow-x-auto px-[30px] pb-1 [scrollbar-width:none] max-md:-mx-5 max-md:px-5">
           {MAIN_CHIPS.filter(([k]) => (k !== "agents" && k !== "teams") || templatesHere).map(([k, label]) => (
               <FilterChip key={k} on={!searching && chip === k} onClick={() => pickChip(k)}>
                 {label}
@@ -1239,7 +1251,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
       {detail || (routed && appKey) ? (
         <>
           <div className="flex shrink-0 items-center gap-3 px-[22px] pt-5 max-md:px-4 max-md:pt-[max(1rem,env(safe-area-inset-top))]">
-            <button type="button" className="grid size-[34px] place-items-center rounded-full text-ink outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/40" aria-label="Back to Marketplace" onClick={() => setDetail(null)}>
+            <button type="button" className="grid size-[34px] place-items-center rounded-full text-ink outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/40" aria-label="Back" onClick={leaveDetail}>
               <ChevronLeft size={20} aria-hidden />
             </button>
             <span className="flex-1" />
@@ -1256,6 +1268,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
         list
       )}
 
+      {prompt}
       {form && (
         <ConnectorForm
           entry={form.entry}
@@ -1391,7 +1404,7 @@ function FoundPage({ found, canEdit, busy, onBring }: { found: Pending; canEdit:
         )}
       </ItemHead>
       <Rows>
-        {item.description && <FactRow label="Does" value={item.description} wrap />}
+        {item.description && <details className="text-sm"><summary className="cursor-pointer px-4 py-3">{whatItsFor(item.description, 160)}</summary><p className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words px-4 pb-3 text-muted">{item.description}</p></details>}
         <FactRow label="Found at" value={item.path} wrap />
       </Rows>
     </div>

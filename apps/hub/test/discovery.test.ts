@@ -21,7 +21,7 @@ describe("Bubble AI LAN discovery", () => {
       const id = stableHubId(dir);
       expect(stableHubId(dir)).toBe(id);
       expect(publish).toHaveBeenCalledWith({ name: `Bubble AI-${id}`, type: "wisp", protocol: "tcp", port: 4747, txt: { v: "1", id, name: "Your Bubble AI", host: os.hostname() } });
-      name = "Yug's Bubble AI";
+      name = "Mia's Bubble AI";
       vi.advanceTimersByTime(4000);
       expect(published[0].stop).toHaveBeenCalledOnce();
       expect(published[0].destroyed).toBe(true);

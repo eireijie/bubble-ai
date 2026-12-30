@@ -1,0 +1,27 @@
+/* The signs round the floating bubble (BubbleSigns.tsx), laid over it and never taking the pointer. */
+.bub-sign-ring, .bub-sign-dot { position: absolute; pointer-events: none; }
+.bub-sign-ring { overflow: visible; fill: none; --sees: #7444d4; }
+[data-mode="dark"] .bub-sign-ring { --sees: #a98bf5; }
+/* the voice rings swell with whoever is talking */
+.bub-sign-ring.is-hear, .bub-sign-ring.is-speak { transform: scale(var(--swell, 1)); transition: transform 100ms ease-out; }
+
+.bub-sign-dot {
+  top: calc(-1 * var(--off)); right: calc(-1 * var(--off)); display: grid; place-items: center; border-radius: 50%;
+  /* an edge of the page's own colour and a soft shadow, so it reads over any wallpaper */
+  box-shadow: 0 0 0 var(--edge) var(--bub-ring-bg, var(--app)), 0 1px 4px var(--edge) rgb(0 0 0 / 0.25);
+}
+.bub-sign-dot.is-need { background: #ff9f0a; }
+.bub-sign-dot.is-rec { background: var(--st-problem); }
+/* work somewhere else: plain ink, since blue means acting on this computer */
+.bub-sign-dot.is-else { background: var(--ink); }
+.bub-sign-dot.is-pause, .bub-sign-dot.is-mic { background: var(--selected); }
+.bub-sign-dot.is-pause, .bub-sign-dot.at-left, .bub-sign-dot.at-right { top: auto; bottom: calc(-1 * var(--off)); }
+.bub-sign-dot.at-left { right: auto; left: calc(-1 * var(--off)); }
+.bub-sign-dot svg { width: 100%; height: 100%; }
+.bub-sign-dot path, .bub-sign-dot rect { fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; }
+/* grey and still: it only waits */
+.bub-sign-dot.is-mic path, .bub-sign-dot.is-mic rect { stroke: var(--muted); stroke-width: 1.7; }
+
+/* reduced motion: the rings hold still */
+@media (prefers-reduced-motion: reduce) { .bub-sign-ring { transform: none !important; transition: none !important; } }
+:root[data-motion="reduce"] .bub-sign-ring { transform: none !important; transition: none !important; }

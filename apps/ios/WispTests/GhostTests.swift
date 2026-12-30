@@ -74,7 +74,7 @@ final class GhostTests: XCTestCase {
     for shape in BubbleForm.allCases {
       XCTAssertFalse(shape.parts.isEmpty)
       for part in shape.parts {
-        let box = BubblePainter.path(CGRect(x: 0, y: 0, width: 100 * part.rect.width, height: 100 * part.rect.height), part.radii).boundingRect
+        let box = BubbleForm.path(CGRect(x: 0, y: 0, width: 100 * part.rect.width, height: 100 * part.rect.height), part.radii).boundingRect
         XCTAssertTrue(box.width > 0 && box.width <= 100.5 && box.height <= 100.5, "\(shape)")
       }
     }

@@ -3,7 +3,7 @@ import { AudioLines, Bell, Building2, CornerDownLeft, FileText, FolderPlus, LogO
 import { resolveFeatures, type Agent, type Channel, type Message } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { useInboxCount, useStore, useTeams, type ChannelInfo } from "../store.ts";
-import { go, href, parseRoute } from "../router.ts";
+import { go, href, mayLeave, parseRoute } from "../router.ts";
 import { openDm } from "../openDm.ts";
 import { useFeatures } from "../features.ts";
 import { logout } from "../logout.ts";
@@ -70,6 +70,9 @@ export function cleanPreview(text: string, max = 140): string {
     .join("\n");
   let t = kept
     .replace(/<[^>]+>/g, " ")
+    // a source, "[[1]](https://…)", then a note's name, "[[House rules]]" (as a chat reads them)
+    .replace(/\[\[([^[\]\n]{1,500})\]\]\((?=[^\s()]*[:/])(?:[^\s()]|\([^\s()]*\))+\)/g, "[$1]")
+    .replace(/(?<![\\\p{L}\p{N}_)\]])\[\[(?![\s"'$-]|[\d\s.,]*\])(?:[^[\]|\n]{0,500}\|)?([^[\]|\n]{1,500})\]\]/gu, "$1")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/^\s{0,3}#{1,6}\s+/gm, "")
@@ -143,7 +146,7 @@ export function CommandPalette() {
         setOpen(!useStore.getState().paletteOpen);
         return;
       }
-      // ⌘1 Computers, ⌘2 Memory, ⌘3 Marketplace, ⌘4 Tasks, ⌘5 Code (the Go menu's order), ⌘, the Profile
+      // ⌘1 Computers, ⌘2 Memory, ⌘3 Marketplace, ⌘4 Tasks, ⌘5 Code (the Go menu's order), ⌘, your settings
       const state = useStore.getState();
       const on = resolveFeatures(state.me?.features ?? null);
       const flags = { guest: state.me?.role === "guest", tasks: !!on.tasks, code: !!on.code };
@@ -192,6 +195,7 @@ function SignOutDialog({ onClose }: { onClose: () => void }) {
           className="h-12"
           disabled={busy}
           onClick={() => {
+            if (!mayLeave("#/")) return;
             setBusy(true);
             void logout();
           }}

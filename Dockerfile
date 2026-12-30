@@ -23,6 +23,8 @@ WORKDIR /app
 # the docker client for agents' computers (docker/cloud-init.yaml gives it the server's Docker).
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates python3 curl docker.io && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app /app
+# `docker compose exec <the hub> bubble-ai reset-password` and the other commands
+RUN ln -s /app/bin/bubble-ai.mjs /usr/local/bin/bubble-ai
 # A separate default lets old compose files still override WARREN_DATA_DIR.
 ENV NODE_ENV=production \
     BUBBLE_DEFAULT_DATA_DIR=/data \

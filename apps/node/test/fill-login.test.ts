@@ -45,7 +45,7 @@ const exited = (c: ChildProcess) => c.exitCode !== null || c.signalCode !== null
  * answers there. Chrome writes the port it got to DevToolsActivePort in its profile folder.
  */
 async function startChrome(): Promise<string> {
-  const child = spawn(CHROME!, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "about:blank"], { stdio: "ignore", detached: true });
+  const child = spawn(CHROME!, ["--headless=new", "--disable-gpu", "--use-mock-keychain", "--password-store=basic", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "about:blank"], { stdio: "ignore", detached: true });
   chrome = child;
   let failed: Error | undefined;
   child.once("error", (err) => (failed = err));

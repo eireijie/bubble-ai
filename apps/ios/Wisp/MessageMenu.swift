@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 import UIKit
 
@@ -25,6 +26,9 @@ import UIKit
   /** a thread to open (the menu's "Reply in thread") */
   var thread: ThreadRef?
   var failure: String?
+  /** what a tapped link in a message led to: a file or note in Bubble AI, or an attached file */
+  var opened: LinkedPlace?
+  var preview: URL?
 
   func setPinned(_ message: Message, _ pinned: Bool, store: Store) {
     Task {
@@ -73,6 +77,8 @@ private struct MessageActionsHost: ViewModifier {
         Button("OK") {}
       } message: { Text(actions.failure ?? "") }
       .navigationDestination(item: $actions.thread) { ThreadView(ref: $0) }
+      .navigationDestination(item: $actions.opened) { LinkedPlaceView(place: $0) }
+      .quickLookPreview($actions.preview)
   }
 }
 

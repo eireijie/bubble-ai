@@ -10,8 +10,10 @@ export interface CallPrefs {
   showActivity: boolean;
   /** show what you both say under the call bar; off, the words still land in the chat as messages */
   showTranscript: boolean;
+  /** say something fitting at once when it has to look or do something (opening.ts) */
+  opening: boolean;
 }
-export const DEFAULT_CALL_PREFS: CallPrefs = { speed: 1, language: "", showActivity: true, showTranscript: false };
+export const DEFAULT_CALL_PREFS: CallPrefs = { speed: 1, language: "", showActivity: true, showTranscript: false, opening: true };
 export const SPEEDS = [0.8, 1, 1.25, 1.5];
 /** The languages a call can listen for; "" follows the browser (Auto-detect). */
 export const LANGUAGES: [string, string][] = [["", "Auto-detect"], ["en-US", "English (US)"], ["en-GB", "English (UK)"], ["es-ES", "Spanish"], ["fr-FR", "French"], ["de-DE", "German"], ["it-IT", "Italian"], ["pt-BR", "Portuguese"], ["ja-JP", "Japanese"], ["ko-KR", "Korean"], ["zh-CN", "Chinese"], ["hi-IN", "Hindi"]];
@@ -28,6 +30,7 @@ export function callPrefs(): CallPrefs {
       language: typeof raw.language === "string" ? raw.language : "",
       showActivity: raw.showActivity !== false,
       showTranscript: raw.showTranscript === true,
+      opening: raw.opening !== false,
     };
   } catch { cache = { ...DEFAULT_CALL_PREFS }; }
   return cache;

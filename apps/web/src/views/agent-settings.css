@@ -1,0 +1,139 @@
+/*
+ * An agent's profile (440px beside the chat, a page on phones), at the sizes of the board "A. Three tabs"
+ * (2026-12-28). Rows, cards, switches and pills are the kit's; this is what's around them.
+ * Nothing here moves but the tabs' pages under a swipe.
+ */
+
+/* ---------- the panel ---------- */
+aside.profile-side { width: clamp(360px, 34.4vw, 440px); animation: none; }
+aside.profile-side[data-closing] { display: none; }
+aside.profile-side > .profile-side-inner { width: calc(clamp(360px, 34.4vw, 440px) - 1px); }
+
+.ap { display: flex; flex: 1; flex-direction: column; min-height: 0; color: var(--ink); }
+.ap-head { position: relative; display: flex; flex: none; flex-direction: column; align-items: center; padding: 20px 18px 16px; text-align: center; }
+.ap-close { position: absolute; top: 18px; left: 18px; }
+.ap-face { display: grid; place-items: center; width: 84px; height: 84px; padding: 0; border: 0; border-radius: 50%; background: none; outline: none; }
+button.ap-face { cursor: pointer; }
+.ap-face:focus-visible { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--ring); }
+.ap-head h2 { max-width: 100%; margin: 9px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 23px; line-height: 29px; font-weight: 700; }
+.ap-app { margin: 0; font-size: 13.5px; line-height: 19px; color: var(--muted); }
+.ap-why, .ap-held { margin: 6px 0 0; font-size: 13px; line-height: 18px; text-wrap: balance; }
+.ap-why { color: var(--st-needs); }
+.ap-held { color: var(--muted); }
+.ap-why a { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.ap-do { display: flex; gap: 14px; padding-top: 14px; }
+.ap-count { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; box-sizing: border-box; padding: 0 5px; border-radius: 9px; background: var(--wisp); color: var(--wisp-ink, var(--panel)); font-size: 11.5px; line-height: 18px; font-weight: 700; text-align: center; pointer-events: none; }
+
+/* ---------- the tabs (ProfileTabs.tsx) ---------- */
+.pt { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.pt[hidden] { display: none; }
+.pt-names { display: flex; flex: none; gap: 3px; margin: 0 18px 12px; padding: 3px; border-radius: 12px; background: var(--kit-card); }
+.pt-names > button { flex: 1; min-width: 0; height: 30px; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--muted); font-size: 13.5px; line-height: 1; font-weight: 600; outline: none; cursor: pointer; transition: none; }
+.pt-names > button:hover { color: var(--ink); }
+.pt-names > button[aria-selected="true"] { background: var(--kit-thumb); color: var(--ink); }
+.pt-names > button:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+.pt-pages::-webkit-scrollbar { display: none; }
+.pt-pages { display: flex; flex: 1; min-height: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.pt-page { flex: none; width: 100%; height: 100%; box-sizing: border-box; padding: 4px 18px 28px; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; scroll-snap-align: start; scroll-snap-stop: always; }
+
+/* ---------- a page inside a tab: its name in the middle, Back at one side ---------- */
+.as-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; height: 66px; padding: 0 18px; }
+.as-top h1 { flex: 1; min-width: 0; margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.as-body { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 18px 28px; }
+.as-body[hidden] { display: none; }
+/* the app itself, in its pop-up */
+.ap.is-pop .as-top { padding: 0 66px 0 24px; }
+.ap.is-pop .as-top h1 { font-size: 18px; line-height: 26px; font-weight: 650; text-align: left; }
+.ap.is-pop .as-body { padding: 0 24px 24px; }
+.as-page[hidden] { display: none; }
+.as-body.is-app { display: flex; flex-direction: column; }
+.as-body.is-app > .as-page:not([hidden]) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.as-group + .as-group, .as-note + .as-group { margin-top: 18px; }
+.as-group:has(> .as-group-head):not(:first-child) { margin-top: 22px; }
+.as-group:has(> .kit-card:empty) { display: none; }
+.as-group:has(> .kit-card:empty):first-child + .as-group { margin-top: 0; }
+.as-group-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 16px 7px; }
+.as-group-head > .kit-label { padding: 0; }
+.as-group-end { font-size: 13px; line-height: 18px; color: var(--muted); }
+.as-note { margin: 10px 2px 0; font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.as-end { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex: none; max-width: 62%; min-width: 0; }
+
+.as-swatch { display: block; width: 14px; height: 14px; border-radius: 50%; }
+
+/* its files, as tiles */
+.as-tile { min-width: 0; padding: 10px; border: 0; border-radius: 13px; background: var(--raised); color: var(--ink); text-align: left; outline: none; cursor: pointer; }
+.as-tile:hover { background: var(--selected); }
+.as-tile:focus-visible { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--ring); }
+.as-more { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); outline: none; cursor: pointer; }
+.as-more:hover { background: var(--selected); color: var(--ink); }
+.as-more:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+.as-link { padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 13px; line-height: 18px; text-decoration: underline; text-underline-offset: 2px; outline: none; cursor: pointer; }
+.as-link:hover { color: var(--ink); }
+.as-link:focus-visible { border-radius: 4px; box-shadow: 0 0 0 2px var(--ring); }
+
+/* the control at a row's end */
+.as-select { height: 32px; max-width: 220px; min-width: 0; padding: 0 28px 0 12px; border: 0; border-radius: 9px; background: var(--kit-well) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238c8c8c' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center; color: var(--ink); font: inherit; font-size: 13.5px; text-overflow: ellipsis; appearance: none; outline: none; cursor: pointer; }
+.as-select:disabled { opacity: 0.5; cursor: default; }
+input.as-select { padding: 0 12px; background-image: none; cursor: text; }
+.as-field { display: inline-flex; align-items: center; height: 34px; padding: 0 10px; border-radius: 9px; background: var(--kit-well); font-size: 14px; }
+.as-field input { width: 130px; height: 100%; padding: 0 0 0 2px; border: 0; background: transparent; color: var(--ink); font: inherit; outline: none; }
+.as-well { width: clamp(150px, 13.5vw, 200px); height: 34px; padding: 0 12px; border: 0; border-radius: 9px; background: var(--kit-well); color: var(--ink); font: inherit; font-size: 14px; outline: none; }
+.as-well::placeholder { color: var(--faint); }
+.as-select:focus-visible, .as-well:focus-visible, .as-field:focus-within { box-shadow: 0 0 0 2px var(--ring); }
+.as-text { display: block; width: 100%; padding: 14px 16px; border: 0; border-radius: 14px; background: var(--kit-card); color: var(--ink); font-size: 14px; line-height: 21px; resize: vertical; outline: none; }
+.as-text.is-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 20px; }
+.as-text::placeholder { color: var(--faint); }
+.as-text:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+.as-pick { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 20px 16px; border-radius: 14px; background: var(--kit-card); --sw-gap: var(--kit-card); }
+.as-blocked > span > span:first-child { color: var(--faint); }
+.as-bar { height: 4px; border-radius: 99px; background: var(--kit-off); overflow: hidden; }
+.as-bar > span { display: block; height: 100%; border-radius: 99px; }
+.as-wide { padding: 0 16px 14px; }
+/* the app itself, in a terminal: always dark, whatever the theme */
+.as-term { flex: 1; min-height: 320px; display: flex; flex-direction: column; overflow: hidden; border-radius: 14px; background: #0d0d0d; box-shadow: inset 0 0 0 1px var(--line); }
+/* a page that saves: its bar sits at the bottom of the panel, edge to edge */
+.as-body .m-savebar { margin-inline: -18px; padding-inline: 18px; bottom: -28px; }
+
+/* a short window keeps room for the page: everything over the tabs is smaller */
+@media (max-height: 640px) and (min-width: 768px) {
+  .ap-head { padding: 14px 18px 12px; }
+  .ap-face { zoom: 0.6; }
+  .ap-head h2 { margin-top: 4px; font-size: 19px; line-height: 24px; }
+  .ap-do { padding-top: 8px; }
+  .ap-do .kit-round { --kit-round: 36px !important; }
+}
+
+@media (max-width: 767px) {
+  .ap-head { padding: max(12px, env(safe-area-inset-top)) 16px 16px; }
+  .ap-close { top: max(12px, env(safe-area-inset-top)); left: 16px; }
+  .ap-face { width: 92px; height: 92px; }
+  .ap-head h2 { font-size: 26px; line-height: 32px; }
+  .ap-app { font-size: 15px; }
+  .ap-why, .ap-held { font-size: 14px; line-height: 19px; }
+  .ap-why a { display: inline-block; padding: 8px 0; }
+  .ap-do { gap: 16px; }
+  .ap-do .kit-round { width: 52px; height: 52px; }
+  .pt-names { margin: 0 16px 12px; }
+  .pt-names > button { height: 44px; font-size: 15.5px; }
+  .pt-page { padding: 4px 16px max(28px, env(safe-area-inset-bottom)); }
+  .as-top { height: auto; min-height: 60px; padding: max(8px, env(safe-area-inset-top)) 16px 8px; }
+  .as-top h1 { font-size: 17px; }
+  /* no close button here, so the name stays in the middle */
+  .as-top::after { content: ""; flex: none; width: 44px; }
+  .as-body { padding: 6px 16px max(24px, env(safe-area-inset-bottom)); }
+  .as-more { width: 44px; height: 44px; }
+  .as-link { min-height: 44px; font-size: 14px; }
+  .as-select { height: 44px; max-width: 46vw; font-size: 16px; }
+  .as-field { height: 44px; font-size: 16px; }
+  .as-field input { width: 30vw; }
+  .as-well { width: 46vw; height: 44px; font-size: 16px; }
+  .as-text, .as-text.is-code { font-size: 16px; line-height: 23px; }
+  /* everything pressed is at least 44px, in the pieces other pages share too (the voice list, routines) */
+  .ap .kit-seg > button { height: 44px; }
+  .ap .r11-sw { width: 44px; height: 44px; }
+  .ap .btn { height: 44px; }
+  .ap select { min-height: 44px; }
+  .ap [aria-label="Calls"] > label, .ap [aria-controls="all-voices"] { min-height: 44px; }
+  .ap [aria-label="Calls"] input[type="checkbox"] { width: 24px; height: 24px; }
+  .as-body .m-savebar { margin-inline: -16px; padding-inline: 16px; }
+}

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src data:" />
+<title>Point and Chat</title>
+<style>
+  /* drawn over the screen, so the same in light and dark */
+  :root { --violet: #a98bf5; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webkit-user-select: none; }
+  /* the faintest paint everywhere: a wholly clear pixel would let clicks through to the app underneath */
+  html { background: rgb(0 0 0 / 0.004); }
+  body { cursor: crosshair; font: 13px/18px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  body.private { cursor: not-allowed; }
+  /* the picture of the screen, exactly where the screen was; then everything but what's outlined or picked is dimmed */
+  #still, #veil { position: fixed; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
+  #shade { fill: rgb(0 0 0 / 0.32); }
+  /* behind a message box the screen is dimmed less, as the Picked board draws it */
+  body.quiet #shade { fill: rgb(0 0 0 / 0.2); }
+  #lines { fill: none; stroke: var(--violet); }
+  #tag { position: fixed; z-index: 2; max-width: 360px; height: 22px; padding: 0 9px; border-radius: 99px; background: rgb(20 20 22 / 0.9); color: #fff; font-size: 12px; line-height: 22px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+  .mark { position: fixed; z-index: 5; width: 22px; height: 22px; border-radius: 50%; background: #7d59dd; color: #fff; font-size: 12px; line-height: 22px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; box-shadow: 0 0 0 2px #fff, 0 2px 8px rgb(0 0 0 / 0.35); pointer-events: none; }
+  #pills { position: fixed; z-index: 4; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+  .pill { display: flex; align-items: center; gap: 10px; height: 36px; max-width: calc(100vw - 24px); margin: 0; padding: 0 5px 0 16px; border: 0; border-radius: 99px; background: rgb(20 20 22 / 0.9); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1), 0 6px 24px rgb(0 0 0 / 0.35); color: #f4f4f5; font: inherit; font-weight: 500; white-space: nowrap; pointer-events: auto; }
+  .pill kbd, #esc { flex: none; display: grid; place-items: center; height: 26px; margin: 0; padding: 0 9px; border: 0; border-radius: 99px; background: rgb(255 255 255 / 0.14); color: #f4f4f5; font: inherit; font-size: 12px; line-height: 26px; }
+  #hint { cursor: default; }
+  #who { flex: none; display: flex; align-items: center; gap: 7px; height: 26px; margin: 0 0 0 -11px; padding: 0 4px 0 10px; border: 0; border-radius: 99px; background: rgb(255 255 255 / 0.14); color: #f4f4f5; font: inherit; cursor: pointer; }
+  #who:hover { background: rgb(255 255 255 / 0.22); }
+  #who:has(> kbd[hidden]) { padding-right: 11px; cursor: default; }
+  #who-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+  #who-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+  #who kbd { height: 18px; padding: 0 7px; font-size: 11px; line-height: 18px; }
+  #done { flex: none; height: 26px; margin: 0; padding: 0 12px; border: 0; border-radius: 99px; background: #f2f2f2; color: #121212; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  #done:hover { background: #fff; }
+  #done:not([hidden]) + #esc { margin-left: -4px; }
+  #esc { cursor: pointer; }
+  #esc:hover { background: rgb(255 255 255 / 0.22); }
+  #offer { cursor: pointer; }
+  #offer:hover { background: rgb(38 38 42 / 0.95); }
+  #offer:has(> kbd[hidden]) { padding-right: 16px; }
+  #offer-text { overflow: hidden; text-overflow: ellipsis; }
+  /* the Return key cap's arrow (lucide corner-down-left) */
+  .return { display: block; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  /* never seen: it has the keys, so typing (and an input method) starts there; its place is where choices show */
+  #keys { position: fixed; left: 50%; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; opacity: 0; resize: none; overflow: hidden; pointer-events: none; user-select: text; -webkit-user-select: text; }
+  .sr { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<img id="still" alt="" />
+<svg id="veil" aria-hidden="true">
+  <mask id="holes" maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
+    <rect width="100%" height="100%" fill="#fff" />
+    <g id="cuts" fill="#000"></g>
+  </mask>
+  <rect id="shade" width="100%" height="100%" mask="url(#holes)" />
+  <g id="lines"></g>
+</svg>
+<div id="tag" hidden></div>
+<div id="marks" aria-hidden="true"></div>
+<div id="pills">
+  <div id="hint" class="pill" role="group" aria-label="Point and Chat" hidden>
+    <button type="button" id="who" tabindex="-1" aria-keyshortcuts="Tab" hidden><span id="who-dot" aria-hidden="true"></span><span id="who-name"></span><kbd id="who-key" aria-hidden="true">Tab</kbd></button>
+    <span role="status">Click or drag to pick</span>
+    <button type="button" id="done" tabindex="-1" aria-keyshortcuts="Enter" hidden>Done</button>
+    <button type="button" id="esc" tabindex="-1" aria-label="Cancel" aria-keyshortcuts="Escape">Esc</button>
+  </div>
+  <button type="button" id="offer" class="pill" tabindex="-1" hidden><span id="offer-text"></span><kbd id="offer-key" aria-hidden="true"><svg class="return" viewBox="0 0 24 24"><path d="M20 4v7a4 4 0 0 1-4 4H4" /><path d="m9 10-5 5 5 5" /></svg></kbd></button>
+</div>
+<textarea id="keys" aria-label="Type a message" rows="1" maxlength="2000" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+<p id="said" class="sr" aria-live="polite"></p>
+<script src="point-and-chat.js"></script>
+</body>
+</html>

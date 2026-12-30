@@ -17,6 +17,16 @@ final class ComputersHomeTests: XCTestCase {
     var working = try computer()
     working.activity = Computer.Activity(agentId: "a1", text: "Opened Chrome", at: Wire.now())
     XCTAssertEqual(store.state(of: working).label, "Working")
+    // an agent Bubble AI follows says when it stops: finished is finished, however recent its last step
+    let agent = { (status: String, harness: String) in
+      try Wire.decoder.decode(Agent.self, from: Data(#"{"id":"a1","workspaceId":"w","handle":"scout","name":"Scout","harness":"\#(harness)","instructions":"","status":"\#(status)","createdAt":"2026-10-25T10:00:00Z"}"#.utf8))
+    }
+    store.agents = [try agent("busy", "claude-code")]
+    XCTAssertEqual(store.state(of: working).label, "Working")
+    store.agents = [try agent("online", "claude-code")]
+    XCTAssertEqual(store.state(of: working).label, "Ready")
+    store.agents = [try agent("online", "custom")]
+    XCTAssertEqual(store.state(of: working).label, "Working")
     var c = try computer()
     c.online = false
     XCTAssertEqual(store.state(of: c).label, "Offline")

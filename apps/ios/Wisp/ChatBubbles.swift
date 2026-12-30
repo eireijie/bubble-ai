@@ -133,33 +133,13 @@ struct QuoteBlock: View {
   }
 }
 
-extension View {
-  /** Over a background the small time text sits on a solid capsule, the agent bubbles' own glass, so a bright photo can't wash it out. */
-  @ViewBuilder func wallPill(_ on: Bool) -> some View {
-    if on {
-      padding(.horizontal, 8).padding(.vertical, 2)
-        .background {
-          ZStack {
-            Capsule().fill(.ultraThinMaterial)
-            Capsule().fill(Color(light: 0xFFFFFF, lightAlpha: 0.92, dark: 0x1B1B1B, darkAlpha: 0.86))
-            Capsule().stroke(Color(light: 0x000000, lightAlpha: 0, dark: 0xFFFFFF, darkAlpha: 0.06), lineWidth: 1)
-          }
-        }
-    } else {
-      self
-    }
-  }
-}
-
 /** "Today 9:30 PM" between messages that are far apart. */
 struct TimeDivider: View {
   var date: Date
-  @Environment(\.hasWall) private var hasWall
   var body: some View {
     Text(ChatFormat.stamp(date))
       .font(.system(size: 13))
-      .foregroundStyle(hasWall ? Palette.muted : Palette.faint)
-      .wallPill(hasWall)
+      .wallLabel(Palette.muted)
       .frame(maxWidth: .infinity)
       .padding(.vertical, 12)
   }
@@ -175,7 +155,7 @@ struct ChatDivider: View {
   var onContinue: (() -> Void)?
   @State private var open = false
   @ReduceMotion private var reduceMotion
-  @Environment(\.hasWall) private var hasWall
+  @Environment(\.whiteLabels) private var white
 
   var body: some View {
     let label = ChatFormat.stamp(date)
@@ -184,9 +164,9 @@ struct ChatDivider: View {
         withAnimation(Motion.pick(Motion.pop, reduceMotion)) { open.toggle() }
       } label: {
         HStack(spacing: 10) {
-          if hasWall { Spacer(minLength: 0) } else { Rectangle().fill(Palette.hairline).frame(height: 1) }
-          Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(open ? Palette.text : Palette.muted).fixedSize().wallPill(hasWall)
-          if hasWall { Spacer(minLength: 0) } else { Rectangle().fill(Palette.hairline).frame(height: 1) }
+          if white { Spacer(minLength: 0) } else { Rectangle().fill(Palette.hairline).frame(height: 1) }
+          Text(label).font(.system(size: 12, weight: .medium)).wallLabel(open ? Palette.text : Palette.muted).fixedSize()
+          if white { Spacer(minLength: 0) } else { Rectangle().fill(Palette.hairline).frame(height: 1) }
         }
         .padding(.horizontal, 20)
         .padding(.top, 14).padding(.bottom, 8)
@@ -272,6 +252,7 @@ struct StreamingRow: View {
       VStack(alignment: .leading, spacing: 3) {
         if !home { Text(store.agent(run.agentId)?.name ?? "Agent").font(.system(size: 12)).foregroundStyle(Palette.faint).padding(.leading, 14) }
         Bubble(side: .theirs, tail: true) { MarkdownText(run.text, live: true) }
+          .modifier(MessageLinks(channelId: run.channelId, author: Actor(kind: .agent, id: run.agentId)))
       }
       // as in MessageRow: measured once, not at three widths
       .padding(.trailing, 44)

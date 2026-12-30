@@ -24,6 +24,7 @@ export const MAIN_CHIPS: readonly [string, string][] = [
 ];
 /** The rest, under More: This computer (a section) and the app topics. */
 export const MORE_CHIPS: readonly [string, string][] = [
+  ["mods", "Community mods"],
   ["devices", "This computer"],
   ["productivity", "Productivity"],
   ["communication", "Communication"],

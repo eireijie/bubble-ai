@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { FileText, Plus, Search, Send, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { FileText, Plus, Search, X } from "lucide-react";
 import { api } from "../../api.ts";
+import { toBody } from "../../overlays.ts";
 import { useStore } from "../../store.ts";
+import { fileName } from "./graphLayout.ts";
 import { cx, timeAgo } from "../../components/ui.tsx";
 import { type Hit, type NoteMeta } from "./Sidebar.tsx";
 import { whoIs, useFolderLabel, folderSteps } from "./parts.tsx";
@@ -9,7 +11,7 @@ import { changeDays } from "./logic.ts";
 import { type Change } from "../MemoryHome.tsx";
 import { handoffParty, matchesNote, parseQuery, plainSnippet } from "./vaultLogic.ts";
 
-/** Where a note lives, in words: "Shared / projects", "Scout's notes". */
+/** Where a note lives, in words: "Shared / projects", "Scout". */
 export function useWhere() {
   const label = useFolderLabel();
   return (p: string) => {
@@ -23,17 +25,8 @@ function hitHtml(s: string) {
   return esc.replace(/\*\*(.+?)\*\*/g, '<mark class="rounded-[3px] bg-accent-soft px-0.5 text-ink">$1</mark>');
 }
 
-export function PaneHead({ title, children }: { title: string; children?: ReactNode }) {
-  return (
-    <div className={cx("flex h-11 shrink-0 items-center gap-0.5 pl-3.5 pr-2", !children && "max-md:hidden")}>
-      <h2 className="flex-1 truncate text-[13px] font-semibold max-md:sr-only">{title}</h2>
-      {children}
-    </div>
-  );
-}
-
-/** Search across memory, with Obsidian's terms: tag:, path:, file: and "exact words". */
-export function SearchPane({ notes, query, setQuery, onOpen }: { notes: NoteMeta[]; query: string; setQuery: (q: string) => void; onOpen: (p: string, fresh: boolean) => void }) {
+/** Search across every note, with Obsidian's terms: tag:, path:, file: and "exact words". `onFound` hears which notes matched (null: no search on). */
+export function SearchPane({ notes, query, setQuery, onOpen, onFound }: { notes: NoteMeta[]; query: string; setQuery: (q: string) => void; onOpen: (p: string, fresh: boolean) => void; onFound?: (paths: string[] | null) => void }) {
   const [hits, setHits] = useState<Hit[] | null>(null);
   const where = useWhere();
   const input = useRef<HTMLInputElement>(null);
@@ -59,17 +52,18 @@ export function SearchPane({ notes, query, setQuery, onOpen }: { notes: NoteMeta
       clearTimeout(t);
     };
   }, [query, notes]);
+  useEffect(() => onFound?.(hits ? hits.map((h) => h.path) : null), [hits]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onFound?.(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   const tips = ["tag:#project", "path:shared/", "file:plan", '"exact words"'];
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PaneHead title="Search" />
-      <div className="px-2.5 pb-2">
-        <label className="flex h-8 max-md:h-11 items-center gap-2 rounded-[8px] bg-chip px-2.5 text-[13px] max-md:text-[16px]">
-          <Search size={14} className="shrink-0 text-muted" />
-          <input ref={input} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search memory" aria-label="Search memory" className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-faint" />
+      <div className="px-0.5 pb-2 max-md:px-4">
+        <label className="vault-find">
+          <Search size={15} strokeWidth={1.8} className="shrink-0" aria-hidden />
+          <input ref={input} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search every note" aria-label="Search every note" />
           {query && (
-            <button onClick={() => setQuery("")} aria-label="Clear" className="text-muted hover:text-ink">
-              <X size={13} />
+            <button type="button" onClick={() => setQuery("")} aria-label="Clear" className="-mr-1.5 grid size-6 shrink-0 place-items-center rounded-full outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ring max-md:size-11">
+              <X size={14} aria-hidden />
             </button>
           )}
         </label>
@@ -77,10 +71,9 @@ export function SearchPane({ notes, query, setQuery, onOpen }: { notes: NoteMeta
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
         {!query.trim() ? (
           <div className="px-2 pt-1 text-[12px] text-muted">
-            <p className="mb-2">Narrow it down with:</p>
             <div className="flex flex-wrap gap-1.5">
               {tips.map((t) => (
-                <button key={t} onClick={() => setQuery(t.replace(/#project|plan|exact words|shared\//, (m) => (m === "shared/" ? "shared/" : "")))} className="h-6 rounded-[6px] bg-chip px-2 font-mono text-[11.5px] text-ink/80 hover:bg-line2">
+                <button key={t} onClick={() => setQuery(t.replace(/#project|plan|exact words|shared\//, (m) => (m === "shared/" ? "shared/" : "")))} className="h-6 rounded-[6px] bg-chip px-2 font-mono max-md:h-11 text-[11.5px] text-ink/80 hover:bg-line2">
                   {t}
                 </button>
               ))}
@@ -93,7 +86,7 @@ export function SearchPane({ notes, query, setQuery, onOpen }: { notes: NoteMeta
             </p>
             {hits.map((h) => (
               <button key={h.path} onClick={(e) => onOpen(h.path, e.metaKey || e.ctrlKey)} className="block w-full rounded-[6px] px-2 py-1.5 text-left hover:bg-hover">
-                <div className="truncate text-[13px] font-medium">{h.title}</div>
+                <div className="truncate text-[13.5px] font-medium">{fileName(h.path)}</div>
                 <div className="truncate text-[11px] text-faint">{where(h.path)}</div>
                 {h.snippet && <div className="mt-0.5 line-clamp-2 text-[12px] leading-[17px] text-muted" dangerouslySetInnerHTML={{ __html: hitHtml(h.snippet) }} />}
               </button>
@@ -134,7 +127,6 @@ export function HandoffsPane({ active, onOpen }: { active: string | null; onOpen
   const chip = "h-7 rounded-[6px] px-2.5 text-[12px] text-muted hover:text-ink aria-pressed:bg-chip aria-pressed:text-ink";
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PaneHead title="Handoffs" />
       <div className="flex gap-1 px-2.5 pb-2">
         <button className={chip} aria-pressed={filter === "open"} onClick={() => setFilter("open")}>
           Not read {list ? list.filter(open).length : ""}
@@ -182,7 +174,6 @@ export function TagsPane({ notes, onTag }: { notes: NoteMeta[]; onTag: (t: strin
   }, [notes]);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PaneHead title="Tags" />
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
         {!tags.length && <p className="px-2 text-[13px] text-muted">No tags yet. Write #tag in a note.</p>}
         {tags.map(([t, n]) => (
@@ -203,7 +194,6 @@ export function RecentPane({ changes, onOpen }: { changes: Change[] | null; onOp
   const days = useMemo(() => changeDays(changes ?? []), [changes]);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PaneHead title="Recent changes" />
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
         {changes && !changes.length && <p className="px-2 text-[13px] text-muted">Nothing changed yet.</p>}
         {days.map((d) => (
@@ -215,7 +205,7 @@ export function RecentPane({ changes, onOpen }: { changes: Change[] | null; onOp
                 <button key={c.hash + f.path} disabled={f.change === "deleted"} onClick={(e) => onOpen(f.path, e.metaKey || e.ctrlKey)} className="flex w-full items-center gap-2 rounded-[6px] px-2 py-1.5 text-left hover:bg-hover disabled:opacity-50">
                   {w.avatar}
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13px]">{f.path.split("/").pop()!.replace(/\.md$/i, "")}</span>
+                    <span className="block truncate text-[13px]">{fileName(f.path)}</span>
                     <span className="block truncate text-[11px] text-faint">
                       {w.name} · {f.change} · {timeAgo(c.date)}
                     </span>
@@ -230,8 +220,8 @@ export function RecentPane({ changes, onOpen }: { changes: Change[] | null; onOp
   );
 }
 
-/** ⌘O: find a note by name (or its text), open it, or make it. */
-export function Switcher({ notes, onOpen, onCreate, onClose }: { notes: NoteMeta[]; onOpen: (p: string, fresh: boolean) => void; onCreate?: (name: string) => void; onClose: () => void }) {
+/** ⌘O: find a note by name (or its text), open it, or make it. Also how a note is picked for an agent (`notes` are the ones to pick from). */
+export function Switcher({ notes, onOpen, onCreate, onClose, label = "Open a note", placeholder = "Find or make a note" }: { notes: NoteMeta[]; onOpen: (p: string, fresh: boolean) => void; onCreate?: (name: string) => void; onClose: () => void; label?: string; placeholder?: string }) {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const [hits, setHits] = useState<Hit[]>([]);
@@ -263,9 +253,9 @@ export function Switcher({ notes, onOpen, onCreate, onClose }: { notes: NoteMeta
       clearTimeout(timer);
     };
   }, [q]);
-  const inText = hits.filter((h) => !byName.some((n) => n.path === h.path));
+  const inText = hits.filter((h) => !byName.some((n) => n.path === h.path) && notes.some((n) => n.path === h.path));
   type Row = { kind: "note"; path: string; title: string; sub: string; snippet?: string } | { kind: "new" };
-  const rows: Row[] = [...byName.map((n) => ({ kind: "note" as const, path: n.path, title: n.title, sub: where(n.path) })), ...inText.map((h) => ({ kind: "note" as const, path: h.path, title: h.title, sub: where(h.path), snippet: h.snippet })), ...(onCreate && q.trim() ? [{ kind: "new" as const }] : [])];
+  const rows: Row[] = [...byName.map((n) => ({ kind: "note" as const, path: n.path, title: fileName(n.path), sub: where(n.path) })), ...inText.map((h) => ({ kind: "note" as const, path: h.path, title: fileName(h.path), sub: where(h.path), snippet: h.snippet })), ...(onCreate && q.trim() ? [{ kind: "new" as const }] : [])];
   useEffect(() => setSel(0), [q]);
   const choose = (r: Row | undefined, fresh: boolean) => {
     if (!r) return;
@@ -274,17 +264,17 @@ export function Switcher({ notes, onOpen, onCreate, onClose }: { notes: NoteMeta
     else onOpen(r.path, fresh);
   };
   const k = "inline-grid h-5 min-w-5 place-items-center rounded-[5px] bg-chip px-1 text-[11px] text-muted";
-  return (
-    <div className="fixed inset-0 z-50 bg-black/40" onMouseDown={onClose}>
-      <div role="dialog" aria-label="Open a note" className="absolute left-1/2 top-[14vh] w-[620px] max-w-[calc(100%-32px)] -translate-x-1/2 overflow-hidden rounded-[12px] border border-line2 bg-panel shadow-float" onMouseDown={(e) => e.stopPropagation()}>
+  return toBody(
+    <div className="fixed inset-0 z-50 bg-black/40 win:top-(--wc-h)" onMouseDown={onClose}>
+      <div role="dialog" aria-label={label} className="absolute left-1/2 top-[14vh] w-[620px] max-w-[calc(100%-32px)] -translate-x-1/2 overflow-hidden rounded-[12px] border border-line2 bg-panel shadow-float" onMouseDown={(e) => e.stopPropagation()}>
         <label className="flex h-[52px] items-center gap-2.5 border-b border-line px-4">
           <Search size={16} className="text-muted" />
           <input
             ref={input}
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Find or make a note"
-            aria-label="Find or make a note"
+            placeholder={placeholder}
+            aria-label={placeholder}
             className="min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-faint"
             onKeyDown={(e) => {
               if (e.key === "Escape") (e.preventDefault(), onClose());
@@ -320,20 +310,20 @@ export function Switcher({ notes, onOpen, onCreate, onClose }: { notes: NoteMeta
           ))}
           {!rows.length && <p className="px-3 py-2 text-[13px] text-muted">No notes match.</p>}
         </div>
-        <div className="flex h-9 items-center gap-4 border-t border-line px-4 text-[12px] text-muted">
+        <div className="flex h-9 items-center gap-4 border-t border-line px-4 text-[12px] text-muted max-md:hidden">
           <span>
             <span className={k}>↑↓</span> move
           </span>
           <span>
-            <span className={k}>↵</span> open
+            <span className={k}>↵</span> {onCreate ? "open" : "pick"}
           </span>
-          <span>
-            <span className={k}>⌘↵</span> new tab
-          </span>
+          {onCreate && (
+            <span>
+              <span className={k}>⌘↵</span> new tab
+            </span>
+          )}
         </div>
       </div>
-    </div>
+    </div>,
   );
 }
-
-export { Send };

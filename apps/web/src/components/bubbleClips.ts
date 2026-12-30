@@ -115,7 +115,7 @@ export const CLIP_DATA = {
     squash: [],
     zoom: [],
     lids: [],
-    expr: [[0.09304,"squinted"]],
+    expr: [[0.09304,"neutral"]],
   },
   doneA: {
     d: 3.7,

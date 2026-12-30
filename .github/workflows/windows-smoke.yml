@@ -8,7 +8,17 @@ on:
 permissions:
   contents: read
 jobs:
+  # side by side, so each part's log opens as soon as it ends
   tests:
+    name: tests (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: desktop, run: apps/desktop }
+          - { name: server 1 of 2, run: apps/hub --shard=1/2 }
+          - { name: server 2 of 2, run: apps/hub --shard=2/2 }
+          - { name: device and packages, run: apps/node packages }
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -19,11 +29,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: git config --global user.email ci@example.com && git config --global user.name CI
-      - name: desktop tests
-        run: npx vitest run apps/desktop
-      - name: hub, device and core tests
-        if: always()
-        run: npx vitest run apps/hub apps/node packages
+      - run: npx vitest run ${{ matrix.run }}
 
   installer:
     runs-on: windows-latest
@@ -91,17 +97,25 @@ jobs:
           if ($html -notmatch '<div id="root"') { $html.Substring(0, [Math]::Min(500, $html.Length)); throw 'web app not served at /' }
           'web app served at /'
           Stop-Process -Id $p.Id -Force
+      - name: a person's own Path, before the app first runs
+        shell: pwsh
+        run: |
+          & ".github\windows-smoke\command.ps1" before
       - name: drive first-run setup in the installed app
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\drive" | Out-Null
-          Copy-Item .github\windows-smoke\drive.mjs "$env:RUNNER_TEMP\drive\"
+          Copy-Item .github\windows-smoke\*.mjs "$env:RUNNER_TEMP\drive\"
           Push-Location "$env:RUNNER_TEMP\drive"
           npm init -y | Out-Null
           npm install --no-audit --no-fund playwright-core@1.55.0
           $env:PATH = $env:NO_GIT_PATH
           node drive.mjs $env:BUBBLE_EXE "$env:GITHUB_WORKSPACE\shots"
           if ($LASTEXITCODE -ne 0) { throw "first-run drive failed" }
+      - name: a new terminal finds bubble-ai, and the Path is otherwise as it was
+        shell: pwsh
+        run: |
+          & ".github\windows-smoke\command.ps1" after
       - name: collect logs
         if: always()
         shell: pwsh

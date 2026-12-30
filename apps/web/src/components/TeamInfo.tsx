@@ -9,7 +9,8 @@ import { ChannelMembers, ChannelPins, NOTIFY, PlainChartDialog, isProtected, lea
 import { ChatAvatar } from "./ChatList.tsx";
 import { TeamIconDialog } from "./TeamIcon.tsx";
 import { AgentAvatar, Button, Modal, cx } from "./ui.tsx";
-import { prettyModel, effortName } from "./EffortSlider.tsx";
+import { prettyModel } from "../models.ts";
+import { effortName } from "./EffortSlider.tsx";
 import { Toggle } from "../views/settings/parts.tsx";
 import { HowLines, linesText, useFlowLines } from "../team/How.tsx";
 import { nextText, whenText } from "../team/ScheduleForm.tsx";

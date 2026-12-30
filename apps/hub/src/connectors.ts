@@ -62,6 +62,13 @@ const plainHeader = (catalogId: string | null, k: string, v: string) => {
 /** Values a catalog entry says aren't secret (a folder, a team ID, a URL). */
 const plainFields = (catalogId: string | null) => new Set((catalogConnector(catalogId ?? "")?.fields ?? []).filter((f) => !f.secret).map((f) => f.key));
 
+/** A command as a computer gets it, its values filled in. */
+interface Running {
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
 export class ConnectorStore {
   /** sign-ins to remote MCP servers */
   readonly auth: ConnectorAuth;
@@ -269,6 +276,25 @@ export class ConnectorStore {
     if (r.kind === "secret" && patch.hosts !== undefined) this.setHosts(connectorId, patch.hosts);
     this.version++;
     return this.get(connectorId);
+  }
+
+  /** What a command app would run with these values, as its computer gets it. */
+  wouldRun(input: { command?: string | null; args?: string[]; env?: Record<string, string> }): Running {
+    const env = dropBlank(input.env ?? {});
+    return { command: fillTemplate(input.command ?? "", env), args: (input.args ?? []).map((a) => fillTemplate(a, env)), env };
+  }
+
+  /** The same for a change to one: null when it goes on running what it runs now, where it does. */
+  wouldRunInstead(connectorId: string, patch: Partial<Pick<ConnectorInput, "command" | "args" | "env" | "nodeId">>): Running | null {
+    const r = this.row(connectorId);
+    if (r?.kind !== "mcp-stdio") return null;
+    const saved = this.envOf(r);
+    const env = patch.env ? Object.fromEntries(Object.entries(patch.env).map(([k, v]) => [k, isMasked(v) ? (saved[k] ?? "") : v])) : saved;
+    const args = JSON.parse(r.args_json) as string[];
+    const next = this.wouldRun({ command: patch.command ?? r.command, args: patch.args ?? args, env });
+    const text = (s: Running) => JSON.stringify([s.command, s.args, Object.entries(s.env).sort(([a], [b]) => (a < b ? -1 : 1))]);
+    const moves = patch.nodeId !== undefined && (patch.nodeId ?? null) !== (r.node_id ?? null);
+    return !moves && text(next) === text(this.wouldRun({ command: r.command, args, env: saved })) ? null : next;
   }
 
   remove(connectorId: string) {
@@ -703,30 +729,8 @@ const oneLine = (s: string) => s.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ").trim
 export const LEARN_NOTE =
   "After you finish a task you'd likely be asked to do again (several steps, a particular site or app, the person's preferences), save how with skill_save: short numbered steps with the specifics that mattered and where to stop and ask a person. Before a task, if one of your skills fits, read it and follow it; if the steps changed, save it again under the same name. Never save one-off answers or anything secret (passwords, keys, card numbers).";
 
-/**
- * Whether text looks like it holds a secret: an API key or token (sk-…, ghp_…, Stripe, AWS, Slack,
- * Google, a private key, a JWT), a card number (15–19 digits that pass the Luhn check), or a
- * "password:" / "token:" / "api key:" line. Learned skills can't.
- */
-export function holdsSecret(text: string): boolean {
-  if (/\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:sk_live|sk_test|rk_live)_[A-Za-z0-9]|AKIA[0-9A-Z]{16}|xox[abprs]-|AIza[0-9A-Za-z_-]{35}|eyJ[\w-]+\.[\w-]+\.[\w-]+)/.test(text)) return true;
-  if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text)) return true;
-  // a line naming a secret and giving it ("password: …", "- **API key** = …", "GitHub token: …")
-  if (/^[\s>*-]*(?:\d+[.)]\s*)?(?:\*\*)?(?:[A-Za-z]+\s+){0,3}(?:password|passwd|pwd|passcode|token|api[_ -]?key|secret|pin)(?:\*\*)?\s*[:=]\s*\S/im.test(text)) return true;
-  // 15–19 digits, maybe in groups split by one space or dash (shorter numbers are order numbers, timestamps)
-  for (const m of text.matchAll(/(?<![\d-])\d(?:[ -]?\d){14,18}(?![\d-])/g)) if (luhn(m[0].replace(/\D/g, ""))) return true;
-  return false;
-}
-
-function luhn(digits: string): boolean {
-  let sum = 0;
-  for (let i = 0; i < digits.length; i++) {
-    let d = Number(digits[digits.length - 1 - i]);
-    if (i % 2) d = d * 2 > 9 ? d * 2 - 9 : d * 2;
-    sum += d;
-  }
-  return sum % 10 === 0;
-}
+// in core, so a recorder can ask the same before anything leaves the page
+export { holdsKey, holdsSecret } from "@bubble-ai/core";
 
 function dropBlank(o: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(o).filter(([k, v]) => k.trim() && v !== ""));

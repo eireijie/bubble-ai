@@ -228,7 +228,7 @@ describe("restatedUpFlags", () => {
     expect(restatedUpFlags(refusal("tailscale up --accept-routes"))).toEqual(["--accept-routes"]);
     // what Tailscale really prints: the flags it was given come back too
     expect(restatedUpFlags(refusal("tailscale up --timeout=15s --accept-routes"))).toEqual(["--accept-routes"]);
-    expect(restatedUpFlags(refusal(`tailscale up --accept-routes --hostname="Yug's Mac" --advertise-tags=tag:home`))).toEqual(["--accept-routes", "--hostname=Yug's Mac", "--advertise-tags=tag:home"]);
+    expect(restatedUpFlags(refusal(`tailscale up --accept-routes --hostname="Mia's Mac" --advertise-tags=tag:home`))).toEqual(["--accept-routes", "--hostname=Mia's Mac", "--advertise-tags=tag:home"]);
   });
   it("leaves every other error alone and never resets", () => {
     expect(restatedUpFlags("failed to connect to local tailscaled")).toBeNull();

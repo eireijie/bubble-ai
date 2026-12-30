@@ -5,6 +5,7 @@ import path from "node:path";
 import type { HarnessAdapter } from "@bubble-ai/adapters";
 import { WispClient } from "@bubble-ai/sdk";
 import { NodeDaemon } from "../../node/src/daemon.ts";
+import { changeGiven } from "../../node/src/full-access.ts";
 import { buildHub } from "../src/app.ts";
 import type { Hub } from "../src/hub.ts";
 
@@ -28,10 +29,10 @@ const waitFor = async <T>(fn: () => Promise<T | undefined | false>, ms = 5000): 
 };
 const nodes = () => owner.request<any[]>("GET", "/api/nodes");
 
-/** Add a computer and connect it, as the desktop app does. */
-async function connect(name: string) {
+/** Add a computer and connect it, as the desktop app does. `home`: its own folder, kept from one time to the next. */
+async function connect(name: string, home?: string) {
   const { node, token } = await owner.request<any>("POST", "/api/nodes", { name });
-  const daemon = new NodeDaemon({ hub: url, token, name, dir: path.join(dir, node.id) }, () => {}, { codex: fake });
+  const daemon = new NodeDaemon({ hub: url, token, name, dir: home ?? path.join(dir, node.id) }, () => {}, { codex: fake });
   const rejected: boolean[] = [];
   daemon.onRejected = (forgotten) => rejected.push(forgotten);
   daemons.push(daemon);
@@ -98,4 +99,21 @@ describe("forgetting a computer and adding it again", () => {
     expect(agent.nodeId).toBeNull();
     expect(agent.settings.waitsForDevice).toBeFalsy();
   });
+
+  it("doesn't bring back full access given before it was forgotten: that takes a new yes there", async () => {
+    const home = path.join(dir, "mac");
+    const has = (nodeId: string) => hub.store.nodeCapabilities(nodeId)?.fullAccessAgents?.map((a) => a.agentId);
+    const mac = await connect("Mac", home);
+    const bolt = await owner.request<any>("POST", "/api/agents", { handle: "bolt", name: "Bolt", harness: "codex", nodeId: mac.id, settings: { access: "full" } });
+    changeGiven(path.join(home, "node.json"), (given) => (given[bolt.id] = { until: "off", at: new Date().toISOString() }));
+    await waitFor(async () => has(mac.id)?.includes(bolt.id), 15_000);
+
+    await owner.request("DELETE", `/api/nodes/${mac.id}`);
+    await waitFor(async () => mac.rejected.length > 0);
+    const again = await connect("Mac", home);
+    await waitFor(async () => (await owner.agents()).find((a) => a.id === bolt.id && a.nodeId === again.id));
+    await waitFor(async () => has(again.id));
+    expect(has(again.id)).toEqual([]);
+    expect(JSON.parse(await fs.readFile(path.join(home, "node.json"), "utf8")).fullAccess).toBeUndefined();
+  }, 30_000);
 });

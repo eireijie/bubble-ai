@@ -144,7 +144,7 @@ struct MessageBody: View {
     if message.author.kind == .agent, let agent = store.agent(message.author.id), agent.settings?.setup?.greetingId == message.id {
       FirstHelloText(message: message, agentId: agent.id)
     } else {
-      MarkdownText(message.body, edited: message.editedAt != nil, selectable: false)
+      MarkdownText(MessageLink.body(message), edited: message.editedAt != nil, selectable: false)
     }
   }
 }

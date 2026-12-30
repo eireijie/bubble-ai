@@ -12,8 +12,8 @@ import { CONTACT, REPO } from "../lib/site";
     <p><strong>The short version.</strong></p>
     <ul>
       <li>Bubble AI runs on your own computer or server, which we call your <em>hub</em>. We don't run a Bubble AI cloud.</li>
-      <li>The Bubble AI apps connect to your hub. Desktop update checks also contact GitHub, and cloud setup contacts the cloud provider you pick if you use it.</li>
-      <li>The Bubble AI project collects no analytics and no tracking data. What you do in Bubble AI doesn't reach us, with one exception: iPhone notifications.</li>
+      <li>The Bubble AI apps connect to your hub. Desktop update checks also contact GitHub, and cloud setup contacts the cloud provider you pick if you use it. Your hub downloads the voice agents speak with once, from Hugging Face; <code>BUBBLE_VOICE_DOWNLOAD=off</code> stops that until a call needs it.</li>
+      <li>The Bubble AI project collects no analytics and no tracking data. What you do in Bubble AI doesn't reach us, with two exceptions: iPhone notifications, and a problem report you choose to send.</li>
       <li>If you turn on iPhone notifications, they pass through a relay we run. It keeps your phone's push token, but never a notification's text.</li>
       <li>Your AI agents send what they work on to the AI services you choose to set up, such as Anthropic or OpenAI.</li>
     </ul>
@@ -48,6 +48,12 @@ import { CONTACT, REPO } from "../lib/site";
     <li>
       <strong>No analytics, ads or trackers.</strong> The apps contain no analytics tools, advertising tools or crash
       reporters that send data to us or anyone else.
+    </li>
+    <li>
+      <strong>Problem reports go only when you send one.</strong> You, or an agent with your yes, can report a problem in
+      Bubble AI to its developer. You see the whole report first: what went wrong, the error, and the versions it happened
+      on. Passwords, keys, names, addresses and file paths that Bubble AI recognizes are taken out. Reports are kept in a
+      private Google Form. The form doesn't show us your internet address; Google sees it, as any website does.
     </li>
     <li>
       <strong>Sign-in stays on your device.</strong> The phone apps keep the sign-in for your hub in your phone's secure

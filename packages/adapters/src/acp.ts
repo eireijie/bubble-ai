@@ -5,8 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import { shortDescription, type AccessLevel, type AgentEvent, type CommandOption, type ConnectorSpec, type HarnessCatalog, type HarnessMode, type ModelOption } from "@bubble-ai/core";
 import { findProgram, type ProgramOptions } from "@bubble-ai/core/src/programs.ts";
-import type { AdapterEvent, CatalogPlace, HarnessAdapter, McpServerSpec, RunInput, RunResult } from "./types.ts";
+import type { AdapterEvent, CatalogPlace, HarnessAdapter, McpServerSpec, RunInput, RunPicture, RunResult } from "./types.ts";
+import { AcpLiveSession, type AcpKeep } from "./acp-live.ts";
+import { lockCommand } from "./write-lock.ts";
+import { acpPrompt, shownPictures } from "./pictures.ts";
 import { commandVersion, killProcessTree, launched, spawnCommand, stopProcess, versionLine, type KillOptions } from "./process.ts";
+import { acpSubAgents } from "./subagents.ts";
+import { heldHermes, hermesService } from "./hermes-service.ts";
+import { OWN_TOOLS, ReadyTools } from "./ready-tools.ts";
 
 /**
  * Agent Client Protocol (https://agentclientprotocol.com): JSON-RPC 2.0 over stdio, one JSON
@@ -119,6 +125,14 @@ export class AcpConnection {
   }
 
   private stopping = false;
+  /** the process ended (or never started): nothing more will be answered */
+  get dead() {
+    return !!this.closed;
+  }
+
+  /** its tools are started here, and it's given an address for them (see AcpCommand.toolsReady) */
+  toolsReady?: { cwd: string; lock?: RunInput["lock"] };
+
   /** Resolves once stopping has been carried out (on Windows: taskkill is done with the whole tree). */
   stopped: Promise<void> = Promise.resolve();
 
@@ -217,7 +231,11 @@ function contentText(c: Json): string {
  * Translate one session/update into Bubble AI events. `tools` remembers each tool call's name so
  * results can be matched to it. Exported for tests.
  */
-export function parseAcpUpdate(update: Json, tools = new Map<string, string>()): AdapterEvent[] {
+export function parseAcpUpdate(update: Json, tools = new Map<string, string>(), agents = new Map<string, string[]>()): AdapterEvent[] {
+  return [...parseAcpMessage(update, tools), ...acpSubAgents(update, agents)];
+}
+
+function parseAcpMessage(update: Json, tools: Map<string, string>): AdapterEvent[] {
   switch (update?.sessionUpdate) {
     case "agent_message_chunk": {
       const t = contentText(update.content);
@@ -248,9 +266,11 @@ export function parseAcpUpdate(update: Json, tools = new Map<string, string>()):
 
 /** A tool call's name: MCP tools keep their server-qualified name so Bubble AI can recognize its own. */
 function toolName(u: Json): string {
-  const title = String(u.title ?? "").trim();
+  // Hermes's service adds to the name of each of a session's MCP servers: "mcp__editor_notion_1a2b3c4d__search"
+  const plain = (name: string) => name.replace(/^mcp__editor_(.+?)_[0-9a-f]{8}__/, "mcp__$1__");
+  const title = plain(String(u.title ?? "").trim());
   const raw = u._meta?.toolName ?? u.rawInput?.tool ?? null;
-  if (typeof raw === "string" && raw) return raw;
+  if (typeof raw === "string" && raw) return plain(raw);
   // agents title MCP calls like "wisp/chat_send", "mcp__wisp__chat_send" or "chat_send (wisp MCP Server)"
   const m = title.match(/^(?:mcp__)?wisp(?:__|\/|\.|:)\s*([a-z_]+)/i) ?? title.match(/^([a-z][a-z_]+)\s*\(wisp/i);
   if (m) return `wisp.${m[1]}`;
@@ -261,7 +281,12 @@ function toolName(u: Json): string {
 export interface AcpCommand {
   command: string;
   args: string[];
+  /** over the run's own */
   env?: Record<string, string>;
+  /** it gives its tools a few seconds to start and goes on without those that take longer, so it's only told of them once they're up (ready-tools.ts) */
+  toolsReady?: boolean;
+  /** once it's gone */
+  ended?: () => void;
 }
 
 /** Pick a model with whatever the agent offers: the `models` list, or a "model" config option. */
@@ -273,12 +298,12 @@ async function chooseModel(conn: AcpConnection, sessionId: string, session: Json
   if (session?.models) return conn.request("session/set_model", { sessionId, modelId: model }, 15_000).catch(() => {});
 }
 
-/** Effort is a "thought_level" config option where an agent has one. */
-async function chooseEffort(conn: AcpConnection, sessionId: string, session: Json, effort: string | null | undefined) {
-  if (!effort) return;
+/** Effort is a "thought_level" config option where an agent has one. None asked for is the one the session began with. */
+export async function chooseEffort(conn: AcpConnection, sessionId: string, session: Json, effort: string | null | undefined) {
   const opt = (session?.configOptions ?? []).find((o: Json) => o?.category === "thought_level");
-  const value = opt?.options?.find((o: Json) => String(o.value ?? o.id).toLowerCase() === effort.toLowerCase());
-  if (opt && value) await conn.request("session/set_config_option", { sessionId, configId: opt.id, value: value.value ?? value.id }, 15_000).catch(() => {});
+  const want = String(effort || (opt?.currentValue ?? "")).toLowerCase();
+  const value = want && opt?.options?.find((o: Json) => String(o.value ?? o.id).toLowerCase() === want);
+  if (value) await conn.request("session/set_config_option", { sessionId, configId: opt.id, value: value.value ?? value.id }, 15_000).catch(() => {});
 }
 
 /**
@@ -326,11 +351,125 @@ function lastLine(s: string) {
   return s.trim().split("\n").pop() ?? "";
 }
 
+/** Start an ACP agent and connect to it (through the run's launcher, if it has one), held to its folders when the run says so. */
+export async function spawnAcp(label: string, input: RunInput, cmd: AcpCommand, onNotify: (method: string, params: Json) => void, onRequest: (method: string, params: Json) => Promise<Json>): Promise<AcpConnection> {
+  const l = await launched(input, cmd.command, cmd.args, { ...cmd.env, ...input.env });
+  const held = input.lock ? lockCommand(input.lock, l.command, l.args) : l;
+  if (!held) throw new Error(`${label} can't be kept to its own folder on this computer, so it needs full access here`);
+  const conn = new AcpConnection(spawnCommand(held.command, held.args, { cwd: l.cwd, env: { ...process.env, ...l.env, ...cmd.env }, stdio: ["pipe", "pipe", "pipe"] }), onNotify, onRequest);
+  if (cmd.toolsReady) conn.toolsReady = { cwd: l.cwd, lock: input.lock };
+  if (cmd.ended) void conn.exited.then(cmd.ended).catch(() => {});
+  return conn;
+}
+
+/**
+ * Initialize a started agent and give it its session (resumed, or a new one) with the run's mode,
+ * model, effort and settings. `opened` hears the session id as soon as there is one. Returns it with
+ * the prompt to send: all of it (`fromStart`) when the session to resume turned out to be gone, and
+ * whether the agent says it takes pictures in a prompt.
+ */
+export async function openAcpSession(conn: AcpConnection, label: string, input: RunInput, onEvent: (e: AdapterEvent) => void, opened: (sessionId: string) => void): Promise<{ sessionId: string; prompt: string; session: Json; takesPictures: boolean }> {
+  const servers = acpMcpServers(input.mcp, input.browser, input.connectors);
+  // they start while the app does
+  const tools = conn.toolsReady && servers.length ? new ReadyTools(conn.toolsReady) : null;
+  if (tools) void conn.exited.then(() => tools.close());
+  const starting = tools?.start(servers);
+  const init = await conn.request("initialize", { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: "wisp", version: "0.1.0" } }, 60_000);
+  for (const { name, why } of (await starting) ?? []) {
+    if (name === OWN_TOOLS) throw new AcpError(`Bubble's tools didn't start, so this stopped before it began: ${why}`);
+    onEvent({ type: "notice", text: `Connected app ${name} didn't start: ${why}` });
+  }
+  let at = await enterSession(conn, label, input, tools?.servers() ?? servers, init, onEvent, opened);
+  // an app that was too busy to look at them is asked again, as if they were new to it
+  for (let again = 0; tools?.unasked().length && again < 2; again++) at = await enterSession(conn, label, input, tools.servers(), init, onEvent, opened);
+  for (const name of tools?.unasked() ?? []) {
+    if (name === OWN_TOOLS) throw new AcpError(`${label} started without Bubble's tools, so this stopped before it began. This computer may be very busy: try again in a moment.`);
+    onEvent({ type: "notice", text: `${label} started without ${name}, so it can't use it for now.` });
+  }
+  await chooseMode(conn, at.sessionId, at.session, input.access ?? "edit", input.mode);
+  await chooseModel(conn, at.sessionId, at.session, input.model);
+  if (input.effort) await chooseEffort(conn, at.sessionId, at.session, input.effort);
+  await chooseSettings(conn, at.sessionId, at.session, input.harnessSettings);
+  return { ...at, takesPictures: init?.agentCapabilities?.promptCapabilities?.image === true };
+}
+
+/** The session to go on with, or a new one when it's gone. */
+async function enterSession(conn: AcpConnection, label: string, input: RunInput, mcpServers: Json[], init: Json, onEvent: (e: AdapterEvent) => void, opened: (sessionId: string) => void): Promise<{ sessionId: string; prompt: string; session: Json }> {
+  let sessionId: string | null = null;
+  let session: Json = null;
+  let prompt = input.prompt;
+  if (input.sessionId && init?.agentCapabilities?.loadSession) {
+    try {
+      session = await conn.request("session/load", { sessionId: input.sessionId, cwd: input.cwd, mcpServers }, 120_000);
+      sessionId = input.sessionId;
+      opened(sessionId);
+    } catch {
+      session = null; // gone or expired: start fresh below
+    }
+  }
+  if (!sessionId) {
+    // the chat it was in is gone, so this one needs to hear what that one already knew
+    if (input.sessionId && input.fromStart) prompt = input.fromStart;
+    try {
+      session = await conn.request("session/new", { cwd: input.cwd, mcpServers }, 120_000);
+    } catch (err) {
+      if (!mcpServers.length || !/mcp/i.test((err as Error).message)) throw err;
+      const problem = `${label} rejected Bubble's tools. Shared memory is required, so this run stopped before your task started. Choose a harness that accepts MCP tools in Agent settings → AI, or connect this harness as an external agent with bubble-ai-mcp configured in its own settings.`;
+      onEvent({ type: "status", text: problem });
+      throw new AcpError(problem);
+    }
+    sessionId = session?.sessionId as string | null;
+    if (!sessionId) throw new AcpError(`${label} didn't start a session`);
+    opened(sessionId);
+    onEvent({ type: "session", id: sessionId });
+  }
+  return { sessionId, prompt, session };
+}
+
+/** One prompt in an open session, with the pictures it shows: ends with the agent's stopReason. `said` is the text its updates carried. */
+export async function promptAcp(conn: AcpConnection, label: string, input: RunInput, sessionId: string, prompt: string, pictures: RunPicture[], onEvent: (e: AdapterEvent) => void, said: () => string, usageOf: (usage: Json) => Json = (u) => u): Promise<RunResult> {
+  const res = await conn.request("session/prompt", { sessionId, prompt: acpPrompt(prompt, pictures) });
+  const spent = usageOf(res?.usage);
+  if (input.signal?.aborted || res?.stopReason === "cancelled") throw new Error("cancelled");
+  if (res?.stopReason === "refusal" && !said().trim()) throw new Error(`${label} refused the request`);
+  const usage = acpUsage(spent, input);
+  if (usage) onEvent(usage);
+  return { finalText: said().trim(), sessionId };
+}
+
+/** A failed run in words for the chat. */
+export function acpFailure(err: unknown, label: string): string {
+  return err instanceof AcpError && /auth/i.test(err.message) ? `${label} isn't signed in on this device: ${err.message}` : (err as Error).message;
+}
+
+/**
+ * ACP apps whose process is kept between messages (acp-live.ts). Only Hermes: its ACP server was
+ * checked for this (cancel, late updates, per-session MCP servers, usage). The rest start one
+ * process per message until theirs is checked too.
+ */
+export const ACP_KEEP_OPEN: Record<string, AcpKeep> = {
+  hermes: {
+    // where its sign-in and provider live: a process started before they changed must not go on
+    home: (env) => env.HERMES_HOME || path.join(os.homedir(), ".hermes"),
+    // it reports the tokens of the whole process's life, not of the last prompt
+    totalUsage: true,
+    // acp_adapter/server.py: "User correction/guidance after interrupt"
+    repeatsCancelled: true,
+  },
+};
+
 /**
  * An adapter for any harness that speaks ACP, started with `binary args...` (a device changes
  * these in its node.json `harnesses` section; see deviceAdapters).
  */
 export function acpAdapter(info: { id: string; label: string; binary: string; args: string[]; /** asked for the version when the ACP program prints none (pi-acp: pi) */ cli?: string; vm?: { binary: string; args: string[] } }): HarnessAdapter {
+  /** What to start for a run here: `command`, unless it's a Hermes that works through a service (hermes-service.ts). */
+  const starts = async (input: RunInput): Promise<AcpCommand> => {
+    const cmd = command(input);
+    const service = info.id === "hermes" && !input.launch ? await hermesService(cmd.command) : null;
+    if (!service) return cmd;
+    return { ...(input.lock?.home ? await heldHermes(service, input.lock.home) : cmd), toolsReady: true };
+  };
   const command = (input?: RunInput): AcpCommand => {
     // inside a VM the agent is the copy that comes with the image, not whatever this device's node.json points at
     const base: AcpCommand = input?.launch && info.vm ? { command: info.vm.binary, args: info.vm.args } : { command: info.binary, args: info.args, env: acpEnv(info.id) };
@@ -342,20 +481,22 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
     label: info.label,
     binary: info.binary,
 
+    ...(ACP_KEEP_OPEN[info.id] ? { live: async (input: RunInput) => AcpLiveSession.start(info.label, await starts(input), ACP_KEEP_OPEN[info.id], input) } : {}),
+
     async run(input: RunInput, onEvent: (e: AdapterEvent) => void): Promise<RunResult> {
-      const cmd = command(input);
-      const l = await launched(input, cmd.command, cmd.args, { ...cmd.env, ...input.env });
-      const child = spawnCommand(l.command, l.args, { cwd: l.cwd, env: { ...process.env, ...l.env }, stdio: ["pipe", "pipe", "pipe"] });
       const tools = new Map<string, string>();
+      const agents = new Map<string, string[]>();
       let text = "";
       let prompting = false;
       let sessionId: string | null = null;
 
-      const conn = new AcpConnection(
-        child,
+      const conn = await spawnAcp(
+        info.label,
+        input,
+        await starts(input),
         (method, params) => {
           if (method !== "session/update" || !prompting || (sessionId && params?.sessionId !== sessionId)) return;
-          for (const e of parseAcpUpdate(params.update, tools)) {
+          for (const e of parseAcpUpdate(params.update, tools, agents)) {
             if (e.type === "text") text += e.text;
             onEvent(e);
           }
@@ -375,46 +516,12 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
       if (input.signal?.aborted) onAbort();
 
       try {
-        const init = await conn.request("initialize", { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: "wisp", version: "0.1.0" } }, 60_000);
-        const mcpServers = acpMcpServers(input.mcp, input.browser, input.connectors);
-        let session: Json = null;
-        if (input.sessionId && init?.agentCapabilities?.loadSession) {
-          try {
-            session = await conn.request("session/load", { sessionId: input.sessionId, cwd: input.cwd, mcpServers }, 120_000);
-            sessionId = input.sessionId;
-          } catch {
-            session = null; // gone or expired: start fresh below
-          }
-        }
-        if (!sessionId) {
-          try {
-            session = await conn.request("session/new", { cwd: input.cwd, mcpServers }, 120_000);
-          } catch (err) {
-            // some agents (OpenClaw) refuse per-session MCP servers; run without Bubble AI's tools rather than not at all
-            if (!mcpServers.length || !/mcp/i.test((err as Error).message)) throw err;
-            onEvent({ type: "status", text: `${info.label} doesn't accept Bubble AI's tools per session; add bubble-ai-mcp to its own MCP settings to give it chat, memory and computer tools.` });
-            session = await conn.request("session/new", { cwd: input.cwd, mcpServers: [] }, 120_000);
-          }
-          sessionId = session?.sessionId;
-          if (!sessionId) throw new Error(`${info.label} didn't start a session`);
-          onEvent({ type: "session", id: sessionId });
-        }
-        await chooseMode(conn, sessionId!, session, input.access ?? "edit", input.mode);
-        await chooseModel(conn, sessionId!, session, input.model);
-        await chooseEffort(conn, sessionId!, session, input.effort);
-        await chooseSettings(conn, sessionId!, session, input.harnessSettings);
-
+        const s = await openAcpSession(conn, info.label, input, onEvent, (id) => (sessionId = id));
         prompting = true;
-        const res = await conn.request("session/prompt", { sessionId, prompt: [{ type: "text", text: input.prompt }] });
-        if (input.signal?.aborted || res?.stopReason === "cancelled") throw new Error("cancelled");
-        if (res?.stopReason === "refusal" && !text.trim()) throw new Error(`${info.label} refused the request`);
-        const usage = acpUsage(res?.usage, input);
-        if (usage) onEvent(usage);
-        return { finalText: text.trim(), sessionId };
+        return await promptAcp(conn, info.label, input, s.sessionId, s.prompt, s.takesPictures ? shownPictures(input, s.prompt) : [], onEvent, () => text);
       } catch (err) {
         if (input.signal?.aborted) throw new Error("cancelled");
-        const msg = err instanceof AcpError && /auth/i.test(err.message) ? `${info.label} isn't signed in on this device: ${err.message}` : (err as Error).message;
-        throw new Error(msg);
+        throw new Error(acpFailure(err, info.label));
       } finally {
         input.signal?.removeEventListener("abort", onAbort);
         conn.close();

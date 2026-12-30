@@ -6,7 +6,7 @@ import { envVar } from "@bubble-ai/core";
 import { WispClient } from "@bubble-ai/sdk";
 import { z } from "zod";
 import type { Caller } from "./api.ts";
-import { bearer, id, issueToken, now, resolveToken, sha } from "./auth.ts";
+import { bearer, id, issueToken, now, resolveToken, sha, sweepHarnessTokens } from "./auth.ts";
 import type { Hub } from "./hub.ts";
 import { CONNECTOR_PORT, type Reach } from "./reach.ts";
 
@@ -377,6 +377,17 @@ export function registerRemoteMcp(app: FastifyInstance, hub: Hub, h: Helpers) {
   if (!app.hasContentTypeParser("application/x-www-form-urlencoded"))
     app.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string" }, (_req, body, done) => done(null, Object.fromEntries(new URLSearchParams(body as string))));
 
+  /**
+   * An app or a key somebody let work as this agent goes on doing so as long as they're an owner, or the agent is on
+   * their computer (once others use it too, only their own agents there). That's asked again whenever it matters, not
+   * only at the moment they said yes.
+   */
+  const mayKeep = (agent: ReturnType<typeof store.agent>, userId: string) => {
+    const role = agent && store.role(agent.workspaceId, userId);
+    if (!role) return false;
+    return role === "owner" || h.deviceOwnerOf(agent) === userId || (agent.settings.createdBy === userId && !!agent.nodeId && store.node(agent.nodeId)?.ownerId === userId);
+  };
+
   const issue = (grant: { id: string; agent_id: string; workspace_id: string; user_id: string }, scope: string) => {
     const refresh = `wr_refresh_${random()}`;
     db.prepare("UPDATE oauth_grants SET refresh_hash = ?, last_used = ? WHERE id = ?").run(sha(refresh), now(), grant.id);
@@ -415,6 +426,7 @@ export function registerRemoteMcp(app: FastifyInstance, hub: Hub, h: Helpers) {
       if (b.redirect_uri !== undefined && b.redirect_uri !== code.redirectUri) return fail(400, "invalid_grant", "redirect_uri doesn't match");
       if (!b.code_verifier || !safeEqual(pkce(b.code_verifier), code.challenge)) return fail(400, "invalid_grant", "PKCE check failed");
       if (!store.agent(code.agentId)) return fail(400, "invalid_grant", "that agent was removed");
+      if (!mayKeep(store.agent(code.agentId), code.userId)) return fail(400, "invalid_grant", "this connection is no longer allowed");
       const grant = { id: id("grant"), agent_id: code.agentId, workspace_id: code.workspaceId, user_id: code.userId };
       db.prepare("INSERT INTO oauth_grants (id, client_id, client_name, agent_id, workspace_id, user_id, refresh_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(grant.id, c.id, c.name, grant.agent_id, grant.workspace_id, grant.user_id, sha(random()), now());
       hub.broadcast(code.workspaceId, { type: "agents_changed" });
@@ -425,8 +437,7 @@ export function registerRemoteMcp(app: FastifyInstance, hub: Hub, h: Helpers) {
         ? (db.prepare("SELECT id, client_id, agent_id, workspace_id, user_id FROM oauth_grants WHERE refresh_hash = ?").get(sha(b.refresh_token)) as { id: string; client_id: string; agent_id: string; workspace_id: string; user_id: string } | undefined)
         : undefined;
       if (!grant || grant.client_id !== c.id) return fail(400, "invalid_grant", "the refresh token is wrong or was revoked");
-      // whoever approved it has to still be in the organization
-      if (!store.role(grant.workspace_id, grant.user_id) || !store.agent(grant.agent_id)) {
+      if (!mayKeep(store.agent(grant.agent_id), grant.user_id)) {
         revokeGrant(grant.id);
         return fail(400, "invalid_grant", "this connection is no longer allowed");
       }
@@ -435,12 +446,44 @@ export function registerRemoteMcp(app: FastifyInstance, hub: Hub, h: Helpers) {
     return fail(400, "unsupported_grant_type", "use authorization_code or refresh_token");
   });
 
-  function revokeGrant(grantId: string) {
-    db.prepare("DELETE FROM oauth_grants WHERE id = ?").run(grantId);
-    db.prepare("DELETE FROM tokens WHERE label = ?").run(grantLabel(grantId));
-    // open sessions whose token stopped working end now rather than at their next request
+  /** Open sessions whose token stopped working end now rather than at their next request. */
+  function sweepSessions() {
     for (const [k, s] of sessions) if (!resolveToken(db, s.auth.token)) void closeSession(k, s);
   }
+
+  function revokeGrant(grantId: string) {
+    const g = db.prepare("SELECT client_id, agent_id, user_id FROM oauth_grants WHERE id = ?").get(grantId) as { client_id: string; agent_id: string; user_id: string } | undefined;
+    // nor does it come back with a yes it got before and didn't use yet
+    for (const [k, v] of codes) if (g && v.clientId === g.client_id && v.agentId === g.agent_id && v.userId === g.user_id) codes.delete(k);
+    db.prepare("DELETE FROM oauth_grants WHERE id = ?").run(grantId);
+    db.prepare("DELETE FROM tokens WHERE label = ?").run(grantLabel(grantId));
+    sweepSessions();
+  }
+
+  hub.connections = {
+    end: revokeGrant,
+    recheck: (workspaceId) => {
+      if (sweepHarnessTokens(db, workspaceId, hub.workingOn)) hub.recheckAfterRun.add(workspaceId);
+      const grants = db.prepare("SELECT id, agent_id AS agent, user_id AS user FROM oauth_grants WHERE workspace_id = ?").all(workspaceId) as { id: string; agent: string; user: string }[];
+      const keys = db.prepare("SELECT hash, subject_id AS agent, created_by AS user FROM tokens WHERE kind = 'agent' AND label = 'mcp' AND workspace_id = ? AND created_by IS NOT NULL").all(workspaceId) as { hash: string; agent: string; user: string }[];
+      const over = (x: { agent: string; user: string }) => !mayKeep(store.agent(x.agent), x.user);
+      const [apps, plain] = [grants.filter(over), keys.filter(over)];
+      for (const g of apps) revokeGrant(g.id);
+      for (const k of plain) db.prepare("DELETE FROM tokens WHERE hash = ?").run(k.hash);
+      if (plain.length) sweepSessions();
+      if (apps.length) hub.broadcast(workspaceId, { type: "agents_changed" });
+    },
+    sweep: sweepSessions,
+  };
+  // left over from before that was asked
+  for (const w of db.prepare("SELECT id FROM workspaces").all() as { id: string }[]) hub.connections.recheck(w.id);
+
+  /** Whoever connected an app ends it, or an owner, or the person whose device the agent runs directly on. */
+  const mayEnd = (c: Caller, g: { user_id: string; agent_id: string }) => {
+    const agent = store.agent(g.agent_id);
+    return c.viewer.role === "owner" || g.user_id === c.actor.id || (!!agent && h.deviceOwnerOf(agent) === c.actor.id);
+  };
+  const NOT_YOURS = "Only an owner, or whoever connected this app, can disconnect it.";
 
   // --- the agent's page: apps connected as it --------------------------------------------------
 
@@ -458,10 +501,11 @@ export function registerRemoteMcp(app: FastifyInstance, hub: Hub, h: Helpers) {
     if (!c) return;
     const agent = agentFor(req, reply, c);
     if (!agent) return;
+    if (c.viewer.role === "guest") return [];
     const rows = db
       .prepare("SELECT g.id, g.client_name, g.user_id, g.created_at, MAX(COALESCE(g.last_used, ''), COALESCE((SELECT MAX(last_used) FROM tokens t WHERE t.label = 'oauth:' || g.id), '')) AS last_used FROM oauth_grants g WHERE g.agent_id = ? ORDER BY g.created_at DESC")
       .all(agent.id) as { id: string; client_name: string; user_id: string; created_at: string; last_used: string | null }[];
-    return rows.map((r) => ({ id: r.id, name: r.client_name, approvedBy: store.user(r.user_id)?.name ?? null, createdAt: r.created_at, lastUsed: r.last_used || null }));
+    return rows.map((r) => ({ id: r.id, name: r.client_name, approvedBy: store.user(r.user_id)?.name ?? null, createdAt: r.created_at, lastUsed: r.last_used || null, canDisconnect: mayEnd(c, { user_id: r.user_id, agent_id: agent.id }) }));
   });
 
   app.delete("/api/agents/:id/apps/:grantId", async (req, reply) => {
@@ -470,30 +514,31 @@ export function registerRemoteMcp(app: FastifyInstance, hub: Hub, h: Helpers) {
     const agent = agentFor(req, reply, c);
     if (!agent) return;
     const { grantId } = req.params as { grantId: string };
-    const g = db.prepare("SELECT id FROM oauth_grants WHERE id = ? AND agent_id = ?").get(grantId, agent.id);
+    const g = db.prepare("SELECT user_id, agent_id FROM oauth_grants WHERE id = ? AND agent_id = ?").get(grantId, agent.id) as { user_id: string; agent_id: string } | undefined;
     if (!g) return reply.code(404).send({ error: "not connected" });
+    if (!mayEnd(c, g)) return reply.code(403).send({ error: NOT_YOURS });
     revokeGrant(grantId);
     hub.broadcast(c.workspaceId, { type: "agents_changed" });
     return { ok: true };
   });
 
-  /** Every app connected to any agent in this workspace, for Settings → Devices. */
+  /** The apps connected to agents in this workspace, for Settings → Devices: all of them for an owner, else one's own. */
   app.get("/api/mcp/clients", async (req, reply) => {
     const c = h.need(req, reply, { user: true });
     if (!c) return;
     const rows = db
-      .prepare("SELECT g.id, g.client_name, g.agent_id, g.created_at, MAX(COALESCE(g.last_used, ''), COALESCE((SELECT MAX(last_used) FROM tokens t WHERE t.label = 'oauth:' || g.id), '')) AS last_used FROM oauth_grants g WHERE g.workspace_id = ? ORDER BY g.created_at DESC")
-      .all(c.workspaceId) as { id: string; client_name: string; agent_id: string; created_at: string; last_used: string | null }[];
-    return rows.map((r) => ({ id: r.id, name: r.client_name, agentId: r.agent_id, agentName: store.agent(r.agent_id)?.name ?? null, createdAt: r.created_at, lastUsed: r.last_used || null }));
+      .prepare("SELECT g.id, g.client_name, g.agent_id, g.user_id, g.created_at, MAX(COALESCE(g.last_used, ''), COALESCE((SELECT MAX(last_used) FROM tokens t WHERE t.label = 'oauth:' || g.id), '')) AS last_used FROM oauth_grants g WHERE g.workspace_id = ? ORDER BY g.created_at DESC")
+      .all(c.workspaceId) as { id: string; client_name: string; agent_id: string; user_id: string; created_at: string; last_used: string | null }[];
+    return rows.filter((r) => mayEnd(c, r)).map((r) => ({ id: r.id, name: r.client_name, agentId: r.agent_id, agentName: store.agent(r.agent_id)?.name ?? null, createdAt: r.created_at, lastUsed: r.last_used || null }));
   });
 
   app.delete("/api/mcp/clients/:grantId", async (req, reply) => {
     const c = h.need(req, reply, { member: true });
     if (!c) return;
     const { grantId } = req.params as { grantId: string };
-    const g = db.prepare("SELECT id, user_id FROM oauth_grants WHERE id = ? AND workspace_id = ?").get(grantId, c.workspaceId) as { id: string; user_id: string } | undefined;
+    const g = db.prepare("SELECT user_id, agent_id FROM oauth_grants WHERE id = ? AND workspace_id = ?").get(grantId, c.workspaceId) as { user_id: string; agent_id: string } | undefined;
     if (!g) return reply.code(404).send({ error: "not connected" });
-    if (c.viewer.role !== "owner" && g.user_id !== c.actor.id) return reply.code(403).send({ error: "Only an owner, or whoever connected this app, can disconnect it." });
+    if (!mayEnd(c, g)) return reply.code(403).send({ error: NOT_YOURS });
     revokeGrant(grantId);
     hub.broadcast(c.workspaceId, { type: "agents_changed" });
     return { ok: true };

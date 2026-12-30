@@ -158,9 +158,13 @@ struct MessageWindow: Equatable {
    * made pages of a few short rows, less than a screen, which the window then moved back and forth over without end.
    */
   static func weight(_ m: Message) -> Int {
-    m.parts.reduce(100 + min(m.body.utf8.count, MarkdownText.mostShown)) { total, part in
+    let pointed = m.pointed
+    return m.parts.reduce(100 + min(m.body.utf8.count, MarkdownText.mostShown)) { total, part in
       switch part {
       case .toolCall, .other, .closed, .summary: total
+      // what was pointed at is tiles, three across; its pictures aren't shown again as files
+      case .screen(let picks): total + 200 * ((picks.count + 2) / 3)
+      case .file(let id, _): MessagePicks.isPicture(id, of: pointed) ? total : total + 200
       default: total + 200
       }
     }

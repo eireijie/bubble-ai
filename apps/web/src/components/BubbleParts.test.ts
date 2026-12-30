@@ -53,10 +53,9 @@ describe("what a bubble wears", () => {
 describe("motion parts", () => {
   it("gives every bubble the small glass bubbles of the working looks, in their own colour, and the svg for rings and a pencil", () => {
     const small = renderToStaticMarkup(createElement(Bubble, { look: { color: "#7fb0ff" }, size: 36, seed: "nova" }));
-    // five parts and the plain dot the body becomes
-    expect(small.match(/class="bub-dot"/g)?.length).toBe(6);
+    // the two side dots and the plain dot the body becomes
+    expect(small.match(/class="bub-dot"/g)?.length).toBe(3);
     expect(small).toContain("--bub-c:#7fb0ff");
-    expect(small.match(/class="bub-ring-p"/g)?.length).toBe(3);
     expect(small).toContain("bub-pencil");
     // big ones (and heroes) get the looks too
     expect(html({ color: "#7fb0ff" }, 128)).toContain("bub-dot");

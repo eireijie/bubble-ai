@@ -64,21 +64,25 @@ describe("docked sidebar", () => {
     return renderToStaticMarkup(createElement(Rail, { route: { view: "dashboard" } }));
   }
 
-  it("opens at the remembered width: the + on top, the list, you in a glass strip at the foot, a resize edge", () => {
+  it("opens at the remembered width: collapse, Explore and + on top, the list, you at the foot, a resize edge", () => {
     const html = render({ width: 360, collapsed: false });
     expect(html).toContain("width:360px");
     expect(html).toContain('role="separator"');
     expect(html).toContain(">Iris<");
-    // 2026-11-28: the + alone on top (no initials there)
-    expect(html).toContain('aria-label="New agent, team or chat"');
+    // three matching round buttons, in that order, over the list; no initials there
+    const top = html.slice(0, html.indexOf("side-list"));
+    const at = ["Collapse the sidebar", "Explore", "New agent, team or chat"].map((l) => top.indexOf(`aria-label="${l}"`));
+    expect(at.every((i) => i > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(top.match(/class="[^"]*kit-round/g)?.length).toBe(3);
     expect(html.slice(0, html.indexOf("side-list"))).not.toContain("<span>SR</span>");
-    // you at the foot: your initials, name and the up-down mark, opening the Profile
+    // you at the foot: your initials and name, opening your settings
     const you = html.slice(html.indexOf('class="you-strip"') - 300);
     expect(you).toMatch(/href="#\/settings"/);
     expect(you).toContain("you-lens");
     expect(you).toContain("<span>SR</span>");
     expect(you).toContain(">Sam Rivera<");
-    // no places row and no More menu: the Profile holds them (guest-computers.test.ts)
+    // no places row and no More menu: Explore holds them (guest-computers.test.ts)
     for (const gone of ['aria-label="Places"', 'href="#/computers"', 'href="#/marketplace"', 'aria-label="More"', 'data-tour="vault"']) expect(html).not.toContain(gone);
     // no search box, no account button, no Connect apps pill
     for (const gone of ['aria-label="Search"', 'aria-label="Account, settings and help"', ">Connect apps<", "Connect apps"]) expect(html).not.toContain(gone);
@@ -126,22 +130,34 @@ describe("docked sidebar", () => {
     expect(html.match(/side-tile-dot/g)?.length).toBe(1);
     const tile = html.slice(html.indexOf('aria-label="Iris, pinned, needs you"'));
     expect(tile.indexOf("side-tile-dot")).toBeGreaterThan(-1);
-    expect(tile.indexOf("background:#0a84ff")).toBeGreaterThan(-1);
+    // and one on Explore, where Needs you is; none on your picture
+    expect(html).toContain('aria-label="Explore, 1 needs you"');
+    expect(html.match(/you-dot/g)?.length).toBe(1);
+    expect(html.indexOf("you-dot")).toBeLessThan(html.indexOf("side-list"));
     // the narrow rail marks it too
-    expect(render({ width: 360, collapsed: true })).toContain("background:#0a84ff");
+    const narrow = render({ width: 360, collapsed: true });
+    expect(narrow).toContain('aria-label="Explore, 1 needs you"');
+    expect(narrow.slice(narrow.indexOf("you-lens"))).not.toContain("you-dot");
     initial.approvals = {};
   });
 
-  it("shows only pins as tiles (round 16): an unpinned agent is a chat row, a pinned one a tile under Pinned", () => {
+  it("shows only pins as tiles (round 16): an unpinned agent is a chat row under Chats, a pinned one a big bubble with no heading and nothing behind it", () => {
     initial.channels = [{ id: "c1", kind: "dm", name: "dm:person:a1", unread: 0, notify: "default", starred: false, sectionId: null } as unknown as (typeof initial.channels)[number]];
     const loose = render({ width: 360, collapsed: false });
     expect(loose).not.toContain("side-tile ");
     expect(loose).not.toContain(">Pinned<");
     expect(loose).toContain('data-tour="chat-row"');
+    expect(loose).toContain(">Chats<");
     pins.sidebar = { pins: ["a:a1"], sections: [] };
     const pinned = render({ width: 360, collapsed: false });
     pins.sidebar = { pins: [], sections: [] };
-    expect(pinned).toContain(">Pinned<");
+    expect(pinned).not.toContain(">Pinned<");
+    // 72px, and no box behind it, resting or under the pointer
+    const tile = /<a[^>]*side-tile [^>]*>.*?<\/a>/s.exec(pinned)![0];
+    expect(tile).toContain("width:72px;height:72px");
+    expect(tile.slice(0, tile.indexOf(">"))).not.toMatch(/\bbg-|hover:bg-/);
+    // everything is pinned: there is no list to name
+    expect(pinned).not.toContain(">Chats<");
     expect(pinned).toContain('aria-label="Iris, pinned"');
     expect(pinned).not.toContain('data-tour="chat-row"');
   });
@@ -150,11 +166,13 @@ describe("docked sidebar", () => {
     const html = render({ width: 360, collapsed: true });
     expect(html).toContain(`width:${SIDEBAR.rail}px`);
     expect(html).not.toContain(">Iris<");
-    // + at the top, the agent column, a way to open the sidebar, and your initials, which open the Profile directly (no menu)
-    for (const place of ["New agent, team or chat", "Iris", "Open the sidebar", "Sam Rivera: your profile"]) expect(html).toContain(`aria-label="${place}`);
+    // the agent column, then open, Explore and + in that order, then your initials, which open your settings directly (no menu)
+    const order = ["Iris", "Open the sidebar", "Explore", "New agent, team or chat", "Sam Rivera: your settings"].map((place) => html.indexOf(`aria-label="${place}`));
+    expect(order.every((i) => i > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
     const foot = html.slice(html.indexOf('aria-label="Open the sidebar"'));
-    expect(foot).toMatch(/href="#\/settings"[^>]*aria-label="Sam Rivera: your profile/);
-    expect(foot).not.toContain('aria-haspopup="menu"');
+    expect(foot).toMatch(/href="#\/settings"[^>]*aria-label="Sam Rivera: your settings/);
+    expect(foot.slice(foot.indexOf("you-lens"))).not.toContain('aria-haspopup="menu"');
     // the full sidebar has no open button
     expect(render({ width: 360, collapsed: false })).not.toContain("Open the sidebar");
   });

@@ -277,6 +277,120 @@ final class BubbleMotionTests: XCTestCase {
     XCTAssertEqual(ball.out.yaw - ball.pose.yaw, 18, accuracy: 0.001)
     XCTAssertEqual(cap.out.pitch - cap.pose.pitch, 19, accuracy: 0.001)
   }
+
+  private let frameMs = 1000.0 / 60
+
+  /** where the front of the face points, in radii: what carries the eyes */
+  private func front(_ f: BubbleFace.State) -> (x: Double, y: Double, z: Double) {
+    let yaw = (f.out.yaw + f.spin) * Double.pi / 180, pitch = f.out.pitch * Double.pi / 180
+    return (sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
+  }
+
+  /** one frame on, and the eyes didn't jump: the fastest turn stays under 0.12 of the radius and 5 degrees of lean a frame */
+  private func smoothStep(_ f: inout BubbleFace.State, _ t: Double, playing: Bool, file: StaticString = #filePath, line: UInt = #line) {
+    let a = front(f), roll = f.out.roll
+    f.step(t, playing: playing)
+    let b = front(f)
+    XCTAssertLessThan(hypot(hypot(b.x - a.x, b.y - a.y), b.z - a.z), 0.12, "moved at \(t) ms", file: file, line: line)
+    XCTAssertLessThan(abs(f.out.roll - roll), 5, "rolled at \(t) ms", file: file, line: line)
+  }
+
+  /** a face that has been playing until `at` seconds after its first clip began (`rand` picks that clip), and the time then */
+  private func played(_ rand: Double, until at: Double) -> (BubbleFace.State, Double) {
+    var f = BubbleFace.State(now: 0, rand: fixed(rand)), t = 0.0
+    while f.mode != .clip { t += frameMs; f.step(t, playing: true) }
+    let began = f.clipT0
+    while t < began + at * 1000 { t += frameMs; f.step(t, playing: true) }
+    return (f, t)
+  }
+
+  func testTheFaceNeverJumpsInAFrameThroughTwoRoundsOfTheIdleOrder() {
+    var f = BubbleFace.State(now: 0, rand: fixed(0))
+    var clips = [f.seq]
+    for t in stride(from: 0.0, through: 50_000, by: frameMs) {
+      smoothStep(&f, t, playing: true)
+      if f.seq != clips.last { clips.append(f.seq) }
+    }
+    XCTAssertEqual(clips, [0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 0])
+  }
+
+  func testNoPauseIsAddedWhereOneClipEndsAsTheNextStarts() {
+    var f = BubbleFace.State(now: 0, rand: fixed(0))
+    var turned: [Bool] = []
+    for t in stride(from: 0.0, through: 50_000, by: frameMs) {
+      let was = f
+      f.step(t, playing: true)
+      guard f.seq != was.seq else { continue }
+      // either way it goes from the moment the clip ended: straight into the next, or into the turn to it
+      let ended = was.clipT0 + BubbleFace.idleSeq[was.seq].d * 1000
+      XCTAssertEqual(f.mode == .clip ? f.clipT0 : f.t0, ended, "at \(t) ms")
+      turned.append(f.mode == .enter)
+    }
+    // B to B, B to D, D to B, B to A, A to B, twice over: only the joins with D turn
+    XCTAssertEqual(turned, [false, true, true, false, false, false, true, true, false, false])
+  }
+
+  func testStoppingDuringTheFullTurnFinishesTheTurnThenRests() {
+    // clip A ends in a full turn, from 4.1 to 5.75 s
+    for at in [4.15, 4.6, 4.9, 5.2, 5.6] {
+      var (f, t) = played(0.9, until: at)
+      XCTAssertGreaterThan(abs(f.spin.remainder(dividingBy: 360)), 0.5, "part way round at \(at) s")
+      let stop = t
+      var round = f.spin
+      while f.mode != .rest && t < stop + 3000 {
+        t += frameMs
+        smoothStep(&f, t, playing: false)
+        if f.mode == .clip { round = f.spin }
+        // the view goes on drawing for as long as it takes
+        if f.mode != .rest { XCTAssertTrue(f.moving(t)) }
+      }
+      XCTAssertEqual(round, 360, accuracy: 0.5, "the turn is done before it leaves, stopped at \(at) s")
+      XCTAssertEqual(f.mode, .rest)
+      XCTAssertEqual(f.out, BubblePose.rest)
+      XCTAssertEqual(t - stop, (5.75 - at) * 1000 + BubbleFace.bridgeMs, accuracy: 60)
+    }
+  }
+
+  func testStoppingAnywhereElseLeavesAtOnce() {
+    // in a quiet clip, in D, in A before its turn and after it, and on the turn from B to D
+    for (rand, at) in [(0.0, 2.0), (0.4, 3.0), (0.9, 2.0), (0.9, 4.0), (0.9, 5.9), (0.2, 4.2)] {
+      var (f, t) = played(rand, until: at)
+      let was = f.out
+      t += frameMs
+      f.step(t, playing: false)
+      XCTAssertEqual(f.mode, .leave, "clip \(rand) at \(at) s")
+      XCTAssertEqual(f.out, was, "it turns back from where it was")
+      XCTAssertEqual(f.spin.truncatingRemainder(dividingBy: 360), 0)
+      let left = t
+      while f.mode != .rest && t < left + 1000 { t += frameMs; f.step(t, playing: false) }
+      XCTAssertEqual(t - left, BubbleFace.bridgeMs, accuracy: 20)
+    }
+  }
+
+  func testALongGapBetweenStepsLeavesNothingBehind() {
+    // playing, then an hour with no step: it is at the start of the first clip it had to turn to, and blinks there as ever
+    var (f, _) = played(0, until: 1)
+    f.step(3_600_000, playing: true)
+    XCTAssertEqual(f.mode, .clip)
+    XCTAssertEqual(f.seq, 2)
+    XCTAssertEqual(f.clipT0, 3_600_000)
+    XCTAssertEqual(f.fired, 0)
+    for t in stride(from: 3_600_000, through: 3_605_000, by: frameMs) { smoothStep(&f, t, playing: true) }
+    XCTAssertEqual(f.fired, BubbleFace.clipD.blinks.count)
+    // stopped part way round, then a minute with no step: it turns back to rest
+    var (g, t) = played(0.9, until: 4.9)
+    t += 60_000
+    g.step(t, playing: false)
+    XCTAssertEqual(g.mode, .leave)
+    // and a tap right then plays it again from where it is, with no jump
+    var tapped = g
+    tapped.tap(t)
+    smoothStep(&tapped, t + frameMs, playing: false)
+    XCTAssertEqual(tapped.mode, .enter)
+    g.step(t + BubbleFace.bridgeMs + 1, playing: false)
+    XCTAssertEqual(g.mode, .rest)
+    XCTAssertEqual(g.out, BubblePose.rest)
+  }
 }
 
 /**

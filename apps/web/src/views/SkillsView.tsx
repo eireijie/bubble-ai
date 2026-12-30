@@ -7,7 +7,7 @@ import { MoreOptions } from "../components/MoreOptions.tsx";
 import { openDm } from "../openDm.ts";
 import { readSkillFile, readSkillLink, skillLink, type SharedSkill } from "../skillShare.ts";
 import { Button, Loader, Menu } from "../components/ui.tsx";
-import { AreaBox, Chip, Dlg, FactRow, Item, Label, Labeled, ItemHead, Panel, Prim, RemoveBtn, Rows, Sec, Seg, TextBox, Tile } from "../components/MarketParts.tsx";
+import { AreaBox, Chip, Dlg, FactRow, Item, Label, Labeled, ItemHead, Panel, Prim, RemoveBtn, RemoveConfirm, Rows, Sec, Seg, TextBox, Tile } from "../components/MarketParts.tsx";
 import { AgentPicker, CatalogIcon, WhoCanUse } from "../components/ShopParts.tsx";
 import { copyText } from "../clipboard.ts";
 import { saveBlob } from "../save.ts";
@@ -184,6 +184,7 @@ function Instructions({ text, html, loading }: { text?: string; html: string; lo
  * it does, More); Edit and Share behind the dots; Remove set apart at the bottom.
  */
 function SkillPage({ skill, agents, canEdit, icon, onEdit, onChanged, onGone, onShare }: { skill: Skill; agents: Agent[]; canEdit: boolean; icon?: ReactNode; onEdit: (s: Skill) => void; onChanged: (id?: string) => void; onGone: () => void; onShare: (s: Skill) => void }) {
+  const [removing, setRemoving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [who, setWho] = useState(false);
@@ -212,14 +213,15 @@ function SkillPage({ skill, agents, canEdit, icon, onEdit, onChanged, onGone, on
     });
 
   async function forget() {
-    if (!confirm(`Remove "${skill.name}"? Agents that use it lose it.`)) return;
+    if (busy) return;
+    setBusy(true);
     try {
       await api("DELETE", `/api/skills/${skill.id}`);
       onGone();
       onChanged();
     } catch (e) {
       setError((e as Error).message);
-    }
+    } finally { setBusy(false); }
   }
 
   return (
@@ -260,9 +262,10 @@ function SkillPage({ skill, agents, canEdit, icon, onEdit, onChanged, onGone, on
 
       {canEdit && (
         <div className="pt-3">
-          <RemoveBtn onClick={() => void forget()}>Remove</RemoveBtn>
+          <RemoveBtn onClick={() => setRemoving(true)}>Remove</RemoveBtn>
         </div>
       )}
+      {removing && <RemoveConfirm name={skill.name} body="Agents assigned this skill will lose access. Your other skills and memory notes stay in place." onCancel={() => setRemoving(false)} onRemove={() => void forget()} />}
       {who && (
         <WhoCanUse
           agents={agents}

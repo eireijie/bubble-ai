@@ -131,7 +131,7 @@ struct GraphCanvas: View {
   }
 }
 
-private struct GraphGestures: ViewModifier {
+struct GraphGestures: ViewModifier {
   var enabled: Bool
   @Binding var camera: GraphCamera
   var size: CGSize
@@ -223,7 +223,7 @@ struct MemoryGraphScreen: View {
         ContentUnavailableView("The graph isn't available", systemImage: "point.3.connected.trianglepath.dotted", description: Text(browse.error ?? "Try again in a moment."))
       }
     }
-    .task { if browse.graph == nil { await browse.reload(store) } }
+    .task(id: store.memoryVersion) { await browse.reload(store) }
     .onChange(of: browse.positions.count) { _, count in
       if count > 0, let focus, !focused, let node = browse.graph?.nodes.first(where: { $0.id == focus }) { focused = true; picked = node; if let p = browse.positions[node.id] { camera = camera.centered(on: p) } }
     }

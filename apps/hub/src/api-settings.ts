@@ -6,13 +6,15 @@ import { z } from "zod";
 import { MAX_PINS, harnessInfo, harnessLabel, oneTapInstall, splitDetails, type UserPrefs } from "@bubble-ai/core";
 import { programPath } from "@bubble-ai/core/src/programs.ts";
 import type { Caller } from "./api.ts";
-import { bearer, hashPassword, issueToken, revokeSubjectTokens, verifyPassword } from "./auth.ts";
+import { bearer, hashPassword, issueSignIn, issueToken, revokeHarnessTokens, revokeSubjectTokens } from "./auth.ts";
 import { ComputerError } from "./computers.ts";
 import type { Hub } from "./hub.ts";
+import type { FileRecord } from "./store.ts";
 import { ASK_BEFORE, agentPolicy } from "./policy.ts";
 import { DEFAULT_TOPIC } from "./apns.ts";
 import { pushRelayUrl } from "./push-relay.ts";
 import { parseServiceAccount } from "./fcm.ts";
+import { dropResets, ownsOne, setNewPassword, whyNotReset } from "./password-reset.ts";
 import { registerHarnessSettingsApi } from "./api-harness-settings.ts";
 import { featureOn } from "./features.ts";
 import { CHAT_BACKGROUND, PERSON_PHOTO, backgroundProblem, personPhotoProblem, photoHere } from "./chat-background.ts";
@@ -23,6 +25,8 @@ interface Helpers {
   parse<S extends z.ZodTypeAny>(schema: S, data: unknown, reply: FastifyReply): z.output<S> | null;
   /** where the hub keeps its data (for the Data page) */
   dataDir: string;
+  channelVisible(c: Caller, channelId: string): unknown;
+  filesFor(c: Caller): (f: FileRecord | undefined) => boolean;
 }
 
 const TIMEZONE = z
@@ -70,12 +74,14 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     );
     if (!body) return;
     if (body.photo) {
-      const why = personPhotoProblem(store, c.workspaceId, body.photo);
+      const why = personPhotoProblem(store, c.workspaceId, body.photo, h.filesFor(c));
       if (why) return reply.code(400).send({ error: why });
     }
     if (body.email) {
       const other = store.userByEmail(body.email);
       if (other && other.id !== c.actor.id) return reply.code(409).send({ error: "another account already uses that email" });
+      // an owner signs in with it: a stolen sign-in mustn't be able to lock them out
+      if (body.email.toLowerCase() !== store.user(c.actor.id)?.email && ownsOne(hub, c.actor.id) && !hub.proof.forOwners(req, reply, c.actor.id)) return;
     }
     const user = store.updateUser(c.actor.id, { ...body, preferredName: body.preferredName === "" ? null : body.preferredName });
     return user && { ...user, photo: photoHere(store, c.workspaceId, user.photo) };
@@ -96,7 +102,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const body = parse(z.object({ sendWith: z.enum(["enter", "mod-enter"]), clock: z.enum(["auto", "12h", "24h"]), toolCalls: z.enum(["collapsed", "expanded", "hidden"]), experience: z.enum(["simple", "advanced"]), sidebar, learn, background: CHAT_BACKGROUND }).partial(), req.body, reply);
     if (!body) return;
     if (body.background) {
-      const why = backgroundProblem(store, c.workspaceId, body.background);
+      const why = backgroundProblem(store, c.workspaceId, body.background, h.filesFor(c));
       if (why) return reply.code(400).send({ error: why });
     }
     return store.setPrefs(c.actor.id, { ...store.prefs(c.actor.id), ...body } as UserPrefs);
@@ -108,9 +114,10 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     const body = parse(z.object({ current: z.string().max(200), next: z.string().min(8).max(200) }), req.body, reply);
     if (!body) return;
-    const hash = store.passwordHash(c.actor.id);
-    if (!hash || !verifyPassword(body.current, hash)) return reply.code(403).send({ error: "your current password isn't right" });
+    if (!hub.proof.byPassword(reply, c.actor.id, body.current, "Enter your current password.")) return;
     store.updateUser(c.actor.id, { passwordHash: hashPassword(body.next) });
+    dropResets(hub, c.actor.id);
+    hub.signInsEndedAt.set(c.actor.id, Date.now());
     const mine = sha(bearer(req.headers.authorization) ?? "");
     db.prepare("DELETE FROM tokens WHERE kind = 'session' AND subject_id = ? AND hash != ?").run(c.actor.id, mine);
     hub.disconnectRevokedSessions(c.actor.id);
@@ -128,6 +135,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const c = need(req, reply, { user: true });
     if (!c) return;
     if (!store.revokeTokenById("session", (req.params as { id: string }).id, { subjectId: c.actor.id })) return reply.code(404).send({ error: "sign-in not found" });
+    hub.signInsEndedAt.set(c.actor.id, Date.now());
     hub.disconnectRevokedSessions(c.actor.id);
     return { ok: true };
   });
@@ -137,6 +145,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     const mine = sha(bearer(req.headers.authorization) ?? "");
     const n = db.prepare("DELETE FROM tokens WHERE kind = 'session' AND subject_id = ? AND hash != ?").run(c.actor.id, mine).changes;
+    hub.signInsEndedAt.set(c.actor.id, Date.now());
     hub.disconnectRevokedSessions(c.actor.id);
     return { signedOut: n };
   });
@@ -317,9 +326,10 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   app.patch("/api/workspace", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
-    const body = parse(z.object({ name: z.string().trim().min(1).max(60) }), req.body, reply);
+    const body = parse(z.object({ name: z.string().trim().min(1).max(60), kind: z.enum(["personal", "business"]) }).partial(), req.body, reply);
     if (!body) return;
-    store.renameWorkspace(c.workspaceId, body.name);
+    if (body.name) store.renameWorkspace(c.workspaceId, body.name);
+    if (body.kind) store.setWorkspaceKind(c.workspaceId, body.kind);
     return store.workspace(c.workspaceId);
   });
 
@@ -334,7 +344,10 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const body = parse(z.object({ role: ROLE }), req.body, reply);
     if (!body) return;
     if (m.role === "owner" && body.role !== "owner" && owners(c.workspaceId).length === 1) return reply.code(409).send({ error: "a workspace needs at least one owner; make someone else an owner first" });
+    // a stolen sign-in could otherwise make itself a second owner, and that one could take over the first
+    if (m.role !== body.role && (m.role === "owner" || body.role === "owner") && !hub.proof.forOwners(req, reply, c.actor.id)) return;
     store.addMember(c.workspaceId, m.id, body.role);
+    hub.roleChanged(c.workspaceId, m.id);
     return memberOf(c, m.id);
   });
 
@@ -344,37 +357,37 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const m = memberOf(c, (req.params as { id: string }).id);
     if (!m) return reply.code(404).send({ error: "not a member" });
     if (m.id === c.actor.id) return reply.code(409).send({ error: "you can't remove yourself; another owner can" });
-    // what they connected stops working too: their tokens, and the devices they own (with the
-    // harness tokens of the agents on them). The devices stay listed, owned by nobody, until an
-    // owner removes them; they can't reconnect without a new token.
-    db.prepare("DELETE FROM tokens WHERE created_by = ?").run(m.id);
+    if (m.role === "owner" && !hub.proof.forOwners(req, reply, c.actor.id)) return;
+    // what they connected stops working too: their tokens (last, once roleChanged has closed what
+    // they opened), and the devices they own (with every key those got for agents, also ones that only
+    // had a chat there). The devices stay listed, owned by nobody, until an owner removes them; they
+    // can't reconnect without a new token.
     for (const n of store.nodes(c.workspaceId).filter((n) => n.ownerId === m.id)) {
       revokeSubjectTokens(db, "node", n.id);
-      for (const a of store.agentsOnNode(n.id)) db.prepare("DELETE FROM tokens WHERE kind = 'agent' AND subject_id = ? AND label LIKE 'harness:%'").run(a.id);
+      revokeHarnessTokens(db, n.id);
       store.setNodeOwner(n.id, null);
-      hub.disconnectNode(n.id);
+      hub.cutOff(n.id, "was disconnected");
     }
     store.removeMember(c.workspaceId, m.id);
+    hub.roleChanged(c.workspaceId, m.id);
+    db.prepare("DELETE FROM tokens WHERE created_by = ? AND workspace_id = ?").run(m.id, c.workspaceId);
     hub.disconnectUser(m.id);
+    hub.computers.dropControlOf(c.workspaceId, m.id);
     return { ok: true };
   });
 
-  /** An owner sets a temporary password for someone who's locked out; their sign-ins end. */
+  /** An owner sets a temporary password for someone who's locked out; their sign-ins and passkeys end. */
   app.post("/api/members/:id/password", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
     const m = memberOf(c, (req.params as { id: string }).id);
     if (!m) return reply.code(403).send({ error: "They aren't in this organization." });
-    // accounts are hub-wide: someone who's also in another organization is only the hub owner's to reset
-    const first = store.firstWorkspace();
-    const hubOwner = !!first && store.role(first.id, c.actor.id) === "owner";
-    const elsewhere = db.prepare("SELECT 1 FROM memberships WHERE user_id = ? AND workspace_id != ? LIMIT 1").get(m.id, c.workspaceId);
-    if (elsewhere && !hubOwner) return reply.code(403).send({ error: "They're also in another organization, so only the hub's owner can reset their password." });
+    const no = whyNotReset(hub, { userId: c.actor.id, workspaceId: c.workspaceId }, m.id);
+    if (no) return reply.code(403).send({ error: no });
+    if (ownsOne(hub, m.id) && !hub.proof.forOwners(req, reply, c.actor.id)) return;
     const body = parse(z.object({ password: z.string().min(8).max(200) }), req.body, reply);
     if (!body) return;
-    store.updateUser(m.id, { passwordHash: hashPassword(body.password) });
-    db.prepare("DELETE FROM tokens WHERE kind = 'session' AND subject_id = ?").run(m.id);
-    hub.disconnectRevokedSessions(m.id);
+    setNewPassword(hub, m.id, body.password);
     return { ok: true };
   });
 
@@ -394,6 +407,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!featureOn(store, c.workspaceId, "invite")) return reply.code(403).send({ error: "Invite people isn't added. Add it in the Marketplace first." });
     const body = parse(z.object({ role: ROLE.default("member"), days: z.number().int().min(1).max(30).default(7) }), req.body, reply);
     if (!body) return;
+    if (body.role === "owner" && !hub.proof.forOwners(req, reply, c.actor.id)) return;
     const code = crypto.randomBytes(18).toString("base64url");
     const invite = store.createInvite({ workspaceId: c.workspaceId, codeHash: sha(code), role: body.role, createdBy: c.actor.id, expiresAt: new Date(Date.now() + body.days * 86_400_000).toISOString() });
     // the code is shown once; only its hash is kept
@@ -409,10 +423,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     return { ok: true };
   });
 
-  const usable = (code: string | undefined) => {
-    const i = code ? store.inviteByCode(sha(code)) : undefined;
-    return i && !i.usedBy && !i.revoked && i.expiresAt > new Date().toISOString() ? i : null;
-  };
+  const usable = (code: string | undefined) => (code ? store.usableInvite(sha(code)) : undefined);
 
   /** For the sign-up page: is this invite good, and to what? Anyone with the link can ask. */
   app.get("/api/invites/check", async (req, reply) => {
@@ -432,7 +443,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     store.addMember(i.workspaceId, u.id, i.role);
     const general = store.channelByName(i.workspaceId, "general");
     if (general) store.addChannelMember(general.id, { kind: "user", id: u.id });
-    return { token: issueToken(db, "session", u.id, i.workspaceId, deviceLabel(req.headers["user-agent"])) };
+    return { token: issueSignIn(db, u.id, i.workspaceId, deviceLabel(req.headers["user-agent"])) };
   });
 
   // --- agents: what they ask about first, and limits ------------------------------------------------------
@@ -474,32 +485,50 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const c = need(req, reply, { user: true });
     if (!c) return;
     const rows = db
-      .prepare("SELECT t.hash, t.subject_id, t.label, t.created_by, t.created_at, t.last_used FROM tokens t JOIN agents a ON a.id = t.subject_id WHERE t.kind = 'agent' AND t.workspace_id = ? ORDER BY t.created_at DESC")
+      .prepare("SELECT t.hash, t.subject_id, t.label, t.created_by, t.created_at, t.last_used FROM tokens t JOIN agents a ON a.id = t.subject_id WHERE t.kind = 'agent' AND t.workspace_id = ? AND t.label NOT LIKE 'oauth:%'")
       .all(c.workspaceId) as { hash: string; subject_id: string; label: string; created_by: string | null; created_at: string; last_used: string | null }[];
-    return rows
-      .filter((r) => c.viewer.role === "owner" || r.created_by === c.actor.id)
-      .map((r) => {
+    // an app somebody signed in gets a new key every hour, and keeps the right to: what's connected is the app
+    const apps = db
+      .prepare("SELECT g.id, g.client_name, g.agent_id, g.user_id, g.created_at, MAX(COALESCE(g.last_used, ''), COALESCE((SELECT MAX(last_used) FROM tokens t WHERE t.label = 'oauth:' || g.id), '')) AS last_used FROM oauth_grants g JOIN agents a ON a.id = g.agent_id WHERE g.workspace_id = ?")
+      .all(c.workspaceId) as { id: string; client_name: string; agent_id: string; user_id: string; created_at: string; last_used: string }[];
+    return [
+      ...rows.map((r) => {
         const nodeId = r.label.startsWith("harness:") ? r.label.slice(8) : null;
         return {
           id: r.hash.slice(0, 16),
           agentId: r.subject_id,
           kind: nodeId ? ("harness" as const) : ("connection" as const),
           device: nodeId ? (store.node(nodeId)?.name ?? null) : null,
+          app: null as string | null,
           createdBy: r.created_by,
           createdAt: r.created_at,
           lastUsed: r.last_used,
         };
-      });
+      }),
+      ...apps.map((g) => ({ id: g.id, agentId: g.agent_id, kind: "connection" as const, device: null, app: g.client_name, createdBy: g.user_id as string | null, createdAt: g.created_at, lastUsed: g.last_used || null })),
+    ]
+      .filter((r) => c.viewer.role === "owner" || r.createdBy === c.actor.id)
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
   });
 
   app.delete("/api/connections/:id", async (req, reply) => {
     const c = need(req, reply, { member: true });
     if (!c) return;
     const id = (req.params as { id: string }).id;
-    const row = /^[0-9a-f]{16}$/.test(id) ? (db.prepare("SELECT t.created_by, t.workspace_id FROM tokens t WHERE t.kind = 'agent' AND t.hash LIKE ?").all(`${id}%`) as { created_by: string | null; workspace_id: string }[]) : [];
-    if (row.length !== 1 || row[0].workspace_id !== c.workspaceId) return reply.code(404).send({ error: "connection not found" });
-    if (c.viewer.role !== "owner" && row[0].created_by !== c.actor.id) return reply.code(403).send({ error: "only its creator or an owner can disconnect it" });
-    store.revokeTokenById("agent", id);
+    const key = /^[0-9a-f]{16}$/.test(id) ? (db.prepare("SELECT created_by, workspace_id, label FROM tokens WHERE kind = 'agent' AND hash LIKE ?").all(`${id}%`) as { created_by: string | null; workspace_id: string; label: string }[]) : [];
+    // one of an app's own keys, in a list from before: the app is what goes
+    const grantId = key.length === 1 && key[0].label.startsWith("oauth:") ? key[0].label.slice(6) : id;
+    const app = db.prepare("SELECT user_id AS created_by, workspace_id FROM oauth_grants WHERE id = ?").get(grantId) as { created_by: string; workspace_id: string } | undefined;
+    const it = app ?? (key.length === 1 ? key[0] : undefined);
+    if (!it || it.workspace_id !== c.workspaceId) return reply.code(404).send({ error: "connection not found" });
+    if (c.viewer.role !== "owner" && it.created_by !== c.actor.id) return reply.code(403).send({ error: "only its creator or an owner can disconnect it" });
+    if (app) {
+      hub.connections.end(grantId);
+      hub.broadcast(c.workspaceId, { type: "agents_changed" });
+    } else {
+      store.revokeTokenById("agent", id);
+      hub.connections.sweep();
+    }
     return { ok: true };
   });
 
@@ -581,7 +610,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   app.get("/api/export/vault.zip", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
-    const child = spawn(programPath("git"), ["-C", hub.vault(c.workspaceId).root, "archive", "--format=zip", "--prefix=memory/", "HEAD"], { env: trustVaultGit(process.env), stdio: ["ignore", "pipe", "ignore"] });
+    const child = spawn(programPath("git"), ["-C", hub.vault(c.workspaceId).root, "archive", "--format=zip", "--prefix=memory/", "HEAD"], { env: trustVaultGit(process.env), stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
     reply.header("content-type", "application/zip").header("content-disposition", `attachment; filename="wisp-memory-${new Date().toISOString().slice(0, 10)}.zip"`);
     return reply.send(child.stdout);
   });
@@ -592,7 +621,8 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     const members = Object.fromEntries(store.members(c.workspaceId).map((m) => [m.id, m.name]));
     const agents = Object.fromEntries(store.agents(c.workspaceId).map((a) => [a.id, `@${a.handle}`]));
-    const channels = store.channels(c.workspaceId).filter((ch) => ch.kind === "channel" || store.isMember(ch.id, c.actor));
+    // search's rule (api.ts): a private team only if you can open it, a DM only if you're in it
+    const channels = store.channels(c.workspaceId).filter((ch) => h.channelVisible(c, ch.id) && (ch.kind === "channel" || store.isMember(ch.id, c.actor)));
     const out = channels.map((ch) => ({
       name: ch.kind === "dm" ? `DM ${store.channelMembers(ch.id).map((m) => (m.kind === "user" ? members[m.id] : agents[m.id]) ?? m.id).join(", ")}` : `#${ch.name}`,
       topic: ch.topic,

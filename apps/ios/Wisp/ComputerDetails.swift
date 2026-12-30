@@ -18,7 +18,12 @@ struct ComputerDetailsView: View {
             LabeledContent("Kind", value: c.kindLabel)
             LabeledContent("Status") { ComputerStatus(computer: c) }
             if let who = c.controller, !inControl { LabeledContent("In control", value: store.members.first { $0.id == who.id }.map { $0.preferredName ?? $0.name } ?? "Someone") }
-            Text(explanation(c)).font(.footnote).foregroundStyle(.secondary)
+            if let node = store.nodes.first(where: { $0.id == c.nodeId }) {
+              LabeledContent("Lives on") {
+                Button(node.name) { dismiss(); store.route = .device(id: node.id) }
+              }
+            }
+            Text(ComputerWatch.explains(c, me: store.me?.id) { store.agent($0)?.name }).font(.footnote).foregroundStyle(.secondary)
             if c.status == "error", !c.statusText.isEmpty { Text(c.statusText).font(.footnote).foregroundStyle(.red) }
           }
 
@@ -63,13 +68,6 @@ struct ComputerDetailsView: View {
       .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
       .task(id: "\(computer?.activity?.at ?? "") \(computer?.controller?.id ?? "")") { await loadLog() }
     }
-  }
-
-  private func explanation(_ c: Computer) -> String {
-    if inControl { return "You're in control: taps and typing go to this computer, and agents wait until you hand it back." }
-    if c.controller != nil { return "Someone has control; agents are waiting." }
-    if c.kind == "device" { return "Take control to use it from here. Agents that run on this device use it for things you ask." }
-    return "Agents use it on their own. Take control to use it yourself; they pause until you hand it back."
   }
 
   @ViewBuilder private func who(_ e: ComputerLogEntry) -> some View {

@@ -78,6 +78,12 @@ export interface OnboardingAnswers {
   /** 2026-11-25: how it starts (Advanced shows goals, apps and a tour; Simple goes straight to chat), and the goals picked */
   path?: "advanced" | "simple";
   setupGoals?: string[];
+  /** the page the first run is on, and that it ended: quitting halfway comes back to it (firstRunOpen) */
+  setupScreen?: import("./views/WelcomeView.tsx").WelcomeScreen;
+  firstRunComplete?: boolean;
+  introAbout?: string;
+  introTalk?: "short" | "friendly" | "thorough";
+  introWhen?: "morning" | "evening" | "needed";
   /** page 4: the agent the person shaped; page 5 creates it once its AI is chosen */
   agentDraft?: AgentDraft;
   /** "Pick your agent": the kinds picked, "Something else" in their words, and that the page was passed */
@@ -113,6 +119,21 @@ export function saveAnswers(workspaceId: string, patch: Partial<OnboardingAnswer
     localStorage.setItem(key(workspaceId), JSON.stringify(next));
   } catch {}
   return next;
+}
+
+/** The first run was started here and never ended (the app was quit halfway): opening Bubble AI goes back to it. */
+export function firstRunOpen(workspaceId: string): boolean {
+  const a = loadAnswers(workspaceId);
+  return !!a.setupScreen && !a.firstRunComplete;
+}
+
+/**
+ * Where a first run left halfway goes on: the page it was on. The pages about this computer need it
+ * connected, which it isn't yet right after opening, so those go on from "How should it start?", just before them.
+ */
+export function resumeAt(a: Pick<OnboardingAnswers, "setupScreen" | "firstRunComplete">): OnboardingAnswers["setupScreen"] | null {
+  if (!a.setupScreen || a.firstRunComplete) return null;
+  return ["where", "device", "access", "apple"].includes(a.setupScreen) ? "start" : a.setupScreen;
 }
 
 /** Page 2's answers: the picks, what they turn on, and the free text. */

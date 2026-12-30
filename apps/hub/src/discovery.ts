@@ -1,3 +1,4 @@
+import { channel } from "@bubble-ai/core";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -18,7 +19,7 @@ export function stableHubId(dataDir: string): string {
 export function advertiseWisp(dataDir: string, port: number, workspaceName: () => string | undefined, onError: (error: Error) => void = () => {}, create = () => new Bonjour({}, onError)) {
   const id = stableHubId(dataDir), bonjour = create();
   let name = workspaceName() ?? "Your Bubble AI";
-  const publish = () => bonjour.publish({ name: `Bubble AI-${id}`, type: "wisp", protocol: "tcp", port, txt: { v: "1", id, name, host: os.hostname() } });
+  const publish = () => bonjour.publish({ name: `Bubble AI-${id}`, type: channel().bonjour, protocol: "tcp", port, txt: { v: "1", id, name, host: os.hostname() } });
   let service = publish();
   service.on("error", onError);
   const refresh = setInterval(() => {

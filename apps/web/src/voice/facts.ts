@@ -9,7 +9,7 @@ export function callFacts({ agent, state, connected, seconds, showActivity }: { 
   const noMic = state.needsMic && state.error === MIC_NEEDS_SECURE;
   const offline = agent.status === "offline" && !noMic;
   const phase: CallPhase = state.phase;
-  const paused = !offline && connected && !state.ready && state.startedAt !== null && !state.error && !state.needsMic && !state.muted;
+  const paused = !offline && connected && !state.ready && !state.redialing && state.startedAt !== null && !state.error && !state.needsMic && !state.muted;
   const failed = !offline && (!connected || (!!state.error && !state.needsMic && !state.ready));
   const micTrouble = noMic || (!offline && connected && state.needsMic);
   const label = noMic ? "No microphone" : offline ? "Asleep" : !connected ? "Reconnecting…" : micTrouble ? "Can't hear you yet" : failed ? "Couldn't connect just yet" : state.error ? "Something went wrong" : phaseLabel(phase, paused);

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+<title>Bubble AI</title>
+<link rel="stylesheet" href="work-look.css" />
+<style>
+  html, body { height: 100%; }
+  /* corners only, never a closed line: that's what says it can see and not act */
+  svg { position: fixed; overflow: visible; fill: none; stroke: var(--sees); stroke-width: 3; stroke-linecap: round; }
+  body.recording svg { stroke: var(--problem); }
+  #tl { top: var(--top); left: var(--side); }
+  #tr { top: var(--top); right: var(--side); transform: scaleX(-1); }
+  #bl { bottom: var(--side); left: var(--side); transform: scaleY(-1); }
+  #br { right: var(--side); bottom: var(--side); transform: scale(-1, -1); }
+</style>
+</head>
+<body aria-hidden="true">
+<svg id="tl"><path /></svg>
+<svg id="tr"><path /></svg>
+<svg id="bl"><path /></svg>
+<svg id="br"><path /></svg>
+<script src="work-brackets.js"></script>
+</body>
+</html>

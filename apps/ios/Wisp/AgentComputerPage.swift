@@ -1,8 +1,8 @@
 import SwiftUI
 
 /**
- * Computer (agent-Computer.dc.html): where the agent works (your own screen, its own computer,
- * another computer, none), the harness's sign-in, and Open computer. Choosing none asks first
+ * Computer (agent-Computer.dc.html): where the agent works (its own computer, another computer,
+ * none), the harness's sign-in, and Open computer. Choosing none asks first
  * (agent-Headless.dc.html). Below: which device runs it and where its harness runs.
  */
 struct AgentComputerView: View {
@@ -12,6 +12,8 @@ struct AgentComputerView: View {
   @State private var harnessError: String?
   @State private var confirmingHeadless = false
   @State private var computerRoute: String?
+  /** it opens to sign the harness in, on the computer's own screen */
+  @State private var signingIn = false
   @State private var pickingOther = false
   @State private var busyKey: String?
   @State private var action = FormAction()
@@ -19,7 +21,7 @@ struct AgentComputerView: View {
   private var current: Agent { store.agent(agent.id) ?? agent }
   private var computer: Computer? { store.computers.first { $0.id == current.computerId } }
   private var device: AgentNode? { store.nodes.first { $0.id == current.nodeId } }
-  private var others: [Computer] { store.computers.filter { $0.id != current.computerId } }
+  private var others: [Computer] { store.computers.filter { $0.id != current.computerId && $0.kind != "device" } }
   private var label: String { HarnessChoice.label(current.harness) }
   private var place: AgentLine.Place { AgentLine.place(agent: current, computer: computer) }
 
@@ -27,12 +29,9 @@ struct AgentComputerView: View {
     AgentFrame(title: "Computer", subtitle: current.name) {
       CardCaption("Where it works")
       CardGroup {
-        if let device, device.mine == true {
-          let blocked = device.capabilities?.screen?.ok == false && place != .screen
-          option("screen", "Your own screen", device.capabilities?.screen?.off == true ? "Off. Turn it on at \(device.name) from Bubble AI in its menu bar" : "\(device.name) · this computer",
-                 icon: "lock.display", on: place == .screen, disabled: blocked || !store.canManage) {
-            if let screen = store.computers.first(where: { $0.kind == "device" && $0.nodeId == device.id }) { try await assign(screen) } else { try await quickScreen(device) }
-          }
+        // only for one set to it before: a person's own screen can't be given any more
+        if place == .screen, let name = device?.name ?? computer?.name {
+          option("screen", "Your own screen", ComputerWatch.ownScreen(name), icon: "lock.display", on: true, disabled: true) {}
         }
         option("own", "Its own computer", ownNote, icon: "macwindow", on: place == .own, disabled: (!(device?.capabilities?.vm?.ok == true) && place != .own) || !store.canManage) {
           if let device { try await quickVM(device) }
@@ -60,13 +59,13 @@ struct AgentComputerView: View {
       }
       signIn
       if let computer, store.canViewComputers {
-        PillButton(title: "Open computer", id: "computer-open") { computerRoute = computer.id }
+        PillButton(title: "Open computer", id: "computer-open") { signingIn = false; computerRoute = computer.id }
       }
       runsOn
       runsWhere
       AgentError(text: action.error)
     }
-    .navigationDestination(item: $computerRoute) { ComputerDetail(computerId: $0) }
+    .navigationDestination(item: $computerRoute) { ComputerDetail(computerId: $0, agentId: current.id, start: signingIn ? .signIn : nil) }
     .navigationDestination(isPresented: $pickingOther) { otherPage }
     .sheet(isPresented: $confirmingHeadless) {
       AgentConfirm(agent: current, title: "Run @\(current.handle) headless?", message: "Without a computer it can still think and write, but it can't use apps or a screen.",
@@ -125,7 +124,7 @@ struct AgentComputerView: View {
         }
         .padding(.horizontal, 18).frame(minHeight: 60)
         if store.canManage {
-          Button { action.run { computerRoute = try await store.signInAgent(current.id) } } label: {
+          Button { action.run { let id = try await store.signInAgent(current.id); signingIn = true; computerRoute = id } } label: {
             RowLabel(title: harness.signedIn == true ? "Sign in again" : "Sign in to \(label)", leading: { rowIcon("key") })
           }.buttonStyle(.plain).disabled(action.busy).accessibilityIdentifier("computer-sign-in")
         }
@@ -211,11 +210,6 @@ struct AgentComputerView: View {
     var fields: Fields = ["computerId": AnyEncodable(made.id)]
     if harnessRunsInVM(current.harness), current.settings?.runIn == nil { fields["settings"] = AnyEncodable(["runIn": "computer"]) }
     try await store.updateAgent(current.id, fields)
-  }
-
-  private func quickScreen(_ device: AgentNode) async throws {
-    let made = try await store.createComputer(["kind": AnyEncodable("device"), "nodeId": AnyEncodable(device.id)])
-    try await assign(made)
   }
 
   private func assign(_ computer: Computer) async throws {

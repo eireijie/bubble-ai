@@ -1,0 +1,16 @@
+/* An agent's computer in a chat (board "ComputerInChat"): its screen, live while the agent uses it, over the one bar. */
+.cc { width: 640px; max-width: 100%; margin-top: 4px; overflow: hidden; border-radius: 12px; background: var(--bubble-them); }
+.cc-screen { position: relative; overflow: hidden; aspect-ratio: 16 / 10; background: #000; }
+/* the still, and the live picture over it, both filling the screen's shape */
+.cc-screen > .cc-still, .cc-live { position: absolute; inset: 0; }
+.cc-screen > .cc-still { aspect-ratio: auto; border-radius: 0; background: #000; }
+.cc-still > span { display: none; }
+.cc-live > .cv-area { width: 100%; height: 100%; }
+.cc .cv-frame { border-radius: 12px 12px 0 0; }
+.cc-open { position: absolute; inset: 0; z-index: 20; padding: 0; border: 0; background: transparent; cursor: pointer; }
+/* a phone: what it's doing has a line of its own, over the buttons */
+@media (max-width: 767px) {
+  .cc .cv-bar { flex-wrap: wrap; height: auto; padding: 10px 8px 8px 16px; row-gap: 6px; }
+  .cc .cv-words { flex: 1 0 100%; }
+  .cc .cv-acts { margin-left: auto; }
+}

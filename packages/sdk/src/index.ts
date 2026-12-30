@@ -1,6 +1,8 @@
-import type { Agent, AgentWatching, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, VaultListing, Watch, WatchService, WatchServiceInfo } from "@bubble-ai/core";
+import type { ComputerMarkRequest, MacAnswer, MacMode, MacRequest, MacSurface, Agent, AgentWatching, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, DriveEntry, PdfFieldInfo, PdfPageInfo, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, VaultListing, Watch, WatchService, WatchServiceInfo, Session, SessionState, SessionStep, CustomWidget, WidgetContent, Recording, TaskPlan, TaughtTaskView, TaughtHandedIn, TaughtTryReport, TaughtTryStarted, TaughtVersion, TaughtWork } from "@bubble-ai/core";
 
 export interface WispClientOptions {
+  /** give up on a request after this long (default: wait) */
+  timeoutMs?: number;
   url: string; // hub base URL, e.g. http://localhost:4747
   token: string; // agent token, or node token + agentId
   agentId?: string;
@@ -8,6 +10,8 @@ export interface WispClientOptions {
   runId?: string | (() => string | undefined);
   /** used instead of the global fetch, e.g. by the hub calling its own API in-process */
   fetch?: typeof fetch;
+  /** another workspace this agent was let into: every call goes there (the hub checks the grant each time) */
+  workspaceId?: string;
 }
 
 export class WispError extends Error {
@@ -34,10 +38,12 @@ export class WispClient {
         authorization: `Bearer ${this.opts.token}`,
         ...(this.opts.agentId ? { "x-wisp-agent": this.opts.agentId } : {}),
         ...(runId ? { "x-wisp-run": runId } : {}),
+        ...(this.opts.workspaceId ? { "x-bubble-workspace": this.opts.workspaceId } : {}),
         ...(body !== undefined && !(body instanceof Uint8Array) ? { "content-type": "application/json" } : {}),
         ...headers,
       },
       body: body === undefined ? undefined : body instanceof Uint8Array ? (body as unknown as BodyInit) : JSON.stringify(body),
+      ...(this.opts.timeoutMs ? { signal: AbortSignal.timeout(this.opts.timeoutMs) } : {}),
     });
     const text = await res.text();
     const data = text ? safeJson(text) : null;
@@ -45,6 +51,14 @@ export class WispClient {
     return data as T;
   }
 
+  /** The same agent, working in another workspace it was let into (reads chats and shared notes; posts and writes with an edit grant). */
+  inWorkspace(workspaceId: string): WispClient {
+    return new WispClient({ ...this.opts, workspaceId });
+  }
+  /** The other workspaces this agent was let into, and how far. */
+  otherWorkspaces() {
+    return this.request<{ id: string; name: string; access: "read" | "edit" }[]>("GET", "/api/agent/workspaces");
+  }
   me() {
     return this.request<{ kind: "user" | "agent"; agent?: Agent; workspace: { id: string; name: string } }>("GET", "/api/me");
   }
@@ -170,6 +184,22 @@ export class WispClient {
    */
   computer<T = any>(action: ComputerAction, on?: { device: string; why?: string }) {
     return this.request<T>("POST", "/api/computers/mine/act", { action, ...(on ? { on: on.device, ...(on.why ? { why: on.why } : {}) } : {}) });
+  }
+  /** Draw on this agent's own computer's screen for the people watching it; no marks takes them away. */
+  computerMarks(marks: ComputerMarkRequest["marks"], space: ComputerMarkRequest["space"]) {
+    return this.request<{ ok: true }>("POST", "/api/computers/mine/marks", { marks, space });
+  }
+  /** Is someone sharing their own Mac with this agent right now, and how far? */
+  macWork() {
+    return this.request<{ on: boolean; person: string | null; mode?: MacMode; surface?: MacSurface }>("GET", "/api/work/mac");
+  }
+  /** The next step there: read an app's window, or press, fill, type, scroll or use a menu in it. */
+  mac(request: MacRequest) {
+    return this.request<MacAnswer>("POST", "/api/work/mac/act", request);
+  }
+  /** Take a task on in a session of the agent's own, beside the chat it was asked in. */
+  workOnMyOwn(task: string) {
+    return this.request<{ sessionId: string; threadId: string; message: string }>("POST", "/api/work/own", { task });
   }
   /** Its person's devices this agent may use: on or asleep, OS, how it asks, and what it may do there (look, change, run). */
   devices() {
@@ -308,6 +338,14 @@ export class WispClient {
   requestApproval(summary: string, details = "") {
     return this.request<Approval>("POST", "/api/approvals", { summary, details });
   }
+  /** Ask for full access to the computer this agent runs on: a card, and a yes only at that computer. */
+  requestFullAccess(say: string, task: string) {
+    return this.request<{ text: string }>("POST", "/api/full-access", { say, task });
+  }
+  /** Ask the person to let this problem in Bubble AI go to its developer: a card with all that would be sent. */
+  askToReport(report: { title: string; what: string; error?: string }) {
+    return this.request<{ approvalId: string; message: string }>("POST", "/api/reports/ask", report);
+  }
   /** Write to the person this agent works for, in their DM; it reaches their phone by push. */
   messagePerson(text: string, fileIds: string[] = [], replies: string[] = [], about?: string, due?: string) {
     return this.request<{ messageId: string; channelId: string }>("POST", "/api/message-person", { text, fileIds, replies, ...(about ? { about } : {}), ...(due ? { due } : {}) });
@@ -327,6 +365,44 @@ export class WispClient {
   /** An agent takes itself off a watch; a person stops it altogether. */
   stopWatch(watchId: string) {
     return this.request<{ ok: boolean }>("DELETE", `/api/watches/${watchId}`);
+  }
+  /** What agents are working on, one entry per agent and chat: a person sees chats they're in, an agent its own and those it made. */
+  sessions(opts: { state?: SessionState | SessionState[]; agent?: string; channel?: string; limit?: number; offset?: number } = {}) {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(opts)) if (v !== undefined) q.set(k, String(v));
+    return this.request<{ sessions: Session[]; total: number; next: number | null }>("GET", `/api/sessions?${q}`);
+  }
+  /** One session with its recent steps. */
+  session(id: string) {
+    return this.request<{ session: Session; steps: SessionStep[] }>("GET", `/api/sessions/${encodeURIComponent(id)}`);
+  }
+  stopSession(id: string) {
+    return this.request<{ stopped: number; offline: string[]; message: string }>("POST", `/api/sessions/${encodeURIComponent(id)}/stop`);
+  }
+  /** Every agent at once (owners only). */
+  stopAllSessions() {
+    return this.request<{ stopped: number; offline: string[]; message: string }>("POST", "/api/sessions/stop-all", { confirm: true });
+  }
+  /** More words for it: added to the working run where its app allows, else next in line. */
+  sendToSession(id: string, text: string) {
+    return this.request<{ delivery: "added" | "queued" | "started"; runId?: string; messageId: string; message: string }>("POST", `/api/sessions/${encodeURIComponent(id)}/send`, { text });
+  }
+  retrySession(id: string) {
+    return this.request<{ runId: string }>("POST", `/api/sessions/${encodeURIComponent(id)}/retry`);
+  }
+  /** A new conversation in the same chat; memory is kept. */
+  freshSession(id: string) {
+    return this.request<{ conversationId: string; message: string }>("POST", `/api/sessions/${encodeURIComponent(id)}/fresh`);
+  }
+  /** This agent's custom widgets on the phone of the person it's working for. */
+  widgets() {
+    return this.request<{ widgets: CustomWidget[]; off: boolean; onPhone?: boolean }>("GET", "/api/widgets");
+  }
+  setWidget(w: { key: string; content: WidgetContent; channelId?: string; staleAfterMinutes?: number }) {
+    return this.request<{ widget: CustomWidget; onPhone?: boolean }>("PUT", "/api/widgets", w);
+  }
+  removeWidget(widgetId: string) {
+    return this.request<{ ok: boolean }>("DELETE", `/api/widgets/${encodeURIComponent(widgetId)}`);
   }
   /** This agent's background settings for the person it works for, the organization's mods, and today's allowance. */
   mySettings() {
@@ -370,8 +446,72 @@ export class WispClient {
     return this.request<Routine[]>("GET", "/api/routines");
   }
   saveRoutine(r: { routineId?: string; name?: string; steps: string; schedule?: string | null; timezone?: string }) {
-    return this.request<Routine>("POST", "/api/routines/save", r);
+    return this.request<Routine & { /** why it's off for now */ waiting?: string }>("POST", "/api/routines/save", r);
   }
+  // --- taught tasks (core taught.ts): a person shows one, the agent writes it up, they check and save it ---
+
+  /**
+   * The ones you may see: yours, all of the workspace's for an owner, an agent's own. Without the recorded
+   * steps (`recorded` says how many) unless `full`; taughtTask has them.
+   */
+  taughtTasks(agentId?: string, o: { full?: boolean } = {}) {
+    const q = [agentId ? `agent=${encodeURIComponent(agentId)}` : "", o.full ? "full=1" : ""].filter(Boolean).join("&");
+    return this.request<TaughtTaskView[]>("GET", `/api/taught${q ? `?${q}` : ""}`);
+  }
+  taughtTask(id: string) {
+    return this.request<TaughtTaskView>("GET", `/api/taught/${encodeURIComponent(id)}`);
+  }
+  /** Hand a recording to an agent. Upload its pictures first and put their ids in the steps. */
+  startTaught(agentId: string, recording: Recording) {
+    return this.request<{ task: TaughtTaskView; channelId: string; threadId: string; messageId: string }>("POST", "/api/taught", { agentId, recording });
+  }
+  /** Put a recorded step out (or back), or mark it as the part that matters; only until it's saved. */
+  markTaughtStep(id: string, stepId: string, mark: { left?: boolean; important?: boolean }) {
+    return this.request<TaughtTaskView>("PATCH", `/api/taught/${encodeURIComponent(id)}/steps`, { id: stepId, ...mark });
+  }
+  /** Ask the agent to write the plan, or write it again. */
+  askForPlan(id: string, note?: string) {
+    return this.request<TaughtTaskView>("POST", `/api/taught/${encodeURIComponent(id)}/write`, note ? { note } : {});
+  }
+  changeTaught(id: string, plan: TaskPlan) {
+    return this.request<TaughtTaskView>("PUT", `/api/taught/${encodeURIComponent(id)}/plan`, { plan });
+  }
+  /** Save the plan as the agent's skill; left-out steps and their pictures are gone for good. */
+  saveTaught(id: string) {
+    return this.request<TaughtTaskView>("POST", `/api/taught/${encodeURIComponent(id)}/save`);
+  }
+  taughtVersions(id: string) {
+    return this.request<TaughtVersion[]>("GET", `/api/taught/${encodeURIComponent(id)}/versions`);
+  }
+  /** An older version's plan becomes a new saved version. */
+  restoreTaught(id: string, version: number) {
+    return this.request<TaughtTaskView>("POST", `/api/taught/${encodeURIComponent(id)}/versions/${version}/restore`);
+  }
+  /** Try all of it, or one step. For a task on your own computer, send `say` in `channelId` to start it. */
+  tryTaught(id: string, o: { step?: string; inputs?: Record<string, string>; channelId?: string } = {}) {
+    return this.request<TaughtTryStarted>("POST", `/api/taught/${encodeURIComponent(id)}/try`, o);
+  }
+  deleteTaught(id: string) {
+    return this.request<{ ok: true }>("DELETE", `/api/taught/${encodeURIComponent(id)}`);
+  }
+  /** Your yes, after looking `version` over: it runs on this schedule from now on. */
+  scheduleTaught(id: string, o: { version: number; schedule: string; timezone: string; inputs?: Record<string, string>; channelId?: string | null }) {
+    return this.request<TaughtTaskView>("POST", `/api/taught/${encodeURIComponent(id)}/schedule`, o);
+  }
+  unscheduleTaught(id: string) {
+    return this.request<TaughtTaskView>("DELETE", `/api/taught/${encodeURIComponent(id)}/schedule`);
+  }
+  /** For agents: is this request about a taught task? */
+  taughtWork() {
+    return this.request<TaughtWork>("GET", "/api/taught/work");
+  }
+  handInPlan(id: string, plan: unknown) {
+    return this.request<TaughtHandedIn>("POST", `/api/taught/${encodeURIComponent(id)}/plan`, { plan });
+  }
+  taughtDone(id: string, tryId: string, report: TaughtTryReport) {
+    return this.request<{ ok: true }>("POST", `/api/taught/${encodeURIComponent(id)}/tries/${encodeURIComponent(tryId)}/done`, report);
+  }
+
   /** Save how this agent did something as a skill (or update one it learned before, by name or slug). */
   saveSkill(s: { name: string; description?: string; content: string; slug?: string }) {
     return this.request<{ skill: Skill }>("POST", "/api/skills/learn", s);
@@ -387,12 +527,74 @@ export class WispClient {
       ...(channelId ? { "x-channel-id": channelId } : {}),
     });
   }
-  async downloadFile(id: string): Promise<{ data: Uint8Array; name: string; mime: string }> {
-    const res = await (this.opts.fetch ?? fetch)(`${this.url}/api/files/${id}`, { headers: { authorization: `Bearer ${this.opts.token}`, ...(this.opts.agentId ? { "x-wisp-agent": this.opts.agentId } : {}) } });
-    if (!res.ok) throw new WispError(`download failed: ${res.status}`, res.status);
+  downloadFile(id: string) {
+    return this.download(`/api/files/${id}`, id);
+  }
+
+  private async download(path: string, fallback: string): Promise<{ data: Uint8Array; name: string; mime: string }> {
+    const res = await (this.opts.fetch ?? fetch)(this.url + path, { headers: { authorization: `Bearer ${this.opts.token}`, ...(this.opts.agentId ? { "x-wisp-agent": this.opts.agentId } : {}) } });
+    if (!res.ok) throw new WispError(((safeJson(await res.text()) as { error?: string }).error) ?? `download failed: ${res.status}`, res.status);
     const cd = res.headers.get("content-disposition") ?? "";
-    const name = decodeURIComponent(cd.match(/filename\*=UTF-8''([^;]+)/)?.[1] ?? id);
+    const name = decodeURIComponent(cd.match(/filename\*=UTF-8''([^;]+)/)?.[1] ?? fallback);
     return { data: new Uint8Array(await res.arrayBuffer()), name, mime: res.headers.get("content-type") ?? "application/octet-stream" };
+  }
+
+  // --- the drive: this workspace's folders of files, docs and PDFs ---
+  driveList(path = "") {
+    return this.request<{ path: string; entries: DriveEntry[] }>("GET", `/api/drive?path=${encodeURIComponent(path)}`);
+  }
+  driveSearch(q: string, path?: string) {
+    return this.request<{ entries: DriveEntry[] }>("GET", `/api/drive/search?q=${encodeURIComponent(q)}${path ? `&path=${encodeURIComponent(path)}` : ""}`);
+  }
+  driveInfo(path: string) {
+    return this.request<DriveEntry>("GET", `/api/drive/info?path=${encodeURIComponent(path)}`);
+  }
+  driveDownload(path: string, version?: number) {
+    return this.download(`/api/drive/file?path=${encodeURIComponent(path)}${version ? `&version=${version}` : ""}`, "file");
+  }
+  driveText(path: string) {
+    return this.request<{ entry: DriveEntry; text: string }>("GET", `/api/drive/doc?path=${encodeURIComponent(path)}`);
+  }
+  driveSaveText(path: string, text: string, opts: { ifVersion?: number; replace?: boolean } = {}) {
+    return this.request<DriveEntry>("PUT", "/api/drive/doc", { path, text, ...opts });
+  }
+  driveAppend(path: string, text: string) {
+    return this.request<DriveEntry>("POST", "/api/drive/doc/append", { path, text });
+  }
+  driveReplace(path: string, find: string, replace: string, opts: { all?: boolean; ifVersion?: number } = {}) {
+    return this.request<{ entry: DriveEntry; replaced: number }>("POST", "/api/drive/doc/edit", { path, find, replace, ...opts });
+  }
+  driveUpload(folder: string, name: string, data: Uint8Array, opts: { replace?: boolean; ifVersion?: number } = {}) {
+    const q = `path=${encodeURIComponent(folder)}${opts.replace ? "&replace=1" : ""}${opts.ifVersion !== undefined ? `&ifVersion=${opts.ifVersion}` : ""}`;
+    return this.request<DriveEntry>("POST", `/api/drive/upload?${q}`, data, { "content-type": "application/octet-stream", "x-filename": encodeURIComponent(name) });
+  }
+  /** Keep a chat attachment in the drive. */
+  driveImport(path: string, fileId: string, opts: { replace?: boolean; ifVersion?: number } = {}) {
+    return this.request<DriveEntry>("POST", "/api/drive/import", { path, fileId, ...opts });
+  }
+  driveMove(path: string, to: string) {
+    return this.request<DriveEntry>("POST", "/api/drive/move", { path, to });
+  }
+  driveTrash(path: string) {
+    return this.request<{ id: string; path: string }>("POST", "/api/drive/trash", { path });
+  }
+  /** A drive file as a chat attachment; post it with send()'s fileIds. Without a chat, an agent's file goes with the reply it's writing. */
+  driveShare(path: string, channelId?: string, asPdf = false) {
+    return this.request<{ id: string; name: string; size: number }>("POST", "/api/drive/share", { path, channelId, ...(asPdf ? { asPdf } : {}) });
+  }
+  /** `text`: the words on each page as well */
+  drivePdf(path: string, text = false) {
+    return this.request<{ entry: DriveEntry; pages: PdfPageInfo[]; fields: PdfFieldInfo[]; text?: { pages: string[]; more: boolean } }>("GET", `/api/drive/pdf?path=${encodeURIComponent(path)}${text ? "&text=1" : ""}`);
+  }
+  drivePdfEdit(path: string, ops: Record<string, unknown>[], opts: { to?: string; ifVersion?: number } = {}) {
+    return this.request<DriveEntry>("POST", "/api/drive/pdf/edit", { path, ops, ...opts });
+  }
+  drivePdfMerge(paths: string[], to: string) {
+    return this.request<DriveEntry>("POST", "/api/drive/pdf/merge", { paths, to });
+  }
+  /** Whether there's a PDF in reach (the PDF tools are only offered when there is). */
+  driveHasPdf() {
+    return this.request<{ pdf: boolean }>("GET", "/api/drive/agent").then((r) => r.pdf);
   }
 }
 

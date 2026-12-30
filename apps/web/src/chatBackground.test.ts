@@ -123,6 +123,17 @@ describe("chat backgrounds", () => {
     expect(bg.backgroundCss({ kind: "none" }, null, true)).toBeNull();
   });
 
+  it("keeps the small lines' white letters off pale colours in light mode", () => {
+    const deep = (color: string) => bg.deepColor({ kind: "color", color });
+    // every swatch shows its pale half in light mode, whichever half was saved
+    for (const p of bg.BACKGROUND_PAIRS) expect([deep(p.light), deep(p.dark)]).toEqual([false, false]);
+    expect([deep("#ffffff"), deep("#f8d97a")]).toEqual([false, false]);
+    expect([deep("#1c1c1c"), deep("#7aa0f8")]).toEqual([true, true]);
+    // photos have their own rule in index.css; none is the plain window
+    expect(bg.deepColor({ kind: "photo", url: "/api/files/f" })).toBe(false);
+    expect(bg.deepColor({ kind: "none" })).toBe(false);
+  });
+
   it("uploads only photos", async () => {
     await expect(bg.uploadBackground({ type: "image/svg+xml" } as File)).rejects.toThrow(/photo/i);
     await expect(bg.uploadBackground({ type: "image/png" } as File)).resolves.toEqual({ kind: "photo", url: "/api/files/f_up" });

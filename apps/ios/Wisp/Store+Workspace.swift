@@ -73,6 +73,18 @@ extension Store {
     return "\(label) is installed\(device.map { " on \($0)" } ?? "")."
   }
   func saveProfile(_ fields: Fields) async throws { me = try await fetch { try await $0.patch("/api/me", fields) } }
+  /**
+   * "Tomorrow at 9" is only right when agents know your time zone. Someone without one gets this
+   * phone's, once: "Not set", picked later in Settings, stays.
+   */
+  func fillTimeZone(_ defaults: UserDefaults = .standard) async {
+    guard let me, me.timezone == nil else { return }
+    let key = "bubble.timezone-filled.\(me.id)"
+    guard !defaults.bool(forKey: key) else { return }
+    defaults.set(true, forKey: key)
+    do { try await saveProfile(["timezone": AnyEncodable(TimeZone.current.identifier)]) }
+    catch { defaults.removeObject(forKey: key) }
+  }
   /** Saves your picture (an uploaded "/api/files/<id>"); nil goes back to your initials. The people list follows at once. */
   func savePhoto(_ photo: String?) async throws {
     try await saveProfile(["photo": photo.map { AnyEncodable($0) } ?? .null])

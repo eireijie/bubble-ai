@@ -72,7 +72,7 @@ export function WhereStep({ name, where, onWhere, device, onNext, busy }: { name
       <p className="ob-sub">You can move it later.</p>
       <div role="radiogroup" aria-label="Where it works" className="mt-7 flex w-full flex-col gap-2.5">
         <Choice on={where === "shared"} onClick={() => onWhere("shared")} title="Shared desktop" sub="Its own screen on one computer your agents share. Starts when needed." art={SHARED} />
-        {device ? <Choice on={where === "device"} onClick={() => onWhere("device")} title={device} sub="Works right on this computer, with your apps and files. Only while it's on." art={MINE} /> : null}
+        {device ? <Choice on={where === "device"} onClick={() => onWhere("device")} title={device} sub="Your files here, asking first. No screen of its own." art={MINE} /> : null}
         <Choice on={where === "none"} onClick={() => onWhere("none")} title="No screen" sub="Chat, files and connected apps only." art={NONE} />
       </div>
       <button type="button" onClick={onNext} disabled={busy} className="ob-primary mt-9 w-full max-w-[280px]">

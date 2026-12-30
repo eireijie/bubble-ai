@@ -305,7 +305,7 @@ final class BubbleRig {
         let left = clipT - length(c)
         // a busy or writing-the-reply look visited in the round (the work is another kind) plays one clip and goes on
         if cycling && BubbleWork.isFamily(state) && !BubbleWork.isFamily(primary) {
-          enter(BubbleWork.nextLook(state))
+          enter(BubbleWork.nextLook(state, of: primary))
           break
         }
         if let next = look.next, look.hold == nil {
@@ -329,7 +329,7 @@ final class BubbleRig {
     // working: it goes on to the next look when this one has had its time
     if cycling && !BubbleWork.isFamily(primary) {
       holdT += d
-      if holdT >= BubbleWork.cycleHold { enter(BubbleWork.nextLook(state)) }
+      if holdT >= BubbleWork.cycleHold { enter(BubbleWork.nextLook(state, of: primary)) }
     }
     let cur = clip
     // blinks of the clip as it crosses them, and the face it wants (the one it holds, else the clip's own, else the plain one)

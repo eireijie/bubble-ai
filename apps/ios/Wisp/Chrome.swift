@@ -10,22 +10,24 @@ struct CircleLabel: View {
   var size: CGFloat = 44
   var weight: Font.Weight = .medium
   var tint: Color = Palette.text
+  /** false for a Menu's label at the top of the home: interactive glass takes the first tap for itself */
+  var interactive = true
 
   var body: some View {
     Image(systemName: symbol)
       .font(.system(size: size * 0.38, weight: weight))
       .foregroundStyle(tint)
       .frame(width: size, height: size)
-      .glassCircle()
+      .glassCircle(interactive: interactive)
       .contentShape(Circle())
   }
 }
 
 extension View {
   /** Liquid Glass in a circle (a solid control with a hairline before iOS 26). */
-  @ViewBuilder func glassCircle() -> some View {
+  @ViewBuilder func glassCircle(interactive: Bool = true) -> some View {
     if #available(iOS 26, *) {
-      self.glassEffect(.regular.interactive(), in: .circle)
+      self.glassEffect(interactive ? .regular.interactive() : .regular, in: .circle)
     } else {
       self.background(Circle().fill(Palette.control)).overlay(Circle().strokeBorder(Palette.hairline))
     }
@@ -247,7 +249,28 @@ struct CardCaption: View {
   }
 }
 
-/** A team: its chosen image, else its first two agents as overlapped ghosts (a single agent is one ghost). */
+/** Where each face sits in a team's picture, and how big, as parts of the whole (the desktop's TeamPicture). */
+enum TeamPictureLayout {
+  static func places(_ count: Int) -> (d: CGFloat, at: [CGPoint]) {
+    switch count {
+    case 2: (0.66, [CGPoint(x: 0, y: 0), CGPoint(x: 0.34, y: 0.34)])
+    case 3: (0.56, [CGPoint(x: 0.22, y: 0), CGPoint(x: 0, y: 0.42), CGPoint(x: 0.44, y: 0.42)])
+    default: (0.54, [CGPoint(x: 0, y: 0), CGPoint(x: 0.46, y: 0), CGPoint(x: 0, y: 0.46), CGPoint(x: 0.46, y: 0.46)])
+    }
+  }
+
+  /** You are shown only when that fills the square, and then you go first; four faces at most. */
+  static func faces(agents: Int, youAreIn: Bool) -> (you: Bool, agents: Int) {
+    let you = youAreIn && agents + 1 >= 4
+    return (you, min(agents, you ? 3 : 4))
+  }
+}
+
+/**
+ * A team: its chosen image, else its members' bubbles overlapping, each one behind cut away around
+ * the ones in front so there's a clear gap on any background (a single agent is one bubble). It never
+ * moves: what a team is doing is said in words.
+ */
 struct TeamGhosts: View {
   @Environment(Store.self) private var store
   var agents: [Agent]
@@ -255,6 +278,8 @@ struct TeamGhosts: View {
   var seed: String
   var size: CGFloat = 32
   var iconFileId: String? = nil
+  /** you're a member: your face joins a full square */
+  var youAreIn = false
   @State private var failedIcon: String?
   @State private var loadedIcon: (id: String, image: UIImage)?
   private static var loaded: [String: UIImage] = [:]
@@ -263,7 +288,7 @@ struct TeamGhosts: View {
     Group {
       if let iconFileId, failedIcon != iconFileId { icon(iconFileId) }
       else if agents.count >= 2 { overlapped }
-      else if let agent = agents.first { AgentAvatar(agent: agent, size: size, showStatus: false) }
+      else if let agent = agents.first { face(agent, size) }
       else {
         Image(systemName: "person.2.fill").font(.system(size: size * 0.4)).foregroundStyle(Palette.muted)
           .frame(width: size, height: size).background(Palette.faint.opacity(0.18), in: Circle())
@@ -274,12 +299,39 @@ struct TeamGhosts: View {
   }
 
   private var overlapped: some View {
-    let first = size * 0.71, second = size * 0.75
+    let shown = TeamPictureLayout.faces(agents: agents.count, youAreIn: youAreIn && store.me != nil)
+    let count = shown.agents + (shown.you ? 1 : 0)
+    let layout = TeamPictureLayout.places(count)
+    let d = layout.d * size
+    let gap = max(1.2, size * 0.03)
     return ZStack(alignment: .topLeading) {
-      AgentAvatar(agent: agents[0], size: first, showStatus: false)
-      AgentAvatar(agent: agents[1], size: second, showStatus: false)
-        .padding(1.5).background(Circle().fill(Palette.ground).padding(2)).offset(x: size * 0.36, y: size * 0.25)
+      ForEach(0..<count, id: \.self) { i in
+        Group {
+          if shown.you && i == 0 { ProfileInitials(size: d) }
+          else { face(agents[i - (shown.you ? 1 : 0)], d) }
+        }
+        .mask {
+          // a hole a little bigger than each face drawn after this one
+          Canvas { context, box in
+            var keep = Path(CGRect(x: -d, y: -d, width: box.width + d * 2, height: box.height + d * 2))
+            let at = layout.at[i]
+            for later in layout.at.dropFirst(i + 1) {
+              let hole = CGRect(x: (later.x - at.x) * size, y: (later.y - at.y) * size, width: d, height: d).insetBy(dx: -gap, dy: -gap)
+              keep = keep.subtracting(Path(ellipseIn: hole))
+            }
+            context.fill(keep, with: .color(.black))
+          }
+        }
+        .offset(x: layout.at[i].x * size, y: layout.at[i].y * size)
+      }
     }
+    .frame(width: size, height: size, alignment: .topLeading)
+  }
+
+  @ViewBuilder private func face(_ agent: Agent, _ d: CGFloat) -> some View {
+    let current = store.agent(agent.id) ?? agent
+    if ChatLine.away(current, store: store) { AwayBubble(agent: current, size: d) }
+    else { GhostView(look: current.settings?.appearance, seed: current.handle, size: d, animate: false) }
   }
 
   private func icon(_ id: String) -> some View {

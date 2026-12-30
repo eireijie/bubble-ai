@@ -171,6 +171,7 @@ struct ReminderSheet: View {
 struct CheckbackLabel: View {
   @Environment(Store.self) private var store
   @Environment(\.scrollToMessage) private var scrollTo
+  @Environment(\.whiteLabels) private var white
   var message: Message? = nil
 
   private var context: MessageContext? { message?.context }
@@ -189,7 +190,7 @@ struct CheckbackLabel: View {
           Button { scrollTo?(context.conversationId) } label: {
             HStack(spacing: 5) {
               icon
-              Text("Checking back on ") + Text(name).foregroundStyle(Palette.muted).underline(true, color: Palette.faint.opacity(0.5))
+              Text("Checking back on ") + Text(name).foregroundStyle(white ? Color.white : Palette.muted).underline(true, color: white ? .white.opacity(0.6) : Palette.faint.opacity(0.5))
             }
             .contentShape(Rectangle())
           }
@@ -205,7 +206,7 @@ struct CheckbackLabel: View {
     }
     .lineLimit(1)
     .font(.system(size: 12))
-    .foregroundStyle(Palette.faint)
+    .wallLabel(Palette.faint)
     .padding(.leading, 4).padding(.top, 6)
   }
 }
@@ -290,7 +291,7 @@ struct ClosedLine: View {
   var body: some View {
     Label { Text("Closed · not answered") } icon: { Image(systemName: "minus").font(.system(size: 11, weight: .semibold)) }
       .font(.system(size: 12))
-      .foregroundStyle(Palette.faint)
+      .wallLabel(Palette.faint)
       .frame(maxWidth: .infinity)
       .padding(.top, 4).padding(.bottom, 10)
       .loopEntrance(.line(1), fresh: Loops.fresh(message))

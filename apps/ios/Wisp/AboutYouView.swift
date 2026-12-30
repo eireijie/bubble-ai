@@ -150,7 +150,7 @@ struct AboutYouView: View {
           }
           Button("Edit", systemImage: "pencil") { editing = item }
         }
-        Button("Open in Memory", systemImage: "book") { opened = MemoryNote(path: item.path) }
+        Button("Open in Vault", systemImage: "book") { opened = MemoryNote(path: item.path) }
         if let channel = store.channels.first(where: { $0.id == item.channelId }) { Button(item.source ?? "Open the chat", systemImage: "bubble.left") { chat = channel } }
         if profile?.editable == true && item.kind != "did" { Button("Delete", systemImage: "trash", role: .destructive) { deleting = item } }
       } label: { Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.faint).frame(width: 40, height: 40).contentShape(Rectangle()) }

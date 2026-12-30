@@ -17,6 +17,9 @@ const MAX_CHANGES = 20;
 /** An app start that couldn't be watched (no key yet) is tried again this much later. */
 const RETRY_MS = 5 * 60_000;
 
+/** What a team hears when its web link ends with whoever made it. */
+export const LINK_ENDED = "This team's web link stopped working, because the person who made it can't change this team any more. Make a new link in the team's steps.";
+
 /** "<channel id>/<step id>": how an app start's watch knows the start it belongs to. */
 const keyOf = (channelId: string, stepId: string) => `${channelId}/${stepId}`;
 
@@ -54,6 +57,8 @@ export class TeamStarts {
   start() {
     this.timer = setInterval(() => void this.sync().catch(() => {}), 30_000);
     this.timer.unref();
+    // left over from before links ended with their maker
+    for (const w of this.db.prepare("SELECT id FROM workspaces").all() as { id: string }[]) this.endLinks(w.id);
   }
 
   stop() {
@@ -169,6 +174,35 @@ export class TeamStarts {
       if (step) return { channelId: id, step };
     }
     return null;
+  }
+
+  /**
+   * A web link lasts as long as whoever made it (or had an agent make it) can change its team: they know the address, and
+   * whoever has it can start the team. Then its secret is gone for good, and the team hears about it if it was on, since
+   * what used the link needs a new one. (`hookBy` null: made for nobody, so it stays. Older ones only have who switched it on.)
+   */
+  endLinks(workspaceId: string) {
+    const { store } = this.hub;
+    const rows = this.db.prepare(`SELECT id FROM channels WHERE workspace_id = ? AND kind = 'channel' AND instr(settings_json, '"hookToken":"') > 0`).all(workspaceId) as { id: string }[];
+    for (const { id } of rows) {
+      const ch = store.channel(id);
+      const team = ch?.settings.team;
+      if (!ch || !team?.steps) continue;
+      const sees = this.hub.audience(id);
+      const over = (s: TeamStep) => {
+        const by = s.kind === "hook" && s.hookToken ? (s.hookBy !== undefined ? s.hookBy : s.scheduledBy) : null;
+        const role = by && store.role(workspaceId, by);
+        return !!by && (!role || role === "guest" || sees?.(by) === false);
+      };
+      if (!team.steps.some(over)) continue;
+      const steps = team.steps.map((s) => (over(s) ? { ...s, hookToken: undefined, hookBy: undefined } : s));
+      store.updateChannel(id, { settings: { ...ch.settings, team: { ...team, steps } } });
+      if (!ch.archivedAt && team.steps.some((s) => over(s) && s.enabled !== false)) {
+        const said = store.insertMessage({ channelId: id, threadId: null, author: { kind: "user", id: "system" }, body: "", parts: [{ type: "status", text: LINK_ENDED }], hop: 0 });
+        this.hub.broadcast(workspaceId, { type: "message", message: said }, sees);
+      }
+      this.hub.broadcast(workspaceId, { type: "channels_changed" });
+    }
   }
 
   /** Too many calls to one link in the last minute? */

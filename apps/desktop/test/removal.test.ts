@@ -18,7 +18,8 @@ log() { echo "$(basename "$0") $*" >> "$STUB_LOG"; }
 log "$@"
 case "$(basename "$0") $*" in
   "container ls -a") printf 'ID IMAGE\\nwisp-cmp_new img\\nwarren-cmp_old img\\nbuildkit img\\nmy-wisp-cmp_x img\\n' ;;
-  "container image list") printf 'NAME TAG DIGEST\\nwisp-computer abc d\\nghcr.io/eireijie/wisp-computer def d\\nwarren-computer old d\\nnginx latest d\\n' ;;
+  # in two goes, as a real one with many images writes: whoever stops reading at the first match cuts it off
+  "container image list") printf 'NAME TAG DIGEST\\nwisp-computer abc d\\n'; sleep 0.1; printf 'ghcr.io/eireijie/wisp-computer def d\\nwarren-computer old d\\nnginx latest d\\n' ;;
   "docker info") exit 0 ;;
   "docker ps -a --format {{.Names}}") printf 'wisp-cmp_dock\\nother\\n' ;;
   "docker images --format {{.Repository}}:{{.Tag}}") printf 'wisp-computer:1\\nredis:7\\n' ;;
@@ -76,8 +77,11 @@ function computer(platform: "darwin" | "linux" | "win32" = win ? "win32" : proce
   /** A command as it's installed: a link, or on Windows a .cmd (and the .ps1 it starts). */
   const command = (name: string) => path.join(home, ".local/bin", platform === "win32" ? `${name}.cmd` : name);
   for (const c of LIST.commands)
-    if (platform === "win32") for (const file of [command(c), path.join(home, ".local/bin", `${c}-entry.ps1`)]) fs.writeFileSync(file, "x");
-    else fs.symlinkSync("/nowhere", command(c));
+    if (platform === "win32") {
+      // as install.ps1 writes them
+      fs.writeFileSync(command(c), `@echo off\r\n"powershell.exe" -File "%~dp0${c}-entry.ps1" %*\r\n`);
+      fs.writeFileSync(path.join(home, ".local/bin", `${c}-entry.ps1`), `\ufeff& 'C:\\node.exe' 'C:\\bubble-ai\\bin\\bubble-ai.mjs' @args\r\nexit $LASTEXITCODE\r\n`);
+    } else fs.symlinkSync("/nowhere", command(c));
   W(".local/bin/not-ours");
   W(".bubble-ai/node.json"); W(".bubble-ai/data/wisp.db"); W(".bubble-ai/agents/a/f");
   W("wisp/package.json", '{ "name": "wisp" }'); W("wisp/data/wisp.db"); W("wisp/apps/x");
@@ -191,6 +195,32 @@ describe("the allow-list", () => {
     await removal.start(allIds, WORD);
     expect(fs.existsSync(path.join(r.outside, "precious"))).toBe(true);
     expect(fs.existsSync(path.join(r.home, ".bubble-ai"))).toBe(false);
+  });
+
+  it.skipIf(win)("deletes a command only when Bubble AI wrote it", async () => {
+    const r = computer();
+    const file = (name: string) => path.join(r.home, ".local/bin", name);
+    for (const name of ["bubble-ai", "bubble-ai-hub", "bubble-ai-mcp", "wisp"]) fs.rmSync(file(name));
+    r.W(".local/bin/bubble-ai", "#!/bin/sh\n# bubble-ai-desktop-command: the app's\n"); // the desktop app's
+    r.W(".local/bin/bubble-ai-hub", "#!/bin/sh\nexec '/n/node' '/h/bubble-ai/bin/bubble-ai-hub.mjs' \"$@\"\n"); // install.sh's
+    r.W(".local/bin/bubble-ai-mcp", "#!/bin/sh\necho someone else's\n");
+    fs.symlinkSync(path.join(r.outside, "precious"), file("wisp")); // a link to something else
+    const removal = await realSpawnless(r);
+    for (const name of ["bubble-ai-mcp", "wisp"]) refused(removal, file(name));
+    await removal.scan({});
+    const { steps } = await removal.start(["commands"], WORD);
+    expect(steps.filter((s: any) => s.state === "failed")).toEqual([]);
+    expect(fs.readdirSync(path.join(r.home, ".local/bin")).sort()).toEqual(["bubble-ai-mcp", "not-ours", "wisp"]);
+  });
+
+  it.skipIf(win)("in the beta, takes bubble-beta and leaves bubble-ai", async () => {
+    const r = computer();
+    const mine = r.W(".local/bin/bubble-beta", "#!/bin/sh\n# bubble-ai-desktop-command\n");
+    const removal = await realSpawnless(r, { who: createRequire(import.meta.url)("../src/identity.cjs").BETA });
+    await removal.scan({});
+    await removal.start(["commands"], WORD);
+    expect(fs.existsSync(mine)).toBe(false);
+    expect(fs.lstatSync(r.command("bubble-ai")).isSymbolicLink()).toBe(true);
   });
 
   it("refuses an app bundle that isn't Bubble AI, and a folder swapped after the scan", async () => {
@@ -382,6 +412,7 @@ describe("backups", () => {
     const removal = await realSpawnless(r);
     r.W(".bubble-ai/data/vault/note.md", "hello");
     r.W(".bubble-ai/data/wisp.db-wal", "torn");
+    r.W(".bubble-ai/data/wisp.db.before-0.1.24", "old sign-ins in the clear");
     fs.rmSync(path.join(r.home, "wisp/data"), { recursive: true });
     await removal.scan({});
     await expect(removal.backup(path.join(r.home, ".bubble-ai/backups"), async () => {})).rejects.toThrow(/isn't about to remove/);
@@ -390,6 +421,7 @@ describe("backups", () => {
     expect(fs.readFileSync(path.join(out, "vault/note.md"), "utf8")).toBe("hello");
     expect(fs.readFileSync(path.join(out, "wisp.db"), "utf8")).toBe("snapshot");
     expect(fs.existsSync(path.join(out, "wisp.db-wal"))).toBe(false);
+    expect(fs.existsSync(path.join(out, "wisp.db.before-0.1.24"))).toBe(false);
   });
 });
 

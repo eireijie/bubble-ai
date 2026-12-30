@@ -23,8 +23,8 @@ if (!process.env.FT_ROOT || !os.homedir().startsWith(ROOT)) throw new Error(`set
 // the harness signs in through this Mac's keychain (Claude Code) and its Codex folder
 fs.mkdirSync(path.join(os.homedir(), "Library"), { recursive: true });
 fs.mkdirSync(path.join(os.homedir(), ".claude"), { recursive: true });
-for (const [link, to] of [[path.join(os.homedir(), "Library/Keychains"), "/Users/yugpatel/Library/Keychains"], [path.join(os.homedir(), ".claude/.credentials.json"), "/Users/yugpatel/.claude/.credentials.json"]]) if (!fs.existsSync(link)) fs.symlinkSync(to, link);
-process.env.CODEX_HOME ??= "/Users/yugpatel/.codex";
+for (const [link, to] of [[path.join(os.homedir(), "Library/Keychains"), path.join(os.userInfo().homedir, "Library/Keychains")], [path.join(os.homedir(), ".claude/.credentials.json"), path.join(os.userInfo().homedir, ".claude/.credentials.json")]]) if (!fs.existsSync(link)) fs.symlinkSync(to, link);
+process.env.CODEX_HOME ??= path.join(os.userInfo().homedir, ".codex");
 const tests = process.argv.slice(2);
 const TAG = `${HARNESS}-${tests.join("")}`;
 const RUN_TIMEOUT = 45 * 60_000;

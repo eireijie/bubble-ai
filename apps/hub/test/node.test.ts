@@ -163,7 +163,7 @@ describe("node daemon", () => {
 
   it("says when a connected app didn't start because its command isn't on the device", async () => {
     const bolt = (await owner.agents()).find((a) => a.handle === "bolt")!;
-    const conn = await owner.request("POST", "/api/connectors", { kind: "mcp-stdio", name: "Widgets", command: "wisp-no-such-command-xyz", args: [], agentIds: [bolt.id] });
+    const conn = await owner.request("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: "Widgets", command: "wisp-no-such-command-xyz", args: [], agentIds: [bolt.id] });
     const ch = await room({ name: "widgets" });
     await owner.send(ch.id, "@bolt use widgets");
     const reply = await waitFor(async () => (await owner.messages(ch.id)).messages.find((m) => m.author.id === bolt.id));

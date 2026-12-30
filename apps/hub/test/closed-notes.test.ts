@@ -165,6 +165,360 @@ describe("a closed note", () => {
     expect(await read("shared/Taken.md", ben)).toBe(200);
   });
 
+  it("isn't handed to somebody who asked for that name just before it got it", async () => {
+    const vault = hub.vault(ws);
+    for (const [i, [route, wait]] of ([["note", "read"], ["history", "history"], ["blame", "blame"], ["mentions", "mentions"]] as const).entries()) {
+      const [from, to] = [`shared/Board ${i}.md`, `shared/Minutes ${i}.md`];
+      await write(from, "secret", owner);
+      await set(from, members, "none");
+      // the move gets in between the look at who may open it and the reading
+      const real = vault[wait].bind(vault) as (...a: unknown[]) => unknown;
+      const spy = vi.spyOn(vault, wait as "read").mockImplementationOnce((async (...a: unknown[]) => {
+        expect((await move(from, to, owner)).status).toBe(200);
+        return real(...a);
+      }) as never);
+      const got = await api("GET", `/api/vault/${route}?path=${q(to)}`, undefined, ben);
+      expect(spy, route).toHaveBeenCalled();
+      spy.mockRestore();
+      expect([route, got.status, JSON.stringify(got.data).includes("secret")]).toEqual([route, 403, false]);
+    }
+  });
+
+  it("isn't deleted, renamed or given a link by somebody who asked for the open note that had its name", async () => {
+    const vault = hub.vault(ws);
+    await write("shared/Lighthouse.md", "# Lighthouse", owner);
+    const asks = {
+      remove: (p: string) => drop(p, ben),
+      move: (p: string) => move(p, "shared/Bens now.md", ben),
+      linkMention: (p: string) => api("POST", "/api/vault/link-mention", { path: p, target: "shared/Lighthouse.md" }, ben),
+    };
+    for (const [i, how] of (["remove", "move", "linkMention"] as const).entries()) {
+      const [closed, p] = [`shared/Shut away ${i}.md`, `shared/Open to ben ${i}.md`];
+      await write(closed, "secret about Lighthouse", owner);
+      await set(closed, members, "none");
+      await write(p, "nothing about Lighthouse", owner);
+      const real = vault[how].bind(vault) as (...a: unknown[]) => unknown;
+      const spy = vi.spyOn(vault, how).mockImplementationOnce((async (...a: unknown[]) => {
+        spy.mockRestore();
+        await drop(p, owner);
+        expect((await move(closed, p, owner)).status).toBe(200);
+        return real(...a);
+      }) as never);
+      expect([how, (await asks[how](p)).status]).toEqual([how, 403]);
+      expect([how, (await vault.read(p)).content]).toEqual([how, "secret about Lighthouse"]);
+      expect((await api("GET", `/api/vault/note?path=${q(p)}`, undefined, ben)).status).toBe(403);
+    }
+  });
+
+  it("isn't changed by somebody renaming a note it links to, just after it got an open note's name", async () => {
+    const vault = hub.vault(ws);
+    await write("shared/Pier.md", "# Pier", owner);
+    await write("shared/Tide table.md", "Meet at [[Pier]]", owner);
+    await write("shared/Tide shut.md", "secret at [[Pier]]", owner);
+    await set("shared/Tide shut.md", members, "none");
+    const real = vault.move.bind(vault);
+    // the look at which notes link to it is over, and it waits its turn
+    const spy = vi.spyOn(vault as any, "saving").mockImplementationOnce(async (_p: unknown, act: unknown) => {
+      spy.mockRestore();
+      await drop("shared/Tide table.md", owner);
+      expect((await real("shared/Tide shut.md", "shared/Tide table.md", { name: "Owner", email: "owner@example.com" }, { around: (rename) => (hub.access.moveRules(ws, { actor: { kind: "user", id: owner.id }, role: "owner" }, "shared/Tide shut.md", "shared/Tide table.md"), rename()) })).path).toBe("shared/Tide table.md");
+      return (act as () => unknown)();
+    });
+    const got = await move("shared/Pier.md", "shared/Jetty.md", ben);
+    expect([got.status, got.data.relinked, got.data.notRelinked]).toEqual([200, [], []]);
+    expect((await vault.read("shared/Tide table.md")).content).toBe("secret at [[Pier]]");
+    expect((await api("GET", `/api/vault/note?path=${q("shared/Tide table.md")}`, undefined, ben)).status).toBe(403);
+  });
+
+  it("isn't put in an agent's instructions, nor overwritten by the tidy, in place of the note that had its name", async () => {
+    const vault = hub.vault(ws);
+    const swap = async (closed: string, p: string) => {
+      await drop(p, owner);
+      expect((await move(closed, p, owner)).status).toBe(200);
+    };
+    const during = (p: string, closed: string) => {
+      const real = vault.read.bind(vault);
+      const spy = vi.spyOn(vault, "read").mockImplementation(async (at: string) => {
+        if (at !== p) return real(at);
+        spy.mockRestore();
+        const was = await real(at);
+        await swap(closed, p);
+        return p.includes("Standing") ? real(at) : was;
+      });
+      return spy;
+    };
+    await write("shared/Standing orders.md", "Be brief", owner);
+    await set("shared/Standing orders.md", bot(scout), "read");
+    hub.store.setAccessRule(ws, { ...rulesOn("shared/Standing orders.md").find((r) => r.subject.kind === "agent")!, startup: true, createdBy: { kind: "user", id: owner.id } });
+    const dm = hub.store.dmChannel(ws, owner.id, scout.id).id;
+    const m = hub.postMessage({ channelId: dm, author: { kind: "user", id: owner.id }, body: "Hello", route: false });
+    expect((await hub.buildRunParts(scout.id, dm, null, m.id)).system).toContain("Be brief");
+    await write("shared/Shut orders.md", "secret orders", owner);
+    await set("shared/Shut orders.md", members, "none");
+    await set("shared/Shut orders.md", agents, "none");
+    let spy = during("shared/Standing orders.md", "shared/Shut orders.md");
+    const parts = await hub.buildRunParts(scout.id, dm, null, m.id);
+    spy.mockRestore();
+    expect((await vault.read("shared/Standing orders.md")).content).toContain("secret orders");
+    expect(JSON.stringify(parts)).not.toContain("secret orders");
+
+    const about = (t: string) => `# ${t}\n\nThe lighthouse lamp needs a new lens before the winter storms arrive.\n`;
+    await write("shared/0 lamp.md", about("Lamp"), owner);
+    await write("shared/0 lens.md", about("Lens"), owner);
+    await write("shared/Shut lamp.md", "secret lamp", owner);
+    await set("shared/Shut lamp.md", members, "none");
+    spy = during("shared/0 lamp.md", "shared/Shut lamp.md");
+    await hub.autoMemory.tidy(ws);
+    spy.mockRestore();
+    expect((await vault.read("shared/0 lamp.md")).content).toBe("secret lamp");
+  });
+
+  it("isn't quoted in place of an open note it replaced while that was being read", async () => {
+    const vault = hub.vault(ws);
+    await write("shared/Target.md", "# Target", owner);
+    const swapped = async (p: string, ask: () => Promise<{ status: number; data: unknown }>) => {
+      await write("shared/Closed.md", "---\ntype: handoff\nfrom: \"@helper\"\nto: all agents\n---\n# Closed\n\nsecret about [[Target]] and Target\n", owner);
+      for (const s of [members, agents]) await set("shared/Closed.md", s, "none");
+      const real = vault.read.bind(vault);
+      const spy = vi.spyOn(vault, "read").mockImplementation(async (at: string) => {
+        if (at === p) {
+          spy.mockRestore();
+          await drop(p, owner);
+          expect((await move("shared/Closed.md", p, owner)).status).toBe(200);
+        }
+        return real(at);
+      });
+      const got = await ask();
+      expect(vi.isMockFunction(vault.read), `${p} was read`).toBe(false);
+      expect(got.status).toBe(200);
+      expect(JSON.stringify(got.data)).not.toContain("secret");
+      expect((await vault.read(p)).content).toContain("secret"); // it did get there
+    };
+    const mentions = () => api("GET", "/api/vault/mentions?path=shared/Target.md", undefined, ben);
+    await write("shared/Linking.md", "See [[Target]]", owner);
+    await swapped("shared/Linking.md", mentions);
+    await write("shared/Naming.md", "About Target", owner);
+    await swapped("shared/Naming.md", mentions);
+    await write("shared/Handed.md", "---\ntype: handoff\nfrom: \"@scout\"\nto: all agents\n---\n# Handed\n\nHello\n", owner);
+    await swapped("shared/Handed.md", () => api("GET", "/api/vault/handoffs", undefined, ben));
+    // and what an agent starts its work with
+    const start = () => api("GET", `/api/memory/context?about=${ben.id}&q=${q("What about Target?")}`, undefined, scout);
+    await write("shared/For scout.md", "---\ntype: handoff\nfrom: \"@helper\"\nto: all agents\n---\n# For scout\n\nHello\n", owner);
+    await swapped("shared/For scout.md", start);
+    await write("shared/Pinned.md", "Always be kind", owner);
+    await api("PUT", "/api/access", { path: "shared/Pinned.md", subject: agents, level: "read", startup: true }, owner);
+    await swapped("shared/Pinned.md", start);
+    await write(`people/${ben.id}/details/tea.md`, "---\nkind: detail\n---\nLikes tea\n", ben);
+    await swapped(`people/${ben.id}/details/tea.md`, start);
+  });
+
+  describe("that moves, and notes others save", () => {
+    const closed = "---\ntags: [vorpal]\n---\n# Takeover\n\nThe slithy bakery is bought in March with [[Snark]].\n";
+    const told = /vorpal|Takeover|slithy|Snark/i;
+    /** What `ask` is told with the closed note moved to `to` at that step. */
+    const during = async (step: "read" | "making", to: string, ask: () => Promise<{ status: number; data: unknown }>) => {
+      const from = to.replace("shared/", "plans/");
+      await write(from, closed, owner);
+      for (const s of [members, agents]) await set(from, s, "none");
+      const vault = hub.vault(ws);
+      const real = vault[step].bind(vault) as (...a: unknown[]) => unknown;
+      const put = (f: unknown) => Object.assign(vault, { [step]: f });
+      put(async (...a: unknown[]) => {
+        put(real);
+        const done = step === "making" ? await real(...a) : undefined;
+        expect((await move(from, to, owner)).status).toBe(200);
+        return step === "making" ? done : real(...a);
+      });
+      const { status, data } = await ask();
+      expect((await vault.read(to)).content, to).toBe(closed);
+      return { status, said: JSON.stringify(data) };
+    };
+    const add = (p: string, who: Person) => () => api("POST", "/api/vault/append", { path: p, text: "A line." }, who);
+    const save = (p: string, content: string, who: Person) => () => api("PUT", "/api/vault/note", { path: p, content }, who);
+
+    it("isn't added to, replaced or told about", async () => {
+      for (const [i, who] of [ben, scout].entries())
+        for (const step of ["read", "making"] as const) {
+          const added = await during(step, `shared/Log ${i} ${step}.md`, add(`shared/Log ${i} ${step}.md`, who));
+          expect([added.status, told.test(added.said)], `adding, ${i} ${step}`).toEqual([403, false]);
+        }
+      for (const [i, who] of [ben, scout].entries()) {
+        const made = await during("making", `shared/Fresh ${i}.md`, save(`shared/Fresh ${i}.md`, "# Mine\n\nSomething else.\n", who));
+        expect([made.status, told.test(made.said)], `making, ${i}`).toEqual([403, false]);
+      }
+    });
+
+    it("isn't changed by somebody it's closed to", async () => {
+      const vault = hub.vault(ws);
+      await write("shared/Plan B.md", "# Plan B", owner);
+      await write("shared/Talk.md", "We need Plan B soon", owner);
+      await write("plans/Closed.md", closed, owner);
+      for (const s of [members, agents]) await set("plans/Closed.md", s, "none");
+      const swap = (to: string, from = "plans/Closed.md") => {
+        const real = vault.read.bind(vault);
+        const spy = vi.spyOn(vault, "read").mockImplementation(async (at: string) => {
+          const note = await real(at);
+          if (at !== to) return note;
+          spy.mockRestore();
+          await drop(to, owner);
+          expect((await move(from, to, owner)).status).toBe(200);
+          return note;
+        });
+      };
+      swap("shared/Talk.md");
+      expect((await api("POST", "/api/vault/link-mention", { path: "shared/Talk.md", target: "shared/Plan B.md" }, ben)).status).toBe(403);
+      expect((await vault.read("shared/Talk.md")).content).toBe(closed);
+      // closed to Ben by Cy, who's in charge of this one
+      await write("shared/Cy's.md", closed, owner);
+      await set("shared/Cy's.md", user(cy), "manage");
+      await set("shared/Cy's.md", user(ben), "none", cy);
+      await write("shared/Note.md", "For everyone", owner);
+      swap("shared/Note.md", "shared/Cy's.md");
+      expect((await move("shared/Note.md", "shared/kept/Note.md", ben)).status).toBe(403);
+      expect((await vault.read("shared/Note.md")).content).toBe(closed);
+      expect(vault.has("shared/kept/Note.md")).toBe(false);
+    });
+
+    it("isn't named to an agent as saying the same already", async () => {
+      const guess = await during("read", "shared/Same.md", save("shared/Guess.md", "# Takeover\n\nThe slithy bakery is bought in March with someone.\n", scout));
+      expect(guess.status).toBe(200);
+      expect(guess.said).toContain("shared/Guess.md");
+      expect(guess.said).not.toContain("Same");
+    });
+  });
+
+  it("stays open to whom it's open to when somebody was making a note of its new name", async () => {
+    const vault = hub.vault(ws);
+    // an earlier note by that name, open to the same two, and to scout
+    await write("shared/Was.md", "earlier", owner);
+    for (const s of [members, agents]) await set("shared/Was.md", s, "none");
+    for (const s of [user(ben), bot(helper)]) await set("shared/Was.md", s, "read");
+    await set("shared/Was.md", bot(scout), "edit");
+    await drop("shared/Was.md", owner);
+    await write("shared/Kept.md", "secret", owner);
+    for (const s of [members, agents]) await set("shared/Kept.md", s, "none");
+    for (const s of [user(ben), bot(helper)]) await set("shared/Kept.md", s, "read");
+    const real = vault.pathsEver.bind(vault);
+    const spy = vi.spyOn(vault, "pathsEver").mockImplementationOnce(async () => {
+      const ever = await real();
+      expect((await move("shared/Kept.md", "shared/Was.md", owner)).status).toBe(200);
+      return ever;
+    });
+    expect(await write("shared/Was.md", "# Mine", scout)).toBe(403);
+    spy.mockRestore();
+    expect([await read("shared/Was.md", ben), await read("shared/Was.md", helper), await read("shared/Was.md", cy), await read("shared/Was.md", scout)]).toEqual([200, 200, 403, 403]);
+    expect((await vault.read("shared/Was.md")).content).toBe("secret");
+  });
+
+  it("isn't saved to when it's a person's memories, closed while one is being saved", async () => {
+    const vault = hub.vault(ws);
+    const detail = (text: string) => api("POST", "/api/memory/remember", { kind: "detail", about: ben.id, title: "Shoes", text }, scout);
+    // two at once get a name each
+    const both = await Promise.all([detail("Size 43 in running shoes"), detail("Laces always come undone")]);
+    expect(both.map((r) => r.data.saved)).toEqual([true, true]);
+    expect(new Set(both.map((r) => r.data.path)).size).toBe(2);
+    // the same one from two is kept once, and the other is told
+    const same = await Promise.all([detail("Runs along the canal on Sundays"), detail("Runs along the canal on Sundays")]);
+    expect(same.map((r) => r.data.saved).sort()).toEqual([false, true]);
+    expect(same.find((r) => !r.data.saved)!.data.similar).toHaveLength(1);
+    // nor is a change to one lost when another comes at the same moment
+    const plan = (await api("POST", "/api/memory/remember", { kind: "plan", about: ben.id, title: "Marathon", text: "Run the marathon in May" }, scout)).data.path as string;
+    await Promise.all([{ pinned: true }, { status: "done" }].map((change) => api("POST", "/api/memory/remember", { kind: "plan", about: ben.id, replaces: plan, ...change }, scout)));
+    expect((await vault.read(plan)).frontmatter).toMatchObject({ pinned: "true", status: "done" });
+    const real = vault.read.bind(vault);
+    const spy = vi.spyOn(vault, "read").mockImplementationOnce(async (at: string) => {
+      await set(`people/${ben.id}`, agents, "none", ben);
+      return real(at);
+    });
+    expect((await detail("Prefers brown leather")).status).toBe(403);
+    spy.mockRestore();
+    await off(`people/${ben.id}`, agents);
+  });
+
+  it("handed to one agent isn't open to another who's handed one with the same title", async () => {
+    const third = await agent("third", ben);
+    const hand = (to: string, text: string) => api("POST", "/api/vault/handoff", { to, title: "Release notes", text }, scout);
+    const [a, b] = await Promise.all([hand("@helper", "for helper"), hand("@third", "for third")]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(a.data.path).not.toBe(b.data.path);
+    expect([await read(a.data.path, helper), await read(a.data.path, third), await read(b.data.path, helper), await read(b.data.path, third)]).toEqual([200, 403, 403, 200]);
+    const said = async (p: string) => (await hub.vault(ws).read(p)).content;
+    expect([await said(a.data.path), await said(b.data.path)]).toEqual([expect.stringContaining("for helper"), expect.stringContaining("for third")]);
+  });
+
+  it("and what else is saved at the same moment is all kept", async () => {
+    const did = (text: string) => api("POST", "/api/memory/remember", { kind: "did", about: ben.id, text }, scout);
+    const lines = ["Baked bread", "Fixed the bike", "Called the bank", "Watered the plants"];
+    const saved = await Promise.all(lines.map(did));
+    expect(saved.map((r) => r.data.saved)).toEqual(lines.map(() => true));
+    const { content } = await hub.vault(ws).read(saved[0].data.path);
+    for (const l of lines) expect(content.split(`- ${l} `), l).toHaveLength(2);
+    expect(content.match(/^---$/gm)).toHaveLength(2); // one header
+    // with an agent writing in the same note by itself, too
+    const journal = saved[0].data.path as string;
+    const real = hub.vault(ws).read.bind(hub.vault(ws));
+    const spy = vi.spyOn(hub.vault(ws), "read").mockImplementationOnce(async (at: string) => {
+      const note = await real(at);
+      await hub.vault(ws).write(journal, `${note.content}- Swept the porch — @helper\n`, { name: "@helper", email: "helper@agents.wisp" });
+      return note;
+    });
+    await did("Sharpened the knives");
+    spy.mockRestore();
+    expect((await hub.vault(ws).read(journal)).content).toMatch(/Swept the porch[^]*Sharpened the knives/);
+  });
+
+  it("isn't named, linked or handed out when it gets a name somebody is waiting to use", async () => {
+    const vault = hub.vault(ws);
+    const closed = async (p: string, content: string) => {
+      await write(p, content, owner);
+      for (const s of [members, agents]) await set(p, s, "none");
+    };
+    // the note to link to is swapped while the link waits its turn
+    await write("shared/Aim.md", "# Aim", owner);
+    await write("shared/Chat.md", "A bakery takeover, that's the aim.", owner);
+    await closed("shared/Hidden aim.md", "# Bakery takeover");
+    const real = vault.read.bind(vault);
+    let spy = vi.spyOn(vault, "read").mockImplementation(async (at: string) => {
+      if (at !== "shared/Chat.md") return real(at);
+      spy.mockRestore();
+      await drop("shared/Aim.md", owner);
+      expect((await move("shared/Hidden aim.md", "shared/Aim.md", owner)).status).toBe(200);
+      return real(at);
+    });
+    const adding = vault.append("shared/Chat.md", "One more line.", { name: "Owner", email: "o@example.com" });
+    const linked = await api("POST", "/api/vault/link-mention", { path: "shared/Chat.md", target: "shared/Aim.md" }, ben);
+    await adding;
+    expect([linked.status, JSON.stringify(linked.data).includes("akery")]).toEqual([404, false]);
+    expect((await vault.read("shared/Chat.md")).content).toContain("A bakery takeover, that's the aim.");
+    // what's remembered about a person
+    const memory = `people/${ben.id}/details/coffee.md`;
+    await write(memory, "---\nkind: detail\n---\nLikes coffee\n", ben);
+    await closed("shared/Hidden.md", "---\nkind: detail\n---\nsecret\n");
+    spy = vi.spyOn(vault, "read").mockImplementation(async (at: string) => {
+      if (at !== memory) return real(at);
+      spy.mockRestore();
+      await drop(memory, ben);
+      expect((await move("shared/Hidden.md", memory, owner)).status).toBe(200);
+      return real(at);
+    });
+    const profile = await api("GET", `/api/memory/profile?user=${ben.id}`, undefined, scout);
+    expect(vi.isMockFunction(vault.read)).toBe(false);
+    expect([profile.status, JSON.stringify(profile.data).includes("secret")]).toEqual([200, false]);
+  });
+
+  it("isn't put in a folder that was closed to its mover meanwhile", async () => {
+    const vault = hub.vault(ws);
+    await write("shared/Mine.md", "# Mine", ben);
+    const real = vault.read.bind(vault);
+    const spy = vi.spyOn(vault, "read").mockImplementationOnce(async (at: string) => {
+      await set("vaulted", members, "none");
+      return real(at);
+    });
+    expect((await move("shared/Mine.md", "vaulted/Mine.md", ben)).status).toBe(403);
+    spy.mockRestore();
+    expect([vault.has("shared/Mine.md"), vault.has("vaulted/Mine.md")]).toEqual([true, false]);
+  });
+
   it("stays closed in another folder", async () => {
     await write("shared/Plan.md", "secret", owner);
     await set("shared/Plan.md", members, "none");
@@ -967,14 +1321,14 @@ describe("a team's memory folder", () => {
     };
     expect(await setUp(runs[0])).toEqual([403, 403]);
     expect(await setUp(runs[1])).toEqual([200, 200]);
-    // nor does an agent it makes for Ben, for a team it leads, get what it can't open itself
+    // nor does an agent it makes for Ben, for a team it leads, get what it can't open itself, though it's on the team
     const { id: own } = (await make("audit", owner, [lead.id, scout.id])).data;
     await set("audit/x.md", bot(lead), "none");
     hub.store.db.prepare("UPDATE runs SET channel_id = ? WHERE id = ?").run(own, runs[0]);
     hub.store.db.prepare("UPDATE runs SET status = 'done' WHERE id = ?").run(runs[1]);
     const made = await api("POST", "/api/agents/spawn", { name: "Mole" }, lead);
     expect(made.status, JSON.stringify(made.data)).toBe(200);
-    expect(hub.store.team(own)!.members.map((m) => m.agentId)).toEqual([lead.id, scout.id]);
+    expect(hub.store.team(own)!.members.map((m) => m.agentId)).toEqual([lead.id, scout.id, made.data.id]);
     expect(await access("audit/x.md", { id: made.data.id, token: issueToken(hub.store.db, "agent", made.data.id, ws, "test") })).toBe("none");
     hub.store.db.prepare("UPDATE runs SET status = 'done' WHERE agent_id = ?").run(lead.id);
   });
@@ -987,6 +1341,70 @@ describe("a team's memory folder", () => {
     expect(await read(`people/${ana.id}/README.md`, scout)).toBe(403);
     expect((await api("GET", "/api/memory/context", undefined, scout)).data.text).not.toContain("secret of Ana's");
   });
+});
+
+describe("an agent made by an agent", () => {
+  let boss: Person;
+  let kid: Person;
+  const madeBy = (child: Person, parent: Person) => hub.store.updateAgent(child.id, { settings: { parentAgentId: parent.id } });
+  beforeAll(async () => {
+    [boss, kid] = [await agent("maker", owner), await agent("kid", owner)];
+    madeBy(kid, boss);
+  });
+
+  it("doesn't get at a note closed to its maker when that moves to its team's folder", async () => {
+    expect((await pair("made", [helper.id, kid.id], "teams/made")).status).toBe(200);
+    for (const [closed, i] of [[bot(boss), 1], [agents, 2]] as const) {
+      const [from, to] = [`people/${ana.id}/pay ${i}.md`, `teams/made/pay ${i}.md`];
+      await write(from, `secret pay ${i}`, ana);
+      await set(from, closed, "none", ana);
+      expect(await read(from, kid)).toBe(403);
+      // she decides nothing about that folder, an owner does
+      expect((await move(from, to, ana)).status).toBe(403);
+      expect(await read(from, kid)).toBe(403);
+      expect((await move(from, to, owner)).status).toBe(200);
+      expect([await read(to, boss), await read(to, kid)]).toEqual([403, 403]);
+    }
+  });
+
+  it("nor by sharing the name it's about to get with itself", async () => {
+    await write("shared/pay draft.md", "secret draft", owner);
+    await set("shared/pay draft.md", bot(boss), "none");
+    expect((await api("POST", "/api/access/share", { path: "shared/pay final.md", with: "@kid" }, kid)).status).toBe(200);
+    expect((await move("shared/pay draft.md", "shared/pay final.md", owner)).status).toBe(200);
+    expect([await read("shared/pay final.md", boss), await read("shared/pay final.md", kid)]).toEqual([403, 403]);
+  });
+
+  it("stays out of what's closed to its maker's team or role once the maker is removed", async () => {
+    const [lead, mate, sub] = [await agent("lead2", owner), await agent("mate", owner), await agent("sub", owner)];
+    madeBy(sub, lead);
+    const nodes = [mate, lead].map((a, i) => ({ agentId: a.id, lead: !i, x: 0, y: i, ...(i ? { role: "reviewer" } : {}) }));
+    expect((await api("POST", "/api/channels", { name: "ops", settings: { team: { nodes, edges: [{ from: mate.id, to: lead.id }] } } }, owner)).status).toBe(200);
+    for (const [p, s] of [["shared/ops.md", { kind: "team", name: "ops" }], ["shared/role.md", { kind: "role", team: "ops", role: "reviewer" }]] as const) {
+      await write(p, "secret", owner);
+      await set(p, s, "none");
+    }
+    const can = async () => [await read("shared/ops.md", sub), await read("shared/role.md", sub)];
+    expect(await can()).toEqual([403, 403]);
+    expect((await api("DELETE", `/api/agents/${lead.id}`, undefined, owner)).status).toBe(200);
+    expect(await can()).toEqual([403, 403]);
+  });
+});
+
+it("a new note isn't open to whoever an earlier one by its name was shared with, also while git is kept out", async () => {
+  const lock = path.join(hub.vault(ws).root, ".git", "index.lock");
+  const p = `agents/${helper.id}/plan.md`;
+  fs.writeFileSync(lock, "");
+  try {
+    await write(p, "for scout", owner);
+    await set(p, bot(scout), "read");
+    expect(await read(p, scout)).toBe(200);
+    expect((await drop(p, owner)).status).toBe(200);
+    expect(await write(p, "not for scout", helper)).toBe(200);
+    expect(await read(p, scout)).toBe(403);
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
 });
 
 describe("a folder opened to agents", () => {

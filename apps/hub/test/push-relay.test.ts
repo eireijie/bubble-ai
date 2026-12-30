@@ -460,6 +460,18 @@ describe("a hub without an Apple key", () => {
     expect(JSON.stringify(hub.store.db.prepare("SELECT * FROM push_devices").all())).not.toContain(PHONE);
   });
 
+  it("refreshes the widgets of a phone with a notification that goes through the relay", async () => {
+    await iphone(PHONE);
+    const { user, workspace } = (await api("GET", "/api/me")).data;
+    const { hash } = hub.store.db.prepare("SELECT session_hash AS hash FROM push_devices WHERE user_id = ?").get(user.id) as { hash: string };
+    const send = () => hub.apns.sendTo(workspace.id, user.id, { aps: { alert: { title: "Atlas", body: "Done." } }, wisp: { kind: "test", category: "other" } });
+    await send();
+    expect(got[0].body.aps).not.toHaveProperty("content-available");
+    hub.widgets.setPlaced({ sessionHash: hash, userId: user.id, workspaceId: workspace.id, role: "owner" }, ["custom"]);
+    await send();
+    expect(got[1].body).toMatchObject({ aps: { alert: { title: "Atlas" }, "content-available": 1 }, wisp: { kind: "test", widgets: true } });
+  });
+
   it("turns away a handle made for another server, or both kinds at once", async () => {
     const { handle, server } = await iphone(PHONE);
     expect((await api("POST", "/api/me/push", { relay: { server: "srv_someoneelse", handle } })).status).toBe(409);

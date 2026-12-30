@@ -28,6 +28,8 @@ export interface VaultItemSummary {
   hosts: string[];
   /** agents that may use it without asking, with who said so and when */
   grants: VaultGrant[];
+  /** agents a person said "No" to: they can't use it and aren't offered a card to ask */
+  blocked: string[];
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;

@@ -246,6 +246,39 @@ export interface ModelConnection {
   sharedWith?: { nodeId: string; name: string } | null;
 }
 
+/**
+ * One AI a person's agents run on, as the Usage page shows it (GET /api/usage/plans?range=): a
+ * connected subscription or key, an app's own sign-in on one of their devices, or a model on their
+ * own computer.
+ */
+export interface PlanUse {
+  /** the connection's id, or "signin:<device or computer>:<app>" */
+  id: string;
+  /**
+   * - "plan": a subscription; `windows` says what's left where its app reports it
+   * - "key": an API key, paid by use
+   * - "local": answers at an address on their own computer or network, so nothing runs out
+   */
+  kind: "plan" | "key" | "local";
+  /** whose AI it is, for its logo; null for an app's own sign-in where that isn't known */
+  provider: ModelProvider | null;
+  /** the app, for an app's own sign-in; null for a connection */
+  harness: string | null;
+  /** "Claude", or the connection's own name when there are two of one kind */
+  name: string;
+  /** quiet words beside the name: "Max", "Key ····a91f", "On Maya's Mac" */
+  detail: string | null;
+  /** what's used of each window as last reported, the soonest to reset first; one that has reset since is back at 0 with no reset time. Empty: nothing reported */
+  windows: PlanWindow[];
+  /** its app says how much is left after each message; false: it never does */
+  reports: boolean;
+  /** when `windows` was reported (ISO) */
+  capturedAt: string | null;
+  /** tokens in the range, and by agent, most first */
+  tokens: number;
+  agents: { agentId: string; tokens: number }[];
+}
+
 /** A model a connection offers (GET /api/model-connections/:id/models). */
 export interface ConnectionModel {
   id: string;
@@ -254,6 +287,8 @@ export interface ConnectionModel {
   efforts?: string[];
   defaultEffort?: string;
   contextWindow?: number;
+  /** whether it sees pictures, only where the provider's list says so; unset = not known */
+  images?: boolean;
 }
 
 /** The last four characters of a key, for "API key ····a91f". */

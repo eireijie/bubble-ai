@@ -15,7 +15,7 @@ describe("setupNextStep", () => {
   it("explains offline", () =>
     expect(setupNextStep(agent(), [dev({ online: false })])).toEqual({ text: "Open Bubble AI on my-mac so it reconnects. Messages wait until then.", href: "#/computers", action: "See computers" }));
   it("explains paused", () =>
-    expect(setupNextStep(agent(), [dev({ paused: true })])).toEqual({ text: "my-mac is paused. Resume it on that computer.", href: "#/computers", action: "See computers" }));
+    expect(setupNextStep(agent(), [dev({ paused: true })])).toEqual({ text: "my-mac is off for agents. Turn it on from that computer.", href: "#/computers", action: "See computers" }));
   it("points to install", () => {
     const s = setupNextStep(agent({ harness: "acp:foo" }), [dev({ harnesses: [{ id: "codex", version: null }] })]);
     expect(s?.text).toBe("Install foo on my-mac.");
