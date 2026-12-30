@@ -59,28 +59,28 @@ it("tells an agent which matching note someone else changed since it last spoke 
   expect(await ask()).not.toContain("since you last spoke");
 });
 
-it("doesn't quote a closed note that got the matching one's name while it was being read", async () => {
-  const bea = await api("POST", "/api/agents", { name: "Bea", handle: "bea", harness: "codex", greet: "later" });
-  const ws = hub.store.agent(bea.id)!.workspaceId;
+it("doesn't quote a matching note that's closed to the agent while it looks at who changed it", async () => {
+  const cy = await api("POST", "/api/agents", { name: "Cy", handle: "cy", harness: "codex", greet: "later" });
+  const ws = hub.store.agent(cy.id)!.workspaceId;
   const me = (await api("GET", "/api/me")).user.id as string;
-  const dm = hub.store.dmChannel(ws, me, bea.id).id;
+  const dm = hub.store.dmChannel(ws, me, cy.id).id;
   const vault = hub.vault(ws);
-  hub.postMessage({ channelId: dm, threadId: null, author: { kind: "agent", id: bea.id }, body: "Hello.", route: false });
-  await vault.write("shared/rent.md", "# Rent\n\nThe rent is due on the first.\n", { name: "@bo", email: "bo@agents.wisp" }, "note");
-  const m = hub.postMessage({ channelId: dm, threadId: null, author: { kind: "user", id: me }, body: "When is the rent due?", route: false });
-  const read = vault.read.bind(vault);
-  let swapped = false;
-  const spy = vi.spyOn(vault, "read").mockImplementation(async (at) => {
-    if (at !== "shared/rent.md" || swapped) return read(at);
-    swapped = true;
-    await fs.writeFile(path.join(vault.root, at), "# Rent\n\nThe landlord wants to sell.\n");
-    hub.store.setAccessRule(ws, { path: at, subject: { kind: "all_agents" }, level: "none", createdBy: { kind: "user", id: me } });
-    return read(at);
+  await vault.write("shared/yeast.md", "# Yeast\n\nThe yeast supplier is Marlowe.\n", { name: "@bo", email: "x@agents.wisp" }, "note");
+  hub.postMessage({ channelId: dm, threadId: null, author: { kind: "agent", id: cy.id }, body: "Hello.", route: false });
+  await fs.utimes(path.join(vault.root, "shared/yeast.md"), new Date(Date.now() + 60_000), new Date(Date.now() + 60_000));
+  const ask = async () => {
+    const m = hub.postMessage({ channelId: dm, threadId: null, author: { kind: "user", id: me }, body: "Who is the yeast supplier?", route: false });
+    return (await hub.buildPrompt(cy.id, dm, null, m.id)) as string;
+  };
+  expect(await ask()).toContain("Marlowe");
+  const real = vault.history.bind(vault);
+  const spy = vi.spyOn(vault, "history").mockImplementation(async (at, ...more) => {
+    const got = await real(at, ...more);
+    if (at === "shared/yeast.md") await api("PUT", "/api/access", { path: at, subject: { kind: "all_agents" }, level: "none" });
+    return got;
   });
-  const said = (await hub.buildPrompt(bea.id, dm, null, m.id)) as string;
+  const said = await ask();
+  expect(spy.mock.calls.map(([at]) => at)).toContain("shared/yeast.md");
   spy.mockRestore();
-  expect(swapped).toBe(true);
-  expect(said).not.toContain("landlord");
-  // nor is it named, with what the earlier one said
-  expect(said).not.toContain("shared/rent.md");
+  expect(said).not.toMatch(/yeast\.md|Marlowe/);
 });

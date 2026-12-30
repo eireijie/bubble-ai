@@ -3,7 +3,8 @@
 // through macOS Accessibility and presses, fills and types there. It never moves the pointer, never
 // brings an app to the front, and never touches the app its person is in unless that's the app they
 // allowed. Bubble AI's main process starts it and decides which apps are allowed (hands.cjs); this
-// side checks that again, and has its own list of apps it won't touch for anyone.
+// side checks that again, and has its own list of apps it won't touch for anyone (shared/offlimits.swift).
+// It takes no pictures: bubble-eyes does, which blanks what's private.
 //
 //   {"id":1,"op":"look","app":"com.apple.TextEdit","allowed":["com.apple.TextEdit"]}
 //   {"id":1,"ok":true,"window":{...},"elements":[...]}
@@ -12,77 +13,6 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 import Foundation
-import ImageIO
-import UniformTypeIdentifiers
-
-// MARK: what it won't touch
-
-/// Apps that hold secrets, change this Mac, run commands, reach other computers or drive other agents:
-/// working in one would be more than working in one app.
-let never: Set<String> = [
-  "com.apple.finder", "com.apple.AppStore", "com.apple.ScreenSharing", "com.apple.ScreenContinuity", "com.apple.dt.Xcode", "com.apple.archiveutility", "com.apple.SoftwareUpdate",
-  "com.apple.RemoteDesktop", "com.apple.ColorSyncUtility", "com.apple.audio.AudioMIDISetup", "com.apple.AppleScriptUtility", "com.apple.FolderActionsSetup",
-  "com.apple.systempreferences", "com.apple.keychainaccess", "com.apple.Passwords", "com.apple.SecurityAgent", "com.apple.loginwindow",
-  "com.apple.Terminal", "com.apple.ScriptEditor2", "com.apple.Automator", "com.apple.shortcuts", "com.apple.ActivityMonitor", "com.apple.Console",
-  "com.apple.DiskUtility", "com.apple.installer", "com.apple.MigrateAssistant", "com.apple.BootCampAssistant", "com.apple.DirectoryUtility", "com.apple.wallet",
-  "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.mitchellh.ghostty", "net.kovidgoyal.kitty", "org.alacritty", "co.zeit.hyper", "com.github.wez.wezterm",
-  "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop", "com.dashlane.dashlanephonefinal", "com.lastpass.LastPass", "org.keepassxc.keepassxc", "in.sinew.Enpass-Desktop",
-  "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "org.gnu.Emacs", "org.vim.MacVim", "com.qvacua.VimR", "com.barebones.bbedit", "com.panic.Transmit", "com.binarynights.ForkLift", "com.cocoatech.PathFinder", "com.visualstudio.code.oss", "com.vscodium", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.Zed", "com.panic.Nova", "com.sublimetext.4", "com.google.android.studio", "com.google.antigravity",
-  "com.anthropic.claudefordesktop", "com.openai.chat", "com.openai.codex", "com.lmstudio.lmstudio", "com.ollama.ollama", "ai.perplexity.mac",
-  "com.raycast.macos", "com.runningwithcrayons.Alfred", "org.hammerspoon.Hammerspoon", "com.hegenberg.BetterTouchTool", "com.stairways.keyboardmaestro.editor", "com.contextsformac.Contexts",
-  "com.carriez.rustdesk", "com.microsoft.rdc.macos", "com.utmapp.UTM", "com.docker.docker", "dev.kdrag0n.MacVirt", "com.tailscale.ipn.macos", "io.tailscale.ipn.macsys",
-  "com.nordsec.nordpass", "me.proton.pass.electron", "com.keepersecurity.passwordmanager", "com.roboform.desktop", "com.markmcguill.strongbox.mac", "com.markmcguill.strongbox", "com.exodus.wallet", "io.exodus", "com.ledger.live", "com.electron.trezor-suite",
-]
-let neverPrefix = ["ai.bubbleai.", "com.binarynights.", "com.p5sys.jump.", "com.edovia.screens", "com.jetbrains.", "com.teamviewer.", "com.anydesk.", "com.philandro.anydesk", "com.realvnc.", "com.parallels.", "com.vmware.", "org.virtualbox.", "com.citrix.", "com.todesktop.", "com.lastpass.", "com.dashlane.", "com.bitwarden.", "org.keepass", "com.warp", "dev.warp.", "com.agilebits.", "com.1password.", "com.apple.security.", "com.apple.systemuiserver"]
-func refused(_ bundle: String) -> Bool { never.contains(bundle) || neverPrefix.contains { bundle.lowercased().hasPrefix($0.lowercased()) } }
-
-struct Problem: Error { let text: String; let code: String }
-func fail(_ text: String, _ code: String = "failed") -> Problem { Problem(text: text, code: code) }
-
-// MARK: reading accessibility
-
-func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
-  var v: CFTypeRef?
-  return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
-}
-func str(_ e: AXUIElement, _ name: String) -> String? {
-  guard let s = attr(e, name) as? String else { return nil }
-  let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-  return t.isEmpty ? nil : t
-}
-func element(_ e: AXUIElement, _ name: String) -> AXUIElement? {
-  guard let v = attr(e, name), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
-  return (v as! AXUIElement)
-}
-func elements(_ e: AXUIElement, _ name: String) -> [AXUIElement] { attr(e, name) as? [AXUIElement] ?? [] }
-func flag(_ e: AXUIElement, _ name: String) -> Bool? { (attr(e, name) as? NSNumber)?.boolValue }
-func frame(_ e: AXUIElement) -> CGRect? {
-  var p = CGPoint.zero, s = CGSize.zero
-  guard let pv = attr(e, kAXPositionAttribute), let sv = attr(e, kAXSizeAttribute), CFGetTypeID(pv) == AXValueGetTypeID(), CFGetTypeID(sv) == AXValueGetTypeID(),
-    AXValueGetValue(pv as! AXValue, .cgPoint, &p), AXValueGetValue(sv as! AXValue, .cgSize, &s) else { return nil }
-  return CGRect(origin: p, size: s)
-}
-func can(_ e: AXUIElement, set name: String) -> Bool {
-  var ok = DarwinBoolean(false)
-  return AXUIElementIsAttributeSettable(e, name as CFString, &ok) == .success && ok.boolValue
-}
-func actions(_ e: AXUIElement) -> [String] {
-  var names: CFArray?
-  return AXUIElementCopyActionNames(e, &names) == .success ? names as? [String] ?? [] : []
-}
-func json(_ r: CGRect) -> [String: Any] { ["x": Int(r.minX.rounded()), "y": Int(r.minY.rounded()), "width": Int(r.width.rounded()), "height": Int(r.height.rounded())] }
-func short(_ s: String, _ n: Int) -> String { s.count > n ? String(s.prefix(n - 1)) + "…" : s }
-
-func isSecret(_ e: AXUIElement) -> Bool { str(e, kAXSubroleAttribute) == kAXSecureTextFieldSubrole as String }
-
-let textRoles: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, "AXSearchField"]
-let roleWords: [String: String] = [
-  kAXButtonRole: "button", kAXTextFieldRole: "text box", kAXTextAreaRole: "text area", kAXCheckBoxRole: "checkbox", kAXRadioButtonRole: "radio button",
-  kAXPopUpButtonRole: "pop-up menu", kAXMenuButtonRole: "menu button", kAXComboBoxRole: "combo box", "AXSearchField": "search box", "AXLink": "link",
-  kAXSliderRole: "slider", kAXIncrementorRole: "stepper", kAXDisclosureTriangleRole: "disclosure", kAXTabGroupRole: "tabs", kAXRowRole: "row", kAXCellRole: "cell",
-  kAXStaticTextRole: "text", "AXHeading": "heading", kAXImageRole: "picture", kAXMenuItemRole: "menu item", kAXColorWellRole: "color", "AXDateTimeArea": "date",
-  kAXTableRole: "table", kAXOutlineRole: "outline", kAXListRole: "list", "AXWebArea": "web page", kAXSheetRole: "sheet",
-]
 
 // MARK: one app
 
@@ -95,16 +25,8 @@ var opened = Set<pid_t>()
 
 /// Bubble AI open in a browser: an agent must not press Allow for itself there. Its addresses, set with each request.
 var avoid = Set<String>()
-func isBubblePage(_ e: AXUIElement) -> Bool {
-  guard str(e, kAXRoleAttribute) == "AXWebArea" else { return false }
-  if let u = attr(e, "AXURL") as? URL, let host = u.host?.lowercased() { if avoid.contains(host) || avoid.contains("\(host):\(u.port ?? (u.scheme == "https" ? 443 : 80))") { return true } }
-  return (str(e, kAXTitleAttribute) ?? str(e, kAXDescriptionAttribute) ?? "").localizedCaseInsensitiveContains("Bubble AI")
-}
-func inBubblePage(_ e: AXUIElement) -> Bool {
-  var at: AXUIElement? = e
-  for _ in 0..<80 { guard let x = at else { return false }; if isBubblePage(x) { return true }; at = element(x, kAXParentAttribute) }
-  return false
-}
+func isBubblePage(_ e: AXUIElement) -> Bool { isOwnPage(e, avoid) }
+func inBubblePage(_ e: AXUIElement) -> Bool { inOwnPage(e, avoid) }
 let ownPage = fail("That's Bubble AI itself, open in a browser. It's off limits: what you may do is your person's to allow.", "blocked")
 
 /// The window, and a sheet over it when there is one.
@@ -141,7 +63,10 @@ func target(_ bundle: String, _ allowed: Set<String>, _ pid: Int?) throws -> (NS
 }
 
 func mainWindow(_ ax: AXUIElement) throws -> AXUIElement {
-  let all = elements(ax, kAXWindowsAttribute).filter { flag($0, kAXMinimizedAttribute) != true }
+  let open = elements(ax, kAXWindowsAttribute).filter { flag($0, kAXMinimizedAttribute) != true }
+  // while they share this window, macOS's little sign on it is a window of the app too, in front: never the one meant
+  let signs = sharingBadges(open.map { (0, 0, frame($0) ?? .infinite) })
+  let all = signs.isEmpty ? open : open.enumerated().filter { !signs.contains($0.offset) }.map(\.element)
   if let w = element(ax, kAXFocusedWindowAttribute) ?? element(ax, kAXMainWindowAttribute), flag(w, kAXMinimizedAttribute) != true { return w }
   if let w = all.first(where: { str($0, kAXSubroleAttribute) == kAXStandardWindowSubrole as String }) ?? all.first { return w }
   throw fail("It has no window on the desktop your person is looking at. It may be minimized, or on another desktop. Ask them to bring it here.", "no-window")
@@ -155,14 +80,14 @@ func label(_ e: AXUIElement, _ role: String) -> String {
   if let h = str(e, kAXHelpAttribute) { return short(h, 160) }
   // a row or link is its words
   if [kAXRowRole, kAXCellRole, "AXLink", kAXButtonRole].contains(role) {
-    let words = elements(e, kAXChildrenAttribute).prefix(6).compactMap { str($0, kAXValueAttribute) ?? str($0, kAXTitleAttribute) ?? str($0, kAXDescriptionAttribute) }
+    let words = elements(e, kAXChildrenAttribute).prefix(6).filter { !isSecret($0) }.compactMap { str($0, kAXValueAttribute) ?? str($0, kAXTitleAttribute) ?? str($0, kAXDescriptionAttribute) }
     if !words.isEmpty { return short(words.joined(separator: " "), 160) }
   }
   return ""
 }
 
+/// Ask only for one that isn't secret.
 func value(_ e: AXUIElement, _ role: String) -> String? {
-  if isSecret(e) { return nil }
   guard let v = attr(e, kAXValueAttribute) else { return nil }
   if role == kAXCheckBoxRole || role == kAXRadioButtonRole { return (v as? NSNumber).map { $0.intValue == 1 ? "on" : $0.intValue == 2 ? "mixed" : "off" } }
   if let s = v as? String { return short(s, role == kAXTextAreaRole ? 2000 : 300) }
@@ -170,8 +95,9 @@ func value(_ e: AXUIElement, _ role: String) -> String? {
   return nil
 }
 
-func look(_ bundle: String, _ allowed: Set<String>, _ pid: Int?, picture: Bool) throws -> [String: Any] {
+func look(_ bundle: String, _ allowed: Set<String>, _ pid: Int?, browser: Bool) throws -> [String: Any] {
   let (app, ax) = try target(bundle, allowed, pid)
+  if browser { try onThisDesktop(ax, app.processIdentifier) }
   let window = try mainWindow(ax)
   try noFilePicker(window)
   var own = false
@@ -184,15 +110,17 @@ func look(_ bundle: String, _ allowed: Set<String>, _ pid: Int?, picture: Bool) 
     let editable = textRoles.contains(role) && can(e, set: kAXValueAttribute)
     let does = actions(e)
     let pressable = does.contains(kAXPressAction) || does.contains("AXOpen") || does.contains(kAXShowMenuAction) && role == kAXPopUpButtonRole
-    let name = label(e, role), said = value(e, role)
+    // a password, a code, a card or a key: what's in it isn't read, only that something is
+    let secret = isSecret(e)
+    let name = label(e, role), said = secret ? nil : value(e, role)
     let words = role == kAXStaticTextRole || role == "AXHeading"
-    guard editable || pressable || (words && !name.isEmpty) || role == kAXRowRole && !name.isEmpty || isSecret(e) else { return }
+    guard editable || pressable || (words && !name.isEmpty) || role == kAXRowRole && !name.isEmpty || secret else { return }
     items.append(e)
-    var item: [String: Any] = ["n": items.count, "role": isSecret(e) ? "password box" : roleWords[role] ?? role.replacingOccurrences(of: "AX", with: "").lowercased(), "name": name, "depth": depth]
+    var item: [String: Any] = ["n": items.count, "role": secret ? "password box" : roleWords[role] ?? role.replacingOccurrences(of: "AX", with: "").lowercased(), "name": name, "depth": depth]
     if let said, said != name { item["value"] = said }
-    if editable && !isSecret(e) { item["edit"] = true }
+    if editable && !secret { item["edit"] = true }
     // only whether something is in it: how many characters isn't said, and what they are isn't read
-    if isSecret(e), let count = (attr(e, kAXNumberOfCharactersAttribute) as? NSNumber)?.intValue { item["filled"] = count > 0 }
+    if secret, let count = (attr(e, kAXNumberOfCharactersAttribute) as? NSNumber)?.intValue { item["filled"] = count > 0 }
     if pressable { item["press"] = true }
     if flag(e, kAXEnabledAttribute) == false { item["off"] = true }
     if flag(e, kAXSelectedAttribute) == true { item["selected"] = true }
@@ -219,7 +147,6 @@ func look(_ bundle: String, _ allowed: Set<String>, _ pid: Int?, picture: Bool) 
   seen = Seen(look: looks, pid: app.processIdentifier, window: window, items: items)
   var answer: [String: Any] = ["look": looks, "app": app.localizedName ?? bundle, "window": describe(window, app.processIdentifier), "elements": out, "cut": cut]
   if let over = sheet(window) { answer["sheet"] = short(str(over, kAXTitleAttribute) ?? "A sheet is open", 200) }
-  if picture, CGPreflightScreenCaptureAccess(), let id = windowId(app.processIdentifier, area), let data = photograph(id) { answer["image"] = data.base64EncodedString() }
   return answer
 }
 
@@ -229,35 +156,6 @@ func describe(_ w: AXUIElement, _ pid: pid_t) -> [String: Any] {
   var d: [String: Any] = ["title": short(str(w, kAXTitleAttribute) ?? "", 200), "frame": json(area)]
   if let id = windowId(pid, area) { d["id"] = Int(id) }
   return d
-}
-
-/// The window server's number for this window: the one of this app with the same frame.
-func windowId(_ pid: pid_t, _ area: CGRect) -> CGWindowID? {
-  let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-  for w in list where (w[kCGWindowOwnerPID as String] as? pid_t) == pid && (w[kCGWindowLayer as String] as? Int) == 0 {
-    guard let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { continue }
-    if abs(r.minX - area.minX) < 2, abs(r.minY - area.minY) < 2, abs(r.width - area.width) < 2, abs(r.height - area.height) < 2 { return w[kCGWindowNumber as String] as? CGWindowID }
-  }
-  return nil
-}
-
-/// Only that window, even when other windows cover it; small enough to send.
-func photograph(_ id: CGWindowID) -> Data? {
-  let file = FileManager.default.temporaryDirectory.appendingPathComponent("bubble-hands-\(UUID().uuidString).png")
-  defer { try? FileManager.default.removeItem(at: file) }
-  let p = Process()
-  p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-  p.arguments = ["-x", "-o", "-l\(id)", "-t", "png", file.path]
-  p.standardError = FileHandle.nullDevice
-  p.standardOutput = FileHandle.nullDevice
-  guard (try? p.run()) != nil else { return nil }
-  p.waitUntilExit()
-  guard let src = CGImageSourceCreateWithURL(file as CFURL, nil),
-    let img = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1280] as CFDictionary) else { return nil }
-  let out = NSMutableData()
-  guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-  CGImageDestinationAddImage(dest, img, [kCGImageDestinationLossyCompressionQuality: 0.6] as CFDictionary)
-  return CGImageDestinationFinalize(dest) ? out as Data : nil
 }
 
 // MARK: doing things
@@ -293,11 +191,14 @@ func takesText(_ e: AXUIElement) -> Bool {
   let role = str(e, kAXRoleAttribute) ?? ""
   return textRoles.contains(role) || (role != "AXWebArea" && can(e, set: kAXSelectedTextRangeAttribute))
 }
-/// What has the focus in this app, when it's a box to type in and not a password's.
+let notMine = fail("That's a private box: a password, a code, a card or a key. Ask your person to fill it in.", "secret")
+/// Private, whatever kind of box it is: some pages write in things that aren't one by their role.
+func isPrivateToType(_ e: AXUIElement) -> Bool { isSecret(e) || takesText(e) && namesSecret(label(e, str(e, kAXRoleAttribute) ?? "")) }
+/// What has the focus in this app, when it's a box to type in and not a private one.
 /// A page in an app that isn't in front may not say what has it: then the box asked for has to say so itself.
 func typingInto(_ ax: AXUIElement, _ box: AXUIElement?) throws -> AXUIElement {
   guard let f = element(ax, kAXFocusedUIElementAttribute) ?? box.flatMap({ flag($0, kAXFocusedAttribute) == true ? $0 : nil }) else { throw fail("Nothing in that app is ready for typing. Say which box.", "bad") }
-  if isSecret(f) || IsSecureEventInputEnabled() && str(f, kAXRoleAttribute) == nil { throw fail("That's a password box. Ask your person to fill it in.", "secret") }
+  if isPrivateToType(f) || IsSecureEventInputEnabled() && str(f, kAXRoleAttribute) == nil { throw notMine }
   guard takesText(f) else { throw fail("Nothing in that app is ready for typing. Say which box.", "bad") }
   if inBubblePage(f) { throw ownPage }
   return f
@@ -335,7 +236,7 @@ func inWeb(_ e: AXUIElement) -> Bool {
 func same(_ a: String?, _ b: String) -> Bool { (a ?? "").replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines) == b.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines) }
 
 func fill(_ pid: pid_t, _ ax: AXUIElement, _ e: AXUIElement, _ text: String) throws -> String? {
-  guard !isSecret(e) else { throw fail("That's a password box. Ask your person to fill it in.", "secret") }
+  guard !isPrivateToType(e) else { throw notMine }
   guard textRoles.contains(str(e, kAXRoleAttribute) ?? "") else { throw fail("That isn't something to type in.", "refused") }
   if inBubblePage(e) { throw ownPage }
   try onlyText(text)
@@ -383,7 +284,7 @@ func press(_ pid: pid_t, _ ax: AXUIElement, keys: String) throws {
   }
   guard let key else { throw fail("Say which key, for example Enter or cmd+s.", "bad") }
   if let f = element(ax, kAXFocusedUIElementAttribute) {
-    if isSecret(f) { throw fail("A password box is in use. Ask your person to finish there.", "secret") }
+    if isPrivateToType(f) { throw fail("A private box is in use. Ask your person to finish there.", "secret") }
     if inBubblePage(f) { throw ownPage }
   }
   post(pid, CGKeyCode(key), flags)
@@ -411,6 +312,18 @@ func choose(_ ax: AXUIElement, _ path: [String]) throws {
   }
 }
 
+/// A browser's focused window can be one on another desktop, a private one among them, while the one Bubble AI checked
+/// is in front here. So a browser is only worked in when its window is really on the desktop they're looking at.
+func onThisDesktop(_ ax: AXUIElement, _ pid: pid_t) throws {
+  let w = try mainWindow(ax)
+  for _ in 0..<3 {
+    if let area = frame(w), windowId(pid, area) != nil { return }
+    // it may only be moving
+    usleep(80_000)
+  }
+  throw fail("Its window isn't on the desktop your person is looking at. Ask them to bring it here.", "no-window")
+}
+
 /// The last thing Bubble AI was told about, so the step after it lands on that very thing.
 var lastAbout: AXUIElement?
 var aboutToken = 0
@@ -435,12 +348,15 @@ func about(_ ax: AXUIElement, _ on: AXUIElement?) throws -> [String: Any] {
   d["token"] = aboutToken
   let role = str(e, kAXRoleAttribute) ?? ""
   let sub = str(e, kAXSubroleAttribute) ?? ""
-  d["role"] = isSecret(e) ? "password box" : sub == "AXSwitch" ? "switch" : sub == "AXTabButton" ? "tab" : roleWords[role] ?? "other"
+  let secret = isPrivateToType(e)
+  d["role"] = secret ? "password box" : sub == "AXSwitch" ? "switch" : sub == "AXTabButton" ? "tab" : roleWords[role] ?? "other"
   d["name"] = label(e, role)
+  // where it is, so the agent's own pointer can go there before anything happens
+  if !secret, let f = frame(e) { d["at"] = json(f) }
   if on == nil {
-    d["editable"] = !isSecret(e) && takesText(e)
+    d["editable"] = !secret && takesText(e)
     // the start of it to show, and a mark that changes when any of it does
-    if !isSecret(e), let v = attr(e, kAXValueAttribute) as? String { d["value"] = short(v, 400); d["mark"] = "\(v.utf16.count) \(v.hashValue)" }
+    if !secret, let v = attr(e, kAXValueAttribute) as? String { d["value"] = short(v, 400); d["mark"] = "\(v.utf16.count) \(v.hashValue)" }
   }
   for box in [w, w.flatMap(sheet)].compactMap({ $0 }) { if let main = element(box, kAXDefaultButtonAttribute), CFEqual(main, e) { d["isDefault"] = true } }
   return d
@@ -471,6 +387,8 @@ func handle(_ r: [String: Any]) throws -> [String: Any] {
   let op = r["op"] as? String ?? "", bundle = r["app"] as? String ?? ""
   let allowed = Set(r["allowed"] as? [String] ?? []), which = r["pid"] as? Int
   avoid = Set((r["avoid"] as? [String] ?? []).map { $0.lowercased() })
+  // `browser` is for tests: this app counts as one
+  let browser = isBrowserApp(bundle) || r["browser"] as? Bool == true
   switch op {
   case "status":
     return ["accessibility": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess()]
@@ -483,11 +401,12 @@ func handle(_ r: [String: Any]) throws -> [String: Any] {
     let list = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isTerminated && $0.bundleIdentifier != nil }
     return ["apps": list.map { ["app": $0.bundleIdentifier!, "pid": Int($0.processIdentifier), "name": $0.localizedName ?? $0.bundleIdentifier!, "blocked": refused($0.bundleIdentifier!), "front": $0.processIdentifier == front] as [String: Any] }]
   case "look":
-    return try look(bundle, allowed, which, picture: r["picture"] as? Bool ?? true)
+    return try look(bundle, allowed, which, browser: browser)
   default: break
   }
   let (app, ax) = try target(bundle, allowed, which)
   let pid = app.processIdentifier
+  if browser { try onThisDesktop(ax, pid) }
   var on: AXUIElement?
   if let n = r["n"] as? Int { on = try item(pid, r["look"] as? Int ?? -1, n) }
   if let on, inBubblePage(on) { throw ownPage }
@@ -519,7 +438,7 @@ func handle(_ r: [String: Any]) throws -> [String: Any] {
     if let v = try fill(pid, ax, e, text) { said["value"] = short(v, 300) }
   case "type":
     guard let text = r["text"] as? String, !text.isEmpty else { throw fail("Say what to type.", "bad") }
-    if let e = on { guard !isSecret(e) else { throw fail("That's a password box. Ask your person to fill it in.", "secret") }; AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue); usleep(60_000) }
+    if let e = on { guard !isPrivateToType(e) else { throw notMine }; AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue); usleep(60_000) }
     try typeKeys(pid, ax, on, text)
   case "key":
     try press(pid, ax, keys: r["keys"] as? String ?? "")

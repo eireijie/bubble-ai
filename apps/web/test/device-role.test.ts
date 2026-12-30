@@ -73,9 +73,10 @@ describe("device roles", () => {
     const html = renderToStaticMarkup(createElement(RoleRow, { node: node({ mine: false, kind: null, effectiveKind: "personal", ownerName: "Sam" }), workspaceOwner: true, onPick: () => {} }));
     expect(html).toMatch(/<option value="compute" disabled=""[^>]*>Compute \(Only Sam can change this\)<\/option>/);
     expect(html).toMatch(/<option value="server"[^>]*>Server<\/option>/);
-    expect(html.match(/<p class="mt-0.5 text-xs text-faint">Only Sam can change this\.<\/p>/g)).toHaveLength(1);
+    // the row's own second line, not only the option (its tooltip and long text are hard to see on a phone)
+    expect(html.replace(/<select[\s\S]*<\/select>/, "").match(/Only Sam can change this/g)).toHaveLength(1);
     // nothing disabled, nothing said
-    expect(renderToStaticMarkup(createElement(RoleRow, { node: node(), workspaceOwner: true, onPick: () => {} }))).not.toContain("text-faint");
+    expect(renderToStaticMarkup(createElement(RoleRow, { node: node(), workspaceOwner: true, onPick: () => {} }))).not.toContain("can change this");
   });
 
   const sheet = (n: NodeInfo, owner = true) => {
@@ -83,10 +84,10 @@ describe("device roles", () => {
     return renderToStaticMarkup(createElement(DeviceMore, { node: n, open: () => {}, refresh: async () => {} }));
   };
 
-  it("swaps the old Kind select for a Hosts agent computers switch, hidden for Thin", () => {
+  it("keeps the role behind the … menu; running agents' own computers is a switch on the page itself (DevicePage.test.tsx)", () => {
     const html = sheet(node());
-    expect(html).toContain("Hosts agent computers");
+    expect(html).toContain('aria-label="What it&#x27;s for"');
     expect(html).not.toContain('aria-label="Kind"');
-    expect(sheet(node({ kind: "thin", effectiveKind: "thin", role: "headless" }))).not.toContain("Hosts agent computers");
+    expect(html).not.toContain("own computers on it");
   });
 });

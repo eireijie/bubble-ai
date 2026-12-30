@@ -1,9 +1,8 @@
-import fsp from "node:fs/promises";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { AdapterEvent, McpServerSpec, RunInput, RunResult } from "./types.ts";
-import { ClaudeTurn, claudeArgs, claudeEnv, claudeMcpConfig, claudeSkipsProject, skippedProject } from "./claude-code.ts";
+import { ClaudeTurn, claudeArgs, claudeEnv, claudeMcpConfig, claudeSkipsProject, claudeUserLine, skippedProject, wantsWorkflow } from "./claude-code.ts";
 import { plainFolders } from "./project-settings.ts";
-import { RunFiles, killProcessTree, spawnCommand } from "./process.ts";
+import { RunFiles, killProcessTree, spawnCommand, rewriteRunFile } from "./process.ts";
 
 /**
  * The live process itself failed (it couldn't start, died mid-turn, or broke the protocol), as
@@ -30,7 +29,7 @@ export interface ClaudeLiveOptions {
 /** Per-run values a live process doesn't restart for (see BUBBLE_RUN_FILE below). */
 const PER_RUN_ENV = new Set(["BUBBLE_RUN", "WISP_RUN", "WARREN_RUN"]);
 
-function withoutRun(s: McpServerSpec | undefined) {
+export function withoutRun(s: McpServerSpec | undefined) {
   return s && { ...s, env: Object.fromEntries(Object.entries(s.env).filter(([k]) => !PER_RUN_ENV.has(k))) };
 }
 
@@ -46,6 +45,8 @@ export function claudeLiveFingerprint(input: RunInput): string {
     effort: input.effort ?? null,
     access: input.access ?? "edit",
     folders: input.folders ?? [],
+    // what the system lets it change: a process never goes on with more than its agent may do now
+    lock: input.lock ?? null,
     fast: !!input.fast,
     mode: input.mode ?? null,
     harnessSettings: input.harnessSettings ?? null,
@@ -63,11 +64,6 @@ export function claudeLiveFingerprint(input: RunInput): string {
   });
 }
 
-/** The line Claude Code's realtime input (`--input-format stream-json`) takes for one user message. */
-function userLine(prompt: string, sessionId: string | null) {
-  return JSON.stringify({ type: "user", message: { role: "user", content: prompt }, parent_tool_use_id: null, session_id: sessionId ?? "" }) + "\n";
-}
-
 /**
  * One Claude Code process kept for a chat: `claude -p --input-format stream-json ...` stays up
  * between messages, so a new message skips the cold start (the harness and every MCP server
@@ -81,12 +77,14 @@ function userLine(prompt: string, sessionId: string | null) {
  * snapshot off, the resumed process renders the new instructions.
  */
 let usedOrder = 0;
-const noteUsed = () => ++usedOrder;
+export const noteUsed = () => ++usedOrder;
 
 export class ClaudeLiveSession {
   readonly fingerprint: string;
   /** the instructions it started with ("" for none) */
   readonly system: string;
+  /** it started with Claude Code's workflow tool (see wantsWorkflow); once there it stays for the rest of the chat */
+  readonly workflow: boolean;
   sessionId: string | null;
   /** Later uses are always greater, even when two turns share one millisecond. */
   lastUsed = noteUsed();
@@ -106,6 +104,7 @@ export class ClaudeLiveSession {
   ) {
     this.fingerprint = claudeLiveFingerprint(input);
     this.system = input.system?.trim() ? input.system : "";
+    this.workflow = wantsWorkflow(input.prompt);
     this.sessionId = input.sessionId ?? null;
     let buf = "";
     child.stdout.setEncoding("utf8");
@@ -183,12 +182,13 @@ export class ClaudeLiveSession {
 
   /**
    * Can this process take `input` as its next turn? Only with the same start-up settings, the same
-   * harness session, and the same instructions; a run with no instructions of its own (a harness
-   * "/" command the hub sends as typed) fits any.
+   * harness session, the workflow tool if this message asks for one, and the same instructions; a
+   * run with no instructions of its own (a harness "/" command the hub sends as typed) fits any.
    */
   compatible(input: RunInput): boolean {
     if (!this.alive || claudeLiveFingerprint(input) !== this.fingerprint) return false;
     if ((input.sessionId ?? null) !== this.sessionId) return false;
+    if (wantsWorkflow(input.prompt) && !this.workflow) return false;
     return !input.system?.trim() || input.system === this.system;
   }
 
@@ -215,10 +215,10 @@ export class ClaudeLiveSession {
     };
     try {
       // as its tools were given it: the name may carry a key that proves it's this very request (mac-work.ts)
-      if (this.runFile) await fsp.writeFile(this.runFile, input.mcp?.env?.BUBBLE_RUN ?? runId ?? "", { mode: 0o600 });
+      if (this.runFile) await rewriteRunFile(this.runFile, input.mcp?.env?.BUBBLE_RUN ?? runId ?? "");
       if (signal?.aborted) throw new Error("cancelled");
       signal?.addEventListener("abort", onAbort, { once: true });
-      this.child.stdin.write(userLine(input.prompt, this.sessionId));
+      this.child.stdin.write(claudeUserLine(input, this.sessionId));
       const err = await ended;
       if (turn.sessionId) this.sessionId = turn.sessionId;
       if (signal?.aborted) throw new Error("cancelled");
@@ -234,7 +234,7 @@ export class ClaudeLiveSession {
         this.current = null;
       }
       this.lastUsed = noteUsed();
-      if (this.runFile && this.alive) await fsp.writeFile(this.runFile, "", { mode: 0o600 }).catch(() => {});
+      if (this.runFile && this.alive) await rewriteRunFile(this.runFile, "").catch(() => {});
     }
   }
 

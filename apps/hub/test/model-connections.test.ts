@@ -573,6 +573,40 @@ describe("renewed sign-ins come back only from the run they were handed to", () 
     device.send({ type: "run_done", runId: second.run.runId, finalText: "ok" });
   });
 
+  it("frees a sign-in at once when the reply that had it is stopped before it went out", async () => {
+    // stopped while its connectors are looked at, or in the wait after that, for its models
+    for (const [i, waits] of [() => vi.spyOn(hub.connectors, "prepare"), () => vi.spyOn(hub.models, "models")].entries()) {
+      const stale = hub.models.create({ workspaceId: ws, userId: me, provider: "openai", kind: "oauth", label: `Unsent ${i}`, secret: { auth: chatgpt("u1", new Date(Date.now() - 10 * 86_400_000).toISOString()) } });
+      const jo = await owner.request("POST", "/api/agents", { handle: `jo${i}`, name: "Jo", harness: "codex", nodeId: phone.id, settings: { connectionId: stale } });
+      const max = await owner.request("POST", "/api/agents", { handle: `max${i}`, name: "Max", harness: "codex", nodeId: phone.id, settings: { connectionId: stale } });
+      const general = await channelWith(`unsent-${i}`, [jo.id, max.id]);
+      const runs: Extract<HubToNode, { type: "run" }>[] = [];
+      device.onMessage = (m) => {
+        if (m.type === "run") runs.push(m);
+      };
+      let go: (() => void) | undefined;
+      const held = waits() as unknown as { mockImplementationOnce: (f: () => Promise<unknown>) => void; mockRestore: () => void };
+      held.mockImplementationOnce(() => new Promise((r) => (go = () => r([]))));
+      try {
+        await owner.send(general.id, `@jo${i} go`);
+        await waitFor(() => go);
+        await owner.send(general.id, `@max${i} go`);
+        const first = hub.store.activeRuns(jo.id)[0].id;
+        hub.cancelRun(first);
+        go!();
+        const next = await waitFor(() => runs.find((r) => r.run.agentId === max.id));
+        expect(runs.map((r) => r.run.agentId)).toEqual([max.id]);
+        // that device never got it, so it has nothing to renew
+        device.send({ type: "credential_refreshed", connectionId: stale, runId: first, secret: { auth: chatgpt("never", new Date().toISOString()) } });
+        device.send({ type: "run_done", runId: next.run.runId, finalText: "ok" });
+        await waitFor(() => (hub.store.run(next.run.runId)?.status !== "running" ? true : undefined));
+        expect((hub.models.secret(stale)?.auth as any).tokens.refresh_token).toBe("u1");
+      } finally {
+        held.mockRestore();
+      }
+    }
+  });
+
   it("frees a sign-in when its device drops, and takes a renewal only for a recent run of that device on that connection", async () => {
     const general = (await owner.channels()).find((c) => c.name === "general")!;
     const stale = hub.models.create({ workspaceId: ws, userId: me, provider: "openai", kind: "oauth", label: "Due", secret: { auth: chatgpt("d1", new Date(Date.now() - 10 * 86_400_000).toISOString()) } });

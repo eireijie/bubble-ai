@@ -5,6 +5,7 @@ import { toBody } from "../../overlays.ts";
 import { Button, Input, Modal, timeAgo } from "../../components/ui.tsx";
 import { ConfirmDialog } from "../../components/InboxParts.tsx";
 import { addPasskey, passkeyProblem, passkeysWorkHere, type Passkey, type PasskeyList } from "../../passkeys.ts";
+import { ConfirmPassword } from "../../components/ConfirmPassword.tsx";
 
 /** Settings › Privacy › Passkeys: each one with when it was added and last used; rename, remove, add. */
 
@@ -147,7 +148,7 @@ export function PasskeysPage() {
           }}
         />
       )}
-      {asking && <ConfirmPassword onClose={() => setAsking(false)} onSubmit={add} />}
+      {asking && <ConfirmPassword action="Add a passkey" onClose={() => setAsking(false)} onSubmit={add} />}
     </>
   );
 }
@@ -183,49 +184,6 @@ function RenamePasskey({ passkey, onClose, onSave }: { passkey: Passkey; onClose
           </Button>
           <Button type="submit" variant="primary" className="max-md:h-11" disabled={busy}>
             Save
-          </Button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
-function ConfirmPassword({ onClose, onSubmit }: { onClose: () => void; onSubmit: (password: string) => Promise<void> }) {
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const close = () => {
-    setPassword("");
-    onClose();
-  };
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!password) return setError("Enter your password.");
-    setBusy(true);
-    setError(null);
-    try {
-      await onSubmit(password);
-    } catch (err) {
-      setError(passkeyProblem(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Modal title="Your password" onClose={close} still>
-      <form className="space-y-4" onSubmit={(e) => void submit(e)}>
-        <Input type="password" aria-label="Password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        {error && (
-          <p role="alert" className="text-sm text-bad">
-            {error}
-          </p>
-        )}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" className="max-md:h-11" onClick={close}>
-            Cancel
-          </Button>
-          <Button type="submit" variant="primary" className="max-md:h-11" disabled={busy}>
-            Add a passkey
           </Button>
         </div>
       </form>

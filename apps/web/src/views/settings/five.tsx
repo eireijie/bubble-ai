@@ -12,7 +12,7 @@ import { thinksValue, useAgentDefaults, useDefaultDeviceChoices, type AgentDefau
 import { AwayRow, DevicesRows, McpValue, PickSwitch } from "./devices.tsx";
 import { MemoryFolderValue } from "./memory.tsx";
 import { VoiceValue } from "./voice.tsx";
-import { compact } from "./usage.tsx";
+import { ThisComputerRows } from "./thisComputer.tsx";
 import { Select, Toggle } from "./parts.tsx";
 import { FiveContext, Group, Note, SRow, Seg } from "./rows.tsx";
 import { FEATURE_INFO, type FeatureKey } from "@bubble-ai/core";
@@ -80,15 +80,6 @@ function AccountsValue() {
   const { connections } = useConnections();
   const n = (connections ?? []).filter((c) => c.mine).length;
   return <>{connections === null ? "" : n === 0 ? "None" : `${n} connected`}</>;
-}
-
-/** The daily limit for work agents do on their own. */
-function UsageValue() {
-  const [limit, setLimit] = useState<number | null | undefined>(undefined);
-  useEffect(() => {
-    api<{ background: { dailyTokens: number | null } }>("GET", "/api/usage?range=today").then((u) => setLimit(u.background.dailyTokens), () => {});
-  }, []);
-  return <>{limit === undefined ? "" : limit === null ? "No limit" : `${compact(limit)} a day`}</>;
 }
 
 function LoginsValue() {
@@ -177,7 +168,6 @@ export function AgentsFive() {
         <SRow id="learn">
           <Toggle label="Learn skills on their own" on={p?.learnSkills ?? true} disabled={off} onChange={(v) => void save({ learnSkills: v })} />
         </SRow>
-        <SRow id="usage" value={<UsageValue />} />
       </Group>
       {error && <Note bad>{error}</Note>}
       <Group title="AI, apps and skills">
@@ -223,11 +213,18 @@ export function AgentsFive() {
 
 export function ComputersFive() {
   const five = useContext(FiveContext);
+  // a guest's Computers page is only this computer, in the desktop app (the workspace's devices aren't theirs)
+  return five.guest ? <ThisComputerRows /> : <WorkspaceComputers />;
+}
+
+function WorkspaceComputers() {
+  const five = useContext(FiveContext);
   const { s, error, put, isOwner } = useComputerSettings();
   const off = !isOwner || !s;
   return (
     <>
       <DevicesRows />
+      <ThisComputerRows />
       <Group>
         <AwayRow expanded={five.landed === "away"} />
         <SRow id="phone" />

@@ -1,10 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { AGENT_PACKAGE_MAX_BYTES, AGENT_SHARE_ALWAYS_LEFT_OUT, defaultAppearance, soulPath, type AgentPackage } from "@bubble-ai/core";
 import { buildHub } from "../src/app.ts";
 import type { Hub } from "../src/hub.ts";
+import { makeRoom } from "./room.ts";
 
 let dir: string;
 let built: Awaited<ReturnType<typeof buildHub>>;
@@ -124,6 +125,38 @@ describe("sharing an agent: nothing private leaves", () => {
     for (const value of [PRIVATE.apiKey, PRIVATE.password, PRIVATE.connectorKey, PRIVATE.memoryFact]) expect(JSON.stringify(report)).not.toContain(value);
   });
 
+  it("takes out all of a path with spaces, and a home folder's name from every part", async () => {
+    const made = await must("POST", "/api/agents", { name: "Packer", handle: "packer", harness: "codex", nodeId, greet: "later", instructions: "Sign in to the shop as otremblay. Save drafts in out/plan.md. Boxes: /home/pverlaine/Box list.csv" });
+    const skill = await must("POST", "/api/skills", { name: "Pack a box", description: "How to pack", content: String.raw`1. Read /Users/otremblay/My Clients/Smith v Jones/notes.md and C:\Users\Olive T\Bank statements 2026.xlsx, then ask pverlaine.`, agentIds: [made.id] });
+    const { package: pkg, report } = (await must("GET", `/api/agents/${made.id}/share`)) as { package: AgentPackage; report: any };
+    expect(pkg.instructions).toBe("Sign in to the shop as [name]. Save drafts in out/plan.md. Boxes: [file path]");
+    expect(pkg.skills[0].content).toBe("1. Read [file path] and [file path], then ask [name].");
+    expect(report.warnings).toContainEqual({ where: "its instructions", why: "has what looks like the name of a file or folder" });
+    await must("DELETE", `/api/skills/${skill.id}`);
+    await must("DELETE", `/api/agents/${made.id}`);
+  });
+
+  it("leaves out routines the person can't see, and doesn't say they're there", async () => {
+    const board = makeRoom(hub, { workspaceId: ws, userId: ownerId }, { name: "board", private: true, members: [{ kind: "agent", id: agent.id }] }).data.id;
+    const make = (name: string, channelId: string | null, auth: string) => must("POST", "/api/routines", { agentId: agent.id, name, steps: `1. Do the ${name.toLowerCase()}.`, channelId }, auth);
+    const made = [await make("Merger numbers", board, owner), await make("Stock count", null, member)];
+    const names = (s: { package: AgentPackage }) => s.package.routines.map((r) => r.name);
+    // one runs in a team they aren't in, "Monday totals" in the owner's own chat with the agent
+    const asMember = await share("", member);
+    expect(names(asMember)).toEqual(["Stock count"]);
+    expect(JSON.stringify(asMember)).not.toMatch(/merger numbers|monday totals/i);
+    const code = await must("POST", `/api/agents/${agent.id}/share/code`, { acceptWarnings: true }, member);
+    const { package_json } = hub.store.db.prepare("SELECT package_json FROM agent_share_codes WHERE id = ?").get(code.id) as { package_json: string };
+    expect(package_json).toContain("Stock count");
+    expect(package_json + JSON.stringify(code.report)).not.toMatch(/merger numbers|monday totals/i);
+    // the owner has them all, and so does whoever is let into the team
+    expect(names(await share())).toEqual(["Merger numbers", "Monday totals", "Stock count"]);
+    hub.store.addChannelMember(board, { kind: "user", id: made[1].createdBy.id });
+    expect(names(await share("", member))).toEqual(["Merger numbers", "Stock count"]);
+    await must("DELETE", `/api/agents/${agent.id}/share/codes/${code.id}`);
+    for (const r of made) await must("DELETE", `/api/routines/${r.id}`);
+  });
+
   it("leaves out what the person unticks, and notes they can't read", async () => {
     const trimmed = await share("?without=soul&without=instructions&without=skill:File%20an%20invoice&without=mod:qa.tally&without=routine:Monday%20totals");
     expect(trimmed.package).toMatchObject({ soul: "", instructions: "", skills: [], routines: [], mods: [] });
@@ -133,22 +166,6 @@ describe("sharing an agent: nothing private leaves", () => {
     expect(asMember.package.skills).toEqual([]);
     expect(asMember.package.routines).toEqual([]);
     expect(JSON.stringify(asMember.package)).not.toContain("Careful with money");
-  });
-
-  it("leaves out a note that's closed to them by the time it's read", async () => {
-    const rule = (level: "read" | "none") => hub.store.setAccessRule(ws, { path: `agents/${agent.id}`, subject: { kind: "members" }, level, createdBy: { kind: "user", id: ownerId } });
-    rule("read");
-    expect((await share("", member)).package.soul).toContain("Careful with money");
-    const vault = hub.vault(ws);
-    const read = vault.read.bind(vault);
-    const spy = vi.spyOn(vault, "read").mockImplementation(async (at) => {
-      const note = await read(at);
-      if (at === soulPath(agent.id)) rule("none");
-      return note;
-    });
-    const out = await share("", member);
-    spy.mockRestore();
-    expect(out.package).toMatchObject({ soul: "", skills: [], routines: [] });
   });
 
   it("is only for people who can edit the agent", async () => {

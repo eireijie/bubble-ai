@@ -6,6 +6,9 @@
 // Messages: "crash" exits mid-turn; "hang" waits for an interrupt; "ask" asks the host to approve a tool;
 // "fail" ends the turn with an error result; "bg" starts a background sub-agent, ends with a result, then
 // finishes it and says more with a second result (as Claude Code does); "bg-hang" never finishes it. FAKE_CLAUDE_LOG: file to append "start <pid> <args>" to.
+// A message with pictures is answered with { heard, pictures: [mime:length], ... }. FAKE_CLAUDE_PICTURES=refused plays
+// Claude Code when the API turns a picture down: it says so in a message of its own, then answers without it;
+// =broken ends the turn with the API's error instead.
 import fs from "node:fs";
 import readline from "node:readline";
 
@@ -66,7 +69,9 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     return;
   }
   if (m.type !== "user") return;
-  const heard = m.message.content;
+  const blocks = Array.isArray(m.message.content) ? m.message.content : null;
+  const heard = blocks ? blocks.filter((b) => b.type === "text").map((b) => b.text).join("\n") : m.message.content;
+  const pictures = (blocks ?? []).filter((b) => b.type === "image").map((b) => `${b.source.media_type}:${b.source.data}`);
   turn++;
   send({ type: "system", subtype: "init", session_id: sessionId, cwd: process.cwd(), slash_commands: ["compact", "review"], tools: [] });
   if (heard === "crash") {
@@ -100,6 +105,11 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     send({ type: "result", subtype: "success", is_error: true, result: "API Error: overloaded", session_id: sessionId });
     return;
   }
+  if (pictures.length && process.env.FAKE_CLAUDE_PICTURES) {
+    const refusal = "API Error: 400 this model does not support image input";
+    send({ type: "assistant", message: { id: `r-${turn}`, model: "<synthetic>", content: [{ type: "text", text: refusal }] } });
+    if (process.env.FAKE_CLAUDE_PICTURES === "broken") return send({ type: "result", subtype: "success", is_error: true, result: refusal, session_id: sessionId });
+  }
   history.push(heard);
-  finish(JSON.stringify({ pid: process.pid, turn, heard, history, resume, model, run: runFile() }));
+  finish(JSON.stringify({ pid: process.pid, turn, heard, history, resume, model, run: runFile(), ...(blocks ? { pictures, last: blocks.at(-1).type } : {}) }));
 });

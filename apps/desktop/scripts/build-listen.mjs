@@ -10,7 +10,12 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const desktop = fileURLToPath(new URL("..", import.meta.url));
-export const SOURCE = path.join(desktop, "native", "listen", "main.swift");
+/** The helper's files: its folder's own. check/ under it is wake-check.mjs's, not part of the helper. */
+export const sources = () => {
+  const at = path.join(desktop, "native", "listen");
+  return fs.readdirSync(at).filter((f) => f.endsWith(".swift")).sort().map((f) => path.join(at, f));
+};
+const EAR = path.join(desktop, "native", "listen", "ear.h");
 export const OUT = path.join(desktop, "build", "listen", "bubble-listen");
 /** the oldest macOS Electron runs on; the newer speech engine is picked at run time */
 export const ARCHS = ["arm64", "x86_64"];
@@ -47,7 +52,8 @@ export function toolchain({ env = process.env, run = tryRun, list = () => fs.rea
   return { env, sdk };
 }
 
-export function buildListen({ platform = process.platform, out = OUT, archs = ARCHS, log = console.log } = {}) {
+/** `ear`: with the second ear (ear.swift), which loads a library: only for trying it from source, never for an app people get. */
+export function buildListen({ platform = process.platform, out = OUT, archs = ARCHS, ear = !!process.env.LIVE_LISTEN_FILES, log = console.log } = {}) {
   if (platform !== "darwin") return null;
   const tools = toolchain();
   if (!tools) {
@@ -59,7 +65,7 @@ export function buildListen({ platform = process.platform, out = OUT, archs = AR
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const slices = archs.map((arch) => {
     const slice = `${out}-${arch}`;
-    execFileSync("xcrun", ["--sdk", "macosx", "swiftc", "-O", "-swift-version", "5", "-target", `${arch}-apple-macos${MIN_MACOS}`, "-o", slice, SOURCE], { env: tools.env, stdio: "inherit" });
+    execFileSync("xcrun", ["--sdk", "macosx", "swiftc", "-O", "-wmo", "-swift-version", "5", "-target", `${arch}-apple-macos${MIN_MACOS}`, "-import-objc-header", EAR, ...(ear ? ["-D", "SECOND_EAR"] : []), "-o", slice, ...sources()], { env: tools.env, stdio: "inherit" });
     return slice;
   });
   if (slices.length === 1) fs.renameSync(slices[0], out);

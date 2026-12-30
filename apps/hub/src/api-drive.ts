@@ -103,8 +103,7 @@ export function registerDriveApi(app: FastifyInstance, hub: Hub, h: Helpers) {
   /** An attachment the caller may open, as bytes. */
   const attachment = async (who: Who, c: Caller, fileId: string) => {
     const f = store.file(fileId);
-    const may = h.filesFor(c);
-    if (!may(f)) throw new DriveError("There's no file with that id.", 404);
+    if (!h.filesFor(c)(f) || f.workspaceId !== who.workspaceId) throw new DriveError("There's no file with that id.", 404);
     return { name: f.name, mime: f.mime, data: await fsp.readFile(path.join(h.filesDir, f.sha256.slice(0, 2), f.sha256)) };
   };
 
@@ -137,13 +136,13 @@ export function registerDriveApi(app: FastifyInstance, hub: Hub, h: Helpers) {
       for (const s of hub.storage.list(c.workspaceId)) places.push({ kind: "storage", id: s.id, name: s.name, list: `/api/storage/${s.id}/browse`, access: "read" });
     if (role !== "guest")
       for (const comp of store.computers(c.workspaceId))
-        if (hub.computers.canUse(comp, c.actor.id)) places.push({ kind: "computer", id: comp.id, name: comp.name, list: `/api/computers/${comp.id}/files`, access: "edit", online: hub.computers.online(comp) });
+        if (comp.kind !== "device" && hub.computers.canUse(comp, c.actor.id)) places.push({ kind: "computer", id: comp.id, name: comp.name, list: `/api/computers/${comp.id}/files`, access: "edit", online: hub.computers.online(comp) });
     return { places };
   });
 
   /** Whether an agent has any PDF in reach, so it's only shown the PDF tools when it does. */
   route("get", "/api/drive/agent", z.object({}), (who, _q, c) => {
-    const attached = c.actor.kind === "agent" && !!store.db.prepare("SELECT 1 FROM files f JOIN channel_members m ON m.channel_id = f.channel_id AND m.member_kind = 'agent' AND m.member_id = ? WHERE f.workspace_id = ? AND f.mime = 'application/pdf' LIMIT 1").get(c.actor.id, who.workspaceId);
+    const attached = c.actor.kind === "agent" && !!store.db.prepare("SELECT 1 FROM files f JOIN channel_members m ON (m.channel_id = f.channel_id OR m.channel_id IN (SELECT channel_id FROM file_chats WHERE file_id = f.id)) AND m.member_kind = 'agent' AND m.member_id = ? WHERE f.workspace_id = ? AND f.mime = 'application/pdf' LIMIT 1").get(c.actor.id, who.workspaceId);
     return { pdf: attached || drive.hasPdf(who) };
   });
 
@@ -280,9 +279,15 @@ export function registerDriveApi(app: FastifyInstance, hub: Hub, h: Helpers) {
 
   // --- into a chat ------------------------------------------------------------------------------
 
-  /** A drive file as a chat attachment, ready to post in that chat. An agent must already be in it. */
-  route("post", "/api/drive/share", z.object({ path: REF, channelId: REF, asPdf: z.boolean().optional() }), async (who, b, c) => {
-    const ch = h.channelVisible(c, b.channelId) ? store.channel(b.channelId) : undefined;
+  /**
+   * A drive file as a chat attachment, ready to post in that chat. An agent must already be in it.
+   * With no chat named, it goes with the reply the agent is writing now, as an upload does.
+   */
+  route("post", "/api/drive/share", z.object({ path: REF, channelId: REF.optional(), asPdf: z.boolean().optional() }), async (who, b, c, req) => {
+    const run = !b.channelId && c.actor.kind === "agent" && !c.visit ? (hub.runFor(c.actor.id, req.headers["x-wisp-run"]) ?? hub.currentRun(c.actor.id)) : undefined;
+    const channelId = b.channelId ?? run?.channelId;
+    if (!channelId) throw new DriveError("Say which chat to send it in.", 400);
+    const ch = h.channelVisible(c, channelId) ? store.channel(channelId) : undefined;
     if (!ch) throw new DriveError("channel not found", 404);
     if (who.role === "guest") throw new DriveError("Guests can't share files from the drive.", 403);
     if (c.actor.kind === "agent" && !store.isMember(ch.id, c.actor)) throw new DriveError("You're not in that chat. Share it in one you're in.", 403);
@@ -307,6 +312,7 @@ export function registerDriveApi(app: FastifyInstance, hub: Hub, h: Helpers) {
       await fsp.writeFile(dest, out.data);
     }
     const file = store.insertFile({ workspaceId: who.workspaceId, sha256: sha, name: out.name, mime: out.mime, size: out.data.length, uploader: who.actor, channelId: ch.id });
+    if (run) hub.attachToRun(run.id, file);
     return { id: file.id, name: out.name, size: out.data.length };
   });
 

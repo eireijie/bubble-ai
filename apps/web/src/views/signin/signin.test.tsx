@@ -158,7 +158,7 @@ describe("Use my phone", () => {
 });
 
 describe("on the phone", () => {
-  const draw = (state: ApprovalState) => renderToStaticMarkup(<Approval state={state} onAllow={none} onRefuse={none} onRetry={none} onDone={none} />);
+  const draw = (state: ApprovalState) => renderToStaticMarkup(<Approval state={state} onAllow={none} onSignIn={none} onRefuse={none} onRetry={none} onDone={none} />);
 
   it("names the browser and place, shows the code, and asks Allow or Don't allow", () => {
     const html = draw({ step: "asking", asking: { device: "Chrome on Mac", address: "192.168.1.30", code: "482913" }, busy: false, error: null });
@@ -174,6 +174,19 @@ describe("on the phone", () => {
       expect(draw(state)).not.toContain("Try again");
     }
     expect(draw(failure(new TypeError("fetch failed")))).toContain("Try again");
+  });
+
+  it("asks about a password when that's what the screen wants, with a way on when the passkey isn't here", () => {
+    const asking = { device: "Chrome on Windows", address: "192.168.1.24", code: "482913" };
+    const reset = draw({ step: "asking", asking: { ...asking, reset: "passkey" }, busy: false, error: null });
+    for (const text of ["Reset your password?", "Reset password", "That&#x27;s not me", "482 913"]) expect(reset).toContain(text);
+    expect(reset).not.toContain("Only sign it in");
+    expect(draw({ step: "asking", asking: { ...asking, reset: "passkey" }, busy: false, error: "No passkey was used. Try again." })).toContain("Only sign it in");
+    const only = draw({ step: "asking", asking: { ...asking, reset: "signin" }, busy: false, error: null });
+    for (const text of ["Sign in this computer?", "this only signs it in", "Allow"]) expect(only).toContain(text);
+    expect(only).not.toContain("Reset password");
+    expect(draw({ step: "allowed", reset: true })).toContain("Choose a new password on that computer.");
+    expect(draw({ step: "refused", reset: true })).toContain("Your password is the same.");
   });
 
   it("says what happened after answering", () => {

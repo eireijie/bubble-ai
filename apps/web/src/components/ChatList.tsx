@@ -2,12 +2,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { LAYER } from "./layers.ts";
 import { MotionMark } from "./MotionMark.tsx";
 import { createPortal } from "react-dom";
-import { BellOff, Check, ChevronDown, FolderPlus, MessageSquarePlus, Pin, Plus, Search, Users, X } from "lucide-react";
+import { BellOff, Check, ChevronDown, Compass, FolderPlus, MessageSquarePlus, Pin, Plus, Search, Users, X } from "lucide-react";
 import { BubbleIcon } from "./icons.tsx";
-import { harnessLabel, teamIconAgentIds, type Agent, type Approval, type Section } from "@bubble-ai/core";
+import { harnessInfo, harnessLabel, teamIconAgentIds, type Agent, type Approval, type Section } from "@bubble-ai/core";
 import { api } from "../api.ts";
-import { useStore, usePrefs, type ChannelInfo, type LiveRun } from "../store.ts";
+import { useInboxCount, useStore, usePrefs, type ChannelInfo, type LiveRun } from "../store.ts";
 import { liveShape } from "../liveShape.ts";
+import { chatUnread, useUnreadAgents } from "../sessions.ts";
 import { agentReadiness } from "../devices.ts";
 import { go, href, type Route } from "../router.ts";
 import { openDm, startNewChat } from "../openDm.ts";
@@ -18,10 +19,12 @@ import { ChannelSettings, SectionDialog, leaveChannel, setChannelPrefs } from ".
 import { workingLine } from "./agentActivity.ts";
 import { cleanPreview } from "./CommandPalette.tsx";
 import { loopLine } from "./Loops.tsx";
+import { exploreLabel } from "./ExploreMenu.tsx";
 import { UserAvatarButton } from "./Rail.tsx";
 import { SideList, newSideSection } from "./SideList.tsx";
 import { PlusLine } from "./r11Icons.tsx";
 import { useTeamImage } from "./teamImage.ts";
+import { TeamPicture } from "./TeamPicture.tsx";
 
 const COLLAPSE_KEY = "wisp.chats.collapsed";
 const loadCollapsed = (): Record<string, boolean> => {
@@ -83,7 +86,7 @@ export function UnreadDot({ chat, className, blue, size }: { chat: Pick<Chat, "k
   return color ? <GlassDot color={color} size={size} className={className} /> : <span aria-hidden className={className} style={{ background: blue }} />;
 }
 
-/** A team's chosen image, else its first two agents' ghosts overlapped; one ghost for a chat with an agent. */
+/** A team's chosen image, else its members' bubbles together (TeamPicture); one bubble for a chat with an agent. */
 export function ChatAvatar({ chat, size, ghostsOnly = false }: { chat: Pick<Chat, "kind" | "agent" | "channel">; size: number; ghostsOnly?: boolean }) {
   const agents = useStore((s) => s.agents);
   const image = useTeamImage(chat.kind === "team" && !ghostsOnly ? chat.channel?.settings?.iconFileId : null);
@@ -94,19 +97,7 @@ export function ChatAvatar({ chat, size, ghostsOnly = false }: { chat: Pick<Chat
   // nobody on the team yet: a plain team icon, never somebody's ghost
   if (!members.length) return <span className="grid shrink-0 place-items-center rounded-full bg-chip text-muted" style={{ width: size, height: size }} aria-hidden><Users size={size * 0.5} strokeWidth={1.8} /></span>;
   if (members.length === 1) return <AgentAvatar agent={members[0]} size={size} live chat={chat.channel?.id} />;
-  // two of its agents' bubbles, overlapped (board 7): the first up and left, the second down and right
-  const a = Math.round(size * 0.66);
-  const b = Math.round(size * 0.7);
-  return (
-    <span className="relative inline-block shrink-0" style={{ width: size, height: size }} aria-hidden>
-      <span className="absolute left-0 top-[4%]">
-        <AgentAvatar agent={members[0]} size={a} live chat={chat.channel?.id} />
-      </span>
-      <span className="absolute right-0 bottom-0">
-        <AgentAvatar agent={members[1]} size={b} live chat={chat.channel?.id} />
-      </span>
-    </span>
-  );
+  return <TeamPicture agents={members} size={size} youAreIn={chat.channel?.joined} />;
 }
 
 /** What a preview line needs besides the chat itself: who is who, what waits on you, how you read the clock. */
@@ -124,6 +115,8 @@ export interface PreviewLine {
   text: string;
   working: boolean;
   needs?: boolean;
+  /** nothing to do about it here: the quietest colour */
+  quiet?: boolean;
   icon?: ReactNode;
 }
 
@@ -158,6 +151,8 @@ function previewLine(c: Chat, live: Record<string, LiveRun>, ctx: PreviewContext
   // round 6: under an agent's name is its last message, not a status. Waiting on you still lights the dot
   const loop = c.kind === "dm" && c.channel ? loopLine(c.channel, ctx.clock) : null;
   const waiting = loop?.tone === "warn" ? { needs: true } : {};
+  // its computer is off or gone (agents that join from outside have none, so this says nothing about them)
+  if (c.kind === "dm" && c.agent?.status === "offline" && harnessInfo(c.agent.harness)?.protocol !== "mcp") return { text: "Can't be reached", working: false, quiet: true, ...waiting };
   const last = c.channel?.last;
   // never spoke: what it does, so the row isn't blank
   if (!last) return { text: (c.kind === "dm" && c.agent?.settings?.role?.trim()) || "", working: false, ...waiting };
@@ -190,6 +185,8 @@ export function ChatList({ route, variant = "column" }: { route: Route; variant?
   const approvals = useStore((s) => s.approvals);
   const members = useStore((s) => s.members);
   const prefs = usePrefs();
+  // words you haven't opened in one of its sessions make its chat unread too
+  const unreadSessions = useUnreadAgents();
   const [collapsed, setCollapsed] = useState(loadCollapsed);
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<Section | "new" | null>(null);
@@ -201,6 +198,8 @@ export function ChatList({ route, variant = "column" }: { route: Route; variant?
     if (page && scrollRef.current && pullRef.current && scrollRef.current.scrollTop === 0) scrollRef.current.scrollTop = pullRef.current.offsetHeight;
   }, [page]);
   const isGuest = me.role === "guest";
+  const inbox = useInboxCount();
+  const needs = isGuest ? 0 : inbox;
   const active = route.view === "chat" ? route.channelId : null;
 
   const chats = useMemo(() => {
@@ -208,14 +207,14 @@ export function ChatList({ route, variant = "column" }: { route: Route; variant?
     const dmFor = (id: string) => channels.find((c) => c.kind === "dm" && c.name.endsWith(`:${id}`));
     for (const a of agents) {
       const dm = dmFor(a.id);
-      out.push({ key: `a:${a.id}`, kind: "dm", channel: dm ?? null, agent: a, name: a.name, at: dm?.last ? Date.parse(dm.last.at) : 0, unread: dm?.unread ?? 0, pinned: !!dm?.starred, muted: dm?.notify === "mute", sectionId: dm?.sectionId ?? null });
+      out.push({ key: `a:${a.id}`, kind: "dm", channel: dm ?? null, agent: a, name: a.name, at: dm?.last ? Date.parse(dm.last.at) : 0, unread: chatUnread(dm?.unread, unreadSessions.has(a.id)), pinned: !!dm?.starred, muted: dm?.notify === "mute", sectionId: dm?.sectionId ?? null });
     }
     for (const c of channels) {
       if (c.kind !== "channel" || !c.joined || c.archivedAt) continue;
       out.push({ key: `c:${c.id}`, kind: "team", channel: c, agent: null, name: c.name, at: Date.parse(c.last?.at ?? c.createdAt), unread: c.unread, pinned: c.starred, muted: c.notify === "mute", sectionId: c.sectionId });
     }
     return out.sort((x, y) => Number(y.pinned) - Number(x.pinned) || y.at - x.at || x.name.localeCompare(y.name));
-  }, [channels, agents]);
+  }, [channels, agents, unreadSessions]);
 
   const needle = q.trim().toLowerCase();
   const shown = needle ? chats.filter((c) => c.name.toLowerCase().includes(needle)) : chats;
@@ -264,9 +263,13 @@ export function ChatList({ route, variant = "column" }: { route: Route; variant?
   return (
     <nav className={cx("h-full flex flex-col min-h-0", page ? "safe-top" : "pt-[18px] px-3")} aria-label="Chats">
       {page ? (
-        // board 8 C: your initials (account and settings) top left, + top right; search waits above the list, pulled down
-        <div className="shrink-0 flex items-center justify-between px-[18px] pt-1">
+        // your initials (settings) top left; Explore, with a dot while something needs you, and + top right; search waits above the list, pulled down
+        <div className="shrink-0 flex items-center gap-2.5 px-[18px] pt-1">
           <UserAvatarButton size={40} />
+          <a href={href({ view: "explore" })} aria-label={exploreLabel(needs)} title="Explore" className="lg ml-auto grid size-10 shrink-0 place-items-center rounded-full text-ink">
+            <Compass size={18} strokeWidth={1.8} aria-hidden />
+            {needs > 0 && <span aria-hidden className="absolute right-0 top-0 z-[2] size-3 rounded-full border-2 border-app bg-[#0a84ff]" />}
+          </a>
           {newMenu}
         </div>
       ) : (

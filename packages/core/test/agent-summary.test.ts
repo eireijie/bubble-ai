@@ -15,6 +15,6 @@ describe("agentAiSummary", () => {
   });
   it("prefers the catalog label", () => {
     expect(friendlyModel("x", [{ id: "x", label: "Fancy" }])).toBe("Fancy");
-    expect(friendlyModel("gpt-6.1-sol")).toBe("GPT 6.1 Sol");
+    expect(friendlyModel("gpt-6.1-sol")).toBe("GPT-6.1 Sol");
   });
 });

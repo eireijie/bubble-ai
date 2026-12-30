@@ -5,7 +5,8 @@ const { desktopVersion } = require("./version.cjs");
 // electron-updater's Mac half (Squirrel.Mac) only installs updates signed by the same Apple
 // developer as the running app, and Bubble AI's builds are signed ad hoc for now, so the app does it
 // itself: find the newest `desktop-v*` release, download this platform's build, check it against
-// the digest GitHub publishes, and swap it in when you restart (or quit) Bubble AI.
+// the digest GitHub publishes, and swap it in when you restart (or quit) Bubble AI. While one waits for
+// that, it keeps looking, so the restart goes to the newest.
 //
 //   Mac      Bubble-AI-mac-<arch>.zip      unzip, replace the .app, open it again
 //   Windows  Bubble-AI-win-x64.exe         once Bubble AI and its programs have stopped, run the installer silently
@@ -19,35 +20,43 @@ const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 
 const { GITHUB_REPO } = require("./repo.cjs");
+const { identity } = require("./identity.cjs");
+const NAME = identity.name;
 // BUBBLE_UPDATE_FEED points a build at another list of releases (for trying an update locally)
 const RELEASES = envVar("UPDATE_FEED", process.env) ?? `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=30`;
-const TAG = /^desktop-v(\d+\.\d+\.\d+)$/;
 const FIRST_CHECK_MS = 30_000;
 const EVERY_MS = 6 * 60 * 60_000;
 const INSTALL_SPAWN_MS = 5_000;
 
-/** -1, 0 or 1, like a sort comparator, for plain x.y.z versions. */
+/** -1, 0 or 1, like a sort comparator, for x.y.z versions; "0.2.0-beta.3" comes before "0.2.0" and after "0.2.0-beta.2". */
 function compareVersions(a, b) {
-  const pa = String(a).split(".").map((n) => parseInt(n, 10) || 0);
-  const pb = String(b).split(".").map((n) => parseInt(n, 10) || 0);
-  for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0) ? 1 : -1;
+  const parts = (v) => {
+    const [main, pre] = String(v).split("-");
+    return [...main.split(".").map((n) => parseInt(n, 10) || 0), 0, 0, 0].slice(0, 3).concat(pre === undefined ? Infinity : parseInt(pre.replace(/^\D+/, ""), 10) || 0);
+  };
+  const pa = parts(a);
+  const pb = parts(b);
+  for (let i = 0; i < 4; i++) if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
   return 0;
 }
 
 /** The release file this computer installs, or null when this kind of install can't update itself. */
-function assetName(platform = process.platform, arch = process.arch, env = process.env) {
-  if (platform === "darwin") return `Bubble-AI-mac-${arch === "x64" ? "x64" : "arm64"}.zip`;
-  if (platform === "win32") return "Bubble-AI-win-x64.exe";
-  if (platform === "linux" && env.APPIMAGE) return "Bubble-AI-linux-x86_64.AppImage";
+function assetName(platform = process.platform, arch = process.arch, env = process.env, files = identity.files) {
+  if (platform === "darwin") return `${files}-mac-${arch === "x64" ? "x64" : "arm64"}.zip`;
+  if (platform === "win32") return `${files}-win-x64.exe`;
+  if (platform === "linux" && env.APPIMAGE) return `${files}-linux-x86_64.AppImage`;
   return null;
 }
 
-/** The newest published desktop release newer than `current` that has a build for this computer. */
-function pickUpdate(releases, current, name) {
+/**
+ * The newest published release newer than `current` that has a build for this computer. The released app never
+ * takes a pre-release or a beta; Bubble Beta only takes betas, which are published as pre-releases.
+ */
+function pickUpdate(releases, current, name, who = identity) {
   let best = null;
   for (const r of releases || []) {
-    if (r.draft || r.prerelease) continue;
-    const m = TAG.exec(r.tag_name || "");
+    if (r.draft || (r.prerelease && !who.beta)) continue;
+    const m = who.tag.exec(r.tag_name || "");
     if (!m || compareVersions(m[1], current) <= 0) continue;
     const asset = (r.assets || []).find((a) => a.name === name);
     if (!asset) continue;
@@ -169,7 +178,7 @@ function winScript({ pid, file, exe, log, relaunch }) {
     `$p = Start-Process -FilePath ${ps(file)} -ArgumentList '--updated','/S' -Wait -PassThru`,
     "Say \"update installer finished ($(if ($p) { $p.ExitCode } else { 'did not start' }))\"",
     `if (-not (Test-Path -LiteralPath ${ps(exe)})) {`,
-    "  Say 'Bubble AI was missing after the update; opening the installer'",
+    `  Say '${NAME} was missing after the update; opening the installer'`,
     `  Start-Process -FilePath ${ps(file)}`,
     "  exit 1",
     "}",
@@ -181,17 +190,22 @@ function winScript({ pid, file, exe, log, relaunch }) {
 const macBundle = (execPath = process.execPath) => path.resolve(execPath, "..", "..", "..");
 
 /**
- * @param {{ app: Electron.App, shell: Electron.Shell, notify: (title: string, body: string) => void, refresh: () => void, log: (line: string) => void, enabled: () => boolean }} o
+ * @param {{ app: Electron.App, shell: Electron.Shell, notify: (title: string, body: string) => void, refresh: () => void, log: (line: string) => void, enabled: () => boolean, stayed?: () => void }} o
+ *   `stayed`: an update couldn't go in, so a quit that waited for it is called off
  */
 function createUpdater(o) {
   const { app } = o;
   const dir = path.join(app.getPath("userData"), "updates");
   /** idle | checking | current | downloading | ready | unsupported | error | timed-out */
-  let state = "idle";
-  let detail = "";
+  const unsupported = !app.isPackaged
+    ? "Updates only work in the built app. From source, use git pull."
+    : !assetName() ? "This install updates through your package manager. On Linux, only the AppImage can update itself; .deb installs do not update themselves." : "";
+  let state = unsupported ? "unsupported" : "idle";
+  let detail = unsupported;
   let found = null; // the release being downloaded or ready
   let file = null; // the downloaded build
   let timer = null;
+  let replacing = false; // one is ready, and a newer one is being looked for or downloaded
   let installing = false;
   let installed = false;
 
@@ -203,36 +217,30 @@ function createUpdater(o) {
 
   async function check({ manual = false, quiet = false } = {}) {
     const say = (title, body) => manual && !quiet && o.notify(title, body);
-    if (!app.isPackaged) {
-      set("unsupported", "Updates only work in the built app. From source, use git pull.");
-      say("Updates", "Updates only work in the built app. From source, use git pull.");
+    if (unsupported) {
+      set("unsupported", unsupported);
+      say("Updates", unsupported);
       return;
     }
-    if (state === "checking" || state === "downloading" || installing) return;
+    if (state === "checking" || state === "downloading" || replacing || installing) return;
     if (state === "ready") {
-      say(`Bubble AI ${found.version} is ready`, "Restart Bubble AI to finish updating.");
+      await replaceReady();
+      say(`${NAME} ${found.version} is ready`, `Restart ${NAME} to finish updating.`);
       return;
     }
     const name = assetName();
     const stuck = process.platform === "darwin" && !canReplace(macBundle());
     if (stuck) {
-      set("error", "move Bubble AI to Applications to get updates");
-      say("Move Bubble AI to Applications", "Bubble AI can only update itself from your Applications folder.");
-      return;
-    }
-    if (!name) {
-      set("unsupported", "This install updates through your package manager.");
-      say("Updates", "This install updates through your package manager.");
+      set("error", `move ${NAME} to Applications to get updates`);
+      say(`Move ${NAME} to Applications`, `${NAME} can only update itself from your Applications folder.`);
       return;
     }
     set("checking");
     try {
-      const res = await fetch(RELEASES, { signal: AbortSignal.timeout(30_000), headers: { accept: "application/vnd.github+json", "user-agent": `Bubble-AI/${desktopVersion(app)}` } });
-      if (!res.ok) throw new Error(res.status === 404 ? "the release page isn't public yet" : `GitHub said ${res.status}`);
-      const update = pickUpdate(await res.json(), desktopVersion(app), name);
+      const update = await newest(desktopVersion(app), name);
       if (!update) {
         set("current");
-        say("Bubble AI is up to date", `You have the newest version, ${desktopVersion(app)}.`);
+        say(`${NAME} is up to date`, `You have the newest version, ${desktopVersion(app)}.`);
         return;
       }
       found = update;
@@ -246,16 +254,55 @@ function createUpdater(o) {
     }
   }
 
+  /** The newest release after `version` with a build for this computer, or null. */
+  async function newest(version, name) {
+    const res = await fetch(RELEASES, { signal: AbortSignal.timeout(30_000), headers: { accept: "application/vnd.github+json", "user-agent": `Bubble-AI/${desktopVersion(app)}` } });
+    if (!res.ok) throw new Error(res.status === 404 ? "the release page isn't public yet" : `GitHub said ${res.status}`);
+    return pickUpdate(await res.json(), version, name);
+  }
+
+  /** Download a release's build into `to` and check it. */
+  function build(update, name, to) {
+    fs.mkdirSync(to, { recursive: true });
+    return downloadTo(update.url, path.join(to, name), update, { headers: { "user-agent": `Bubble-AI/${desktopVersion(app)}` } });
+  }
+
+  /**
+   * An update can wait for days until someone restarts, and by then a newer one may be out: get that instead, so
+   * one restart goes to the newest. The one that's waiting stays ready, and still goes in on quit, until the newer
+   * one is here and checked. Quiet: they were already told there's an update to restart for.
+   */
+  async function replaceReady() {
+    replacing = true;
+    try {
+      const name = assetName();
+      const update = await newest(found.version, name);
+      if (!update) return;
+      const to = path.join(dir, update.version);
+      const next = await build(update, name, to);
+      // the one that was waiting is going in right now
+      if (installing || installed) return fs.rmSync(to, { recursive: true, force: true });
+      const old = file;
+      found = update;
+      file = next;
+      set("ready", update.version);
+      o.log(`update ${update.version} downloaded to ${next}, instead of the one that was waiting`);
+      fs.rm(old, { force: true }, () => {});
+    } catch (e) {
+      o.log(`looking for an update after ${found.version} failed: ${e.message}`);
+    } finally {
+      replacing = false;
+    }
+  }
+
   async function download(update, name) {
     set("downloading", update.version);
     fs.rmSync(dir, { recursive: true, force: true });
-    fs.mkdirSync(dir, { recursive: true });
-    const dest = path.join(dir, name);
-    await downloadTo(update.url, dest, update, { headers: { "user-agent": `Bubble-AI/${desktopVersion(app)}` } });
+    const dest = await build(update, name, dir);
     file = dest;
     set("ready", update.version);
     o.log(`update ${update.version} downloaded to ${dest}`);
-    o.notify(`Bubble AI ${update.version} is ready`, "It installs when you restart or quit Bubble AI.");
+    o.notify(`${NAME} ${update.version} is ready`, `It installs when you restart or quit ${NAME}.`);
   }
 
   /** Swap the new build in after this process exits; `relaunch` opens Bubble AI again afterwards. */
@@ -280,6 +327,7 @@ function createUpdater(o) {
       const message = `couldn't install the update (${e.message})`;
       set("error", message);
       o.notify("Couldn't install the update", message);
+      o.stayed?.();
       return false;
     }
   }
@@ -350,7 +398,7 @@ function createUpdater(o) {
     /** the tray's update item(s) */
     menu() {
       if (state === "ready" || (state === "error" && file)) return [{ label: `Restart to Update to ${found.version}`, click: restart }];
-      if (state === "downloading") return [{ label: `Downloading Bubble AI ${detail}…`, enabled: false }];
+      if (state === "downloading") return [{ label: `Downloading ${NAME} ${detail}…`, enabled: false }];
       return [{ label: state === "checking" ? "Checking for Updates…" : "Check for Updates…", enabled: state !== "checking", click: () => check({ manual: true }) }];
     },
   };

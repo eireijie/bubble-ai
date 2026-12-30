@@ -58,7 +58,24 @@ def add_agent_data():
         dict(id="run2", status="done", kind="message", trigger="Review pull request 214", channelName="general", channelId="c1", createdAt=iso(180), finishedAt=iso(176)),
         dict(id="run3", status="done", kind="background", trigger="Background check - Ghosty", channelName=None, channelId=None, createdAt=iso(400), finishedAt=iso(399)),
         dict(id="run4", status="failed", kind="message", trigger="Open the staging site", channelName="general", channelId="c1", createdAt=iso(1500), finishedAt=iso(1499), error="codex is not signed in", hint="Codex needs signing in on its device."),
+        dict(id="run5", status="done", kind="message", trigger="Find a flat near the office", channelName="general", channelId="c1", createdAt=iso(2900), finishedAt=iso(2894)),
+        dict(id="run6", status="done", kind="message", trigger="Plan for the day", channelName="general", channelId="c1", createdAt=iso(4300), finishedAt=iso(4299)),
     ]
+    DATA["/api/channels"].append(dict(CHANNEL, id="c9", kind="dm", name="dm:u1:a1", topic=""))
+    DATA["/api/channels/c9/messages"] = dict(messages=[], replyCounts={})
+    DATA["/api/files"] = [dict(id=f"file{i}", name=name, mime=mime, size=20480, uploader=dict(kind="agent", id="a1"), createdAt=iso(minutes)) for i, (name, mime, minutes) in enumerate(
+        [("Release notes, week 51.pdf", "application/pdf", 90), ("Flights compared.xlsx", "application/vnd.ms-excel", 1500), ("Office floor plan.png", "image/png", 3000), ("Old checklist.txt", "text/plain", 9000)])]
+    DATA["/api/agents/a1/context"] = dict(harness="codex", model="sol-6.1", effort="high", contextUsed=78000, contextWindow=272000, plan=dict(window="5-hour", usedFraction=0.28, resetsAt=iso(-130)))
+    DATA["/api/harnesses"] = dict(computers=[dict(id="cp1", kind="vm", name="Ghosty's desk", nodeId="n1", online=True, reported=True, harnesses=[dict(id=h, label=l, version="1.0", agents=[]) for h, l in [("claude-code", "Claude Code"), ("codex", "Codex"), ("hermes", "Hermes")]])])
+    # Hermes says each model with whose it is, and many of them (its real names, 2026-12-28)
+    DATA["/api/agents"].append(dict(DATA["/api/agents"][1], id="a3", name="Harry", handle="harry", harness="hermes", model="anthropic:claude-opus-5-5"))
+    claude = "fable-5-2 fable-5-1 fable-5 opus-5-6 opus-5-5 opus-5 sonnet-5-6 sonnet-5-5 sonnet-5 haiku-5-5 opus-4-8 opus-4-7 opus-4-6 sonnet-4-6 opus-4-5-20251101 sonnet-4-5-20250929 opus-4-20250514 sonnet-4-20250514 haiku-4-5-20251001".split()
+    gpt = [m + more for m in "6.3-astra 6.2-astra 6.2-sol 6.1-terra 6.1-sol 6-astra 6-sol 6-luna 5.6-luna".split() for more in ["", "-900k"]]
+    DATA["/api/agents/a3/models"] = dict(catalog=dict(models=[dict(id="moa:default", label="Mixture of Agents \u00b7 default")] + [dict(id=f"anthropic:claude-{m}", label=f"Anthropic \u00b7 claude-{m}") for m in claude] + [dict(id=f"openai-codex:gpt-{m}", label=f"ChatGPT or Codex Subscription \u00b7 gpt-{m}") for m in gpt],
+        efforts=["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], defaultModel="openai-codex:gpt-6-luna"))
+    DATA["/api/agents/a1/models"]["catalog"]["options"] = [
+        dict(id="model_verbosity", label="Answer length", description="How much it writes", type="enum", choices=[dict(value="low", label="Short"), dict(value="medium", label="Medium")], default="medium"),
+        dict(id="web_search", label="Web search", description="Looks things up online", type="bool", default=True)]
     DATA["/api/routines"] = [
         dict(id="r1", agentId="a1", name="Weekly release notes", notePath=NOTE["path"], schedule="0 9 * * 5", timezone="America/New_York", enabled=True, status="ready", channelId="c1"),
         dict(id="r2", agentId="a1", name="Clean up the downloads folder", notePath=NOTE["path"], schedule=None, timezone="America/New_York", enabled=False, status="ready"),

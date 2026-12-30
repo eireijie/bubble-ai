@@ -2,6 +2,7 @@ import type { Agent, Computer } from "@bubble-ai/core";
 import { ComputerError } from "./computers.ts";
 import { filesOpen } from "./device-use.ts";
 import type { Hub } from "./hub.ts";
+import { noteRaised } from "./spawn.ts";
 import { homeDevice, mayShareOnDemand, sharedComputer, sharedComputers, sharedHost, sharedPrincipal } from "./shared-computer.ts";
 
 /**
@@ -104,13 +105,15 @@ function personal(hub: Hub, nodeId: string): boolean {
   return hub.store.node(nodeId)?.kind === "personal" || platform === "darwin" || platform === "win32";
 }
 
-/** Why the device's files can't be used by agents right now, or null. */
-function deviceProblem(hub: Hub, nodeId: string): { status: AgentComputerNow["status"]; why: string } | null {
+/** Why the device's files can't be used by agents right now, or by this one, or null. */
+function deviceProblem(hub: Hub, nodeId: string, agent?: Agent): { status: AgentComputerNow["status"]; why: string } | null {
   const name = nodeName(hub, nodeId);
   if (!hub.isNodeOnline(nodeId)) return { status: "offline", why: `${name} is asleep or offline.` };
   if (hub.isNodePaused(nodeId)) return { status: "blocked", why: `${name} is paused at the device.` };
   const caps = hub.store.nodeCapabilities(nodeId);
   if (caps && !filesOpen(caps)) return { status: "blocked", why: `${name} doesn't share its files with agents (that's turned off at the device).` };
+  // set to that person's own screen before 0.1.24, and never allowed the files (device-use.ts): nothing there is open to it
+  if (agent && !agent.settings.useDevices?.[nodeId]) return { status: "blocked", why: `Agents don't use a person's own screen any more. Pick another computer for @${agent.handle}, or let it use the files on ${name}.` };
   return null;
 }
 
@@ -126,7 +129,7 @@ export function currentComputer(hub: Hub, agent: Agent): AgentComputerNow {
     return { kind: "shared", computerId: comp.id, name: comp.name, nodeId: comp.nodeId, status, online, accessible: true, why: null, retry: false };
   }
   if (comp && comp.kind === "device") {
-    const problem = comp.nodeId ? deviceProblem(hub, comp.nodeId) : null;
+    const problem = comp.nodeId ? deviceProblem(hub, comp.nodeId, agent) : null;
     const online = hub.computers.online(comp);
     return { kind: "device", computerId: comp.id, name: comp.name, nodeId: comp.nodeId, status: problem?.status ?? "ready", online, accessible: !problem, why: problem?.why ?? null, retry: !!problem };
   }
@@ -270,6 +273,7 @@ export function setAgentComputer(hub: Hub, agentId: string, pick: ComputerPick, 
     // no screen at all: not its own, and none of a person's computers either
     store.updateAgent(a.id, { computerId: null, settings: { ...base, useDevices: undefined, headless: true } });
   }
+  noteRaised(hub, a);
   hub.broadcast(ws, { type: "agents_changed" });
   return store.agent(a.id)!;
 }

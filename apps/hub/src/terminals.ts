@@ -100,7 +100,7 @@ export class Terminals {
   ticket(c: Computer, userId: string, session: string, code?: string, takeover?: Takeover, launch?: string, credential?: RunCredential | null, sessionHash?: string, settings?: boolean, agentId?: string): string {
     const no = this.refusal(c, userId, settings && !!launch);
     if (no) throw new ComputerError(no.error, no.status);
-    const kind = this.hub.computers.codeKind(c);
+    const kind = this.hub.computers.setupCode(c);
     if (c.kind === "device" && kind && !code) throw new ComputerError(`Enter ${c.name}'s ${kind === "pin" ? "PIN" : "password"}. It was picked at the device, and Bubble AI doesn't keep it.`, 403);
     if (!this.hub.computers.online(c)) throw new ComputerError(`${c.name} is offline: its device isn't connected`, 503);
     this.sweep();

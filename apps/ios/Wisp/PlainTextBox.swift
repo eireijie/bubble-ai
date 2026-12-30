@@ -270,6 +270,8 @@ struct CaretRequest: Equatable {
   private let storage = NSTextStorage()
   private let layout = NSLayoutManager()
   private let container = NSTextContainer(size: .zero)
+  /** how often text was laid out (for the tests) */
+  private(set) var layouts = 0
   private var last: (text: String, font: UIFont, width: CGFloat, lines: ClosedRange<Int>, height: CGFloat)?
 
   init() {
@@ -291,8 +293,10 @@ struct CaretRequest: Equatable {
     let line = font.lineHeight
     let low = ceil(line * CGFloat(max(1, lines.lowerBound)))
     let high = ceil(line * CGFloat(max(lines.lowerBound, lines.upperBound, 1)))
-    guard let width = Self.usable(width), !text.isEmpty else { return low }
+    // Whole points: one layout asks for the same box at 272, 272.3 and 272.33, and each would be laid out anew.
+    guard let width = Self.usable(width)?.rounded(.down), !text.isEmpty else { return low }
     if let last, last.width == width, last.font == font, last.lines == lines, last.text == text { return last.height }
+    layouts += 1
     // Its first characters are enough when they already fill the box: no character is narrower than a point, so
     // this many fill every line it can show (only text of zero-width characters is measured whole).
     let enough = Int(ceil(width)) * (lines.upperBound + 2)

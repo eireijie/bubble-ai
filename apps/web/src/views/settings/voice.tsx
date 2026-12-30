@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "../../api.ts";
 import { Button, Input } from "../../components/ui.tsx";
-import { createSpeaker, DEFAULT_VOICE, listenHere, type VoiceSettings, type VoiceSpeaker } from "../../voice/providers.ts";
+import { createSpeaker, DEFAULT_VOICE, getVoiceSettings, listenHere, saveVoiceSettings, type VoiceSettings, type VoiceSpeaker } from "../../voice/providers.ts";
 import { Card, Row, Select } from "./parts.tsx";
 
 type Result = { ok: boolean; text: string } | null;
@@ -81,12 +80,12 @@ function Outcome({ result }: { result: Result }) {
   return <p role="status" className={result ? `text-xs ${result.ok ? "text-muted" : "text-bad"}` : "sr-only"}>{result?.text}</p>;
 }
 
-const ENGINE: Record<string, string> = { device: "On this device", openai: "OpenAI", elevenlabs: "ElevenLabs" };
+const ENGINE: Record<string, string> = { bubble: "Bubble's voices", device: "This device's voices", openai: "OpenAI", elevenlabs: "ElevenLabs" };
 
 /** What the Voice row says: the engine that speaks. */
 export function VoiceValue() {
   const [speak, setSpeak] = useState<string | null>(null);
-  useEffect(() => { api<VoiceSettings>("GET", "/api/voice/settings").then((s) => setSpeak(s.speak), () => {}); }, []);
+  useEffect(() => { getVoiceSettings().then((s) => setSpeak(s.speak), () => {}); }, []);
   return <>{speak ? (ENGINE[speak] ?? speak) : ""}</>;
 }
 
@@ -99,10 +98,10 @@ export function VoicePage() {
   const [message, setMessage] = useState("");
   const mic = useMicTest();
   const speakerTest = useSpeakerTest(settings.speak);
-  useEffect(() => { api<VoiceSettings>("GET", "/api/voice/settings").then((s) => { setSettings(s); setSaved(s); setLoaded(true); }, (e) => setMessage(e.message)); }, []);
+  useEffect(() => { getVoiceSettings().then((s) => { setSettings(s); setSaved(s); setLoaded(true); }, (e) => setMessage(e.message)); }, []);
   const save = async () => {
     setSaving(true); setMessage("");
-    try { const next = await api<VoiceSettings>("PUT", "/api/voice/settings", settings); setSettings(next); setSaved(next); setMessage("Saved"); }
+    try { const next = await saveVoiceSettings(settings); setSettings(next); setSaved(next); setMessage("Saved"); }
     catch (e) { setMessage((e as Error).message); }
     finally { setSaving(false); }
   };
@@ -116,8 +115,11 @@ export function VoicePage() {
   const usesEleven = settings.speak === "elevenlabs" || !!saved.elevenlabsKey;
   return <div className="space-y-4">
     <Card>
+      <Row label="Live voice" hint="Fast, natural calls with your ChatGPT sign-in. What you say, and what the agent knows about you, goes to OpenAI, and calls count towards your plan."><Select label="Live voice" disabled={!loaded} value={settings.live ?? "off"} onChange={(live) => setSettings({ ...settings, live: live as VoiceSettings["live"] })}><option value="off">Off</option><option value="chatgpt">Agents on ChatGPT</option><option value="all">Every agent</option></Select></Row>
+    </Card>
+    <Card>
       <Row label="Listening"><Select label="Listening engine" disabled={!loaded} value={listen} onChange={(listen) => setSettings({ ...settings, listen: listen as VoiceSettings["listen"] })}>{here && <option value="device">{here}</option>}<option value="openai">OpenAI (online)</option></Select></Row>
-      <Row label="Speaking"><Select label="Speaking engine" disabled={!loaded} value={settings.speak} onChange={(speak) => setSettings({ ...settings, speak: speak as VoiceSettings["speak"] })}><option value="device">On this device</option><option value="openai">OpenAI (online)</option><option value="elevenlabs">ElevenLabs (online)</option></Select></Row>
+      <Row label="Speaking"><Select label="Speaking engine" disabled={!loaded} value={settings.speak} onChange={(speak) => setSettings({ ...settings, speak: speak as VoiceSettings["speak"] })}><option value="bubble">Bubble's voices</option><option value="device">This device's voices</option><option value="openai">OpenAI (online)</option><option value="elevenlabs">ElevenLabs (online)</option></Select></Row>
       {usesOpenai && <Row label={needOpenai ? "OpenAI key (needed)" : "OpenAI key"}><Input aria-label="OpenAI API key" type="password" autoComplete="off" disabled={!loaded} value={settings.openaiKey} onChange={(e) => setSettings({ ...settings, openaiKey: e.target.value })} /></Row>}
       {usesEleven && <Row label={needEleven ? "ElevenLabs key (needed)" : "ElevenLabs key"}><Input aria-label="ElevenLabs API key" type="password" autoComplete="off" disabled={!loaded} value={settings.elevenlabsKey} onChange={(e) => setSettings({ ...settings, elevenlabsKey: e.target.value })} /></Row>}
     </Card>

@@ -31,7 +31,9 @@ export const session = (id: string, over: Partial<Session> = {}): Session => ({
   threadId: null,
   channelName: "bakery-ops",
   dm: false,
+  title: `asked ${id}`,
   asked: `asked ${id}`,
+  last: null,
   state: "working",
   note: null,
   app: { harness: "claude-code", label: "Claude Code", model: null },
@@ -84,6 +86,7 @@ describe("the list", () => {
     expect(chatWords(session("a"))).toBe("bakery-ops");
     expect(chatWords(session("a", { dm: true }))).toBe("Direct chat");
     expect(chatWords(session("a", { threadId: "m1" }))).toBe("bakery-ops · thread");
+    expect(chatWords(session("a", { dm: true, threadId: "m1" }))).toBe("Direct chat · session");
     expect(chatWords(session("a", { background: true }))).toBe("On its own");
   });
 
@@ -232,5 +235,34 @@ describe("Open on a waiting row", () => {
     useStore.setState({ computers: [], approvals: {} });
     await openWaiting(waits);
     expect(go).toHaveBeenCalledWith({ view: "chat", channelId: "ch", threadId: null });
+  });
+});
+
+describe("pause and resume", () => {
+  beforeEach(() => {
+    vi.mocked(api).mockReset();
+    useWorking.getState().reset();
+  });
+
+  it("keeps a paused run among the ones going on now", () => {
+    expect(splitSessions([session("a", { state: "paused" })]).now.map((s) => s.id)).toEqual(["a"]);
+  });
+
+  it("posts to the session's own pause and resume, and only speaks up when there's something to say", async () => {
+    const s = session("a");
+    vi.mocked(api).mockResolvedValueOnce({ offline: [], message: "Paused." });
+    await useWorking.getState().pause(s);
+    expect(api).toHaveBeenLastCalledWith("POST", "/api/sessions/a/pause");
+    expect(useWorking.getState().notes.a).toBeUndefined();
+    vi.mocked(api).mockResolvedValueOnce({ message: "Resumed. It starts as soon as it can." });
+    await useWorking.getState().resume(s);
+    expect(api).toHaveBeenLastCalledWith("POST", "/api/sessions/a/resume");
+    expect(useWorking.getState().notes.a?.text).toBe("Resumed. It starts as soon as it can.");
+  });
+
+  it("says why when it can't", async () => {
+    vi.mocked(api).mockRejectedValueOnce(new Error("It's already paused."));
+    await useWorking.getState().pause(session("a"));
+    expect(useWorking.getState().notes.a).toEqual({ text: "Couldn't pause it. It's already paused.", bad: true });
   });
 });

@@ -88,6 +88,7 @@ struct VoiceTryOutView: View {
   var speak: String
   @State private var model = VoiceTryOutModel()
   @State private var editing: Agent?
+  @State private var installed: [DeviceVoice] = []
 
   var body: some View {
     SettingsPage("Try it out", id: "voice-try") {
@@ -121,12 +122,14 @@ struct VoiceTryOutView: View {
         CardGroup {
           ForEach(store.agents) { agent in
             Button { editing = agent } label: {
-              RowLabel(title: agent.name, value: agent.settings?.voice?[speak] ?? "Default") { AgentAvatar(agent: agent, size: 30, showStatus: false) }
+              RowLabel(title: agent.name, value: AgentVoices.name(agent.settings?.voice, engine: speak, handle: agent.handle, installed: installed)) { AgentAvatar(agent: agent, size: 30, showStatus: false) }
             }.buttonStyle(.plain)
           }
         }
       }
     }
+    // listing them takes a moment
+    .task { if speak == "device" { installed = DeviceVoices.installed() } }
     // never hand the audio back while a call is using it
     .onDisappear { model.stop(); if store.call == nil { CallAudio.deactivate() } }
     .sheet(item: $editing) { AgentVoiceSheet(agent: $0).environment(store) }

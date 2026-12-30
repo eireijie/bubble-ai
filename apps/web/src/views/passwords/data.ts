@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { VaultAuditLine } from "@bubble-ai/core";
 import { api, observeEvents } from "../../api.ts";
+import { keep, recall } from "../vault/kept.ts";
 import { problem, type VaultData } from "./logic.ts";
 
 /** The connected password manager, when there is one: its name, who connected it, and why it stopped answering. */
@@ -11,8 +12,9 @@ export interface SourceState {
 
 /** Everything the list shows (never a secret), read again whenever something may have changed it. */
 export function useVault() {
-  const [data, setData] = useState<VaultData | null>(null);
-  const [source, setSource] = useState<SourceState | null>(null);
+  // coming back from Notes or Files draws the list that was here, and reads it again
+  const [data, setData] = useState<VaultData | null>(() => recall<VaultData>("passwords") ?? null);
+  const [source, setSource] = useState<SourceState | null>(() => recall<SourceState>("passwords:source") ?? null);
   const [error, setError] = useState<string | null>(null);
   /** goes up on every reload, so an item's history is read again too */
   const [version, setVersion] = useState(0);
@@ -25,8 +27,8 @@ export function useVault() {
       const items = await api<VaultData>("GET", "/api/vault/items");
       const state = await manager;
       if (mine !== asked.current) return;
-      setData({ items: items.items, logins: items.logins });
-      setSource(state);
+      setData(keep("passwords", { items: items.items, logins: items.logins }));
+      setSource(keep("passwords:source", state));
       setError(null);
       setVersion((v) => v + 1);
     } catch (err) {

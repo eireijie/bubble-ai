@@ -55,6 +55,8 @@ export interface PhoneDeps {
   api: <T>(method: string, path: string, body?: unknown) => Promise<T>;
   show: (state: PhoneState) => void;
   signedIn: (token: string) => void;
+  /** forgot password: ask the phone to allow a new one. It answers with a code to choose it, or just signs in */
+  onReset?: (code: string) => void;
   wait?: (fn: () => void, ms: number) => () => void;
   now?: () => number;
 }
@@ -65,7 +67,7 @@ const timeout = (fn: () => void, ms: number) => {
 };
 
 /** Start waiting for a phone. Returns how to stop (leaving the screen). */
-export function startPhoneSignIn({ api, show, signedIn, wait = timeout, now = Date.now }: PhoneDeps): () => void {
+export function startPhoneSignIn({ api, show, signedIn, onReset, wait = timeout, now = Date.now }: PhoneDeps): () => void {
   let stopped = false;
   let cancel = () => {};
   let renewed = 0;
@@ -76,7 +78,7 @@ export function startPhoneSignIn({ api, show, signedIn, wait = timeout, now = Da
   const start = async (): Promise<void> => {
     let made: DeviceStart;
     try {
-      made = await api<DeviceStart>("POST", "/api/auth/device", {});
+      made = await api<DeviceStart>("POST", "/api/auth/device", onReset ? { for: "reset" } : {});
     } catch (err) {
       if (!stopped) show({ step: "failed", message: err instanceof ApiError && err.status < 500 ? err.message : "Can't reach your Bubble AI." });
       return;
@@ -92,7 +94,7 @@ export function startPhoneSignIn({ api, show, signedIn, wait = timeout, now = Da
       void start();
     };
     const ask = async () => {
-      let answer: { state: string; token?: string };
+      let answer: { state: string; token?: string; reset?: string };
       try {
         answer = await api("POST", `/api/auth/device/${made.id}/status`, { secret: made.secret });
       } catch (err) {
@@ -104,6 +106,7 @@ export function startPhoneSignIn({ api, show, signedIn, wait = timeout, now = Da
       }
       if (stopped) return;
       if (answer.state === "approved" && answer.token) return signedIn(answer.token);
+      if (answer.state === "approved" && answer.reset && onReset) return onReset(answer.reset);
       if (answer.state === "denied") return show({ step: "denied" });
       if (answer.state === "expired" || now() > shown.expiresAt) return renew();
       show(shown);

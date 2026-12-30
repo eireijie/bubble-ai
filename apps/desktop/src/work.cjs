@@ -1,251 +1,369 @@
-// What you see while an agent works in the apps on this Mac: the strip at the top, an outline around
-// the window it's in, and the questions. All three are this app's own pages, never the hub's: the
-// hub's page only sends the words of the call to show, so it can't hide the strip, fake its Stop or
-// answer a question. Starting needs a real click in Bubble AI's window.
-const { BrowserWindow, app, ipcMain, powerMonitor, screen } = require("electron");
+// Sharing this Mac with an agent, the Mac app's side: its windows (the bar, the signs, the agent's marks, the
+// question, the picker), which page may ask for what, and starting. The sharing itself is work-session.cjs.
+// Every window here is this app's own page, never the hub's: the hub's page only sends words to show and may
+// ask to start (naming the agent and chat), pause or stop. What is shared and how far an agent goes is decided
+// only here (docs/everywhere.md, "Who decides"). Starting needs a real click or key in the window that asks.
+const { BrowserWindow, app, desktopCapturer, dialog, ipcMain, powerMonitor, screen, shell } = require("electron");
+const os = require("node:os");
 const path = require("node:path");
 const { createHands } = require("./hands.cjs");
 const { familiarLanguage, shown } = require("./final-step.cjs");
-const { isPage, mainFrameUrl, onOrigin } = require("./trust.cjs");
+const { onOrigin, mainFrameUrl } = require("./trust.cjs");
+const { PANE } = require("./permissions.cjs");
+const { createAsk } = require("./work-ask.cjs");
+const { createBar } = require("./work-bar.cjs");
+const { createSigns } = require("./work-signs.cjs");
+const { createMarksLayer } = require("./work-marks-layer.cjs");
+const { createSharePicker } = require("./share-picker.cjs");
+const { createOthers } = require("./work-others.cjs");
+const { createAllowed, createSigner } = require("./work-allowed.cjs");
+const { createYield } = require("./work-yield.cjs");
+const { createClicks } = require("./work-clicks.cjs");
+const { createSurfaces } = require("./work-surfaces.cjs");
+const { createShared } = require("./work-shared.cjs");
+const { createActing } = require("./work-acting.cjs");
+const { createTimeline } = require("./work-timeline.cjs");
+const { createSee } = require("./work-see.cjs");
+const { createMarks } = require("./work-marks.cjs");
+const { createSound } = require("./sound.cjs");
+const { createSession } = require("./work-session.cjs");
 
-const ASK_PAGE = path.join(__dirname, "work-ask.html");
-const OUTLINE_PAGE = path.join(__dirname, "work-outline.html");
-const BAR_PAGE = path.join(__dirname, "work-bar.html");
-const BAR = { width: 900, height: 380 };
-const ASK = { width: 660, height: 150 };
-/** Starting counts as asked for by the person this soon after they clicked or pressed a key in Bubble AI. */
-const CLICK_MS = 5000;
-/** After Stop here, starting again is this app's own question for a while: any click in the page would do otherwise. */
-const STOPPED_MS = 10 * 60_000;
-/** A question nobody answers goes away; the agent asks out loud instead. */
-const ASK_MS = 120_000;
-/** A click right as the question appears was meant for what was there before it. */
-const READ_MS = 500;
-/** The outline leaves when nothing has happened for a while, so it never marks the wrong place for long. */
-const OUTLINE_MS = 6000;
+/** The main page's answer to a key of theirs is taken as that key press for this long. */
+const WANTED_MS = 30_000;
 
-/** Whole numbers a window can have, or null. */
-function rect(f) {
-  const ok = f && [f.x, f.y, f.width, f.height].every((n) => Number.isFinite(n) && Math.abs(n) < 100_000);
-  return ok && f.width >= 40 && f.height >= 40 ? { x: Math.round(f.x), y: Math.round(f.y), width: Math.round(f.width), height: Math.round(f.height) } : null;
+/** An id the hub made: one word, nothing hidden in it. */
+const plainId = (v) => (typeof v === "string" && v.length > 0 && v.length <= 200 && !/[\s\p{C}]/u.test(v) ? v : null);
+
+/** What may be said when asking to start: who, and in which chat. Never how far, never what is shared. */
+function startOptions(o) {
+  const agentId = plainId(o?.agentId), channelId = plainId(o?.channelId);
+  if (!agentId || !channelId) return null;
+  return { agentId, channelId, agentName: shown(o.agentName, 40) || "Your agent", mention: o.mention === true, voice: o.voice === true };
 }
 
-/** The words of the call as the strip may show them: nothing else from the page gets through. */
-function words(state) {
-  const b = state?.bar ?? {}, a = state?.ask;
-  const color = (c) => (typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? c : undefined);
-  return {
-    said: shown(b.said, 200), line: shown(b.line, 300), muted: b.muted === true, ready: b.ready === true, types: b.types === true, offline: b.offline === true, talking: b.talking === true,
-    level: Number.isFinite(b.level) ? Math.max(0, Math.min(1, b.level)) : 0, color: color(b.look?.color), color2: color(b.look?.color2),
-    ask: a && typeof a.id === "string" && a.id.length <= 100 ? { id: a.id, summary: shown(a.summary, 200), plain: a.plain === true, spoken: a.spoken === true } : null,
-  };
-}
-
-module.exports = function workOnMac({ helper, mainWindow, origin, show, changed = () => {}, log = () => {}, askMs = ASK_MS, readMs = READ_MS }) {
-  let bar = null;
-  let ask = null;
-  let outline = null;
-  let outlineTimer = null;
-  let lastState = null;
-  let agentName = "";
-  /** the app it worked in last, for the strip */
-  let using = "";
-  /** when the person last clicked or pressed a key in Bubble AI's window */
-  let touchedAt = 0;
-  /** when they last pressed Stop on the strip or in the menu bar */
-  let stoppedAt = -Infinity;
-  /** the app window was put away while the strip is up, and comes back after */
-  let hidMain = false;
-
-  const FLOATING = { frame: false, transparent: true, backgroundColor: "#00000000", hasShadow: false, resizable: false, maximizable: false, minimizable: false, fullscreenable: false, skipTaskbar: true, show: false };
-  const web = (preload = true) => ({ ...(preload ? { preload: path.join(__dirname, "preload.cjs") } : {}), contextIsolation: true, sandbox: true, spellcheck: false, backgroundThrottling: false });
-  const locked = (win, allowed) => {
-    win.setMenu?.(null);
-    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    win.webContents.on("will-navigate", (e, url) => { if (!allowed?.(url)) e.preventDefault(); });
-  };
-  const everywhere = (win, level) => {
-    win.setAlwaysOnTop(true, level);
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
-  };
-  /** The screen you're working on: the one Bubble AI is on. */
+/**
+ * Besides what it needs to work (`helper`: bubble-hands), it's handed the pieces other parts of the app make,
+ * each of which may be missing (work-others.cjs): `eyes`, `privacy`, `shortcuts`, `companion`, `point`.
+ * `soundHelper` (bubble-sound) and `listenHelper` (bubble-listen): for the Mac's own sound (sound.cjs).
+ * `fromChat`: a message from the main window's page or a small chat's; `openChat`: the small chat for
+ * { agentId, channelId }; `bubbleAgent`: whose bubble it is, for the live session keys. `show({ focus })`: the main
+ * window back, with the keyboard or behind; `unhide`: after macOS hid the app, its bars and signs back without its
+ * other windows, true when it had been hidden. `onTop`: where the app's other windows (small chats, the bubble) lie over
+ * everything now, so what's behind them isn't taken for what they point at. `closing`: the app is quitting or being
+ * removed, so nothing begins.
+ */
+module.exports = function workOnMac({
+  helper, mainWindow, origin, show, changed = () => {}, log = () => {}, askMs, readMs, eyes, privacy, shortcuts, companion, point,
+  openChat, iconOf, unhide = () => false, onTop = () => [], config = {}, save = () => {}, fromChat, bubbleAgent = () => null, isTeaching = () => false, platform = process.platform,
+  soundHelper = null, listenHelper = null, closing = () => false,
+}) {
+  const others = createOthers({ eyes, privacy, shortcuts, companion, point, log });
+  const preload = path.join(__dirname, "preload.cjs");
+  /** The screen they're working on: the one Bubble AI is on. */
   const area = () => {
     const main = mainWindow();
     return (main ? screen.getDisplayMatching(main.getBounds()) : screen.getPrimaryDisplay()).workArea;
   };
-  const gone = (win) => { if (win && !win.isDestroyed()) win.destroy(); };
-
-  // --- the question ---------------------------------------------------------------------------
-  /** @type {{ answer: (yes: boolean | null) => void, at: number } | null} */
-  let question = null;
-  function askPerson({ agentName: agent, appName, ask: what, detail, start }) {
-    question?.answer(null);
-    return new Promise((resolve) => {
-      const a = area();
-      const win = (ask = new BrowserWindow({ ...FLOATING, ...(process.platform === "darwin" ? { type: "panel" } : {}), width: ASK.width, height: ASK.height, x: Math.round(a.x + (a.width - ASK.width) / 2), y: Math.round(a.y + a.height - ASK.height - 8), acceptFirstMouse: true, title: "Bubble AI", webPreferences: web() }));
-      locked(win);
-      everywhere(win, "pop-up-menu");
-      const timer = setTimeout(() => done(null), askMs);
-      const done = (yes) => {
-        if (question !== mine) return;
-        question = null;
-        clearTimeout(timer);
-        if (ask === win) ask = null;
-        gone(win);
-        resolve(yes);
-      };
-      const mine = (question = { answer: done, at: Infinity });
-      win.once("ready-to-show", () => { if (question === mine) { win.showInactive(); mine.at = Date.now(); } });
-      win.once("closed", () => done(null));
-      win.loadFile(ASK_PAGE, { query: { agent, ...(start ? { start: "1" } : { app: appName }), ...(what ? { what } : {}), ...(detail ? { detail } : {}) } }).catch((e) => { log(`work: ${e.message}`); done(null); });
-    });
-  }
-  ipcMain.on("work-ask:answer", (e, yes) => {
-    if (!question || typeof yes !== "boolean" || !isPage(mainFrameUrl(e, ask) ?? "", ASK_PAGE) || Date.now() - question.at < readMs) return;
-    question.answer(yes);
-  });
-
-  // --- the outline ----------------------------------------------------------------------------
-  function hideOutline() {
-    clearTimeout(outlineTimer);
-    if (outline && !outline.isDestroyed()) outline.hide();
-  }
-  function onStep(step) {
-    if (step && step.app !== using) { using = step.app; tellBar(); }
-    const f = step && rect(step.frame);
-    // no number: the window is on another desktop or minimized, and there's nothing to put a line around
-    if (!f || !Number.isInteger(step.windowId)) return hideOutline();
-    if (!outline || outline.isDestroyed()) {
-      outline = new BrowserWindow({ ...FLOATING, focusable: false, width: f.width, height: f.height, x: f.x, y: f.y, title: "Bubble AI", webPreferences: web() });
-      locked(outline);
-      outline.setIgnoreMouseEvents(true);
-      outline.loadFile(OUTLINE_PAGE).catch((e) => log(`work: ${e.message}`));
-    }
-    const win = outline;
-    const at = step.at && Number.isFinite(step.at.x) && Number.isFinite(step.at.y) ? { x: step.at.x - f.x + Math.min(step.at.width / 2 || 0, 60), y: step.at.y - f.y + (step.at.height / 2 || 0) } : null;
-    const draw = () => {
-      if (win.isDestroyed() || !hands.current()) return;
-      win.setBounds(f);
-      win.webContents.send("work-outline:draw", { name: agentName, at });
-      win.showInactive();
-      // right above that window, not above everything: what covers it covers the line too
-      try { win.moveAbove(`window:${step.windowId}:0`); } catch (e) { log(`work: ${e.message}`); win.hide(); }
-    };
-    if (win.webContents.isLoading()) win.webContents.once("did-finish-load", draw); else draw();
-    clearTimeout(outlineTimer);
-    outlineTimer = setTimeout(hideOutline, OUTLINE_MS);
-  }
-
+  const ownPids = () => [process.pid, ...(app?.getAppMetrics?.() ?? []).map((m) => m.pid)];
   /** Bubble AI's own addresses: an agent must not use Bubble AI itself through a browser. */
   const avoid = () => {
-    try { const { hostname, host } = new URL(origin()); return [hostname === "localhost" || hostname === "127.0.0.1" ? host : hostname, "localhost:4747", "127.0.0.1:4747"]; } catch { return ["localhost:4747", "127.0.0.1:4747"]; }
+    try {
+      const { hostname, host } = new URL(origin());
+      return [hostname === "localhost" || hostname === "127.0.0.1" ? host : hostname, "localhost:4747", "127.0.0.1:4747"];
+    } catch {
+      return ["localhost:4747", "127.0.0.1:4747"];
+    }
   };
-  const hands = createHands({ helper, askPerson, onStep, avoid, familiar: () => familiarLanguage(app?.getPreferredSystemLanguages?.()), log });
 
-  // --- the strip ------------------------------------------------------------------------------
-  const fromBar = (e) => !!bar && isPage(mainFrameUrl(e, bar) ?? "", BAR_PAGE);
-  function tellBar() {
-    if (bar && !bar.isDestroyed()) bar.webContents.send("work-bar:state", { ...words(lastState), name: agentName, using });
-  }
-  function openBar() {
-    const a = area();
-    const width = Math.min(BAR.width, a.width);
-    bar = new BrowserWindow({ ...FLOATING, ...(process.platform === "darwin" ? { type: "panel" } : {}), width, height: BAR.height, x: Math.round(a.x + (a.width - width) / 2), y: a.y, acceptFirstMouse: true, title: "Bubble AI", webPreferences: web() });
-    const win = bar;
-    locked(win);
-    everywhere(win, "floating");
-    // only the strip itself takes clicks; its page says when the pointer is on it
-    win.setIgnoreMouseEvents(true, { forward: true });
-    win.once("ready-to-show", () => { if (!win.isDestroyed()) win.showInactive(); });
-    win.webContents.on("render-process-gone", () => stop("The strip at the top closed, so the work on this Mac ended."));
-    win.once("closed", () => { if (bar === win) stop(); });
-    // no strip, no work: it must never go on unseen
-    win.loadFile(BAR_PAGE).catch((e) => { log(`work: ${e.message}`); if (bar === win) stop("The strip at the top couldn't open, so nothing was started."); });
-  }
+  const clicks = createClicks();
+  const yielding = createYield({ eyes: others.eyes });
+  const allowed = createAllowed({ config, save, signer: createSigner({ platform }) });
+  let session = null;
+  const asking = createAsk({ BrowserWindow, ipcMain, preload, area, askMs, readMs, log });
+  const bar = createBar({ BrowserWindow, ipcMain, screen, preload, area, config, save, log, onCommand: (c) => session.command(c), onClosed: (why) => session.stop(why), onHidden: () => session.hidden() });
+  const signs = createSigns({ BrowserWindow, preload, log });
+  const layer = createMarksLayer({ BrowserWindow, ipcMain, screen, preload, log });
+  const picker = createSharePicker({ BrowserWindow, ipcMain, screen, preload, area, log });
+  /** where this app's own windows show, for marks and for what's under their pointer */
+  const ownRects = () => [bar.bounds?.(), asking.bounds?.(), ...onTop()].filter(Boolean);
 
-  /** Over, for whatever reason: nothing more is done here, and Bubble AI's own window comes back. */
-  function stop(why) {
-    // a question left up is over too, the one about starting as well: whoever answers it later didn't see this
-    question?.answer(null);
-    const id = hands.current();
-    if (id === null) return { apps: [] };
-    const over = hands.stop();
-    hideOutline();
-    const b = bar;
-    bar = null;
-    lastState = null;
-    using = "";
-    gone(b);
-    gone(outline);
-    outline = null;
-    if (hidMain) { hidMain = false; show(); }
-    changed();
-    mainWindow()?.webContents.send("work:over", { id, apps: over.apps, ...(why ? { why } : {}) });
-    return over;
-  }
+  const hands = createHands({
+    helper, log, avoid, familiar: () => familiarLanguage(app?.getPreferredSystemLanguages?.()),
+    askPerson: (q) => session.askPerson(q), onStep: (step) => session.onStep(step),
+    isPrivate: others.isPrivate, wordsOnly: others.privacy.wordsOnly,
+    picture: (windowId) => others.eyes.picture({ window: windowId, max: 1280, quality: 0.6 }),
+    yieldTo: yielding.to, aim: (target) => session.aim(target),
+    allowed: {
+      has: allowed.has,
+      async add(agentId, agentName, target) {
+        const kept = await allowed.add(agentId, agentName, target);
+        if (!kept) session.remark(`${target.name} can't be remembered, so it's allowed until you press Stop`);
+        return kept;
+      },
+    },
+  });
+  const sound = createSound({ platform, release: os.release(), helper: soundHelper, listenHelper, eyes: others.eyes, screen, log, onChange: () => session.soundChanged() });
+  const see = createSee({ eyes: others.eyes, screen, wordsOnly: others.privacy.wordsOnly, own: ownRects, timeline: createTimeline({ eyes: others.eyes }), sound, onSound: () => session.soundSent(), log });
+  const marks = createMarks({
+    eyes: others.eyes, screen, layer, place: see.place, thing: ({ look, n }) => hands.thing(look, n), pick: others.point.pick,
+    shared: () => session.surface(), keepOut: ownRects, log, changed: () => session.tell(),
+  });
+  const surfaces = createSurfaces({ eyes: others.eyes, screen, picker, privacy: others.privacy, iconOf, ownPids, config, save, log });
+  const shared = createShared({ eyes: others.eyes, screen, signs, see, isPrivate: others.isPrivate, onLost: (why) => session.lost(why) });
+  const acting = createActing({ signs, eyes: others.eyes, wait: yielding.sleep });
 
+  // --- which page may ask ---------------------------------------------------------------------
   const fromHub = (e) => onOrigin(mainFrameUrl(e, mainWindow()) ?? "", origin());
+  /** The main window's page or a small chat's, on the hub's origin. */
+  const chatPage = (e) => (fromChat ? !!fromChat(e) : fromHub(e));
+
+  session = createSession({
+    hands, see, marks, layer, signs, shared, acting, bar, asking, picker, surfaces, yielding, others, sound, log,
+    send: {
+      // to our chat pages only, the work's key with it
+      state(now) {
+        for (const win of clicks.all()) {
+          // one window that's going away mustn't stop the rest, or whatever was ending it
+          try {
+            if (chatPage({ sender: win.webContents, senderFrame: win.webContents.mainFrame })) win.webContents.send("live:state", now);
+          } catch (e) {
+            log(`work: ${e.message}`);
+          }
+        }
+      },
+      over: (o) => mainWindow()?.webContents.send("work:over", o),
+      command: (c) => mainWindow()?.webContents.send("work:command", c),
+    },
+    desktop: {
+      changed: () => changed(),
+      // only a window that was showing comes back afterwards, and with the keyboard only if it had that
+      hideMain() {
+        const main = mainWindow();
+        if (!main?.isVisible()) return false;
+        const was = main.isFocused() ? "focused" : "shown";
+        main.hide();
+        return was;
+      },
+      showMain: (o) => show(o),
+      unhide: () => unhide(),
+      openChat: (who) => (openChat ? openChat(who) : show()),
+      openPane: (name) => void shell.openExternal(PANE[name]),
+    },
+  });
+
+  // --- sharing this screen ----------------------------------------------------------------------
+  /** Why this computer can't share its screen with an agent, in a few words, or null. */
+  const notNow = () =>
+    platform === "win32" ? "Not on Windows yet" : platform !== "darwin" ? "Not on Linux yet" : closing() ? "Bubble AI is closing" : others.eyes.available() ? null : "This version of Bubble AI can't share your screen";
+
+  async function offerSettings() {
+    const { response } = await dialog.showMessageBox({
+      type: "info", message: "Let Bubble AI see your screen",
+      detail: "To share your screen, turn on Bubble AI under Accessibility in System Settings, then try again. Without it, Bubble AI can't tell what's private. Screen Recording adds pictures.",
+      buttons: ["Open System Settings", "Not now"], defaultId: 0, cancelId: 1,
+    });
+    if (response !== 0) return;
+    // asked for at least once, or Bubble AI isn't in that list
+    void hands.requestAccess();
+    await shell.openExternal(PANE.accessibility);
+  }
+
+  let askedForScreen = false;
+  /**
+   * What macOS lets Bubble AI do here. When it can't see the screen, looking at it (one dot) is what makes macOS
+   * ask, and what puts Bubble AI in the list its System Settings show. Once (after a no, macOS doesn't ask again),
+   * and only when Accessibility is on: without that nothing is shared, and two questions at a time are one too many.
+   */
+  async function access() {
+    const now = await others.eyes.status();
+    if (now.screen || !now.accessibility || others.privacy.wordsOnly() || askedForScreen) return now;
+    askedForScreen = true;
+    await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } }).catch(() => []);
+    return others.eyes.status();
+  }
+
+  /** how many starts are being chosen (the picker, and what comes before it) */
+  let choosing = 0;
+  /** a task is being taught, paused or not: bubble-eyes watches one thing at a time, so nothing is shared meanwhile */
+  const teaching = () => (isTeaching() ? "Finish teaching first." : null);
+
+  /**
+   * Share this screen: the app's own picker opens and names the agent, or, for keys of theirs, what was
+   * chosen last for it is used. It always begins at watch. `still`: whoever asked is still there to hear.
+   */
+  async function start(o, { useLast, still }) {
+    const why = notNow() ?? teaching();
+    if (why) return { why };
+    // one that's on ends first and is picked again: starting never widens
+    session.end();
+    const mine = session.turn();
+    const ready = () => mine === session.turn() && still();
+    choosing++;
+    try {
+      const allowed = await access();
+      if (!ready()) return { cancelled: true };
+      // Screen Recording alone shows the agent nothing: what's private can't be told apart without Accessibility
+      if (!allowed.accessibility) {
+        await offerSettings();
+        return { needs: true };
+      }
+      // for a while after a Stop it asks again, which the picker is; and once after the keys for this were changed
+      let choice = useLast && !session.recentlyStopped() && !others.shortcuts.liveKeysNew() ? await surfaces.last(o.agentId) : null;
+      if (!choice && ready()) choice = await surfaces.pick(o);
+      if (!ready() || !choice) return { cancelled: true };
+      // teaching may have begun while they were choosing
+      if (teaching()) return { why: teaching() };
+      surfaces.remember(o.agentId, choice);
+      others.shortcuts.liveKeysUsed();
+      // their choice was their yes, after a Stop too
+      session.forgiveStop();
+      const id = session.begin({ ...o, kind: "live", choice });
+      if (!allowed.screen && !others.privacy.wordsOnly()) session.remark("No pictures until Screen Recording is on");
+      return { id };
+    } finally {
+      choosing--;
+    }
+  }
+
+  /** what a key of theirs asked the main page for: { agentId, until, turn } */
+  let wanted = null;
+  /** A start the main page makes in answer to their key: once, for the agent it meant, and not after a Stop. */
+  function takeWanted(e, agentId) {
+    if (!wanted || !fromHub(e) || Date.now() > wanted.until || wanted.turn !== session.turn() || (wanted.agentId && wanted.agentId !== agentId)) return false;
+    wanted = null;
+    return true;
+  }
+
+  /**
+   * From this app's own keys or menu: a press of theirs, so no click in a page is needed, and what was chosen
+   * last for this agent is used. Without the chat, the main window's page is asked for it, and its answer
+   * (live:start) counts as that press. Never to be wired to anything a page can send.
+   */
+  async function begin({ agentId = null, agentName, channelId, mention = false, voice = true } = {}) {
+    const o = startOptions({ agentId, agentName, channelId, mention, voice });
+    if (o && agentName) return start(o, { useLast: true, still: () => true });
+    const why = notNow();
+    if (why) return { why };
+    wanted = { agentId: plainId(agentId), until: Date.now() + WANTED_MS, turn: session.turn() };
+    if (!mainWindow()) show();
+    mainWindow()?.webContents.send("work:command", { type: "live", ...(wanted.agentId ? { agentId: wanted.agentId } : {}) });
+    return null;
+  }
+
+  /** A real click or key just now in that window of ours, while it's in use; each one counts once. */
+  const clicked = (contents) => !!clicks.window(contents)?.isFocused?.() && clicks.take(contents);
+
+  /**
+   * For teaching a task: the app's own picker, naming the agent, with its own heading and button. What's
+   * chosen isn't remembered for sharing, and a Stop or lock meanwhile leaves nothing chosen.
+   */
+  async function choose({ agentName, title, action } = {}) {
+    if (notNow()) return null;
+    const mine = session.turn();
+    const choice = await surfaces.pick({ agentName: shown(agentName, 40) || "your agent", title, action });
+    return mine === session.turn() ? choice : null;
+  }
+
+  ipcMain.handle("live:status", (e) => {
+    if (!chatPage(e)) return null;
+    const why = notNow();
+    return why ? { ok: false, why } : { ok: true };
+  });
+  ipcMain.handle("live:start", async (e, options) => {
+    const o = chatPage(e) ? startOptions(options) : null;
+    if (!o) return null;
+    const contents = e.sender;
+    const asked = takeWanted(e, o.agentId);
+    // someone has to be here: a real click or key in the very window that asks, and each one counts once
+    if (!asked && !clicked(contents)) return null;
+    return start(o, { useLast: asked, still: () => !contents.isDestroyed?.() && chatPage(e) });
+  });
+  ipcMain.handle("live:state", (e) => (chatPage(e) ? session.state() : null));
+  // both only ever make things less, so a page may
+  ipcMain.on("live:pause", (e, why) => { if (chatPage(e)) session.pause(shown(why, 200)); });
+  ipcMain.handle("live:stop", (e, why) => { if (chatPage(e)) session.stop(shown(why, 200) || undefined); });
+  ipcMain.on("live:attach", (e, id, work) => { if (fromHub(e)) session.attach(id, work); });
+  ipcMain.on("live:speaking", (e, on) => { if (chatPage(e)) session.speaking(on === true); });
+  ipcMain.handle("live:glance", (e, channelId) => (chatPage(e) ? session.glance(channelId) : null));
+
+  // --- working in its apps, as older pages ask (and how every page sends the agent's steps) -------
   ipcMain.handle("work:status", (e) => (fromHub(e) && hands.available() ? hands.status() : null));
   ipcMain.handle("work:access", (e) => (fromHub(e) && hands.available() ? hands.requestAccess() : null));
+  // together with nothing shared, each app asked about, and Bubble AI's window steps aside
   ipcMain.handle("work:start", async (e, o) => {
     const main = mainWindow();
-    // someone has to be here: it starts right after a real click or key in Bubble AI's window, never by itself
-    if (!fromHub(e) || !main || !main.isFocused() || Date.now() - touchedAt > CLICK_MS) return null;
-    touchedAt = 0;
-    stop();
-    if (Date.now() - stoppedAt < STOPPED_MS) {
-      const yes = await askPerson({ agentName: shown(o?.agentName, 40) || "your agent", start: true });
-      if (yes !== true) return { declined: true };
+    // it starts right after a real click or key in Bubble AI's window, never by itself
+    if (!fromHub(e) || !main || !main.isFocused() || !clicks.take(main.webContents)) return null;
+    // never over a shared screen, or one being chosen: that would go further than the bar was set
+    if (session.kind() === "live" || choosing || closing()) return null;
+    session.end();
+    if (session.recentlyStopped()) {
+      const mine = session.turn();
+      const yes = await asking.ask({ agentName: shown(o?.agentName, 40) || "your agent", start: true });
+      if (yes !== true || mine !== session.turn()) return { declined: true };
       if (mainWindow() !== main || !fromHub(e)) return null;
-      stoppedAt = -Infinity;
+      session.forgiveStop();
     }
-    const work = hands.start({ agentName: o?.agentName });
-    if (!work) return null;
-    agentName = shown(o?.agentName, 40) || "Your agent";
-    openBar();
-    hidMain = true;
-    main.hide();
-    changed();
-    return work;
+    const id = session.begin({ kind: "work", agentName: o?.agentName });
+    return id === null ? null : { id };
   });
-  ipcMain.handle("work:act", (e, id, request) => (fromHub(e) ? hands.act(id, request) : null));
-  ipcMain.handle("work:stop", (e, id) => (fromHub(e) && id === hands.current() ? stop() : { apps: [] }));
-  // the call lives in Bubble AI's window; the strip shows it and says what you pressed
-  ipcMain.on("work:state", (e, state) => {
-    if (!fromHub(e) || !state || typeof state !== "object") return;
-    lastState = state;
-    tellBar();
-  });
-  ipcMain.on("work-bar:ready", (e) => { if (fromBar(e)) tellBar(); });
-  ipcMain.on("work-bar:ignore", (e, ignore) => { if (fromBar(e) && typeof ignore === "boolean") bar.setIgnoreMouseEvents(ignore, { forward: true }); });
-  ipcMain.on("work-bar:command", (e, command) => {
-    if (!fromBar(e) || !command || typeof command.type !== "string") return;
-    // stopping doesn't wait for the page: this Mac is let go of first
-    if (command.type === "stop" || command.type === "own") stoppedAt = Date.now();
-    if (command.type === "stop" || command.type === "own") stop();
-    if (command.type === "open") { hidMain = false; show(); }
-    mainWindow()?.webContents.send("work:command", command);
-  });
+  ipcMain.handle("work:act", (e, id, request, requestId) => (fromHub(e) ? session.act(id, request, requestId) : null));
+  // only ever makes things less, so a page may
+  ipcMain.on("work:withdraw", (e, id, requestId) => { if (fromHub(e)) session.withdraw(id, requestId); });
+  ipcMain.handle("work:stop", (e, id) => (fromHub(e) && id === session.id() ? session.stop() : { apps: [] }));
+  // the call lives in Bubble AI's window; the bar shows it and says what you pressed
+  ipcMain.on("work:state", (e, state) => { if (fromHub(e) && state && typeof state === "object") session.words(state); });
 
   return {
     available: hands.available,
-    /** Hear the person's own clicks and keys in Bubble AI's window (they come from macOS, not from the page). */
-    watch(win) {
-      const touched = () => { touchedAt = Date.now(); };
-      win.webContents.on("input-event", (_e, input) => { if (["mouseDown", "mouseUp", "rawKeyDown", "keyDown"].includes(input?.type)) touched(); });
-      win.webContents.on("before-input-event", (_e, input) => { if (input?.type === "keyDown") touched(); });
-    },
+    /** Hear the person's own clicks and keys in one of this app's windows (they come from macOS, not from the page). */
+    watch: clicks.watch,
     /** For the menu bar icon: a Stop that is there whatever the windows show. */
-    menu: () => (hands.current() === null ? [] : [{ label: `Stop ${agentName} on This Mac`, click: () => { stoppedAt = Date.now(); stop(); mainWindow()?.webContents.send("work:command", { type: "stop" }); } }, { type: "separator" }]),
-    /** this Mac was locked, is going to sleep, or someone else is signing in: whoever is at it next didn't allow anything */
-    ready() {
-      powerMonitor?.on?.("lock-screen", () => stop("This Mac was locked, so the work on it ended."));
-      powerMonitor?.on?.("suspend", () => stop("This Mac went to sleep, so the work on it ended."));
-      powerMonitor?.on?.("user-did-resign-active", () => stop("Someone else signed in to this Mac, so the work on it ended."));
+    menu() {
+      const name = session.name();
+      return name === null ? [] : [{ label: `Stop ${name} on This Mac`, click: () => session.personStop() }, { type: "separator" }];
     },
-    /** Bubble AI's page went away, or the app is quitting */
-    stop,
+    /** Once the app is up: a lock, sleep or another user ends it, and their keys reach it. */
+    ready() {
+      marks.ready();
+      powerMonitor?.on?.("lock-screen", () => session.stop("This Mac was locked, so the work on it ended.", "away"));
+      powerMonitor?.on?.("suspend", () => session.stop("This Mac went to sleep, so the work on it ended.", "away"));
+      powerMonitor?.on?.("user-did-resign-active", () => session.stop("Someone else signed in to this Mac, so the work on it ended.", "away"));
+      others.shortcuts.on("stop", () => session.personStop());
+      others.shortcuts.on("live", () => void begin({ agentId: others.companion.call()?.agentId ?? bubbleAgent(), voice: true }));
+      // stricter at once (bubble-eyes has been told by then): a shared window that became private is let go of,
+      // and what was heard is dropped, to be worked out again under the new list
+      others.privacy.onChange((what) => {
+        if (what === "seen" || what === "icons") return;
+        sound.forget();
+        void shared.check();
+      });
+    },
+    /** Bubble AI's page went away, or the app is quitting. */
+    stop: (why) => session.stop(why),
+    /** Agents were paused on this computer: seeing and acting here stop with that, until they carry on, on the bar. */
+    pause: (why) => session.pause(why),
+    /** A dialog of macOS's for a yes of theirs is up, until what this answers is called: no agent draws on it. */
+    asking: () => session.dialogUp(),
+    /** They began or stopped pointing at something (Point and Chat covers the screen meanwhile). */
+    pointing: (on) => session.pointing(on),
+    begin,
+    choose,
+    clicked,
+    /**
+     * This app's own question about this computer, where no page can cover it and only a click on it counts:
+     * true for yes. The one window for all its questions, so two never lie on top of each other.
+     * `signal`: whoever asked can take this one back, which is a no.
+     */
+    question: async (plain, yes = "Yes", signal) => (await asking.ask({ plain, yes, signal })) === true,
+    /** An agent is on this Mac, or one is being chosen to be: nothing else may record it then. */
+    sharing: () => session.kind() !== null || choosing > 0,
+    /** Point and Chat, recording and the like end with it. */
+    onEnd: (fn) => session.onEnd(fn),
+    /** Whether an agent can see this screen now, for the menu bar's sign. */
+    seeing: () => session.seeing(),
+    /** The apps an agent may always use, for Settings. */
+    allowed: { list: allowed.list, remove: allowed.remove },
   };
 };
-module.exports.rect = rect;
-module.exports.words = words;
+module.exports.startOptions = startOptions;

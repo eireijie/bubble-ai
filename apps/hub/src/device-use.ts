@@ -1,5 +1,5 @@
 import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
-import { DEVICE_READ_ACTIONS, DEVICE_WRITE_ACTIONS, FULL_ACCESS_HOW, PAUSED_HOW, SCREEN_OFF_HOW, isFileAction, type AccessLevel, type Agent, type Approval, type Computer, type ComputerAction, type DeviceCapabilities, type DeviceDeleted } from "@bubble-ai/core";
+import { DEVICE_READ_ACTIONS, DEVICE_WRITE_ACTIONS, FULL_ACCESS_HOW, PAUSED_HOW, filesLevel, isFileAction, type AccessLevel, type Agent, type Approval, type Computer, type ComputerAction, type DeviceCapabilities, type DeviceDeleted } from "@bubble-ai/core";
 import { ComputerError } from "./computers.ts";
 import type { Hub } from "./hub.ts";
 
@@ -10,8 +10,8 @@ export const TASK_GRANT_MS = 2 * 60 * 60_000;
 export const keepAskingKey = (agentId: string, nodeId: string) => `devices.keepAsking.${agentId}.${nodeId}`;
 
 /**
- * Whether agents may use a device's files now: its own files switch, or, on an older device that
- * has none, its screen (files opened only with it there).
+ * Whether agents may use a device's files now: its own files switch. An older device that doesn't say
+ * is closed.
  */
 export function filesOpen(caps: DeviceCapabilities | undefined | null): boolean {
   if (!caps) return false;
@@ -52,8 +52,8 @@ export class DeviceUse {
   describe(agent: Agent): { runsOn: string | null; devices: DeviceView[] } {
     const { store } = this.hub;
     const seen = new Map(store.nodes(agent.workspaceId).map((n) => [n.id, n.lastSeen]));
-    const access = agent.settings.access ?? "edit";
     const devices = this.list(agent).map((d): DeviceView => {
+      const access = filesLevel(agent.settings, d.id);
       const caps = store.nodeCapabilities(d.id);
       const paused = this.hub.isNodePaused(d.id);
       const open = d.files;
@@ -95,7 +95,7 @@ export class DeviceUse {
     if (requester !== node.ownerId) throw new ComputerError(`${node.name} is ${owner}'s own computer, so you can only use it for things ${owner} asked for.`, 403);
     const caps = store.nodeCapabilities(node.id);
     const need = action ? deviceNeeds(action) : null;
-    const no = need && whyNot(agent.settings.access ?? "edit", need, caps?.fullAccess);
+    const no = need && whyNot(filesLevel(agent.settings, node.id), need, caps?.fullAccess);
     if (no) throw new ComputerError(no.replace("{agent}", `@${agent.handle}`).replace("{device}", node.name), 403);
     // a device that can't answer says so now, before anyone is asked about it
     if (!this.hub.isNodeOnline(node.id)) {
@@ -103,11 +103,8 @@ export class DeviceUse {
       throw new ComputerError(`${node.name} is asleep or offline${last ? ` (last seen ${ago(last)})` : ""}. Try again later, or use another device (devices_list).`, 503);
     }
     if (this.hub.isNodePaused(node.id)) throw new ComputerError(`${node.name} is paused at the device, so agents can't use it. Only ${owner}, at ${node.name}, can resume it; tell them how in one line. ${PAUSED_HOW}.`, 423);
-    // its files (and commands) are one switch at the device, its screen another
-    const files = !action || isFileAction(action) || action.action === "run";
-    if (files && !filesOpen(caps))
-      throw new ComputerError(caps?.files === false ? `${node.name} doesn't share its files with agents: that's turned off at the device. Only ${owner}, at ${node.name}, can turn it on (\`bubble-ai node files on\`); tell them how in one line.` : `${node.name} is closed to agents: its screen is off, a Bubble AI setting, not the computer sleeping. Only ${owner}, at ${node.name}, can turn it on; tell them how in one line. ${SCREEN_OFF_HOW}.`, 409);
-    if (!files && caps?.screen.off) throw new ComputerError(`${node.name}'s screen is off for agents, so only its files can be used (device_search, device_read, device_copy…). That's a Bubble AI setting, not the computer sleeping: waking it won't help, and nobody else can turn it on from here. Only ${owner}, at ${node.name}, can; tell them how in one line. ${SCREEN_OFF_HOW}.`, 409);
+    if (!filesOpen(caps))
+      throw new ComputerError(caps?.files === false ? `${node.name} doesn't share its files with agents: that's turned off at the device. Only ${owner}, at ${node.name}, can turn it on (\`bubble-ai node files on\`); tell them how in one line.` : `${node.name} hasn't said it shares its files with agents; its Bubble AI may be out of date. Only ${owner}, at ${node.name}, can update it or run \`bubble-ai node files on\`; tell them in one line.`, 409);
     let screen = store.computersOnNode(node.id).find((c) => c.kind === "device");
     if (!screen) screen = store.createComputer({ workspaceId: agent.workspaceId, name: node.name, kind: "device", nodeId: node.id, config: {}, status: "ready" });
     // deleting is never covered by a general yes: a card lists the files, and a yes deletes exactly those
@@ -278,7 +275,7 @@ export function deviceNeeds(action: ComputerAction): "look" | "change" | "run" |
 /** Why an agent with `access` can't do `need` on a device ({agent} and {device} filled in later), or null. */
 export function whyNot(access: AccessLevel, need: "look" | "change" | "run", fullAccessAtDevice: boolean | undefined): string | null {
   const level = access === "read-only" ? "Read only" : access === "edit" ? "Can edit files" : "Full access";
-  if (need === "change" && access === "read-only") return "{agent} is Read only, so it can search and read files on {device} but not change them. A person can change that on its page (Permissions).";
+  if (need === "change" && access === "read-only") return "{agent} is Read only, so it can search and read files on {device} but not change them. A person can change that on {device}'s page (What agents may do).";
   if (need === "run" && access !== "full") return `Running commands on {device} needs Full access; {agent} has ${level}. A person can change that on its page (Permissions).`;
   if (need === "run" && fullAccessAtDevice === false) return `{device} doesn't take commands: full access is off at the device. Only someone at {device} can allow it; tell them how in one line. ${FULL_ACCESS_HOW}.`;
   return null;

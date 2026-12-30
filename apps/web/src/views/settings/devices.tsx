@@ -31,7 +31,7 @@ export function DevicesRows() {
               <span className="text-muted"> · {roleLabel(device)}</span>
             </span>
             <span className="shrink-0 text-[13px] text-muted">
-              {device.paused ? "Paused" : device.online ? "Connected" : "Offline"}
+              {device.paused ? "Off for agents" : device.online ? "Connected" : "Offline"}
               {!device.mine && device.ownerName ? ` · ${device.ownerName}` : ""}
             </span>
           </a>

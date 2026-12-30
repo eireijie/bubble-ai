@@ -2,11 +2,13 @@ import { useMemo } from "react";
 import { create } from "zustand";
 import { channelTeams, type Agent, type AgentEvent, type Approval, type Channel, type ChannelNotify, type ClientEvent, type Computer, type Discussion, type Features, type Message, type LeadStatus, type ModelLogin, type Reaction, type Section, type Team, type TeamTemplate, type User, type UserPrefs } from "@bubble-ai/core";
 import { api } from "./api.ts";
+import { pointedAt } from "./chatFormat.ts";
 import { notifyOn } from "./notifications.ts";
 import { agentColor } from "./components/ui.tsx";
 import { listOrgs, type Org } from "./orgs.ts";
 import { fillTimezone } from "./timezone.ts";
 import { agentReadiness, heardFromAgent } from "./devices.ts";
+import { marksHeard } from "./computer/marks.ts";
 
 export interface Me {
   kind: "user";
@@ -196,7 +198,7 @@ if (typeof document !== "undefined")
 /** Your preferences (Settings → Preferences), with defaults (the chat background: chatBackground.ts). */
 export function usePrefs(): Required<Omit<UserPrefs, "sidebar" | "learn" | "background">> {
   const p = useStore((s) => s.me?.prefs);
-  return { sendWith: p?.sendWith ?? "enter", clock: p?.clock ?? "auto", toolCalls: p?.toolCalls ?? "collapsed", experience: p?.experience ?? "advanced" };
+  return { sendWith: p?.sendWith ?? "enter", clock: p?.clock ?? "auto", toolCalls: p?.toolCalls ?? "collapsed", experience: p?.experience ?? "advanced", screenContent: p?.screenContent ?? "any" };
 }
 
 export const useStore = create<State>((set, get) => ({
@@ -413,13 +415,16 @@ export const useStore = create<State>((set, get) => ({
       const m = e.message;
       // before the live preview goes: the bubbles hear that the reply landed (bubbleDirector.ts)
       for (const tap of messageTaps) tap(m);
-      // the agent's reply replaces its live preview
+      // the agent's reply replaces its live preview, there: another session of its in this chat goes on
       if (m.author.kind === "agent") {
-        set((s) => ({ live: Object.fromEntries(Object.entries(s.live).filter(([, r]) => !(r.agentId === m.author.id && r.channelId === m.channelId))) }));
+        set((s) => ({ live: Object.fromEntries(Object.entries(s.live).filter(([, r]) => !(r.agentId === m.author.id && r.channelId === m.channelId && (r.threadId ?? null) === (m.threadId ?? null)))) }));
       }
       const known = get().channels.find((c) => c.id === m.channelId);
       if (!known) get().refreshChannels();
-      if (m.threadId) {
+      if (m.threadId === m.id) {
+        // a session's first message heads its thread; it isn't a reply in it, nor part of the main chat
+        set((s) => ({ roots: { ...s.roots, [m.id]: m } }));
+      } else if (m.threadId) {
         set((s) => ({
           threads: s.threads[m.threadId!] ? { ...s.threads, [m.threadId!]: dedupe([...s.threads[m.threadId!], m]) } : s.threads,
           replyCounts: { ...s.replyCounts, [m.threadId!]: (s.replyCounts[m.threadId!] ?? 0) + 1 },
@@ -432,8 +437,8 @@ export const useStore = create<State>((set, get) => ({
             if (c.id !== m.channelId) return c;
             const summary = m.parts.some((p) => p.type === "summary");
             // a divider or empty note from Bubble AI isn't what the chat is about
-            if (m.author.id === "system" || (!m.body && !summary && !m.parts.some((p) => p.type === "file"))) return c;
-            const last = { at: m.createdAt, body: summary ? "Compacted the conversation" : m.body.slice(0, 400), author: m.author };
+            if (m.author.id === "system" || (!m.body && !summary && !m.parts.some((p) => p.type === "file" || p.type === "screen"))) return c;
+            const last = { at: m.createdAt, body: summary ? "Compacted the conversation" : (m.body || pointedAt(m.parts)).slice(0, 400), author: m.author };
             return !mine && s.activeChannel !== m.channelId && c.notify !== "mute" ? { ...c, last, unread: c.unread + 1 } : { ...c, last };
           }),
         }));
@@ -510,6 +515,8 @@ export const useStore = create<State>((set, get) => ({
     } else if (e.type === "computer_removed") {
       set((s) => ({ computers: s.computers.filter((x) => x.id !== e.computerId) }));
       get().refreshAgents();
+    } else if (e.type === "computer_marks") {
+      marksHeard(e);
     } else if (e.type === "approval") {
       set((s) => ({ approvals: { ...s.approvals, [e.approval.id]: e.approval } }));
     } else if (e.type === "routines_changed") {
@@ -532,6 +539,9 @@ export const useStore = create<State>((set, get) => ({
       set((s) => ({ modelsVersion: s.modelsVersion + 1 }));
     } else if (e.type === "model_login") {
       set((s) => ({ modelLogins: { ...s.modelLogins, [e.login.id]: e.login } }));
+    } else if (e.type === "running") {
+      // this page has just connected: what was under way before it could hear
+      set((s) => ({ live: { ...s.live, ...Object.fromEntries(e.runs.map((r) => [r.runId, { ...r, usedComputer: r.tools.some((t) => /computer_/.test(t)) }])) } }));
     } else if (e.type === "run_event") {
       for (const tap of runTaps) tap(e);
       set((s) => {

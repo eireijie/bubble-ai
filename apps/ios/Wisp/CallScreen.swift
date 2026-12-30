@@ -73,11 +73,15 @@ final class CallController {
   private(set) var engine = ""
   private(set) var speakEngine = "device"
   private(set) var loadError = ""
+  private(set) var voiceError = ""
   var expanded = true
   var settingsOpen = false
   var voice: AgentVoice
   @ObservationIgnored private var deviceSpeaker: DeviceSpeaker?
   @ObservationIgnored private var cloudSpeaker: CloudSpeaker?
+  @ObservationIgnored private var bubbleSpeaker: BubbleSpeaker?
+  /** the question on its screen */
+  var ask = CallAsk()
   /** bumped by every begin and by hanging up, so a start that finishes late can tell it was replaced */
   @ObservationIgnored private var generation = 0
 
@@ -93,23 +97,27 @@ final class CallController {
     generation += 1
     let mine = generation
     loadError = ""; engine = ""
+    BubbleVoice.onCall = true
     guard store.agent(agent.id)?.status != .offline else { return }
     do {
       let api = try store.connection()
+      let channelId = channel.id, agentId = agent.id
       let prefs: VoicePreferences = try await api.get("/api/voice/settings")
+      // called from its page: answers only reach a chat that has been loaded
+      if store.messages[channelId] == nil { try await store.loadMessages(channelId) }
       guard mine == generation, !Task.isCancelled else { return }
       let hub = VoiceHub(api: { try store.connection() })
-      let channelId = channel.id, agentId = agent.id
-      let speaker = CallEngines.speaker(engine: prefs.speak, voice: voice, seed: agent.handle, hub: hub)
-      deviceSpeaker = speaker as? DeviceSpeaker; cloudSpeaker = speaker as? CloudSpeaker
-      speakEngine = prefs.speak
+      speakEngine = prefs.engine
+      let speaker = CallEngines.speaker(engine: speakEngine, voice: voice, seed: agent.handle, hub: hub)
+      bubbleSpeaker = speaker as? BubbleSpeaker; cloudSpeaker = speaker as? CloudSpeaker
+      deviceSpeaker = (bubbleSpeaker?.other ?? speaker) as? DeviceSpeaker
       let call = VoiceCallSession(
         agentId: agentId, channelId: channelId, cloudListening: prefs.listen == "openai",
         listener: { CallEngines.listener(engine: prefs.listen, callbacks: $0, hub: hub) },
         speaker: speaker,
         send: { text in try await store.sendVoiceMessage(text, in: channelId) },
         messages: { store.messages[channelId] ?? [] },
-        refresh: { try? await store.loadMessages(channelId) })
+        refresh: { try? await store.loadMessages(channelId) }, questions: questions(store))
       if Task.isCancelled { call.stop(); return }
       adopt(call, store: store)
       engine = CallEngines.engineLabel(prefs)
@@ -117,14 +125,15 @@ final class CallController {
     } catch { loadError = error.localizedDescription }
   }
 
-  /** the session this call speaks through; it hears the agent's run as it happens */
-  func adopt(_ made: VoiceCallSession, store: Store) {
+  /** the session this call speaks through; it hears the agent's run as it happens. `speaks`: what makes its voice, when it isn't known yet */
+  func adopt(_ made: VoiceCallSession, speaks: String? = nil, store: Store) {
     session = made
+    if let speaks { speakEngine = speaks }
     store.onCallRunEvent = { [weak made] in made?.event($0) }
   }
 
   func retry(store: Store) {
-    if let session { Task { await session.start() } } else { Task { await begin(store: store) } }
+    if let session { Task { await session.resume() } } else { Task { await begin(store: store) } }
   }
 
   private func stopSession() {
@@ -136,6 +145,7 @@ final class CallController {
     generation += 1
     stopSession()
     store.onCallRunEvent = nil
+    BubbleVoice.onCall = false
     CallAudio.deactivate()
     UIApplication.shared.isIdleTimerDisabled = false
   }
@@ -148,9 +158,7 @@ final class CallController {
 
   /** this agent's voices for the engine the call speaks with, Automatic first */
   func voiceChoices() -> [VoiceChoice] {
-    let all = AVSpeechSynthesisVoice.speechVoices().map {
-      DeviceVoice(name: $0.name, lang: $0.language, id: $0.identifier, quality: $0.quality == .premium ? 5 : $0.quality == .enhanced ? 4 : 0, isDefault: $0.language == AVSpeechSynthesisVoice.currentLanguageCode())
-    }.sorted { $0.id < $1.id }
+    let all = DeviceVoices.installed()
     let language = Locale.preferredLanguages.first ?? "en"
     return AgentVoices.choices(engine: speakEngine, agent: agent, selected: voice[speakEngine] ?? "", recommended: AgentVoices.recommend(all, language: language), all: all,
                                language: { Locale.current.localizedString(forIdentifier: $0) ?? $0 })
@@ -161,16 +169,58 @@ final class CallController {
     return id.isEmpty ? "Automatic" : voiceChoices().first { $0.id == id }?.label ?? "Saved voice"
   }
 
-  /** change the agent's voice: heard on its next sentence, and saved on the agent */
+  /** the few voices offered on the call itself, the one it speaks with among them */
+  func offeredVoices() -> (now: String, list: [VoiceChoice]) {
+    let saved = voice[speakEngine] ?? ""
+    let few = 4
+    if speakEngine == "device" {
+      let all = DeviceVoices.installed(), language = Locale.preferredLanguages.first ?? "en"
+      let now = AgentVoices.pick(all, language: language, seed: agent.handle, saved: saved)
+      let best = AgentVoices.recommend(all, language: language, count: few)
+      let list = now.map { v in best.contains { $0.id == v.id } ? best : [v] + best.prefix(few - 1) } ?? best
+      return (now?.id ?? "", list.map { VoiceChoice(id: $0.id, label: $0.name.replacingOccurrences(of: "\\s*\\(.*$", with: "", options: .regularExpression)) })
+    }
+    let all = switch speakEngine {
+    case "bubble": AgentVoices.bubble.map { VoiceChoice(id: $0.id, label: $0.name) }
+    case "openai": AgentVoices.openai.map { VoiceChoice(id: $0, label: $0.prefix(1).uppercased() + $0.dropFirst()) }
+    default: AgentVoices.elevenlabs.map { VoiceChoice(id: $0.id, label: $0.name) }
+    }
+    let now = speakEngine == "bubble" ? AgentVoices.bubbleVoice(voice, handle: agent.handle) : saved.isEmpty ? all[AgentVoices.index(agent.handle, count: all.count)].id : saved
+    let first = Array(all.prefix(few))
+    return (now, first.contains { $0.id == now } ? first : [all.first { $0.id == now } ?? VoiceChoice(id: now, label: "Saved voice")] + first.prefix(few - 1))
+  }
+
+  /** change the agent's voice: heard at once, and saved on the agent */
   func chooseVoice(_ id: String, store: Store) {
-    voice[speakEngine] = id.isEmpty ? nil : id
+    var next = voice
+    guard id != voice[speakEngine] ?? "" else { return }
+    // the hub keeps the Bubble voice it has unless it's told otherwise
+    next[speakEngine] = id.isEmpty && speakEngine != "bubble" ? nil : id
+    let before = voice, agent = agent
+    speak(in: next)
+    voiceError = ""
+    Task {
+      do { try await store.saveVoice(next, for: agent) }
+      catch {
+        guard voice == next else { return }
+        speak(in: before)
+        voiceError = "Couldn't save the voice. Try again."
+      }
+    }
+  }
+
+  /** talk in this voice from now on */
+  func speak(in next: AgentVoice) {
+    guard next != voice else { return }
+    let heard = next[speakEngine] != voice[speakEngine]
+    voice = next
     deviceSpeaker?.preferred = voice.device
+    bubbleSpeaker?.voice = AgentVoices.bubbleVoice(voice, handle: agent.handle)
     if let cloudSpeaker {
       let provider = speakEngine
       cloudSpeaker.voice = voice[provider] ?? (provider == "openai" ? VoiceText.openaiVoices[VoiceText.voiceIndex(agent.handle, VoiceText.openaiVoices.count)] : VoiceText.elevenVoices[VoiceText.voiceIndex(agent.handle, VoiceText.elevenVoices.count)])
     }
-    let saved = voice, agent = agent
-    Task { try? await store.saveVoice(saved, for: agent) }
+    if heard { session?.voiceChanged() }
   }
 }
 
@@ -197,19 +247,19 @@ struct CallLifecycle: ViewModifier {
       .onChange(of: call.flatMap { store.messages[$0.channel.id] }) { call?.session?.sync() }
       .onChange(of: store.connected) { _, connected in
         guard let session = call?.session else { return }
-        if !connected { session.disconnect() } else if !session.state.ready { Task { await session.start() } }
+        if !connected { session.disconnect() } else { Task { await session.resume() } }
       }
       .onChange(of: scenePhase) { _, phase in
         // the system stops the microphone while Bubble AI is in the background; pick the call back up on return
         guard phase == .active, let session = call?.session, !session.state.ready, session.state.startedAt != nil, session.state.error.isEmpty, store.connected else { return }
-        Task { await session.start() }
+        Task { await session.resume() }
       }
       .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: DispatchQueue.main)) { note in
         guard let session = call?.session, let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, let kind = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         if kind == .began { session.pauseForInterruption() }
         else if store.connected {
           let options = AVAudioSession.InterruptionOptions(rawValue: (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0)
-          if options.contains(.shouldResume) { Task { await session.start() } }
+          if options.contains(.shouldResume) { Task { await session.resume() } }
         }
       }
       .onChange(of: call == nil) { _, none in UIApplication.shared.isIdleTimerDisabled = !none }
@@ -236,18 +286,26 @@ struct CallScreen: View {
   @AppStorage(CallPrefs.activityKey, store: WispPreferences.standard) private var showActivity = true
   @ReduceMotion private var reduceMotion
   @State private var typing: Bool
+  @State private var picking: Bool
+  @State private var allVoices = false
+  /** as they were when the row opened, so a voice doesn't move when it's pressed */
+  @State private var offered: [VoiceChoice] = []
   @State private var draft = ""
+  /** when it was begun: a "yes" typed before a question came up isn't for that one */
+  @State private var draftBegan = Date()
   @State private var drag: CGFloat = 0
   @FocusState private var focused: Bool
 
-  init(call: CallController, typing: Bool = false) {
+  init(call: CallController, typing: Bool = false, picking: Bool = false) {
     self.call = call
     _typing = State(initialValue: typing)
+    _picking = State(initialValue: picking)
   }
 
   private var live: Agent { store.agent(call.agent.id) ?? call.agent }
   private var state: CallState { call.state }
   private var facts: CallFacts { CallFacts(state: state, offline: live.status == .offline, connected: store.connected, showActivity: showActivity) }
+  private var question: Approval? { call.question(store) }
   private var steps: [CallStep] { showActivity ? Array(state.steps.suffix(3)) : [] }
 
   var body: some View {
@@ -256,13 +314,18 @@ struct CallScreen: View {
       GeometryReader { g in
         VStack(spacing: 0) {
           header(facts)
-          // large text or a small phone: the middle scrolls, the buttons stay put
+          // a lot to show: its bubble gives way first; large text or a small phone: the middle scrolls, the buttons stay put
           ViewThatFits(in: .vertical) {
             middle(facts, height: g.size.height).frame(maxHeight: .infinity)
+            middle(facts, height: g.size.height, small: true).frame(maxHeight: .infinity)
             ScrollView { middle(facts, height: g.size.height).padding(.vertical, 12).frame(maxWidth: .infinity) }
               .defaultScrollAnchor(.bottom)
           }
-          if typing { typeRow(facts) } else { controls(facts) }
+          if let question { CallQuestionCard(call: call, question: question, covered: call.settingsOpen || allVoices) }
+          if typing { typeRow(facts) } else {
+            if picking { voiceRow }
+            controls(facts)
+          }
         }
         // on the content itself: a drag on the navigation stack around it never arrives
         .contentShape(Rectangle())
@@ -278,6 +341,9 @@ struct CallScreen: View {
     }
     .accessibilityAction(.escape, shrink)
     .sheet(isPresented: Binding(get: { call.settingsOpen }, set: { call.settingsOpen = $0 })) { settingsSheet }
+    .sheet(isPresented: $allVoices) { AgentVoiceSheet(agent: live) }
+    // picked in the full list
+    .onChange(of: live.settings?.voice) { _, saved in if let saved { call.speak(in: saved) } }
     .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
   }
 
@@ -326,10 +392,11 @@ struct CallScreen: View {
     } else { Text(facts.label).foregroundStyle(Palette.muted) }
   }
 
-  private func middle(_ facts: CallFacts, height: CGFloat) -> some View {
+  private func middle(_ facts: CallFacts, height: CGFloat, small: Bool = false) -> some View {
     let problem = facts.micTrouble || facts.failed
     var size = min(164, max(88, height * 0.2))
-    if typing || problem { size = min(size, 96) }
+    // the voices and a question take two lines, which a small phone hasn't got to spare
+    if small || typing || problem || ((picking || question != nil) && height < 700) { size = min(size, 96) }
     return VStack(spacing: typing ? 12 : 20) {
       CallBubble(agent: live, state: state, facts: facts, size: size)
       if facts.offline {
@@ -420,7 +487,7 @@ struct CallScreen: View {
   }
 
   private func controls(_ facts: CallFacts) -> some View {
-    HStack(alignment: .top, spacing: 18) {
+    HStack(alignment: .top, spacing: mayPick ? 12 : 18) {
       control(state.muted ? "mic.slash.fill" : "mic", state.muted ? "Unmute" : "Mute", id: "call-mute",
               name: state.muted ? "Unmute microphone" : "Mute microphone",
               fill: state.muted ? Palette.text : Palette.field, ink: state.muted ? Palette.ground : Palette.text,
@@ -430,10 +497,47 @@ struct CallScreen: View {
         typing = true
         focused = true
       }
+      if mayPick {
+        control("waveform", "Voice", id: "call-voices", name: "Change \(live.name)'s voice",
+                fill: picking ? Palette.text : Palette.field, ink: picking ? Palette.ground : Palette.text,
+                disabled: facts.offline || call.session == nil) { picking.toggle() }
+          .accessibilityAddTraits(picking ? .isSelected : [])
+      }
       control("phone.down.fill", "End", id: "call-end", name: "End call", fill: Palette.red, ink: CallScreen.endInk) { call.hangUp(store: store) }
     }
     .padding(.top, 12).padding(.bottom, 12)
     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+  }
+
+  /** the same people who can change the agent anywhere else */
+  private var mayPick: Bool { AgentHold.canEdit(store, live) }
+
+  /** voices to pick from in the middle of the call: one tap and it talks in it, and keeps it */
+  private var voiceRow: some View {
+    let (now, list) = call.offeredVoices()
+    return VStack(spacing: 8) {
+      FlowLayout(spacing: 8, centered: true) {
+        ForEach(offered.isEmpty ? list : offered) { v in
+          let on = v.id == now
+          Button { call.chooseVoice(v.id, store: store) } label: { voicePill(v.label, ink: on ? Palette.ground : Palette.text, fill: on ? Palette.text : Palette.field) }
+            .buttonStyle(.press).accessibilityAddTraits(on ? .isSelected : []).accessibilityIdentifier("call-voice-\(v.label.lowercased())")
+        }
+        Button { allVoices = true } label: { voicePill("More", ink: Palette.muted, fill: .clear) }
+          .buttonStyle(.press).accessibilityLabel("More voices").accessibilityIdentifier("call-voice-more")
+      }
+      .frame(maxWidth: 340)
+      if !call.voiceError.isEmpty { Text(call.voiceError).font(.system(.footnote)).foregroundStyle(Palette.red) }
+    }
+    .padding(.top, 12)
+    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    .accessibilityElement(children: .contain).accessibilityLabel("\(live.name)'s voice")
+    .onAppear { offered = list }
+    .onDisappear { offered = [] }
+  }
+
+  private func voicePill(_ title: String, ink: Color, fill: Color) -> some View {
+    Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(ink).lineLimit(1)
+      .padding(.horizontal, 18).frame(height: 44).background(Capsule().fill(fill)).contentShape(Capsule())
   }
 
   private func control(_ symbol: String, _ title: String, id: String, name: String, fill: Color, ink: Color, disabled: Bool = false, action: @escaping () -> Void) -> some View {
@@ -476,6 +580,7 @@ struct CallScreen: View {
     }
     .padding(.horizontal, 12).padding(.vertical, 8)
     .onAppear { focused = true }
+    .onChange(of: draft) { was, _ in if was.isEmpty { draftBegan = Date() } }
   }
 
   private func send() {
@@ -483,7 +588,7 @@ struct CallScreen: View {
     guard !text.isEmpty, state.ready, let session = call.session else { return }
     draft = ""
     focused = true
-    Task { await session.turn(text) }
+    Task { [draftBegan] in await session.typed(text, began: draftBegan) }
   }
 
   private var settingsSheet: some View {

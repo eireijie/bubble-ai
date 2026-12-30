@@ -17,6 +17,7 @@ import {
   type AgentImportPlan,
   type AgentShareReport,
   type ModPackage,
+  type Routine,
 } from "@bubble-ai/core";
 import { agentDefaults } from "./agent-defaults.ts";
 import type { Hub } from "./hub.ts";
@@ -38,12 +39,15 @@ const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /**
  * One agent as a package, with what was hidden and what to check. `readable` is the caller's own
- * memory access: notes they can't read don't leave through this. `without` holds what the person
+ * memory access: notes they can't read don't leave through this. `sees` is which of its routines they may
+ * see: the others stay out, and nothing says they're there. `without` holds what the person
  * unticked ("soul", "instructions", "skill:<name>", "routine:<name>", "mod:<id>").
  */
-export async function exportAgent(hub: Hub, agent: Agent & { instructions: string }, readable: (path: string) => boolean, without = new Set<string>()): Promise<{ package: AgentPackage; report: AgentShareReport }> {
+export async function exportAgent(hub: Hub, agent: Agent & { instructions: string }, readable: (path: string) => boolean, sees: (r: Routine) => boolean, without = new Set<string>()): Promise<{ package: AgentPackage; report: AgentShareReport }> {
   const ws = agent.workspaceId;
   const scrub = new Scrubber(hub, ws);
+  // a home folder in one part of it has its name taken out of the others too
+  for (const t of [agent.instructions, agent.settings.roleNotes ?? "", ...hub.skills.forAgent(agent.id).map((s) => s.content)]) scrub.notice(t);
   const report: AgentShareReport = { leftOut: [...AGENT_SHARE_ALWAYS_LEFT_OUT], hidden: [], warnings: [] };
   /** Clean one piece of text, noting what was hidden in it and what still looks private. */
   const take = (where: string, text: string, max: number) => {
@@ -55,11 +59,7 @@ export async function exportAgent(hub: Hub, agent: Agent & { instructions: strin
     return out.slice(0, max);
   };
   const vault = hub.vault(ws);
-  const note = async (path: string) => {
-    if (!readable(path)) return null;
-    const found = await vault.read(path).catch(() => null);
-    return found && readable(path) ? withoutFrontMatter(found.content) : null; // asked again now that it's read
-  };
+  const note = async (path: string) => (readable(path) ? await vault.read(path).then((n) => withoutFrontMatter(n.content), () => null) : null);
 
   const name = oneLine(take("the name", agent.name, 80)) || "Agent";
   const look = agent.settings.appearance ? (({ photo: _photo, glow: _glow, ...rest }) => rest)(cleanLook(agent.settings.appearance as unknown as Record<string, unknown>) as Record<string, unknown>) : undefined;
@@ -91,7 +91,7 @@ export async function exportAgent(hub: Hub, agent: Agent & { instructions: strin
 
   const routines: AgentPackage["routines"] = [];
   for (const r of hub.store.routines(ws, agent.id)) {
-    if (r.status !== "ready" || without.has(`routine:${r.name}`)) continue;
+    if (r.status !== "ready" || !sees(r) || without.has(`routine:${r.name}`)) continue;
     const where = `the routine "${scrub.clean(r.name)}"`;
     const steps = routines.length < 20 ? await note(r.notePath) : null;
     if (!steps) {

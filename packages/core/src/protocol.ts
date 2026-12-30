@@ -4,6 +4,7 @@ import { ComputerAction, DeviceCapabilities, WindowPage } from "./computers.ts";
 import { ConnectorSpec } from "./connectors.ts";
 import { HarnessAccountOp, HarnessSettingsChange } from "./harness-settings.ts";
 import { RUN_FAILURE_REASONS } from "./harnesses.ts";
+import { MacMode } from "./mac-work.ts";
 import { ConnectionSecret, ModelProviderId, PlanUsage, RunCredential } from "./models.ts";
 import { ShelfItem } from "./shop.ts";
 
@@ -70,6 +71,7 @@ export const HarnessCatalogSchema = z.object({
         defaultEffort: z.string().optional(),
         contextWindow: z.number().int().positive().optional(),
         fast: z.object({ description: z.string().max(200).optional() }).optional(),
+        images: z.boolean().optional(),
       }),
     )
     .max(200),
@@ -153,6 +155,30 @@ export const DiscoveredAgent = z.object({
 });
 export type DiscoveredAgent = z.infer<typeof DiscoveredAgent>;
 
+/** The voices a live voice call can speak with, the ones offered first at the front. */
+export const LIVE_VOICES = ["juniper", "vale", "ember", "cove", "maple", "spruce", "breeze", "arbor", "sol"] as const;
+export type LiveVoice = (typeof LIVE_VOICES)[number];
+
+/** The most pictures one message shows a model. */
+export const MAX_RUN_IMAGES = 4;
+
+/** Told to an agent whose model can't take the pictures of a message, so it doesn't make up what's in them. */
+export const CANT_SEE_PICTURES = "[The model you run on can't see the pictures with this message, and file_view won't help. Work from the words you have, and say you can't see the picture if the answer depends on it.]";
+
+/**
+ * A picture for the model to see with the message itself, instead of opening it with file_view. Only
+ * its name travels here: the device fetches it as the agent (GET /api/files/:id), so the hub's rules
+ * about who may open a file hold, and a run stays a small message.
+ */
+export const RunImage = z.object({
+  fileId: z.string().max(100),
+  /** what the agent calls it: the file's name, or what the person pointed at */
+  name: z.string().max(300),
+  mime: z.string().max(100),
+  size: z.number().int().nonnegative(),
+});
+export type RunImage = z.infer<typeof RunImage>;
+
 export const RunRequest = z.object({
   runId: z.string(),
   agentId: z.string(),
@@ -172,11 +198,27 @@ export const RunRequest = z.object({
   context: z.string().max(400_000).optional(),
   hop: z.number().int(),
   /**
+   * Nothing is asked yet: a call with the agent was started, so its app is brought up in the chat, with
+   * what a message there would start it with, and waits. `conversation` "next": the chat's next message
+   * starts a new one. Nothing is reported about it. Only sent to devices that say they take it
+   * (capabilities.getReady): another would run it as a message.
+   */
+  ready: z.boolean().optional(),
+  /**
+   * On a call, words that seem finished but aren't certain yet: the kept-open app starts on them with its
+   * tools held (LiveSession.early). The same request coming for real carries on from there; `early_drop`,
+   * or any other request in the chat, undoes it. Nothing is reported about it. Only sent to devices that
+   * name the agent's harness in capabilities.startsEarly.
+   */
+  early: z.boolean().optional(),
+  /**
    * Its person is working with the agent on their own Mac (mac-work.ts). `macKey` proves a call comes
    * from this very request: the device adds it to the request's id for the agent's tools, and nobody
    * else is told it.
    */
   macKey: z.string().max(100).optional(),
+  /** how far they let it go there: it decides which tools the agent gets (older hubs don't say: together) */
+  macMode: MacMode.optional(),
   /** start a new harness session instead of continuing this conversation's (background checks) */
   fresh: z.boolean().optional(),
   /**
@@ -184,8 +226,15 @@ export const RunRequest = z.object({
    * (is this change worth a full look?), where every tool's description would cost more than the question.
    */
   bare: z.boolean().optional(),
+  /** the card this run answers: full access given for one job at the device counts for the run that answers its card */
+  answers: z.string().max(100).optional(),
   /** the chat this run answers in (a new one after a quiet break): its harness session is that chat's own */
   conversation: z.string().max(64).optional(),
+  /**
+   * A session its person opened beside the agent's main chat: work in one lane goes one at a time,
+   * lanes side by side. Without it, the agent's main lane. Older devices do everything in one.
+   */
+  lane: z.string().max(64).optional(),
   /** run on this model instead of the agent's own (background checks) */
   model: z.string().max(MAX_MODEL_ID_LENGTH).optional(),
   /** and with this reasoning effort */
@@ -203,6 +252,8 @@ export const RunRequest = z.object({
    * device's (or VM's) own login, as before. Devices from before connections ignore it.
    */
   credential: RunCredential.optional(),
+  /** pictures its person pointed at or attached, most important first; the prompt names each one too, for a device or harness that can't show them */
+  images: z.array(RunImage).max(20).optional(),
 });
 export type RunRequest = z.infer<typeof RunRequest>;
 
@@ -289,6 +340,8 @@ export const NodeToHub = z.discriminatedUnion("type", [
   z.object({ type: z.literal("term_ready"), termId: z.string(), resumed: z.boolean() }),
   /** a terminal stopped showing; `exited`: its shell ended (otherwise it may still be running) */
   z.object({ type: z.literal("term_closed"), termId: z.string(), error: z.string().max(500).optional(), exited: z.boolean().optional() }),
+  /** a live voice call this device carried ended by itself (the line dropped, the plan ran out) */
+  z.object({ type: z.literal("voice_closed"), voiceId: z.string().max(64), error: z.string().max(1000).nullable() }),
   /** something about the screen's code its owner should hear about (wrong codes, a lockout) */
   z.object({ type: z.literal("screen_event"), text: z.string().max(500), alert: z.boolean().optional() }),
   /** agents that already exist on this device and could be brought into Bubble AI */
@@ -307,6 +360,10 @@ export const HubToNode = z.discriminatedUnion("type", [
   z.object({ type: z.literal("welcome"), nodeId: z.string(), vms: z.number().int().min(0).optional() }),
   z.object({ type: z.literal("run"), run: RunRequest }),
   z.object({ type: z.literal("cancel"), runId: z.string() }),
+  /** the person went on talking: the request sent with `early` under this id wasn't one */
+  z.object({ type: z.literal("early_drop"), runId: z.string() }),
+  /** take back the full access someone at the device gave this agent, stopping what it's doing with it. There's no message that gives it. */
+  z.object({ type: z.literal("full_access_off"), agentId: z.string().max(100) }),
   /** more words from the person who asked, for a run that's working; answered with a result (ok: the app took them) */
   z.object({ type: z.literal("steer"), requestId: z.string(), runId: z.string(), text: z.string().max(20_000) }),
   /** merge a task branch into the base branch, in the device's checkout of the repo */
@@ -414,9 +471,34 @@ export const HubToNode = z.discriminatedUnion("type", [
    * newer, and watches its sign-in for changes from then on. Sent on connect and after each change.
    */
   z.object({ type: z.literal("shared_signins"), signins: z.array(z.object({ connectionId: z.string().max(64), secret: ConnectionSecret })).max(5) }),
+  /**
+   * Open a live voice call through this device's Codex and its ChatGPT sign-in (or `credential`).
+   * `sdp` is the caller's WebRTC offer; answered with a result ({ sdp }). The sound never comes
+   * through here. Only sent to devices that say they can (capabilities.liveVoice).
+   */
+  z.object({
+    type: z.literal("voice_start"),
+    requestId: z.string(),
+    voiceId: z.string().max(64),
+    sdp: z.string().min(1).max(40_000),
+    voice: z.enum(LIVE_VOICES),
+    prompt: z.string().max(20_000),
+    items: z.array(z.object({ role: z.enum(["user", "assistant", "developer"]), text: z.string().max(20_000) })).max(100),
+    credential: RunCredential.optional(),
+  }),
+  /** on that call: say this out loud, or only let it know (`quiet`) */
+  z.object({ type: z.literal("voice_say"), voiceId: z.string().max(64), text: z.string().min(1).max(4000), quiet: z.boolean().optional() }),
+  z.object({ type: z.literal("voice_stop"), voiceId: z.string().max(64) }),
   z.object({ type: z.literal("memory_ask"), requestId: z.string(), harness: z.enum(["claude-code", "codex"]), credential: RunCredential.optional(), timeoutMs: z.number().int().positive().max(15 * 60_000).optional() }),
 ]);
 export type HubToNode = z.infer<typeof HubToNode>;
+
+/** browser -> hub, on the live connection after its token */
+export const ClientSays = z.discriminatedUnion("type", [
+  /** "<workId>.<key>": this connection is the one a shared Mac's steps come to (mac-work.ts) */
+  z.object({ type: z.literal("mac_work"), work: z.string().max(300) }),
+]);
+export type ClientSays = z.infer<typeof ClientSays>;
 
 /** hub -> browser clients */
 export interface JoinRequestView {
@@ -431,7 +513,8 @@ export interface JoinRequestView {
 export type ClientEvent =
   | { type: "join_request"; request: JoinRequestView }
   | { type: "join_request_done"; id: string }
-  | { type: "message"; message: import("./types.ts").Message }
+  /** `quiet`: nothing to notify anyone of (an agent's own session saying what it's already told them) */
+  | { type: "message"; message: import("./types.ts").Message; quiet?: true }
   /** an edited message, or a deleted thread root kept for its replies */
   | { type: "message_updated"; message: import("./types.ts").Message }
   /** a deleted message, or a system notice that no longer applies (the "queued until its device reconnects" line once the run starts) */
@@ -446,6 +529,12 @@ export type ClientEvent =
    * `threadPath` every thread above it, outermost first, so a parent thread can show who's working in its sub-threads.
    */
   | { type: "run_event"; runId: string; agentId: string; channelId: string; threadId?: string | null; threadPath?: string[]; event: AgentEvent }
+  /**
+   * What agents are working on now, said once to a page that has just connected: the rest it hears as run_event.
+   * `last` is the step each is on, `text` what it has written so far. It's not sent as run_events, which mean
+   * something happened just now (a call would count and speak the same step twice when it reconnects).
+   */
+  | { type: "running"; runs: { runId: string; agentId: string; channelId: string; threadId: string | null; threadPath: string[]; text: string; tools: string[]; last: { name: string; input: unknown } | null }[] }
   | { type: "reactions"; messageId: string; channelId: string; threadId: string | null; reactions: import("./types.ts").Reaction[] }
   | { type: "sections_changed" }
   | { type: "channels_changed" }
@@ -458,8 +547,12 @@ export type ClientEvent =
   | { type: "discussion"; discussion: import("./types.ts").Discussion }
   | { type: "computer"; computer: import("./computers.ts").Computer }
   | { type: "computer_removed"; computerId: string }
+  /** what an agent has drawn on a computer's screen changed (sent to people who may use it); null: nothing any more */
+  | { type: "computer_marks"; computerId: string; screen: string | null; marks: import("./computer-marks.ts").ComputerMarks | null }
   | { type: "approval"; approval: import("./types.ts").Approval }
   | { type: "routines_changed" }
+  /** a taught task changed, or how its write-up or try is going (sent to whoever showed it and the owners); refetch GET /api/taught/:id */
+  | { type: "taught_changed"; taskId: string }
   /** skills or connectors were added, changed, removed, given to agents, learned or used; refetch GET /api/skills (and /api/connectors) */
   | { type: "skills_changed" }
   | { type: "background_changed"; agentId: string }
@@ -476,6 +569,13 @@ export type ClientEvent =
   | { type: "memory_changed" }
   /** an agent working with you on your Mac asks for its next step there; only the Mac app that started it answers (mac-work.ts) */
   | { type: "mac_request"; workId: string; requestId: string; request: import("./mac-work.ts").MacRequest }
+  /**
+   * To the connection that named that work: paused (the agent may no longer be sent their screen) or
+   * ended (the agent was changed or moved by someone else, or from another window). `why` is for them.
+   */
+  | { type: "mac_work"; workId: string; state: "paused" | "ended"; why: string }
+  /** a step (mac_request) still waiting there is no longer wanted: its request was stopped, or is over. Only that step goes */
+  | { type: "mac_withdraw"; workId: string; requestId: string }
   /** a drive file or folder was added, changed, moved or removed; reload what you're showing */
   | { type: "drive_changed" }
   /** someone's model connections changed (added, removed, renamed, plan usage); refetch GET /api/model-connections */
@@ -486,6 +586,8 @@ export type ClientEvent =
   | { type: "features"; features: import("./features.ts").Features }
   /** Apple mod settings, a Mac's permissions or the iPhone list changed: refetch GET /api/apple */
   | { type: "apple_changed" }
+  /** a live voice call ended by itself (sent only to whoever is on it) */
+  | { type: "voice_closed"; callId: string; error: string | null }
   /** the session list changed (sessions.ts); not sent to guests */
   | import("./sessions.ts").SessionEvent;
 

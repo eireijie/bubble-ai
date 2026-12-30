@@ -44,6 +44,16 @@ export class ChatPlacements {
     return nodeId === agent.nodeId ? agent : { ...agent, nodeId };
   }
 
+  /**
+   * The name of the computer a run goes to, when Bubble AI there is from before 0.1.24 (it doesn't say who has full access
+   * there): its agents don't have the tools that came with that. Null for one that hasn't said anything yet.
+   */
+  outdated(agent: Pick<Agent, "id" | "nodeId" | "workspaceId">, run: RunLike): string | null {
+    const nodeId = this.nodeFor(agent, run);
+    const caps = nodeId ? this.hub.store.nodeCapabilities(nodeId) : null;
+    return caps && !caps.fullAccessAgents ? this.hub.store.node(nodeId!)!.name : null;
+  }
+
   /** Agents with a chat moved onto this device, as that device should see them (running there). */
   agentsPlacedOn(nodeId: string): Agent[] {
     const ids = this.hub.store.db.prepare("SELECT DISTINCT agent_id FROM chat_placements WHERE node_id = ?").all(nodeId) as { agent_id: string }[];
@@ -66,6 +76,11 @@ export class ChatPlacements {
     this.hub.store.db.prepare("UPDATE chat_placements SET handoff_pending = 0 WHERE agent_id = ? AND channel_id = ?").run(run.agentId, run.channelId);
     const to = this.hub.store.node(r.node_id)?.name ?? "this device";
     return { ...out, handoff: `This chat just moved to ${to}${r.moved_from ? ` from ${r.moved_from}` : ""} (the person said yes), so this is a fresh session here. What happened in it so far:\n${r.handoff}` };
+  }
+
+  /** Does this chat with it run somewhere other than its own device? */
+  moved(agentId: string, channelId: string): boolean {
+    return !!this.row(agentId, channelId);
   }
 
   /** The agent asks to move the chat it's answering in to `device`: a card for the device's owner. */

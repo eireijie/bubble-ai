@@ -1423,9 +1423,9 @@ describe("connector prerequisites", () => {
   it("warns when an agent's device doesn't have the command a connector needs", async () => {
     node.send({ type: "capabilities", capabilities: { platform: "darwin", arch: "arm64", screen: { ok: false, detail: "" }, vm: { ok: false, detail: "" }, commands: { uvx: false, npx: true } } });
     await waitFor(async () => (await api<any[]>("GET", "/api/nodes")).data.find((n) => n.id === atlas.nodeId && n.capabilities?.commands?.npx === true));
-    const git = (await api("POST", "/api/connectors", { kind: "mcp-stdio", name: "Git", command: "uvx", args: ["mcp-server-git"], agentIds: [nova.id] })).data;
+    const git = (await api("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: "Git", command: "uvx", args: ["mcp-server-git"], agentIds: [nova.id] })).data;
     expect(git.warnings).toEqual([`@nova's device test-node doesn't have "uvx", so Git won't start there until it's installed.`]);
-    const fetchServer = (await api("POST", "/api/connectors", { kind: "mcp-stdio", name: "Fetch", command: "npx", args: ["-y", "fetch-mcp"], agentIds: [nova.id] })).data;
+    const fetchServer = (await api("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: "Fetch", command: "npx", args: ["-y", "fetch-mcp"], agentIds: [nova.id] })).data;
     expect(fetchServer.warnings).toEqual([]);
     expect((await api("DELETE", `/api/connectors/${git.id}/agents/${nova.id}`)).data.warnings).toEqual([]);
   });

@@ -69,13 +69,17 @@ export default defineConfig({
   build: {
     target: "es2022",
     rollupOptions: {
+      // phone-voice.html: Bubble's voice for the iPhone app (src/voice/phoneVoice.ts)
+      input: [path.resolve(import.meta.dirname, "index.html"), path.resolve(import.meta.dirname, "phone-voice.html")],
       output: {
         // React changes far less often than Bubble AI does: in a file of its own, a browser that has it keeps it across updates
         manualChunks: (id) => (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id) ? "react" : undefined),
       },
     },
   },
-  optimizeDeps: { esbuildOptions: { target: "es2022" } },
+  // its worker and WebAssembly are found from its own files
+  optimizeDeps: { exclude: ["phonon-tts"], esbuildOptions: { target: "es2022" } },
+  worker: { format: "es" },
   server: {
     port: 5173,
     proxy: { "/api": hub, "^/m/[A-Za-z0-9_-]+$": hub, "/ws": { target: hub.replace(/^http/, "ws"), ws: true } },

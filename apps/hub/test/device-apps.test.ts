@@ -175,7 +175,7 @@ describe("apps across devices", () => {
   });
 
   it("puts an app on one device, and the device says what tools it has", async () => {
-    notes = (await api("POST", "/api/connectors", { kind: "mcp-stdio", name: "Apple Notes", command: "npx", args: ["-y", "apple-notes-mcp"], nodeId: mac.id, agentIds: [onPc.id, onMac.id] })).data;
+    notes = (await api("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: "Apple Notes", command: "npx", args: ["-y", "apple-notes-mcp"], nodeId: mac.id, agentIds: [onPc.id, onMac.id] })).data;
     expect(notes.nodeId).toBe(mac.id);
     await hub.deviceApps.refresh(notes.id);
     const list = asked.filter((a) => a.msg.op === "list");
@@ -245,7 +245,7 @@ describe("apps across devices", () => {
     const leesPc = (await api("POST", "/api/nodes", { name: "Lee's PC" }, lee.token)).data.node;
     online.add(leesPc.id);
     // only the device's owner (or a shared device) can be an app's home
-    const no = await api("POST", "/api/connectors", { kind: "mcp-stdio", name: "Lee files", command: "npx", nodeId: leesPc.id });
+    const no = await api("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: "Lee files", command: "npx", nodeId: leesPc.id });
     expect(no.status).toBe(403);
     expect(no.data.error).toMatch(/Lee's own device/);
     // an agent on Lee's PC doesn't get to use Sam's Mac
@@ -268,7 +268,7 @@ describe("apps across devices", () => {
   });
 
   it("moves an app off the device, and agents everywhere start it themselves again", async () => {
-    await api("PATCH", `/api/connectors/${notes.id}`, { nodeId: null });
+    await api("PATCH", `/api/connectors/${notes.id}`, { nodeId: null, ownPassword: "password123" });
     expect(hub.connectors.specsFor(onPc.id).map((s) => s.name)).toContain("apple-notes");
     expect(hub.deviceApps.forAgent(hub.store.agent(onPc.id)!)).toEqual([]);
   });

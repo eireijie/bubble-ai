@@ -163,6 +163,17 @@ describe("switching an agent's computer", () => {
     expect((await files.json()).error).toContain("only use it for things Me asked for");
   });
 
+  it("says why one set to its person's own screen before 0.1.24 can't use it, until it's allowed the files there", async () => {
+    const online = vi.spyOn(hub, "isNodeOnline").mockReturnValue(true);
+    const old = hub.store.createAgent({ workspaceId: ws, handle: "olga", name: "Olga", harness: "codex", nodeId: laptop });
+    hub.store.updateAgent(old.id, { computerId: hub.store.agent(ada.id)!.computerId, settings: { createdBy: ownerId } });
+    const now = async () => (await owner.request("GET", `/api/agents/${old.id}/computer`)).current;
+    expect(await now()).toMatchObject({ kind: "device", nodeId: laptop, status: "blocked", accessible: false, why: "Agents don't use a person's own screen any more. Pick another computer for @olga, or let it use the files on Laptop." });
+    // the same pick again allows it the files, asking first
+    expect((await owner.request("PUT", `/api/agents/${old.id}/computer`, { kind: "device", nodeId: laptop })).current).toMatchObject({ kind: "device", status: "ready", accessible: true, why: null });
+    online.mockRestore();
+  });
+
   it("needs the agent's grant for someone else's device", async () => {
     const res = await send(ownerToken, "PUT", `/api/agents/${ada.id}/computer`, { kind: "device", nodeId: memberMac });
     expect(res.status).toBe(403);

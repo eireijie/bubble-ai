@@ -1,9 +1,9 @@
-import { Activity, BookOpen, Brain, Folder, LifeBuoy, ListChecks, ListTodo, Monitor, Settings, SlidersHorizontal, SquareTerminal, Store, type LucideIcon, LayoutTemplate } from "lucide-react";
+import { Activity, Bell, BookOpen, Brain, Folder, LifeBuoy, ListChecks, ListTodo, Monitor, Settings, SlidersHorizontal, SquareTerminal, Store, type LucideIcon, LayoutTemplate } from "lucide-react";
 import { BubbleIcon } from "./icons.tsx";
 import { FEATURE_INFO, FEATURE_KEYS, type FeatureKey } from "@bubble-ai/core";
 import type { Route, SettingsPage } from "../router.ts";
 import { useStore } from "../store.ts";
-import { FIVE, FIVE_LABEL, FIVE_OLD_LABEL, FIVE_ROUTE, ROWS, rowTarget, type Five } from "../views/settings/map.ts";
+import { FIVE, FIVE_LABEL, FIVE_OLD_LABEL, FIVE_ROUTE, ROWS, inDesktopApp, rowTarget, type Five } from "../views/settings/map.ts";
 
 /**
  * What search (⌘K) can find besides agents, teams, messages and notes: every place in the app,
@@ -22,6 +22,8 @@ export interface Place {
   label: string;
   /** other words that find it ("password" finds Security) */
   words: string;
+  /** a name it had, or people use for it: it ranks like the label ("memory" is the Vault) */
+  aka?: string;
   icon: LucideIcon;
   to: Route;
   /** where it lives, shown on the right ("Settings") */
@@ -29,10 +31,12 @@ export interface Place {
   noGuests?: boolean;
   /** only while this Marketplace item is added */
   feature?: FeatureKey;
+  /** only in the desktop app: this computer's own switches */
+  desktop?: boolean;
 }
 
 /** A place in Settings: one of its five pages (by the route that opens it), or one row. */
-const settings = (to: { page: SettingsPage; item?: string }, label: string, words: string, more: Pick<Place, "noGuests" | "feature"> = {}): Place => ({ key: `settings:${to.page}${to.item ? `/${to.item}` : ""}`, label, words, icon: SlidersHorizontal, to: { view: "settings", ...to }, where: "Settings", ...more });
+const settings = (to: { page: SettingsPage; item?: string }, label: string, words: string, more: Pick<Place, "noGuests" | "feature" | "desktop"> = {}): Place => ({ key: `settings:${to.page}${to.item ? `/${to.item}` : ""}`, label, words, icon: SlidersHorizontal, to: { view: "settings", ...to }, where: "Settings", ...more });
 
 const PAGE_WORDS: Record<Five, string> = { you: "profile account me preferences look notifications", agents: "agent settings permissions defaults passwords", computers: "devices settings phone", privacy: "security data memory backup", about: "version updates", learn: "tour show me around guide getting started finish setup" };
 
@@ -41,7 +45,7 @@ const SETTINGS_PLACES: Place[] = [
   // a page is also found by what it was called before (FIVE_OLD_LABEL)
   ...FIVE.map((p) => settings({ page: FIVE_ROUTE[p] }, FIVE_LABEL[p], [PAGE_WORDS[p], FIVE_OLD_LABEL[p]].filter(Boolean).join(" "), { noGuests: p === "agents" || p === "computers" })),
   // a row that is a screen of its own (Passwords) is found under Settings and opens that screen
-  ...ROWS.map((r) => ({ ...settings(rowTarget(r), r.label, r.words, { noGuests: r.noGuests, feature: r.feature }), ...(r.opens ? { to: { view: r.opens, itemId: null } as Route } : {}) })),
+  ...ROWS.map((r) => ({ ...settings(rowTarget(r), r.label, r.words, { noGuests: r.noGuests, feature: r.feature, desktop: r.desktop }), ...(r.opens ? { to: { view: r.opens, itemId: null } as Route } : {}), ...(r.away === "explore" ? { where: undefined } : {}) })),
 ];
 
 /** Each Marketplace item that was a mod (Apple, Storage, Tasks board…), by its name and words: its page in the Marketplace. Code has its own place. */
@@ -49,10 +53,11 @@ const ITEM_PLACES: Place[] = FEATURE_KEYS.filter((k) => k !== "code").map((k) =>
 
 /** In the order they show. Settings' pages and rows carry the names Settings gives them. */
 export const PLACES: Place[] = [
-  { key: "computers", label: "Computers", words: "screens screen vm devices machines desktop watch take over", icon: Monitor, to: { view: "computers", computerId: null }, noGuests: true },
+  { key: "computers", label: "Computers", words: "screens screen vm devices machines desktop watch take over control", icon: Monitor, to: { view: "computers", computerId: null }, noGuests: true },
   { key: "add", label: "Marketplace", words: "connect apps and skills store shop connectors connected integrations install gmail slack mcp", icon: Store, to: { view: "marketplace" } },
-  { key: "memory", label: "Memory", words: "notes vault knows remember knowledge", icon: BookOpen, to: { view: "vault", path: null } },
+  { key: "memory", label: "Vault", aka: "Memory", words: "notes vault knows remember knowledge", icon: BookOpen, to: { view: "vault", path: null } },
   { key: "files", label: "Files", words: "documents docs folder pdf upload drive shared", icon: Folder, to: { view: "files", path: null } },
+  { key: "needs", label: "Needs you", words: "inbox approvals waiting your turn dashboard", icon: Bell, to: { view: "dashboard" }, noGuests: true },
   { key: "working", label: "Working now", words: "running sessions stop busy active helpers subagents", icon: Activity, to: { view: "working" }, noGuests: true },
   { key: "tasks", label: "Tasks", words: "work board todo to do", icon: ListTodo, to: { view: "tasks" }, noGuests: true },
   { key: "code", label: "Code", words: "terminal terminals shell coding", icon: SquareTerminal, to: { view: "code" }, feature: "code", noGuests: true },
@@ -62,7 +67,7 @@ export const PLACES: Place[] = [
   { key: "templates", label: "Agent templates", words: "new agent start from template assistant coding research business", icon: LayoutTemplate, to: { view: "marketplace", section: "agents" }, noGuests: true },
   { key: "about", label: "About you", words: "profile what agents remember me", icon: Brain, to: { view: "about" } },
   { key: "setup", label: "Setup", words: "finish checklist get started turned on undo welcome", icon: ListChecks, to: { view: "here" }, noGuests: true },
-  { key: "settings", label: "Profile", words: "settings preferences options account you me places", icon: Settings, to: { view: "settings" } },
+  { key: "settings", label: "Settings", aka: "Profile", words: "preferences options account you me", icon: Settings, to: { view: "settings" } },
   ...SETTINGS_PLACES,
 ];
 
@@ -87,9 +92,9 @@ export function wordMatch(typed: string, label: string, words = ""): 0 | 1 | 2 |
 }
 
 /** The rows that match, best first; rows that match equally keep their order. */
-export function findByWords<T extends { label: string; words?: string }>(typed: string, rows: T[]): T[] {
+export function findByWords<T extends { label: string; words?: string; aka?: string }>(typed: string, rows: T[]): T[] {
   return rows
-    .map((row, i) => ({ row, i, score: wordMatch(typed, row.label, row.words) }))
+    .map((row, i) => ({ row, i, score: Math.max(wordMatch(typed, row.label, row.words), row.aka ? wordMatch(typed, row.aka) : 0) }))
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score || a.i - b.i)
     .map((x) => x.row);
@@ -97,5 +102,5 @@ export function findByWords<T extends { label: string; words?: string }>(typed: 
 
 /** The places this person can open: guests and items not added leave some out. */
 export function placesFor(guest: boolean, features: Partial<Record<FeatureKey, boolean>>): Place[] {
-  return PLACES.filter((p) => !(guest && p.noGuests) && (!p.feature || !!features[p.feature]));
+  return PLACES.filter((p) => !(guest && p.noGuests) && (!p.feature || !!features[p.feature]) && (!p.desktop || inDesktopApp()));
 }

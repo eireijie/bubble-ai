@@ -243,7 +243,7 @@ export function helperChecklist(agents: AgentLike[], devices: DeviceInfo[] | nul
       id: "online",
       status: "bad",
       label: `${device.name} is on and connected`,
-      fix: device.paused ? `${device.name} is paused. Resume Bubble AI on it.` : `Turn on ${device.name} and make sure Bubble AI is running there.`,
+      fix: device.paused ? `${device.name} is off for agents. Turn it back on in Bubble AI on it.` : `Turn on ${device.name} and make sure Bubble AI is running there.`,
       to: { view: "computers", computerId: null },
     });
     out.push(unknown("harness", "Its AI is installed there"));

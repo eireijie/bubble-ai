@@ -4,13 +4,25 @@ import { harnessInfo, type Agent, type DeviceCapabilities, type DeviceRole } fro
 import { useStore, type ComputerInfo } from "../store.ts";
 import type { DeviceInfo } from "../devices.ts";
 import { href } from "../router.ts";
+import { decodeOrRaw } from "../decode.ts";
 
 export type Tone = "neutral" | "ok" | "warn" | "bad" | "info";
+
+/**
+ * Do your keys and clicks reach this screen: `agentId`'s own on the shared computer, or with none named
+ * the shared one? The whole computer has every screen, unless you took it only to sign an app in. The
+ * server drops what you do on any other.
+ */
+export function inControl(c: Pick<ComputerInfo, "controller" | "screens">, meId: string | undefined, agentId?: string | null): boolean {
+  const has = c.controller;
+  if (!meId || has?.id !== meId) return false;
+  return !c.screens || (has.screen ? has.screen === agentId : !agentId || !has.signin);
+}
 
 /** How a computer is doing, in a word or two, for cards and headers. */
 export function computerState(c: ComputerInfo, meId: string | undefined, agents: Agent[], memberName: (id: string) => string): { label: string; tone: Tone; working: boolean } {
   if (!c.online) return { label: c.arriving ? "Connecting" : "Offline", tone: "neutral", working: false };
-  if (c.paused) return { label: "Paused at the device", tone: "neutral", working: false };
+  if (c.paused) return { label: "Off for agents", tone: "neutral", working: false };
   if (c.status === "starting") return { label: c.statusText || "Starting…", tone: "info", working: false };
   if (c.status === "error") return { label: c.kind === "device" ? "Problem" : "Couldn't start", tone: "bad", working: false };
   if (c.controller) return { label: c.controller.id === meId ? "You're in control" : `${memberName(c.controller.id)} is in control`, tone: "warn", working: false };
@@ -113,11 +125,10 @@ export function computerTiles(devices: DeviceInfo[], computers: ComputerInfo[], 
  * agent's own screen on the shared computer #/computers/<id>/watch/<agentId>.
  */
 export const watchHref = (computerId: string, agentId?: string | null) => `${href({ view: "computers", computerId })}/watch${agentId ? `/${encodeURIComponent(agentId)}` : ""}`;
-export const isWatchHash = (hash: string) => /^#\/computers\/[^/]+\/watch(\/[^/]+)?\/?$/.test(hash);
 /** The agent whose own screen a live-view address is for, if any. */
 export const watchedAgent = (hash: string): string | null => {
   const m = hash.match(/^#\/computers\/[^/]+\/watch\/([^/?]+)/);
-  return m ? decodeURIComponent(m[1]) : null;
+  return m ? decodeOrRaw(m[1]) : null;
 };
 
 /**
@@ -132,7 +143,7 @@ export function tileStatus(t: Pick<ComputerTile, "kind" | "device" | "computer">
   if (d?.update?.state === "updating" || d?.update?.state === "restarting") return is("Updating", "info");
   if (d?.update?.state === "failed") return is("Update failed", "bad");
   if (d ? !d.online : !c?.online) return is((d ?? c)?.arriving ? "Connecting" : "Offline");
-  if (d?.paused || c?.paused) return is("Paused");
+  if (d?.paused || c?.paused) return is("Off for agents");
   if (c?.help) return is(`${agents.find((a) => a.id === c.help!.agentId)?.name ?? "An agent"} needs you`, "warn");
   if (c) {
     const state = computerState(c, meId, agents, memberName);
@@ -153,8 +164,8 @@ export function tileStatus(t: Pick<ComputerTile, "kind" | "device" | "computer">
   return is("Ready", "ok");
 }
 
-/** A device's own screen that's turned off at the device: only someone there can turn it on. */
-export const screenOffText = (name: string) => `${name}'s screen is off. Turn it on at ${name}: Let Me Use This Screen, in the Bubble AI menu.`;
+/** A person's own screen: agents can't use it from somewhere else, and there is no switch for it. */
+export const screenOffText = (name: string) => `${name}'s own screen stays private. Agents use its files, or a computer of their own.`;
 
 /**
  * Why Watch can't show a computer's screen right now, and whether Start fixes that; null when it

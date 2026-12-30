@@ -156,7 +156,9 @@ describe("a new agent speaks first", () => {
     expect(prompt).toContain("- What they want: Manage ads and social posts");
     expect(hub.store.agent(id)!.settings.role).toBe("Business manager");
 
-    await answer(id, "Google Ads and Instagram");
+    // its new role reaches it once, with the next message, and stays in the chat from there
+    prompt = await answer(id, "Google Ads and Instagram");
+    expect(prompt).toContain("You are the workspace's Business manager.");
     const s = setupOf(id);
     expect(s).toMatchObject({ done: true, accounts: ["Google Ads", "Instagram"], replies: ["Ads", "Both", "Yes", "Google Ads and Instagram"] });
     expect(said(id).at(-1)!.body).toBe("Thanks. I can draft this week's posts now.");
@@ -175,7 +177,7 @@ describe("a new agent speaks first", () => {
     expect(prompt).not.toContain("## Getting to know");
     expect(prompt).toContain("## What Me told you when you met");
     expect(prompt).toContain("- Ask first: Never post without asking");
-    expect(prompt).toContain("You are the workspace's Business manager.");
+    expect(prompt).not.toContain("You are the workspace's Business manager.");
     // and the tool says so if it's called again
     const { token } = await owner.request<{ token: string }>("POST", `/api/agents/${id}/token`);
     await expect(new WispClient({ url, token }).setupStep({ step: "style", summary: "x" })).rejects.toThrow(/already over/);

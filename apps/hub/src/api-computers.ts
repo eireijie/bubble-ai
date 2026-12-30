@@ -1,14 +1,16 @@
 import { bearer, sha } from "./auth.ts";
-import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
+import { HOST_CONTROL_REMOVED, pageAddress } from "@bubble-ai/core";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { ComputerAction, DEVICE_HARNESS, FileName, MAX_TRANSFER_BYTES, HARNESS_IDS, SCREEN_OFF_HOW, loopbackHost, parseCron, runsInVm, soulPath, soulTemplate, type Agent, type Computer, type Routine, type DiscoveredAgent, type FileData, type FolderListing, type RecordedStep } from "@bubble-ai/core";
+import { ComputerAction, DEVICE_HARNESS, FileName, MAX_TRANSFER_BYTES, HARNESS_IDS, SCREEN_OFF_HOW, loopbackHost, parseCron, runsInVm, soulPath, soulTemplate, type Agent, type Computer, type Routine, type DiscoveredAgent, type FileData, type FolderListing, type RecordedStep, ComputerMarkRequest } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
 import { ComputerError } from "./computers.ts";
 import { decideModsApproval } from "./api-background.ts";
 import { ProposalError, installProposal } from "./mod-build.ts";
 import { OrgoClient, OrgoError } from "./orgo.ts";
-import { TeachRefused, routineSlug } from "./routines.ts";
+import { routineSlug } from "./routines.ts";
+import { TaughtError } from "./taught-plan.ts";
+import { fromOldRecorder } from "./taught-record.ts";
 import type { Hub } from "./hub.ts";
 import type { FileRecord } from "./store.ts";
 import { sessionName } from "./terminals.ts";
@@ -33,10 +35,42 @@ interface Helpers {
   deviceOwnerOf(agent: NonNullable<ReturnType<Hub["store"]["agent"]>>): string | null;
 }
 
+/**
+ * A routine's steps (a taught task's too) run on the agent's device, so an agent on someone's own
+ * device takes them only from that person. Sends a 403 otherwise.
+ */
+export function mayGiveRoutines(hub: Hub, deviceOwnerOf: Helpers["deviceOwnerOf"], c: Caller, agentId: string, reply: FastifyReply): boolean {
+  const why = whyNoRoutines(hub, deviceOwnerOf, c, agentId);
+  if (why) reply.code(403).send({ error: why });
+  return !why;
+}
+/** The same, as words, for whoever asks before trying. */
+export function whyNoRoutines(hub: Hub, deviceOwnerOf: Helpers["deviceOwnerOf"], c: Caller, agentId: string): string | null {
+  const agent = hub.store.agent(agentId);
+  const owner = agent && deviceOwnerOf(agent);
+  return !owner || owner === c.actor.id ? null : `@${agent.handle} runs directly on someone's device; only they can change its routines`;
+}
+
+/**
+ * Whether a routine is this caller's to see and change: the agent's own, or it runs in a chat they can open (with none
+ * of its own: the one between its agent and the person it works for). Also asked for a taught task's schedule and for sharing an agent.
+ */
+export function maySeeRoutine(hub: Hub, channelVisible: Helpers["channelVisible"], c: Caller, r: Routine): boolean {
+  if (c.actor.kind === "agent") return r.agentId === c.actor.id;
+  if (r.channelId && hub.store.channel(r.channelId)) return !!channelVisible(c, r.channelId);
+  return c.viewer.role === "owner" || hub.routines.personFor(r) === c.actor.id;
+}
+
+/** A picture this person uploaded themselves: nobody hands an agent someone else's file this way. */
+export function ownPicture(store: Hub["store"], c: Caller, fileId: string): boolean {
+  const f = store.file(fileId);
+  return !!f && f.workspaceId === c.workspaceId && f.uploaderKind === "user" && f.uploaderId === c.actor.id && f.mime.startsWith("image/");
+}
+
 const NAME = z.string().trim().min(1).max(80);
 /** A screen's code, passed straight to its device to check; Bubble AI never keeps it. */
 const SCREEN_CODE = z.string().min(1).max(200);
-const TIMEZONE = z.string().max(64).refine((tz) => {
+export const TIMEZONE = z.string().max(64).refine((tz) => {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: tz });
     return true;
@@ -44,7 +78,7 @@ const TIMEZONE = z.string().max(64).refine((tz) => {
     return false;
   }
 }, "unknown time zone");
-const SCHEDULE = z
+export const SCHEDULE = z
   .string()
   .max(120)
   .refine((s) => {
@@ -66,8 +100,23 @@ const STEP = z.object({
   keys: z.string().max(100).optional(),
   direction: z.enum(["up", "down", "left", "right"]).optional(),
   imageFileId: z.string().max(100).optional(),
+  /** type: it went in a password, code or card box */
+  secret: z.boolean().optional(),
   element: z
-    .object({ url: z.string().max(2000), title: z.string().max(300).optional(), role: z.string().max(40), name: z.string().max(200), selector: z.string().max(300).optional() })
+    .object({
+      url: z.string().max(2000),
+      title: z.string().max(300).optional(),
+      role: z.string().max(40),
+      name: z.string().max(200),
+      selector: z.string().max(300).optional(),
+      secret: z.boolean().optional(),
+      // what newer devices say about it, cut rather than refused; what's in a box (`value`) is dropped here and never kept
+      rect: z.unknown(),
+      value: z.unknown(),
+      path: z.array(z.string()).transform((p) => p.slice(0, 40).map((s) => s.slice(0, 300))).optional().catch(undefined),
+      can: z.unknown(),
+    })
+    .transform(({ value: _value, rect: _rect, can: _can, ...e }) => e)
     .optional(),
 });
 
@@ -84,6 +133,10 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   const fail = (reply: FastifyReply, err: unknown) => {
     if (err instanceof ComputerError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof OrgoError) return reply.code(err.status === 401 || err.status === 403 ? 400 : 502).send({ error: err.message });
+    throw err;
+  };
+  const taughtFail = (reply: FastifyReply, err: unknown) => {
+    if (err instanceof TaughtError) return reply.code(err.status).send({ error: err.message });
     throw err;
   };
 
@@ -246,13 +299,15 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     const comp = own(c, (req.params as { id: string }).id);
     if (!comp) return reply.code(404).send({ error: "computer not found" });
-    const body = parse(z.object({ take: z.boolean(), note: z.string().max(2000).optional(), agent: z.string().max(100).optional() }), req.body, reply);
+    const body = parse(z.object({ take: z.boolean(), note: z.string().max(2000).optional(), agent: z.string().max(100).optional(), still: z.boolean().optional(), left: z.boolean().optional() }), req.body, reply);
     if (!body) return;
     // the shared computer: that agent's own screen is the one taken
     const agent = screenAgent(comp, body.agent);
     if (agent === null) return reply.code(404).send({ error: "that agent doesn't use this computer" });
     try {
-      if (body.take) computers.take(comp, c.actor.id, agent && computers.ownScreens(comp) ? agent : undefined);
+      if (body.take) computers.take(comp, c.actor.id, agent && computers.ownScreens(comp) ? agent : undefined, { still: body.still });
+      // leaving its page in one window keeps it while they have it open in another
+      else if (body.left) computers.leave(comp, c.actor.id, body.note);
       else computers.release(comp, c.actor.id, body.note);
       return computers.view(store.computer(comp.id)!);
     } catch (err) {
@@ -278,7 +333,10 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     try {
       const maxAge = Math.min(60_000, Math.max(1000, Number(q.maxAge) || 5000));
       const f = agent ? await computers.latestOf(comp, agent, maxAge) : await computers.latest(comp, maxAge);
-      reply.header("content-type", "image/jpeg").header("cache-control", "no-store").header("x-frame-width", String(f.width)).header("x-frame-height", String(f.height));
+      computers.watched(comp.id, c.actor.id);
+      reply.header("content-type", "image/jpeg").header("cache-control", "no-store").header("x-frame-width", String(f.width)).header("x-frame-height", String(f.height)).header("x-frame-age", String(Date.now() - f.at));
+      const at = f.page ? pageAddress(f.page.url) : null;
+      if (at) reply.header("x-page-url", encodeURIComponent(at));
       return reply.send(Buffer.from(f.image, "base64"));
     } catch (err) {
       return fail(reply, err);
@@ -330,6 +388,39 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     try {
       const session = sessionName(body.session);
       return { session, url: `/ws/terminals/${comp.id}?ticket=${hub.terminals.ticket(comp, c.actor.id, session, body.code, undefined, body.launch, body.launch ? hub.terminalCredential(comp, c.actor.id, body.launch) : null, sha(bearer(req.headers.authorization)!))}` };
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  /** What an agent has drawn on this screen, for a view that has just opened. */
+  app.get("/api/computers/:id/marks", async (req, reply) => {
+    const c = need(req, reply, { member: true });
+    if (!c) return;
+    const comp = own(c, (req.params as { id: string }).id);
+    if (!comp) return reply.code(404).send({ error: "computer not found" });
+    const agent = screenAgent(comp, (req.query as { agent?: string }).agent);
+    if (agent === null) return reply.code(404).send({ error: "that agent doesn't use this computer" });
+    try {
+      return { marks: computers.drawn(comp, c.actor.id, agent) };
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  /** Take marks down: the page saw what's under them change (`marks`: those), or its person cleared them all. */
+  app.post("/api/computers/:id/marks/clear", async (req, reply) => {
+    const c = need(req, reply, { member: true });
+    if (!c) return;
+    const comp = own(c, (req.params as { id: string }).id);
+    if (!comp) return reply.code(404).send({ error: "computer not found" });
+    const body = parse(z.object({ set: z.string().max(100), marks: z.array(z.string().max(20)).min(1).max(8).optional(), agent: z.string().max(100).optional() }), req.body, reply);
+    if (!body) return;
+    const agent = screenAgent(comp, body.agent);
+    if (agent === null) return reply.code(404).send({ error: "that agent doesn't use this computer" });
+    try {
+      computers.clearDrawn(comp, c.actor.id, body.set, body.marks, agent);
+      return { ok: true };
     } catch (err) {
       return fail(reply, err);
     }
@@ -489,7 +580,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!comp || comp.kind !== "vm") return reply.code(400).send({ error: "it needs a VM to sign in on" });
     try {
       await computers.act(comp, { action: "signin", harness: agent.harness }, { kind: "user", id: "system" }, { timeoutMs: 10 * 60_000 });
-      computers.take(comp, c.actor.id);
+      computers.take(comp, c.actor.id, undefined, { signin: true });
       return { computerId: comp.id };
     } catch (err) {
       return fail(reply, err);
@@ -531,8 +622,8 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (action.action === "open") delete action.viaHost;
     // a command's Vault values come from vault_run, never from the agent itself
     if (action.action === "run") delete action.secretEnv;
-    if (["destroy", "stop", "signin", "fill_login"].includes(action.action))
-      return reply.code(403).send({ error: action.action === "signin" ? "people sign harnesses in; use computer_ask_human" : action.action === "fill_login" ? "use login_fill: Bubble AI fills logins from the password manager" : "only people can stop or remove a computer" });
+    if (["destroy", "stop", "signin", "fill_login", "focused", "inspect"].includes(action.action))
+      return reply.code(403).send({ error: action.action === "signin" ? "people sign harnesses in; use computer_ask_human" : action.action === "fill_login" ? "use login_fill: Bubble AI fills logins from the password manager" : action.action === "focused" ? "which box has focus is only for recording what a person does" : action.action === "inspect" ? "that's for a person pointing at things; take a screenshot, or use your browser tools" : "only people can stop or remove a computer" });
     const extra = parse(z.object({ on: z.string().trim().min(1).max(100).optional(), why: z.string().max(2000).optional() }), { on: (req.body as { on?: unknown })?.on, why: (req.body as { why?: unknown })?.why }, reply);
     if (!extra) return;
     try {
@@ -558,6 +649,46 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     } catch (err) {
       return fail(reply, err);
     }
+  });
+
+  /** Draw on its own computer's screen, for the people watching it. */
+  app.post("/api/computers/mine/marks", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    if (c.actor.kind !== "agent") return reply.code(403).send({ error: "agents only" });
+    const comp = myComputer(c, reply);
+    if (!comp) return;
+    const body = parse(ComputerMarkRequest, req.body, reply);
+    if (!body) return;
+    try {
+      computers.draw(comp, c.actor.id, hub.runFor(c.actor.id, req.headers["x-wisp-run"])?.id ?? null, body);
+      return { ok: true };
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  /**
+   * May this agent act on its computer now? Its browser tools run inside the VM, where Bubble AI doesn't
+   * see each click, so they ask first (browser-proxy.ts): refused while a person has its screen, in the
+   * same words as its other computer tools. `ending`: they're only stopping, and would close its tab.
+   */
+  app.get("/api/computers/mine/free", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    if (c.actor.kind !== "agent") return reply.code(403).send({ error: "agents only" });
+    const comp = myComputer(c, reply);
+    if (!comp) return;
+    const q = req.query as { acting?: string; ending?: string };
+    try {
+      if (q.ending === "1") return { ok: true, ...computers.leaving(comp, c.actor.id) };
+      computers.checkFree(comp, c.actor.id);
+    } catch (err) {
+      return fail(reply, err);
+    }
+    // it's working on it again, so a hand it asked for isn't needed any more
+    computers.dropHelp(comp.id, c.actor.id);
+    return { ok: true, ...computers.browsing(comp, c.actor.id, q.acting === "1") };
   });
 
   /** The person's own computers this agent may use, and how (Use my computers). */
@@ -640,6 +771,39 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     return approval;
   });
 
+  /** An agent asks for full access to the computer it runs on. */
+  app.post("/api/full-access", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    if (c.actor.kind !== "agent") return reply.code(403).send({ error: "agents ask for full access; people give it, at the computer" });
+    const body = parse(z.object({ say: z.string().trim().min(1).max(600), task: z.string().trim().min(1).max(120) }), req.body, reply);
+    if (!body) return;
+    try {
+      return { text: hub.fullAccess.ask(store.agent(c.actor.id)!, body.say, body.task, hub.requester(c.actor)) };
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  /** What one agent may do on a device: its owner's call. Full access is only taken back here, never given. */
+  app.put("/api/nodes/:id/levels/:agentId", async (req, reply) => {
+    const c = need(req, reply, { member: true });
+    if (!c) return;
+    const p = req.params as { id: string; agentId: string };
+    const node = store.node(p.id);
+    const agent = store.agent(p.agentId);
+    if (!node || node.workspaceId !== c.workspaceId || !agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "not found" });
+    if (node.ownerId !== c.actor.id) return reply.code(403).send({ error: `Only ${node.ownerId ? (store.user(node.ownerId)?.name ?? "its owner") : "its owner"} decides what agents may do on ${node.name}` });
+    const body = parse(z.object({ level: z.enum(["none", "read-only", "edit", "full"]) }), req.body, reply);
+    if (!body) return;
+    try {
+      hub.fullAccess.set(agent, node.id, body.level);
+    } catch (err) {
+      return fail(reply, err);
+    }
+    return hub.fullAccess.level(store.agent(agent.id)!, node.id);
+  });
+
   /** An approval is part of the conversation it was asked in: only people who can see that see it. */
   const canSeeApproval = (c: Caller, a: { workspaceId: string; channelId: string }) => a.workspaceId === c.workspaceId && !!channelVisible(c, a.channelId);
 
@@ -697,6 +861,20 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${verdict}${note}`);
       return decided;
     }
+    if (a.fullAccess) {
+      // no is said anywhere; a yes only at that computer, which tells the hub itself (FullAccess.reported)
+      const ask = a.fullAccess;
+      if (c.actor.id !== ask.ownerId) return reply.code(403).send({ error: `Only ${store.user(ask.ownerId)?.name ?? "its owner"} decides about ${ask.deviceName}` });
+      let r: ReturnType<typeof hub.fullAccess.decide>;
+      try {
+        r = hub.fullAccess.decide(a, body.approve, body.note);
+      } catch (err) {
+        return fail(reply, err);
+      }
+      hub.broadcast(c.workspaceId, { type: "approval", approval: r.decided }, hub.audience(a.channelId));
+      if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${r.verdict}${note}`);
+      return r.decided;
+    }
     if (a.move) {
       // running an agent on a device is its owner's call
       const ask = a.move;
@@ -705,6 +883,20 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
       hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
       const verdict = hub.placements.decide(a, body.approve);
+      if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${verdict}${note}`);
+      return decided;
+    }
+    if (a.taught) {
+      // turning a schedule on is for whoever showed the task or an owner, and only for an agent they may give work
+      if (body.approve && !mayGiveRoutines(hub, h.deviceOwnerOf, c, a.agentId, reply)) return;
+      let verdict: string;
+      try {
+        verdict = hub.taught.schedules.decide(a, body.approve, c.actor.id, c.viewer.role);
+      } catch (err) {
+        return taughtFail(reply, err);
+      }
+      const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
+      hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
       if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${verdict}${note}`);
       return decided;
     }
@@ -758,6 +950,13 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     }
     const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
     hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
+    if (a.report) {
+      // sending happens after answering, so the card doesn't wait on the internet
+      void hub.reports.decide(a, body.approve).then((verdict) => {
+        if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${verdict}${note}`);
+      });
+      return decided;
+    }
     if (a.flow) {
       // an ask-me step of a team's flow: the team moves on (or goes back with your note) instead of an agent being told
       hub.flows.askDecided(a, body.approve, body.note, c.actor.id);
@@ -772,12 +971,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
 
   // --- routines -------------------------------------------------------------------------------
 
-  /** Whether a routine is this caller's to see and change: the agent's own, or it runs in a chat they can open (with none of its own: the one between its agent and the person it works for). */
-  const seesRoutine = (c: Caller, r: Routine) => {
-    if (c.actor.kind === "agent") return r.agentId === c.actor.id;
-    if (r.channelId && store.channel(r.channelId)) return !!h.channelVisible(c, r.channelId);
-    return c.viewer.role === "owner" || hub.routines.personFor(r) === c.actor.id;
-  };
+  const seesRoutine = (c: Caller, r: Routine) => maySeeRoutine(hub, channelVisible, c, r);
   const routineFor = (c: Caller, routineId: string, reply: FastifyReply) => {
     const r = store.routine(routineId);
     if (!r || r.workspaceId !== c.workspaceId || !seesRoutine(c, r)) {
@@ -787,6 +981,9 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     return r;
   };
 
+  /** A routine as anyone here may see it. What fills in a taught task is on its own page, for the people who see that (taught.ts). */
+  const shownRoutine = <T extends { taughtInputs?: unknown }>({ taughtInputs: _theirs, ...r }: T) => r;
+
   app.get("/api/routines", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
@@ -795,17 +992,11 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       WHERE r.agent_id = ? AND ch.workspace_id = ? AND EXISTS
       (SELECT 1 FROM json_each(m.parts_json) part WHERE json_extract(part.value, '$.type') = 'routine' AND json_extract(part.value, '$.routineId') = ?)
       ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`);
-    return store.routines(c.workspaceId, agentId || undefined).filter((r) => seesRoutine(c, r)).map(r => ({ ...r, lastRunStatus: (latest.get(r.agentId, c.workspaceId, r.id) as {status:string} | undefined)?.status ?? null }));
+    return store.routines(c.workspaceId, agentId || undefined).filter((r) => seesRoutine(c, r)).map(r => ({ ...shownRoutine(r), lastRunStatus: (latest.get(r.agentId, c.workspaceId, r.id) as {status:string} | undefined)?.status ?? null }));
   });
 
-  /** A routine's steps run on the agent's device, so one on someone's own device only takes routines from them. Sends a 403 otherwise. */
-  const mayGiveRoutines = (c: Caller, agentId: string, reply: FastifyReply) => {
-    const agent = store.agent(agentId);
-    const owner = agent && h.deviceOwnerOf(agent);
-    if (!owner || owner === c.actor.id) return true;
-    reply.code(403).send({ error: `@${agent!.handle} runs directly on someone's device; only they can change its routines` });
-    return false;
-  };
+  const gives = (c: Caller, agentId: string, reply: FastifyReply) => mayGiveRoutines(hub, h.deviceOwnerOf, c, agentId, reply);
+  const schedules = hub.taught.schedules;
 
   /** People write a routine's steps themselves (or agents save what they learned: see /save). */
   app.post("/api/routines", async (req, reply) => {
@@ -815,11 +1006,21 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!body) return;
     const agent = store.agent(body.agentId);
     if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown agent" });
-    if (!mayGiveRoutines(c, agent.id, reply)) return;
+    if (!gives(c, agent.id, reply)) return;
     if (body.channelId && !h.channelVisible(c, body.channelId)) return reply.code(400).send({ error: "unknown channel" });
+    // one that does a taught task runs only a version a person looked over (taught-schedule.ts)
+    const task = schedules.named(agent.id, body.steps);
+    try {
+      if (task) schedules.refuseMine(task, body.schedule);
+    } catch (e) {
+      return taughtFail(reply, e);
+    }
     const notePath = `agents/${agent.id}/routines/${routineSlug(body.name)}-${Date.now().toString(36)}.md`;
     await hub.vault(c.workspaceId).write(notePath, body.steps.trim().startsWith("#") ? body.steps : `# ${body.name}\n\n${body.steps}\n`, h.commitAuthor(c), `Routine "${body.name}" for @${agent.handle}`);
-    const r = store.createRoutine({ workspaceId: c.workspaceId, agentId: agent.id, name: body.name, notePath, schedule: body.schedule, timezone: body.timezone, channelId: body.channelId, status: "ready", createdBy: c.actor });
+    const reviewed = !!task && schedules.reviewed(task);
+    const r = store.createRoutine({ workspaceId: c.workspaceId, agentId: agent.id, name: body.name, notePath, schedule: body.schedule, timezone: body.timezone, channelId: body.channelId, status: "ready", createdBy: c.actor, ...(task ? { taughtId: task.id, taughtVersion: reviewed ? task.version : null, enabled: !body.schedule || reviewed } : {}) });
+    if (task && body.schedule && !reviewed) schedules.ask(task, r, schedules.homeChat(task, r, { channelId: body.channelId ?? store.dmChannel(c.workspaceId, c.actor.id, agent.id).id, threadId: null }));
+    if (task) hub.taught.changed(task);
     hub.broadcast(c.workspaceId, { type: "routines_changed" });
     return r;
   });
@@ -827,22 +1028,43 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   app.patch("/api/routines/:id", async (req, reply) => {
     const c = need(req, reply, { member: true });
     if (!c) return;
-    const r = routineFor(c, (req.params as { id: string }).id, reply);
-    if (!r || !mayGiveRoutines(c, r.agentId, reply)) return;
+    const found = routineFor(c, (req.params as { id: string }).id, reply);
+    if (!found || !gives(c, found.agentId, reply)) return;
     const body = parse(z.object({ name: NAME, schedule: SCHEDULE.nullable(), timezone: TIMEZONE, channelId: z.string().nullable(), enabled: z.boolean() }).partial(), req.body, reply);
     if (!body) return;
     if (body.channelId && !h.channelVisible(c, body.channelId)) return reply.code(400).send({ error: "unknown channel" });
-    const updated = store.updateRoutine(r.id, body);
+    const task = await schedules.adopt(found);
+    const r = store.routine(found.id)!;
+    // nobody has looked it over: its schedule can be set, but it stays off until someone does
+    const unseen = !!task && r.taughtVersion == null;
+    if (task) {
+      const schedule = body.schedule !== undefined ? body.schedule : r.schedule;
+      try {
+        if (body.schedule !== undefined || body.enabled) schedules.refuseMine(task, schedule);
+      } catch (e) {
+        return taughtFail(reply, e);
+      }
+      if (unseen && body.enabled) return reply.code(409).send({ error: `Look it over first: open ${hub.taught.name(task)} and turn on its schedule there.` });
+    }
+    const updated = store.updateRoutine(r.id, { ...body, ...(unseen && body.schedule ? { enabled: false } : {}) })!;
+    if (unseen && (body.schedule !== undefined || body.timezone !== undefined)) {
+      if (updated.schedule) schedules.ask(task, updated, schedules.homeChat(task, updated, { channelId: updated.channelId ?? store.dmChannel(c.workspaceId, c.actor.id, r.agentId).id, threadId: null }));
+      else schedules.closeCards({ routineId: r.id }, "denied", c.actor.id, "It no longer has a schedule.");
+    }
+    if (task) hub.taught.changed(task);
     hub.broadcast(c.workspaceId, { type: "routines_changed" });
-    return updated;
+    return shownRoutine(updated);
   });
 
   app.delete("/api/routines/:id", async (req, reply) => {
     const c = need(req, reply, { member: true });
     if (!c) return;
     const r = routineFor(c, (req.params as { id: string }).id, reply);
-    if (!r || !mayGiveRoutines(c, r.agentId, reply)) return;
+    if (!r || !gives(c, r.agentId, reply)) return;
+    if (r.taughtId) schedules.closeCards({ routineId: r.id }, "denied", c.actor.id, "The routine was removed.");
     store.deleteRoutine(r.id);
+    const task = r.taughtId ? hub.taught.rows.get(r.taughtId) : undefined;
+    if (task) hub.taught.changed(task);
     hub.broadcast(c.workspaceId, { type: "routines_changed" });
     return { ok: true };
   });
@@ -854,28 +1076,33 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const r = routineFor(c, (req.params as { id: string }).id, reply);
     if (!r) return;
     if (r.status !== "ready") return reply.code(409).send({ error: "the agent is still learning this one" });
-    const msg = hub.routines.run(r, c.actor);
+    const why = await schedules.runRefusal(r, c.actor.kind);
+    if (why) return reply.code(409).send({ error: why });
+    const msg = hub.routines.run(store.routine(r.id)!, c.actor);
     if (!msg) return reply.code(409).send({ error: "no channel to run it in" });
     return { ok: true, messageId: msg.id, channelId: msg.channelId };
   });
 
-  /** Teach a task: a person's recording goes to the agent, which saves it as a skill. */
+  /**
+   * Teach a task, from apps that record the old way (every iPhone app so far): it becomes a taught task
+   * (taught.ts). Those apps have no page to read and save its plan on, and say it ends in a skill, so it does:
+   * the plan is saved as soon as it passes its checks.
+   */
   app.post("/api/routines/teach", async (req, reply) => {
     const c = need(req, reply, { member: true });
     if (!c) return;
-    const body = parse(z.object({ agentId: z.string(), name: NAME, computerId: z.string().nullable().default(null), steps: z.array(STEP).min(1).max(500), durationMs: z.number().int().min(0).max(24 * 3600_000), narration: z.string().max(10_000).optional() }), req.body, reply);
+    const body = parse(z.object({ agentId: z.string(), name: NAME, computerId: z.string().nullable().default(null), steps: z.array(STEP).min(1).max(500), durationMs: z.number().int().min(0).max(24 * 3600_000), narration: z.string().max(10_000).optional(), screen: z.object({ width: z.number().positive().max(100_000), height: z.number().positive().max(100_000) }).optional() }), req.body, reply);
     if (!body) return;
     const agent = store.agent(body.agentId);
     if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown agent" });
-    if (!mayGiveRoutines(c, agent.id, reply)) return;
+    if (!gives(c, agent.id, reply)) return;
     if (body.computerId && !own(c, body.computerId)) return reply.code(400).send({ error: "unknown computer" });
-    const mayOpen = h.filesFor(c);
-    for (const s of body.steps) if (s.imageFileId && !mayOpen(store.file(s.imageFileId))) return reply.code(400).send({ error: "unknown screenshot file" });
+    if (body.steps.some((s) => s.imageFileId && !ownPicture(store, c, s.imageFileId))) return reply.code(400).send({ error: "That picture isn't one you took" });
     try {
-      return await hub.routines.teach({ workspaceId: c.workspaceId, agentId: agent.id, userId: c.actor.id, name: body.name, computerId: body.computerId, steps: body.steps as RecordedStep[], durationMs: body.durationMs, narration: body.narration });
+      const { task, channelId, threadId, messageId } = hub.taught.create({ agent, userId: c.actor.id, savesItself: true, incoming: fromOldRecorder({ ...body, steps: body.steps as RecordedStep[] }) });
+      return { name: body.name, channelId, messageId, threadId, taskId: task.id };
     } catch (e) {
-      if (e instanceof TeachRefused) return reply.code(409).send({ error: e.message });
-      throw e;
+      return taughtFail(reply, e);
     }
   });
 
@@ -892,17 +1119,34 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!r && !body.name) return reply.code(400).send({ error: "name a new routine" });
     const notePath = r?.notePath ?? `agents/${agent.id}/routines/${routineSlug(body.name!)}-${Date.now().toString(36)}.md`;
     const name = body.name ?? r!.name;
-    await hub.vault(c.workspaceId).write(notePath, body.steps.trim().startsWith("#") ? body.steps : `# ${name}\n\n${body.steps}\n`, { name: `@${agent.handle}`, email: `${agent.handle}@agents.wisp` }, `Routine "${name}"`);
-    if (r) r = store.updateRoutine(r.id, { name, status: "ready", ...(body.schedule !== undefined ? { schedule: body.schedule } : {}), ...(body.timezone ? { timezone: body.timezone } : {}) })!;
+    const content = body.steps.trim().startsWith("#") ? body.steps : `# ${name}\n\n${body.steps}\n`;
+    const task = schedules.followed(agent.id, body.steps, r?.taughtId);
+    const schedule = body.schedule !== undefined ? body.schedule : (r?.schedule ?? null);
+    try {
+      if (task) schedules.refuseMine(task, schedule);
+    } catch (e) {
+      return taughtFail(reply, e);
+    }
+    const before = task && r ? await hub.vault(c.workspaceId).read(r.notePath).then((n) => n.content, () => null) : null;
+    await hub.vault(c.workspaceId).write(notePath, content, { name: `@${agent.handle}`, email: `${agent.handle}@agents.wisp` }, `Routine "${name}"`);
+    // an agent changing what a schedule does, or when, switches it off until its person says yes again
+    const changed = !!task && (!r || !r.taughtId || before?.trim() !== content.trim() || schedule !== r.schedule || (!!body.timezone && body.timezone !== r.timezone));
+    const off = changed && !!schedule;
+    if (r) r = store.updateRoutine(r.id, { name, status: "ready", ...(body.schedule !== undefined ? { schedule: body.schedule } : {}), ...(body.timezone ? { timezone: body.timezone } : {}), ...(task ? { taughtId: task.id } : {}), ...(off ? { enabled: false, taughtVersion: null } : {}) })!;
     else {
       // a routine an agent keeps is for the person who asked for it: on schedule it runs on their behalf, as if they'd
       // asked again, and its runs go to their chat with the agent
       const asker = h.requesterOf(c);
       const person = asker && store.role(c.workspaceId, asker) ? asker : null;
-      r = store.createRoutine({ workspaceId: c.workspaceId, agentId: agent.id, name, notePath, schedule: body.schedule ?? null, timezone: body.timezone ?? "UTC", channelId: null, status: "ready", createdBy: person ? { kind: "user", id: person } : c.actor });
+      r = store.createRoutine({ workspaceId: c.workspaceId, agentId: agent.id, name, notePath, schedule: body.schedule ?? null, timezone: body.timezone ?? "UTC", channelId: null, status: "ready", createdBy: person ? { kind: "user", id: person } : c.actor, ...(task ? { taughtId: task.id, taughtVersion: null, enabled: !off } : {}) });
+    }
+    if (task && changed) {
+      if (off) schedules.ask(task, r, schedules.homeChat(task, r, hub.whereIs(agent.id)));
+      else schedules.closeCards({ routineId: r.id }, "denied", "system", "It no longer has a schedule.");
+      hub.taught.changed(task);
     }
     hub.broadcast(c.workspaceId, { type: "routines_changed" });
-    return r;
+    return task && r.schedule && !r.enabled && r.taughtVersion == null ? { ...r, waiting: `It's off until ${hub.taught.personName(task.createdBy)} says yes on the card in your chat.` } : r;
   });
 
   // --- settings -------------------------------------------------------------------------------

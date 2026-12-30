@@ -9,6 +9,8 @@ export const drive = {
   list: (path: string) => api<{ path: string; entries: DriveEntry[] }>("GET", `/api/drive?path=${q(path)}`),
   info: (ref: string) => api<DriveEntry>("GET", `/api/drive/info?path=${q(ref)}`),
   search: (words: string) => api<{ entries: DriveEntry[] }>("GET", `/api/drive/search?q=${q(words)}`).then((r) => r.entries),
+  /** what changed last, wherever it is. The search takes a name: every file with an ending has a dot in it */
+  recent: () => api<{ entries: DriveEntry[] }>("GET", "/api/drive/search?q=.").then((r) => r.entries.filter((e) => e.kind === "file")),
   places: () => api<{ places: DrivePlace[] }>("GET", "/api/drive/places").then((r) => r.places),
   access: (path: string) => api<DriveAccess>("GET", `/api/drive/access?path=${q(path)}`),
   mkdir: (path: string) => api<DriveEntry>("POST", "/api/drive/folder", { path }),
@@ -27,6 +29,25 @@ export const drive = {
 
 export async function driveBlob(path: string, version?: number): Promise<Blob> {
   return authedBlob(`/api/drive/file?path=${q(path)}${version ? `&version=${version}` : ""}`);
+}
+
+/** The first part of a file, without waiting for (or keeping) the rest of a long one. */
+export async function driveHead(path: string, bytes: number): Promise<Uint8Array> {
+  const token = getToken();
+  const stop = new AbortController();
+  const res = await fetch(`/api/drive/file?path=${q(path)}`, { headers: token ? { authorization: `Bearer ${token}` } : {}, signal: stop.signal });
+  if (!res.ok || !res.body) throw new ApiError("Couldn't get that file. Try again.", res.status);
+  const reader = res.body.getReader();
+  const out = new Uint8Array(bytes);
+  let at = 0;
+  while (at < bytes) {
+    const { done, value } = await reader.read();
+    if (done) return out.slice(0, at);
+    out.set(value.subarray(0, bytes - at), at);
+    at += Math.min(value.length, bytes - at);
+  }
+  stop.abort();
+  return out;
 }
 
 export const docPdf = (path: string) => authedBlob(`/api/drive/doc/pdf?path=${q(path)}`);

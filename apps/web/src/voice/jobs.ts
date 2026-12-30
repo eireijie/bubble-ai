@@ -18,8 +18,8 @@ export interface CallJob {
 
 /** Rows kept; the call shows the last few. */
 const KEPT = 20;
-/** Thinking to itself and looking things up in memory isn't something it got done. */
-const QUIET = new Set<WorkKind>(["plan", "memory-read"]);
+/** Thinking to itself, looking things up in memory and looking at your screen aren't something it got done. */
+const QUIET = new Set<WorkKind>(["plan", "memory-read", "screen"]);
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const short = (s: string, n = 44) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 

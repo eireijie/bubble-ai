@@ -69,6 +69,7 @@ import {
   type TeamTemplate,
 } from "@bubble-ai/core";
 import { api, observeEvents } from "../api.ts";
+import { useOwnPassword } from "../components/ConfirmPassword.tsx";
 import { useStore } from "../store.ts";
 import { markFeature, setFeatures, useFeatures } from "../features.ts";
 import { go, goBack, href, SETTINGS_CLOSING, type MarketSection, type Route } from "../router.ts";
@@ -138,9 +139,9 @@ const SECTION_ITEMS: Record<Exclude<FeatureSection, "apple">, FeatureKey[]> = {
 
 /** Where an item lives once it's added, as rows on its page (Apple and Storage hold their settings on the page itself). */
 const FEATURE_ROWS: Partial<Record<FeatureKey, { label: string; value?: string; to?: Route }[]>> = {
-  background: [{ label: "Checks", value: "Each agent, under More" }],
-  routines: [{ label: "Routines", value: "Each agent's profile, under Routines" }],
-  teach: [{ label: "Teach", value: "A computer's menu, Teach a task" }],
+  background: [{ label: "Checks", value: "Each agent, under Notifications" }],
+  routines: [{ label: "Routines", value: "Each agent's profile, under Setup" }],
+  teach: [{ label: "Teach", value: "On an agent's computer, and under + in its chat" }],
   tasks: [{ label: "Tasks", to: { view: "tasks" } }],
   buddy: [{ label: "Where", value: "On your desktop" }],
   invite: [{ label: "People", to: { view: "settings", page: "people" } }],
@@ -551,11 +552,13 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
     else setForm({ entry: shelfConnector(d.nodeId, i), presetEnv: i.env });
   };
   /** Everything found that needs nothing more, brought in for every agent; what needs a key stays, with "Set up". */
+  const { withPassword, prompt } = useOwnPassword("Continue");
   async function bringAllIn() {
     const ready = pending.filter((p) => p.item.kind === "skill" || readyAsIs(p.item));
     if (!ready.length || !confirm(`Bring in ${shelfSummary(ready.map((p) => p.item))} for every agent?`)) return;
     setError(null);
     const failed: string[] = [];
+    let own: { ownPassword?: string } | null = {};
     for (let n = 0; n < ready.length; n++) {
       setBringing(`${n + 1} of ${ready.length}`);
       const { device: d, item: i } = ready[n];
@@ -564,7 +567,14 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
         else {
           const kind = i.transport === "http" ? "mcp-http" : "mcp-stdio";
           const catalogId = `device:${d.nodeId}:${i.harness}:${i.name}`;
-          await api("POST", "/api/connectors", kind === "mcp-http" ? { kind, name: i.name, url: i.url, catalogId, agentIds: [], allAgents: true } : { kind, name: i.name, command: i.command, args: i.args ?? [], env: i.env ?? {}, catalogId, agentIds: [], allAgents: true });
+          const app = kind === "mcp-http" ? { kind, name: i.name, url: i.url, catalogId, agentIds: [], allAgents: true } : { kind, name: i.name, command: i.command, args: i.args ?? [], env: i.env ?? {}, catalogId, agentIds: [], allAgents: true };
+          // asked once for all of them; closing the question leaves the ones that run a command where they are
+          if (kind === "mcp-stdio" && own === null) continue;
+          const added = await withPassword(async (given) => {
+            await api("POST", "/api/connectors", { ...app, ...own, ...given });
+            own = { ...own, ...given };
+          });
+          if (!added) own = null;
         }
       } catch (e) {
         failed.push(`${i.name}: ${(e as Error).message}`);
@@ -1258,6 +1268,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
         list
       )}
 
+      {prompt}
       {form && (
         <ConnectorForm
           entry={form.entry}

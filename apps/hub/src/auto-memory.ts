@@ -1,7 +1,10 @@
 import { atLeast } from "@bubble-ai/core";
-import { noteWords, overlap, unlessChanged } from "@bubble-ai/vault";
+import { VaultError, noteVersion, noteWords, overlap } from "@bubble-ai/vault";
 import { SLOW_DOWN_AT } from "./background.ts";
 import { agentPolicy } from "./policy.ts";
+import { repeat } from "./repeat.ts";
+import { screenKept } from "./screen-content.ts";
+import { screenTool } from "./screen-events.ts";
 import type { Hub } from "./hub.ts";
 
 /**
@@ -44,6 +47,8 @@ const EXCERPT = 600;
 const SAVING = /^(memory_(write|append|remember|forget)|skill_save|routine_save)$/;
 /** Tools that don't count as doing work (Bubble AI's own bookkeeping). */
 const BOOKKEEPING = /^(memory_|skill_|settings_|followup_|chat_|approval_request|next_check|task_update|TodoWrite)/;
+/** A look at a person's screen or at an app there isn't work, and what was on it isn't for memory; a step in an app is. */
+const looking = (tool: string) => !["mac_do", null].includes(screenTool(tool));
 
 /** The person said something lasting about themselves or a decision. */
 const SAID =
@@ -92,7 +97,7 @@ const short = (t: string, n = EXCERPT) => {
 const toolName = (n: string) => n.split(/__|\./).pop() ?? n;
 
 export class AutoMemory {
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private halt: (() => void) | null = null;
   /** passes waiting for the chat to go quiet, by agent and person */
   private pending = new Map<string, Pending>();
   /** notes a run saved, from the memory API (any harness, whatever it calls its tools) */
@@ -126,12 +131,11 @@ export class AutoMemory {
   }
 
   start() {
-    this.timer = setInterval(() => void this.tick(), 30_000);
-    this.timer.unref();
+    this.halt = repeat(30_000, () => this.tick());
   }
 
   stop() {
-    if (this.timer) clearInterval(this.timer);
+    this.halt?.();
   }
 
   /** An agent saved a note (or skill) during a run. */
@@ -175,7 +179,7 @@ export class AutoMemory {
     const fromPerson = trigger?.author.kind === "user" && trigger.author.id !== "system";
     const asked = trigger?.body ?? "";
     const tools = result.tools.map(toolName);
-    const work = tools.filter((t) => !BOOKKEEPING.test(t));
+    const work = tools.filter((t) => !BOOKKEEPING.test(t) && !looking(t));
     const reasons: Reason[] = [];
     if (run.discussionId) reasons.push("decision");
     if (tools.includes("task_update")) reasons.push("task");
@@ -204,7 +208,8 @@ export class AutoMemory {
         at: at.toISOString(),
         where,
         who: trigger ? this.hub.displayName(trigger.author) : "someone",
-        asked: short(asked),
+        // read later by a pass whose model is only picked then
+        asked: short(trigger ? screenKept(this.hub, trigger, agent, { model: null }).body : ""),
         replied: short(result.reply),
         tools: [...new Set(work)].slice(0, 12),
         reasons: reasons.filter((r) => r !== "repeat" || skill),
@@ -369,7 +374,9 @@ export class AutoMemory {
           // a "Related:" line doesn't change who wrote the note: the tidy is credited to its last writer when that was an agent
           const last = (await vault.history(p, 1).catch(() => []))[0]?.author ?? "";
           const by = /^@[\w-]+$/.test(last) ? { name: last, email: `${last.slice(1)}@agents.wisp` } : { name: "Bubble AI", email: "wisp@localhost" };
-          await vault.write(p, `${note.content.replace(/\s+$/, "")}\n\nRelated: ${links.join(", ")}\n`, by, `Tidy: link ${p} to related notes`, { was: note }).catch(unlessChanged); // somebody is at it: tomorrow, then
+          await vault.write(p, `${note.content.replace(/\s+$/, "")}\n\nRelated: ${links.join(", ")}\n`, by, `Tidy: link ${p} to related notes`, { ifVersion: noteVersion(note.content) }).catch((e) => {
+            if (!(e instanceof VaultError && e.changed)) throw e; // saved, moved or replaced meanwhile: left as it is
+          });
         }
       }
       // the agent that owns the folder merges, and only notes it can edit

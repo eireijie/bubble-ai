@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { ACCOUNT_ID, HARNESS_IDS, HarnessAccountOp, harnessInfo, HarnessSettingsChange, SETTINGS_HARNESSES, describeChange, harnessLabel, type HarnessSettings, type HarnessSkillFile } from "@bubble-ai/core";
+import { ACCOUNT_ID, HARNESS_IDS, HarnessAccountOp, HarnessLogin, harnessInfo, HarnessSettingsChange, SETTINGS_HARNESSES, describeChange, harnessLabel, type HarnessSettings, type HarnessSkillFile } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
 import { bearer, sha } from "./auth.ts";
 import { ComputerError } from "./computers.ts";
@@ -86,7 +86,14 @@ export function registerHarnessSettingsApi(app: FastifyInstance, hub: Hub, h: He
       if (!agent || agent.nodeId !== n.id || agent.harness !== harness) return reply.code(400).send({ error: `that agent doesn't use ${harnessLabel(harness)} on ${n.name}` });
     }
     // a sign-in can wait on a person typing a code, but each step answers right away
-    return ask<unknown>(n.id, reply, (requestId) => ({ type: "harness_account", requestId, harness, action }), 30_000);
+    const answer = await ask<unknown>(n.id, reply, (requestId) => ({ type: "harness_account", requestId, harness, action }), 30_000);
+    // signed in: agents that use this account pick up what they couldn't answer without it
+    const login = HarnessLogin.safeParse(answer);
+    if (login.success && login.data.status === "done") {
+      const uses = store.nodeCatalog(n.id).find((x) => x.harness === harness)?.agentAccounts;
+      hub.signedInAgain(store.agentsOnNode(n.id).filter((a) => a.harness === harness && !a.settings.connectionId && !hub.runsInComputer(a) && (uses?.[a.id] ?? "default") === login.data.account), true);
+    }
+    return answer;
   });
 
   /**
@@ -111,7 +118,7 @@ export function registerHarnessSettingsApi(app: FastifyInstance, hub: Hub, h: He
     // the device's own computer, made here like a first Watch or terminal makes it
     const comp = store.computersOnNode(n.id).find((x) => x.kind === "device") ?? store.createComputer({ workspaceId: c.workspaceId, name: n.name, kind: "device", nodeId: n.id, config: {} });
     hub.computers.changed(comp.id);
-    const target = { id: comp.id, name: comp.name, kind: comp.kind, nodeId: n.id, online: hub.computers.online(comp), code: hub.computers.codeKind(comp) };
+    const target = { id: comp.id, name: comp.name, kind: comp.kind, nodeId: n.id, online: hub.computers.online(comp), code: hub.computers.setupCode(comp) };
     if (body.look) return { target };
     try {
       const session = sessionName(agent ? `${harness}-setup-${agent.id}` : `${harness}-settings`);

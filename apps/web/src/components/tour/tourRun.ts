@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { LearnProgress } from "@bubble-ai/core";
 import { useStore } from "../../store.ts";
-import { parseRoute } from "../../router.ts";
+import { go, parseRoute } from "../../router.ts";
 import { cleanSeen, resumeIndex, stopsFor, withSeen } from "../../tour.ts";
 
 /**
@@ -19,7 +19,13 @@ export interface TourRun {
   agentId: string | null;
 }
 
-export const useTour = create<{ run: TourRun | null }>(() => ({ run: null }));
+export const useTour = create<{ run: TourRun | null; /** the first run just ended and its tour is about to start */ soon: boolean }>(() => ({ run: null, soon: false }));
+
+/** The first run opened its chat, where the tour starts by itself. Not every chat gets one (the tour was done elsewhere, the agent isn't ready), so this ends on its own. */
+export function tourSoon(ms = 5000) {
+  useTour.setState({ soon: true });
+  setTimeout(() => useTour.setState({ soon: false }), ms);
+}
 
 export function learnProgress(): LearnProgress | undefined {
   return useStore.getState().me?.prefs.learn;
@@ -52,6 +58,7 @@ export function startTour(at?: number) {
   const stops = stopsFor(guest());
   const i = at ?? resumeIndex(learnProgress(), stops);
   const home = homeChat();
+  if (parseRoute(location.hash).view === "settings") go({ view: "chat", channelId: home.channelId, threadId: null });
   useTour.setState({ run: { i: Math.max(0, Math.min(stops.length - 1, i)), end: false, homeChannel: home.channelId, agentId: home.agentId } });
   const p = learnProgress();
   if (!p?.started) void useStore.getState().setPrefs({ learn: { seen: cleanSeen(p?.seen), started: true } }).catch(() => {});

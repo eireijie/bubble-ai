@@ -1,11 +1,12 @@
 import { isLocalOnlyHost } from "../../loopback.ts";
 import { useEffect, useState } from "react";
-import { Download, KeyRound, Link2, MoreHorizontal, Pin, Plus, Trash2, UserMinus } from "lucide-react";
+import { Check, Copy, Download, KeyRound, Link2, MoreHorizontal, Pin, Plus, Trash2, UserMinus } from "lucide-react";
 import type { AccessRule, Agent, MemoryLevel, Subject } from "@bubble-ai/core";
 import { api, getToken } from "../../api.ts";
 import { useStore, useTeams } from "../../store.ts";
 import { href } from "../../router.ts";
 import { originReach, shareOrigin, useAccess } from "../../access.ts";
+import { copyText } from "../../clipboard.ts";
 import { useOwnPassword } from "../../components/ConfirmPassword.tsx";
 import { deleteOrg, listOrgs, type Org } from "../../orgs.ts";
 import { AgentAvatar, Button, CopyBlock, Field, IconButton, Input, Menu, Modal, Pill, UserAvatar, cx, timeAgo, touchFirst } from "../../components/ui.tsx";
@@ -284,7 +285,7 @@ export function PeoplePage() {
                       </button>
                     )}
                     items={[
-                      { label: "Set a temporary password", icon: <KeyRound size={14} />, onSelect: () => setResetting({ id: m.id, name: m.name }) },
+                      { label: "Reset password", icon: <KeyRound size={14} />, onSelect: () => setResetting({ id: m.id, name: m.name }) },
                       "divider",
                       {
                         label: `Remove ${m.name}`,
@@ -301,7 +302,7 @@ export function PeoplePage() {
         </Card>
       </div>
       {adding && <AddMember onClose={() => (setAdding(false), reload())} />}
-      {resetting && <ResetPassword person={resetting} onClose={() => setResetting(null)} />}
+      {resetting && <LetBackIn person={resetting} onClose={() => setResetting(null)} />}
       {prompt}
     </div>
   );
@@ -350,33 +351,46 @@ function AddMember({ onClose }: { onClose: () => void }) {
   );
 }
 
-function ResetPassword({ person, onClose }: { person: { id: string; name: string }; onClose: () => void }) {
-  const [password, setPassword] = useState("");
+/** Someone who's locked out gets a link to choose a new password with; what they had works until they use it. */
+export function LetBackIn({ person, onClose }: { person: { id: string; name: string }; onClose: () => void }) {
+  const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const { withPassword, prompt } = useOwnPassword("Continue");
+  const first = person.name.split(" ")[0];
+  useEffect(() => {
+    let gone = false;
+    void withPassword(async (own) => {
+      const r = await api<{ code: string }>("POST", `/api/members/${person.id}/reset-link`, own);
+      if (!gone) setUrl(`${shareOrigin()}/#/reset/${r.code}`);
+    }).then(
+      (made) => !gone && !made && onClose(),
+      (err) => !gone && setError((err as Error).message),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [person.id]);
+  const reach = url ? originReach(url) : "anywhere";
   if (prompt) return prompt;
   return (
-    <Modal title={`New password for ${person.name}`} onClose={onClose}>
-      <form
-        className="space-y-4"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          try {
-            if (await withPassword((own) => api("POST", `/api/members/${person.id}/password`, { password, ...own }))) onClose();
-          } catch (err) {
-            setError((err as Error).message);
-          }
-        }}
-      >
-        <p className="text-sm text-muted">They're signed out everywhere.</p>
-        <Field label="Temporary password" hint="At least 8 characters.">
-          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={8} autoComplete="new-password" required />
-        </Field>
-        {error && <p className="text-sm text-bad">{error}</p>}
+    <Modal title={`Let ${first} back in`} onClose={onClose}>
+      <div className="space-y-4">
+        <p className="text-sm text-muted">Send {first} this link to choose a new password. It works once, for an hour.</p>
+        {error ? (
+          <p role="alert" className="text-sm text-bad">
+            {error}
+          </p>
+        ) : (
+          <Input readOnly value={url ?? ""} placeholder="Making a link…" aria-label="Link" onFocus={(e) => e.target.select()} />
+        )}
+        {reach !== "anywhere" && <p className="text-xs text-muted">{reach === "this-computer" ? "Only works on this computer." : "Only works on this Wi-Fi."}</p>}
         <div className="flex justify-end">
-          <Button variant="primary">Set password</Button>
+          <Button variant="primary" disabled={!url} onClick={() => url && void copyText(url).then(() => setCopied(true), () => setError("Couldn't copy it. Select the link and copy it."))}>
+            {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />} {copied ? "Copied" : "Copy link"}
+          </Button>
         </div>
-      </form>
+      </div>
     </Modal>
   );
 }

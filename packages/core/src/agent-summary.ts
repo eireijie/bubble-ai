@@ -1,4 +1,5 @@
 import { harnessLabel } from "./harnesses.ts";
+import { shortModel } from "./model-name.ts";
 
 export interface AgentAiSummary {
   /** the AI app's label ("Claude Code") */
@@ -11,18 +12,9 @@ export interface AgentAiSummary {
   line: string;
 }
 
-/** A readable name for a model id: "claude-sonnet-5-5" -> "Sonnet 5.5", "gpt-6.1-sol" -> "GPT 6.1 Sol". */
+/** A readable name for a model id: "claude-sonnet-5-5" -> "Sonnet 5.5", "gpt-6.1-sol" -> "GPT-6.1 Sol". */
 export function friendlyModel(id: string, known?: { id: string; label: string }[]): string {
-  const hit = known?.find((m) => m.id === id);
-  if (hit?.label) return hit.label;
-  const parts = id.replace(/^claude-/, "").split("-").filter(Boolean);
-  const out: string[] = [];
-  for (const p of parts) {
-    if (/^\d+$/.test(p) && out.length && /^\d+(\.\d+)*$/.test(out[out.length - 1])) out[out.length - 1] += `.${p}`;
-    else if (/^[0-9.]+$/.test(p)) out.push(p);
-    else out.push(p.toLowerCase() === "gpt" ? "GPT" : p[0]!.toUpperCase() + p.slice(1));
-  }
-  return out.join(" ") || id;
+  return shortModel(known?.find((m) => m.id === id)?.label || id);
 }
 
 /** One line for an agent's AI: app, model and where it runs. */

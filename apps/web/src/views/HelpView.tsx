@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { GITHUB_URL } from "@bubble-ai/core";
 import { AlertTriangle, Check, ChevronLeft, ChevronRight, CircleHelp, ExternalLink } from "lucide-react";
 import { startTour } from "../components/tour/tourRun.ts";
@@ -8,6 +9,7 @@ import { openDm } from "../openDm.ts";
 import { useStore } from "../store.ts";
 import { AgentAvatar, cx } from "../components/ui.tsx";
 import { useStandingFailures } from "../components/FailedNeed.tsx";
+import { ReportProblem, useCanReport, type ReportAbout } from "../components/ReportProblem.tsx";
 import { withLastFailure } from "../components/helpChecks.ts";
 
 const ISSUES_URL = `${GITHUB_URL}/issues`;
@@ -24,6 +26,11 @@ export function HelpView({ onBack }: { onBack?: () => void }) {
   const [failures] = useStandingFailures(!guest);
   // what the device lists can be out of date: its last failed reply says what's really wrong
   const lastFailure = helper ? (failures.find((f) => f.agentId === helper.id)?.part ?? null) : null;
+  const canReport = useCanReport();
+  const [report, setReport] = useState<{ about: ReportAbout | null } | null>(null);
+  // the newest reply that failed goes with it: it's most likely why they came here
+  const newest = failures.reduce<(typeof failures)[number] | null>((a, f) => (a && a.at >= f.at ? a : f), null);
+  const aboutNewest = newest && { runId: newest.runId, name: agents.find((a) => a.id === newest.agentId)?.name ?? "an agent", at: newest.at };
   const checks = helper ? withLastFailure(helperChecklist(agents, devices), lastFailure, helper) : helperChecklist(agents, devices);
   return (
     <div className="flex-1 min-h-0 flex flex-col">
@@ -65,12 +72,20 @@ export function HelpView({ onBack }: { onBack?: () => void }) {
               <span className="flex-1">See the welcome again</span>
               <ChevronRight size={15} className="text-muted" aria-hidden />
             </a>
-            <a className={rowClass} href={ISSUES_URL} target="_blank" rel="noreferrer">
-              <span className="flex-1">Report a problem</span>
-              <ExternalLink size={14} className="text-muted" aria-hidden />
-              <span className="sr-only">(opens in a new tab)</span>
-            </a>
+            {canReport ? (
+              <button type="button" className={rowClass} onClick={() => setReport({ about: aboutNewest })}>
+                <span className="flex-1">Report a problem</span>
+                <ChevronRight size={15} className="text-muted" aria-hidden />
+              </button>
+            ) : (
+              <a className={rowClass} href={ISSUES_URL} target="_blank" rel="noreferrer">
+                <span className="flex-1">Report a problem</span>
+                <ExternalLink size={14} className="text-muted" aria-hidden />
+                <span className="sr-only">(opens in a new tab)</span>
+              </a>
+            )}
           </div>
+          {report && <ReportProblem about={report.about} onClose={() => setReport(null)} />}
         </div>
       </div>
     </div>

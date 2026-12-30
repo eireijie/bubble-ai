@@ -3,9 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { fitInto, type KeyCombo, type WindowPage } from "@bubble-ai/core";
+import { fitInto, type FocusedBox, type Inspected, type InspectedWindow, type KeyCombo, type PageElement, type WindowPage } from "@bubble-ai/core";
 import { CdpPipe, type CdpEvent } from "./cdp-pipe.ts";
-import { ActionError, type Button, type Direction, type Driver, type Shot, type Size } from "./driver.ts";
+import { ActionError, type Button, type Direction, type Driver, type Look, type Shot, type Size } from "./driver.ts";
+import { FOCUSED_IN_PAGE, type FocusAnswer } from "./focused.ts";
+import { areaExpression, inspectExpression } from "./inspect-page.ts";
+import { saidTitle } from "./x11-windows.ts";
 import { PublicOnlyProxy, type Lookup } from "./public-only-proxy.ts";
 import { localFiles, type Clipboard, type Files } from "./transfer.ts";
 
@@ -45,6 +48,8 @@ export function windowCapability(browser = findBrowser()): { ok: boolean; detail
 }
 
 const DEFAULT_SIZE: Size = { width: 1280, height: 800 };
+/** The id `inspect` gives its one window. */
+const WINDOW_ID = 1;
 const LOAD_MS = 15_000;
 
 /** A web address someone gave: with https:// when they left it out. Anything that isn't a website is refused. */
@@ -139,6 +144,7 @@ export class AgentWindow implements Driver {
   private held = 0;
   private notice: string | null = null;
   private copied = "";
+  private browserName = "Browser";
   private size: Size;
   readonly downloads: string;
 
@@ -166,6 +172,7 @@ export class AgentWindow implements Driver {
   private async launch() {
     const browser = this.o.browser === undefined ? findBrowser() : this.o.browser;
     if (!browser) throw new ActionError("There's no browser for it on this computer. Install Google Chrome or Microsoft Edge, then try again.");
+    this.browserName = browser.name;
     const profile = path.join(this.o.dir, "browser");
     fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
     fs.mkdirSync(this.downloads, { recursive: true, mode: 0o700 });
@@ -367,6 +374,65 @@ export class AgentWindow implements Driver {
     return { jpeg: Buffer.from(data, "base64"), width, height };
   }
 
+  /**
+   * What's under a point of its screen or in a place of it (screenshot pixels are the page's here), for
+   * Point and Chat and recordings. It never opens the window, and reads apart from the page's scripts.
+   */
+  async inspect(look: Look): Promise<Inspected> {
+    const cdp = this.cdp, tab = this.active;
+    const asked = look.window !== undefined;
+    // closed: there is no such window now, and nobody can say which private boxes its last picture shows
+    if (!cdp || cdp.closed || !tab) return { element: null, ...(asked ? { window: null } : {}), ...(look.rect ? { unsure: true } : {}) };
+    const more = look.any || look.rect || asked;
+    const window = more ? await this.said(cdp, tab) : undefined;
+    const mine = !asked || look.window === WINDOW_ID;
+    if (look.rect) return this.inPlace(cdp, tab, look.rect, mine ? window : null, asked);
+    if (asked) return { element: null, window: mine ? window : null };
+    const element = await this.evaluate<PageElement>(cdp, tab, inspectExpression(look.x, look.y, look.up, look.any));
+    return more ? { element, window } : { element };
+  }
+
+  private async inPlace(cdp: CdpPipe, tab: Tab, rect: NonNullable<Look["rect"]>, window: InspectedWindow | null | undefined, asked: boolean): Promise<Inspected> {
+    type Place = NonNullable<Look["rect"]>;
+    const got = await this.evaluate<{ things: NonNullable<Inspected["things"]>; text: string; secrets: Place[] }>(cdp, tab, areaExpression(rect));
+    const across = Math.min(rect.x + rect.width, this.size.width) - Math.max(rect.x, 0), down = Math.min(rect.y + rect.height, this.size.height) - Math.max(rect.y, 0);
+    const holds = across > 0 && down > 0 && across * down >= 0.9 * rect.width * rect.height;
+    const answer: Inspected = { element: null, window: asked || holds ? window : null };
+    if (!got) return { ...answer, unsure: true };
+    const round = (r: Place) => ({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) });
+    // another window was asked about: nothing of this one is in it, though its boxes still count
+    const mine = !asked || !!window;
+    answer.things = mine ? got.things.sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x).slice(0, 60).map((t) => ({ ...t, rect: round(t.rect) })) : [];
+    answer.text = mine ? got.text : "";
+    answer.secrets = got.secrets.map((r) => ({ x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.x + r.width) - Math.floor(r.x), height: Math.ceil(r.y + r.height) - Math.floor(r.y) }));
+    return answer;
+  }
+
+  /** Its one window as `inspect` says it: the whole of its screen. Undefined when the browser won't say. */
+  private async said(cdp: CdpPipe, tab: Tab): Promise<InspectedWindow | undefined> {
+    try {
+      const { targetInfo } = await cdp.send<{ targetInfo: { url: string; title: string } }>("Target.getTargetInfo", { targetId: tab.targetId }, undefined, 5000);
+      // never what comes after "?" or "#": it can hold sign-in codes and keys
+      const at = URL.canParse(targetInfo.url) ? new URL(targetInfo.url) : null;
+      const url = at && /^https?:$/.test(at.protocol) ? (at.origin + at.pathname).slice(0, 2000) : "";
+      return { id: WINDOW_ID, title: saidTitle(targetInfo.title).slice(0, 300), app: this.browserName, rect: { x: 0, y: 0, ...this.size }, ...(url ? { url } : {}) };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** What an expression says of the page in front, in a world its scripts can't reach; null when it can't be asked. */
+  private async evaluate<T>(cdp: CdpPipe, tab: Tab, expression: string): Promise<T | null> {
+    try {
+      const { frameTree } = await cdp.send<{ frameTree: { frame: { id: string } } }>("Page.getFrameTree", {}, tab.sessionId, 5000);
+      const { executionContextId } = await cdp.send<{ executionContextId: number }>("Page.createIsolatedWorld", { frameId: frameTree.frame.id, worldName: "bubble-inspect" }, tab.sessionId, 5000);
+      const r = await cdp.send<{ result: { value?: T | null }; exceptionDetails?: unknown }>("Runtime.evaluate", { contextId: executionContextId, returnByValue: true, expression }, tab.sessionId, 5000);
+      return r.exceptionDetails ? null : (r.result.value ?? null);
+    } catch {
+      return null;
+    }
+  }
+
   // --- mouse ------------------------------------------------------------------------------------------------
 
   private async point(type: string, x: number, y: number, extra: Record<string, unknown> = {}) {
@@ -467,6 +533,44 @@ export class AgentWindow implements Driver {
       tab.sessionId,
     );
     return typeof r.result.value === "string" ? r.result.value.slice(0, 1_000_000) : "";
+  }
+
+  /** The box typing goes to in the page in front (focused.ts); a closed window isn't opened to find out. */
+  async focused(): Promise<FocusedBox | null> {
+    if (!this.running) return null;
+    const tab = await this.tab();
+    // keys go to this tab whether or not the browser says it has focus, so the page needn't say so.
+    // A page's main frame has its tab's id
+    const page = await this.focusIn(tab.sessionId, tab.targetId, false);
+    if (!page || !("frame" in page)) return page?.focused ?? null;
+    const box = await this.focusedInFrame(tab.sessionId, page.frameId);
+    return box ? { ...box, url: page.url, title: page.title || undefined } : null;
+  }
+
+  /** The box in a frame its page can't read, asked by id: in the page's process, or a target of its own. */
+  private async focusedInFrame(sessionId: string, frameId: string | undefined, depth = 0): Promise<FocusedBox | null> {
+    if (!frameId || depth > 8) return null;
+    const { targetInfos } = await this.cdp!.send<{ targetInfos: { targetId: string }[] }>("Target.getTargets", { filter: [{ type: "iframe" }] });
+    const own = targetInfos.some((t) => t.targetId === frameId) ? (await this.cdp!.send<{ sessionId: string }>("Target.attachToTarget", { targetId: frameId, flatten: true })).sessionId : null;
+    try {
+      const at = await this.focusIn(own ?? sessionId, frameId, false);
+      if (!at || !("frame" in at)) return at?.focused ?? null;
+      return await this.focusedInFrame(own ?? sessionId, at.frameId, depth + 1);
+    } finally {
+      if (own) await this.cdp?.send("Target.detachFromTarget", { sessionId: own }).catch(() => {});
+    }
+  }
+
+  /** What one frame says has the focus (FOCUSED_IN_PAGE), from a world its scripts can't reach; with the id of a frame it can't read. */
+  private async focusIn(sessionId: string, frameId: string, needFocus: boolean): Promise<FocusAnswer | null> {
+    const cdp = this.cdp!;
+    const { executionContextId: contextId } = await cdp.send<{ executionContextId: number }>("Page.createIsolatedWorld", { frameId, worldName: "bubble-focus" }, sessionId);
+    const r = await cdp.send<{ result: { value?: FocusAnswer | null } }>("Runtime.evaluate", { contextId, returnByValue: true, expression: `(${FOCUSED_IN_PAGE})(${needFocus})` }, sessionId);
+    const answer = r.result.value ?? null;
+    if (!answer || !("frame" in answer)) return answer;
+    const el = await cdp.send<{ result: { objectId?: string } }>("Runtime.evaluate", { contextId, expression: "bubbleFocusFrame" }, sessionId);
+    const { node } = await cdp.send<{ node: { frameId?: string } }>("DOM.describeNode", { objectId: el.result.objectId }, sessionId);
+    return { ...answer, frameId: node.frameId };
   }
 
   // --- going places --------------------------------------------------------------------------------------------

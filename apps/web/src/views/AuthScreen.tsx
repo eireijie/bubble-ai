@@ -9,19 +9,13 @@ import { AuthButton, AuthError, AuthHero, AuthInput, AuthLink, AuthPage } from "
 import { addPasskey, canSignInWithPasskey, passkeyProblem, rememberOffer, shouldOfferPasskey, signInWithPasskey, unlockLine } from "../passkeys.ts";
 import { Choice, Choices, PasskeyOffer, QuietLink, SignInPage } from "./signin/parts.tsx";
 import { PhoneStep } from "./signin/PhoneStep.tsx";
+import { lastEmail, rememberEmail, startReset } from "./signin/reset.ts";
+import { Meter, passwordStrength } from "./signin/strength.tsx";
+
+export { passwordStrength };
 
 /** Looks like a whole email address (the check that draws in beside it). */
 export const emailLooksRight = (email: string) => /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(email.trim()) && !/\.$/.test(email.trim());
-
-/** 0–4: how strong a new password is (8+ characters, then mixed case, a digit, a symbol or 14+ characters). */
-export function passwordStrength(pw: string): number {
-  if (pw.length < 8) return pw ? 1 : 0;
-  let n = 1;
-  if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) n++;
-  if (/\d/.test(pw)) n++;
-  if (/[^A-Za-z0-9]/.test(pw) || pw.length >= 14) n++;
-  return Math.min(4, n);
-}
 
 /** An invite link: #/join/<code>. */
 const inviteCode = () => location.hash.match(/^#\/join\/([\w-]+)/)?.[1] ?? null;
@@ -42,6 +36,7 @@ export function pastedInviteCode(text: string): string | null {
 export function AuthScreen({ onAuthed }: { onAuthed: (token: string) => void }) {
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
   const [needsCode, setNeedsCode] = useState(false);
+  const [command, setCommand] = useState("bubble-ai");
   const [linkedCode, setLinkedCode] = useState(linkedSetupCode);
   const [form, setForm] = useState({ email: "", password: "", name: "", setupCode: linkedCode });
   // Pasting the link into a tab that's already open only changes the hash (no reload), so pick the code up then too.
@@ -69,15 +64,16 @@ export function AuthScreen({ onAuthed }: { onAuthed: (token: string) => void }) 
   const [step, setStep] = useState<"choose" | "password" | "phone">("choose");
   /** null until we know whether "Sign in with a passkey" can work here */
   const [passkey, setPasskey] = useState<boolean | null>(null);
-  /** signed in with a password, and being offered a passkey before going in */
-  const [offer, setOffer] = useState<string | null>(null);
+  /** signed in with a password, and being offered a passkey before going in: adding one takes that password again */
+  const [offer, setOffer] = useState<{ token: string; password: string } | null>(null);
   const emailOk = emailLooksRight(form.email);
 
   useEffect(() => {
-    api<{ needsSetup: boolean; needsCode?: boolean }>("GET", "/api/setup")
+    api<{ needsSetup: boolean; needsCode?: boolean; command?: string }>("GET", "/api/setup")
       .then((r) => {
         setNeedsSetup(r.needsSetup);
         setNeedsCode(!!r.needsCode);
+        if (r.command) setCommand(r.command);
       })
       .catch(() => setError("Can't reach your Bubble AI."));
   }, [attempt]);
@@ -116,11 +112,11 @@ export function AuthScreen({ onAuthed }: { onAuthed: (token: string) => void }) 
       }
       if (needsSetup) location.hash = "#/welcome/intro";
       else if (joining) location.hash = "#/";
-      // the password isn't needed again: don't keep it around while the offer is up
+      rememberEmail(form.email);
       setForm((f) => ({ ...f, password: "" }));
       if (!needsSetup && !joining && (await shouldOfferPasskey(r.token))) {
         setToken(r.token);
-        setOffer(r.token);
+        setOffer({ token: r.token, password: form.password });
         return;
       }
       onAuthed(r.token);
@@ -133,8 +129,14 @@ export function AuthScreen({ onAuthed }: { onAuthed: (token: string) => void }) 
 
   const go = (next: "choose" | "password" | "phone") => {
     setError(null);
-    setForm((f) => ({ ...f, password: "" }));
+    setForm((f) => ({ ...f, email: f.email || lastEmail(), password: "" }));
     setStep(next);
+  };
+  const forgot = async () => {
+    setBusy(true);
+    setError(null);
+    await startReset(false);
+    setBusy(false);
   };
   const usePasskey = async () => {
     setBusy(true);
@@ -151,19 +153,19 @@ export function AuthScreen({ onAuthed }: { onAuthed: (token: string) => void }) 
     if (!offer) return;
     if (!add) {
       rememberOffer("not-now");
-      return onAuthed(offer);
+      return onAuthed(offer.token);
     }
     setBusy(true);
     setError(null);
     try {
-      await addPasskey();
+      await addPasskey(offer.password);
       rememberOffer("added");
-      onAuthed(offer);
+      onAuthed(offer.token);
     } catch (err) {
       // already there counts as done
       if ((err as Error).name === "InvalidStateError") {
         rememberOffer("added");
-        return onAuthed(offer);
+        return onAuthed(offer.token);
       }
       setError(passkeyProblem(err));
     } finally {
@@ -281,7 +283,7 @@ export function AuthScreen({ onAuthed }: { onAuthed: (token: string) => void }) 
             {needsCode && !linkedCode && (
               <label className="flex flex-col gap-1.5">
                 <input className={setupField} value={form.setupCode} onChange={set("setupCode")} placeholder="Setup code" autoComplete="off" autoCapitalize="none" spellCheck={false} aria-label="Setup code" required />
-                <span className="pl-1 text-[13px] leading-5 text-faint">On the computer Bubble AI runs on, run bubble-ai setup-code.</span>
+                <span className="pl-1 text-[13px] leading-5 text-faint">On the computer Bubble AI runs on, run {command} setup-code.</span>
               </label>
             )}
             <span className="relative block">
@@ -332,8 +334,16 @@ export function AuthScreen({ onAuthed }: { onAuthed: (token: string) => void }) 
     return (
       <SignInPage title="Welcome back">
         <form onSubmit={submit} className="mt-2.5 flex flex-col gap-3">
-          <AuthInput type="email" name="email" value={form.email} onChange={set("email")} autoComplete="username" placeholder="Email" aria-label="Email" autoFocus required />
-          <AuthInput type="password" name="password" value={form.password} onChange={set("password")} autoComplete="current-password" placeholder="Password" aria-label="Password" required />
+          <AuthInput type="email" name="email" value={form.email} onChange={set("email")} autoComplete="username" placeholder="Email" aria-label="Email" autoFocus={!form.email} required />
+          <AuthInput type="password" name="password" value={form.password} onChange={set("password")} autoComplete="current-password" placeholder="Password" aria-label="Password" autoFocus={!!form.email} required />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void forgot()}
+            className="-mt-1 mr-1 min-h-8 self-end rounded-[8px] px-1 text-[13px] text-muted outline-none hover:text-ink hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 max-md:min-h-11"
+          >
+            Forgot password?
+          </button>
           <AuthError>{error}</AuthError>
           <Choice primary type="submit" disabled={busy}>
             Sign in
@@ -358,20 +368,6 @@ export function AuthScreen({ onAuthed }: { onAuthed: (token: string) => void }) 
         setPasting(true);
       }}
     />
-  );
-}
-
-/** Four bars that fill as a new password gets stronger; the only words are "Too short". */
-function Meter({ strength, short }: { strength: number; short: boolean }) {
-  return (
-    <span className="flex items-center gap-2.5 px-1.5" aria-live="polite">
-      <span className="ob-meter flex-1 !mt-0" aria-hidden>
-        {[1, 2, 3, 4].map((i) => (
-          <i key={i} data-on={strength >= i} />
-        ))}
-      </span>
-      {short && <span className="text-[12px] text-muted">Too short</span>}
-    </span>
   );
 }
 

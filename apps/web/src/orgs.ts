@@ -1,5 +1,7 @@
 import type { WorkspaceKind } from "@bubble-ai/core";
 import { api, setToken } from "./api.ts";
+import { decodeOrRaw } from "./decode.ts";
+import { saveFirst, startAfresh } from "./leaving.ts";
 
 /** An organization the signed-in person belongs to (GET /api/orgs). */
 export interface Org {
@@ -33,18 +35,19 @@ export async function listOrgs(): Promise<Org[] | null> {
  */
 function enter(token: string) {
   setToken(token);
-  location.hash = "#/";
-  location.reload();
+  startAfresh("#/");
 }
 
 /** Make a new organization (you own it), then switch to it. It starts with the Simple features unless you pick Everything. */
 export async function createOrg(name: string, features?: "simple" | "everything", kind?: WorkspaceKind): Promise<void> {
+  await saveFirst();
   const r = await api<{ org: { id: string; name: string }; token: string }>("POST", "/api/orgs", { name: name.trim(), ...(features ? { features } : {}), ...(kind ? { kind } : {}) });
   enter(r.token);
 }
 
 /** Switch to another organization you belong to. */
 export async function switchOrg(id: string): Promise<void> {
+  await saveFirst();
   const r = await api<{ token: string }>("POST", `/api/orgs/${encodeURIComponent(id)}/switch`);
   enter(r.token);
 }
@@ -54,6 +57,7 @@ export async function switchOrg(id: string): Promise<void> {
  * sign-in to another of your organizations and the app opens there.
  */
 export async function deleteOrg(id: string, name: string): Promise<void> {
+  await saveFirst();
   const r = await api<{ ok: true; token?: string }>("DELETE", `/api/orgs/${encodeURIComponent(id)}`, { name });
   if (r.token) enter(r.token);
 }
@@ -62,11 +66,12 @@ export async function deleteOrg(id: string, name: string): Promise<void> {
 export function inviteCode(text: string): string {
   const t = text.trim();
   const m = t.match(/[#/]join\/([^/?#\s]+)/) ?? t.match(/[?&]code=([^&#\s]+)/);
-  return decodeURIComponent(m ? m[1] : t);
+  return decodeOrRaw(m ? m[1] : t);
 }
 
 /** Join another organization with an invite link or code, then switch to it. */
 export async function joinOrg(code: string): Promise<void> {
+  await saveFirst();
   const r = await api<{ token: string }>("POST", "/api/invites/join", { code: inviteCode(code) });
   enter(r.token);
 }

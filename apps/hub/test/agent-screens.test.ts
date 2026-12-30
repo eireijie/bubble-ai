@@ -181,7 +181,7 @@ describe("each agent's own screen on the shared computer", () => {
       const t = hub.computers.redeem(ticket, computerId)!;
       expect(t.screen).toBe(pip.id);
       const socket = { on: () => {}, close: () => {}, readyState: 1 } as never;
-      hub.computers.openTunnel(computer(), socket, t.code, t.screen);
+      hub.computers.openTunnel(computer(), socket, t.userId, t.code, t.screen);
       expect(sent).toContainEqual(expect.objectContaining({ type: "tunnel_open", screen: pip.id }));
       await expect(owner.request("POST", `/api/computers/${computerId}/view`, { agent: "agt_nobody" })).rejects.toThrow(/doesn't use this computer/);
     } finally {
@@ -191,7 +191,7 @@ describe("each agent's own screen on the shared computer", () => {
 
   it("types on the agent's screen a person picked", async () => {
     calls.length = 0;
-    hub.computers.take(computer(), ownerId);
+    hub.computers.take(computer(), ownerId, pip.id);
     await owner.request("POST", `/api/computers/${computerId}/act`, { action: { action: "type", text: "hi" }, agent: pip.id });
     hub.computers.release(computer(), ownerId);
     expect(calls).toEqual([{ action: "type", screen: pip.id }]);

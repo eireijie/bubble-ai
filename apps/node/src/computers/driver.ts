@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import type { Duplex } from "node:stream";
 import { killProcessTree } from "@bubble-ai/adapters";
-import { AGENT_SCREEN, MAX_TRANSFER_BYTES, parseKeys, toScreen, type ComputerAction, type FileData, type KeyCombo, type LoginFillResult, type PageElement, type RunOutput, type Screenshot, type WindowPage } from "@bubble-ai/core";
+import { AGENT_SCREEN, MAX_TRANSFER_BYTES, parseKeys, toScreen, type ComputerAction, type FileData, type KeyCombo, type LoginFillResult, type PageElement, type RunOutput, type Screenshot, type WindowPage, type FocusedBox, type Inspected } from "@bubble-ai/core";
 import { findProgram, programPath } from "@bubble-ai/core/src/programs.ts";
 import type { Clipboard, Files } from "./transfer.ts";
 import type { DeviceFiles } from "./device-files.ts";
@@ -9,6 +9,16 @@ import type { DeviceFiles } from "./device-files.ts";
 export interface Size {
   width: number;
   height: number;
+}
+
+/** What `inspect` asks a computer, in its screen's own pixels (core's `inspect` action). */
+export interface Look {
+  x: number;
+  y: number;
+  up: number;
+  any?: boolean;
+  rect?: { x: number; y: number; width: number; height: number };
+  window?: number;
 }
 
 export type Button = "left" | "right" | "middle";
@@ -52,8 +62,10 @@ export interface Driver {
   signedIn?(harness: string): Promise<boolean | null>;
   /** VMs: open a terminal on the screen that signs a harness in */
   openSignIn?(harness: string): Promise<void>;
-  /** VMs: the web page element under a screen point, in the browser people see */
-  inspectAt?(x: number, y: number): Promise<PageElement | null>;
+  /** VMs and agents' windows: what's under a screen point or in a place of it, and in which window */
+  inspect?(look: Look): Promise<Inspected>;
+  /** VMs and agents' windows: the box typing goes to in the browser (focused.ts); null when it can't tell */
+  focused?(): Promise<FocusedBox | null>;
   /** VMs: put a login into the page open in the browser people see, only if it's on `site` */
   fillLogin?(login: { site: string; username: string; password: string; otp?: string }): Promise<LoginFillResult>;
   /** an agent's own window: the page in front */
@@ -149,10 +161,29 @@ export async function perform(driver: Driver, a: ComputerAction): Promise<unknow
       await driver.openSignIn(a.harness);
       return { ok: true };
     case "inspect": {
-      if (!driver.inspectAt) return { element: null };
-      const p = await at(a.x, a.y, a.space);
-      return { element: await driver.inspectAt(p.x, p.y).catch(() => null) };
+      if (!driver.inspect) return { element: null };
+      // nothing there, no browser or a screen that won't answer: no element, never an error. A place that
+      // couldn't be asked about may hold a private box, so that's said: without it a picture would be taken
+      try {
+        const p = await at(a.x, a.y, a.space);
+        const look: Look = { x: p.x, y: p.y, up: a.up ?? 0 };
+        if (a.any) look.any = true;
+        if (a.window !== undefined) look.window = a.window;
+        if (a.rect) {
+          const corner = await at(a.rect.x, a.rect.y, a.space), size = await at(a.rect.width, a.rect.height, a.space);
+          look.rect = { ...corner, width: size.x, height: size.y };
+        }
+        const found = await driver.inspect(look);
+        // asked the old way, answered the old way
+        const answer = look.any || look.rect || look.window !== undefined ? found : { element: found.element };
+        // where things are, in the same pixels as the question
+        return a.space ? inSpace(answer, a.space, await driver.screenSize()) : answer;
+      } catch {
+        return a.rect ? { element: null, unsure: true } : { element: null };
+      }
     }
+    case "focused":
+      return { focused: driver.focused ? await driver.focused().catch(() => null) : null };
     case "fill_login":
       if (!driver.fillLogin) throw new ActionError(`${driver.label} can't fill logins: only VMs can`);
       return driver.fillLogin({ site: a.site, username: a.username, password: a.password, ...(a.otp ? { otp: a.otp } : {}) });
@@ -193,6 +224,25 @@ export async function perform(driver: Driver, a: ComputerAction): Promise<unknow
     case "fs_put":
       return deviceFilesOf(driver).put(a.path, Buffer.from(a.data, "base64"));
   }
+}
+
+type Place = { x: number; y: number; width: number; height: number };
+
+/** An answer's places in the pixels of the picture it was asked in. */
+function inSpace(found: Inspected, space: Size, screen: Size): Inspected {
+  const sx = space.width / screen.width, sy = space.height / screen.height;
+  const scale = (r: Place) => ({ x: Math.round(r.x * sx), y: Math.round(r.y * sy), width: Math.round(r.width * sx), height: Math.round(r.height * sy) });
+  // a private box only ever grows: rounded in, an edge of what it holds could show
+  const cover = (r: Place) => {
+    const x = Math.floor(r.x * sx), y = Math.floor(r.y * sy);
+    return { x, y, width: Math.ceil((r.x + r.width) * sx) - x, height: Math.ceil((r.y + r.height) * sy) - y };
+  };
+  const answer: Inspected = { ...found };
+  if (found.element?.rect) answer.element = { ...found.element, rect: scale(found.element.rect) };
+  if (found.window) answer.window = { ...found.window, rect: scale(found.window.rect) };
+  if (found.things) answer.things = found.things.map((t) => ({ ...t, rect: scale(t.rect) }));
+  if (found.secrets) answer.secrets = found.secrets.map(cover);
+  return answer;
 }
 
 function deviceFilesOf(driver: Driver): DeviceFiles {

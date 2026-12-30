@@ -28,6 +28,16 @@ describe("personal control is not a core capability", () => {
     expect((await api("POST", "/api/computers", { kind: "device", nodeId })).status).toBe(410);
     expect((await api("PATCH", `/api/nodes/${nodeId}`, { role: "screen" })).status).toBe(410);
   });
+  it("never tells pages and phones that a computer's own screen can be used, whatever a computer from before says", async () => {
+    // an iPhone from before 0.1.24 offers it for a new agent on ok, and says to turn it on there on off
+    for (const screen of [{ ok: true, detail: "" }, { ok: true, detail: "", code: "pin" as const, remote: true }, { ok: false, off: true, detail: "Off" }]) {
+      built.hub.store.setNodeCapabilities(nodeId, { platform: "darwin", arch: "arm64", files: true, screen, vm: { ok: true, detail: "Docker" } });
+      const seen = (await api("GET", "/api/nodes")).data.find((n: { id: string }) => n.id === nodeId).capabilities;
+      expect(seen).toEqual({ platform: "darwin", arch: "arm64", files: true, vm: { ok: true, detail: "Docker" }, screen: { ok: false, detail: expect.stringContaining("own screen stays private"), ...("code" in screen ? { code: "pin" } : {}) } });
+      // what the server itself goes by is what the computer said
+      expect(built.hub.store.nodeCapabilities(nodeId)!.screen).toEqual(screen);
+    }
+  });
   it("denies every legacy owner screen/input/shell entry before dispatch", async () => {
     const dispatch = vi.spyOn(built.hub, "sendToNode");
     for (const [method, tail, body] of [

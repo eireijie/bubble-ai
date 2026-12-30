@@ -115,33 +115,43 @@ export function whenUsed(iso: string, time: (d: Date) => string, now = new Date(
   return `${date}, ${time(d)}`;
 }
 
-/** The newest real use in an item's history (newest first), as a sentence. */
-export function lastUse(history: VaultAuditLine[], e: Entry, agents: Named[]): { agentId: string | null; text: string; at: string } | null {
-  const line = history.find((l) => l.action === "use");
-  if (!line) return null;
-  const who = agents.find((a) => a.id === line.agentId)?.name ?? "A removed agent";
-  const d = line.detail;
-  const filled = /^filled on (.+)$/.exec(d);
-  const request = /^[A-Z]+ ([^/\s]+)\S* → \d+$/.exec(d);
-  const failed = /^[A-Z]+ (\S+) failed$/.exec(d);
-  const did = filled
-    ? `signed in to ${filled[1]}`
-    : d.startsWith("nothing filled")
-      ? `tried to sign in to ${e.site ?? e.name}`
-      : d === "read"
-        ? "read it"
-        : request
-          ? `used it with ${request[1]}`
-          : failed
-            ? `couldn't reach ${failed[1]}`
-            : d.startsWith("ran ")
-              ? "used it in a command"
-              : "used it";
-  return { agentId: line.agentId, text: `${who} ${did}`, at: line.at };
+/** One time an agent used an item, as a sentence. */
+export interface Use {
+  id: string;
+  agentId: string | null;
+  text: string;
+  at: string;
 }
 
-/** The line under an item's name: what agents can do with it. A note is the one thing an agent reads. */
-export const promise = (type: VaultItemType) => (type === "note" ? "Agents you allow can read this." : type === "login" ? "Agents sign in with this. They never see it." : "Agents use this. They never see it.");
+/** Every real use in an item's history (newest first), as sentences. */
+export function usesOf(history: VaultAuditLine[], e: Entry, agents: Named[]): Use[] {
+  return history
+    .filter((l) => l.action === "use")
+    .map((line) => {
+      const who = agents.find((a) => a.id === line.agentId)?.name ?? "A removed agent";
+      const d = line.detail;
+      const filled = /^filled on (.+)$/.exec(d);
+      const request = /^[A-Z]+ ([^/\s]+)\S* → \d+$/.exec(d);
+      const failed = /^[A-Z]+ (\S+) failed$/.exec(d);
+      const did = filled
+        ? `signed in to ${filled[1]}`
+        : d.startsWith("nothing filled")
+          ? `tried to sign in to ${e.site ?? e.name}`
+          : d === "read"
+            ? "read it"
+            : request
+              ? `used it with ${request[1]}`
+              : failed
+                ? `couldn't reach ${failed[1]}`
+                : d.startsWith("ran ")
+                  ? "used it in a command"
+                  : "used it";
+      return { id: line.id, agentId: line.agentId, text: `${who} ${did}`, at: line.at };
+    });
+}
+
+/** Over the list of agents. A note is the one thing an agent reads; the rest it uses without seeing. */
+export const whoTitle = (type: VaultItemType) => (type === "note" ? "Who can read it" : "Who can use it");
 
 // --- what was typed ------------------------------------------------------------------------------
 
@@ -163,7 +173,7 @@ export const validHost = (h: string) => /^\*\.[a-z0-9.-]+\.[a-z]+$/i.test(h.trim
 /** "api.stripe.com, files.stripe.com" → the list the hub takes. */
 export const hostList = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 
-/** Whether this is a phone-code setup key or otpauth link the hub can use. */
+/** Whether this is a login-code setup key or otpauth link the hub can use. */
 export function validTotp(input: string): boolean {
   const raw = input.trim();
   let key = raw;
@@ -188,7 +198,7 @@ export const SAY = {
   variable: "Use letters, numbers and _ only, like API_KEY.",
   host: "Enter websites, like api.stripe.com.",
   note: "Write the note.",
-  totp: "That isn't a setup key or an otpauth link.",
+  totp: "That isn't a setup key.",
 };
 
 const none = (errors: FieldErrors) => Object.keys(errors).length === 0;
@@ -225,6 +235,7 @@ export function addNote(v: Record<string, string>): Checked {
   return checked(errors, { type: "note", name, body: v.body });
 }
 
+/** The one form that changes an item. What's secret is asked for empty: left empty, it stays as it is. */
 export function editEntry(e: Entry, v: Record<string, string>): Checked {
   const errors: FieldErrors = {};
   const body: Record<string, unknown> = {};
@@ -237,29 +248,24 @@ export function editEntry(e: Entry, v: Record<string, string>): Checked {
     else if (site !== e.site) body.site = (v.site ?? "").trim();
     const username = (v.username ?? "").trim();
     if (username !== (e.username ?? "")) body.username = username || null;
+    if (v.password) body.password = v.password;
   }
   if (e.type === "credential") {
     const hosts = hostList(v.hosts ?? "");
     if (!hosts.every(validHost)) errors.hosts = SAY.host;
     else if (hosts.join() !== e.hosts.join()) body.hosts = hosts;
+    // the names go along with every value; the empty ones keep what's saved
+    const values = Object.fromEntries(e.keys.map((k) => [k, (v[valueField(k)] ?? "").trim()]));
+    if (Object.values(values).some(Boolean)) body.values = values;
   }
+  if (e.type === "note" && v.body?.trim()) body.body = v.body;
   return checked(errors, body);
 }
 
-export function replacePassword(v: Record<string, string>): Checked {
-  return checked(v.password ? {} : { password: SAY.password }, { password: v.password });
-}
+/** What a key's value is called in the form, so it can't be mixed up with the other fields. */
+export const valueField = (key: string) => `value:${key}`;
 
-/** A new value for one of a key's names; the empty ones keep what's saved. */
-export function replaceValue(e: Entry, key: string, v: Record<string, string>): Checked {
-  return checked(v.value?.trim() ? {} : { value: SAY.value }, { values: Object.fromEntries(e.keys.map((k) => [k, k === key ? (v.value ?? "").trim() : ""])) });
-}
-
-export function replaceNote(v: Record<string, string>): Checked {
-  return checked(v.body?.trim() ? {} : { body: SAY.note }, { body: v.body });
-}
-
-export function setPhoneCode(v: Record<string, string>): Checked {
+export function setLoginCode(v: Record<string, string>): Checked {
   return checked(validTotp(v.totp ?? "") ? {} : { totp: SAY.totp }, { totp: (v.totp ?? "").trim() });
 }
 

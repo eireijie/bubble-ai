@@ -89,4 +89,25 @@ describe("a session through the device daemon", () => {
     await until(() => run.stopped);
     expect((await owner.session(id)).session).toMatchObject({ state: "stopped", steerable: false, subAgents: [{ state: "stopped" }] });
   }, 20_000);
+
+  it("does a new session at the same time as the main chat, and what's in one lane in turn", async () => {
+    const dm = hub.store.dmChannel(hub.store.agent(agent.id)!.workspaceId, (await owner.request("GET", "/api/me")).user.id, agent.id).id;
+    const on = (words: string) => ran.find((r) => r.prompt.includes(`:\n${words}`));
+    await owner.send(dm, "plan the order");
+    await until(() => on("plan the order"));
+    const { threadId } = await owner.request("POST", `/api/agents/${agent.id}/sessions`, { text: "make the poster" });
+    // both are going, neither has ended
+    const poster = await until(() => on("make the poster"));
+    expect((await owner.sessions({ agent: agent.id })).sessions.filter((s) => s.state === "working")).toHaveLength(2);
+    // more for the same session waits for it, not for the other
+    await owner.request("POST", `/api/channels/${dm}/messages`, { body: "and a flyer", threadId });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(on("and a flyer")).toBeUndefined();
+    poster.end();
+    const flyer = await until(() => on("and a flyer"));
+    expect(on("plan the order")!.stopped).toBe(false);
+    flyer.end();
+    on("plan the order")!.end();
+    await until(async () => (await owner.sessions({ agent: agent.id })).sessions.every((s) => s.state !== "working"));
+  }, 20_000);
 });

@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
-import { type Agent, type AgentPackage, type AgentShareCode } from "@bubble-ai/core";
+import { type Agent, type AgentPackage, type AgentShareCode, type Routine } from "@bubble-ai/core";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { ShareError, appFor, exportAgent, freeHandle, importAccess, packageHash, planImport, readPackage, validSchedule } from "./agent-share.ts";
+import { maySeeRoutine } from "./api-computers.ts";
 import type { Caller } from "./api.ts";
 import { id } from "./auth.ts";
 import type { Hub } from "./hub.ts";
@@ -13,6 +14,7 @@ type Helpers = {
   need(req: FastifyRequest, reply: FastifyReply, opts?: { owner?: boolean; user?: boolean; member?: boolean; notGuest?: boolean }): Caller | null;
   parse<S extends z.ZodTypeAny>(schema: S, data: unknown, reply: FastifyReply): z.output<S> | null;
   commitAuthor(c: Caller): { name: string; email: string };
+  channelVisible(c: Caller, channelId: string): unknown;
   deviceOwnerOf(agent: Agent): string | null;
 };
 
@@ -47,7 +49,7 @@ type CodeRow = { id: string; workspace_id: string; agent_id: string; package_jso
  * server can use. What arrives is untrusted: it's shown in plain words first, nothing in it runs
  * on import, and its skills and mods are only added when the person names them.
  */
-export function registerAgentShareApi(app: FastifyInstance, hub: Hub, { need, parse, commitAuthor, deviceOwnerOf }: Helpers) {
+export function registerAgentShareApi(app: FastifyInstance, hub: Hub, { need, parse, commitAuthor, channelVisible, deviceOwnerOf }: Helpers) {
   const { store } = hub;
   const db = store.db;
   const lookups = new Map<string, number[]>();
@@ -72,7 +74,11 @@ export function registerAgentShareApi(app: FastifyInstance, hub: Hub, { need, pa
     return agent;
   };
 
-  const readableBy = (c: Caller) => hub.access.may(c.workspaceId, c.viewer, "read");
+  const readableBy = (c: Caller) => {
+    const check = hub.access.checker(c.workspaceId, c.viewer);
+    return (p: string) => check(p).level !== "none";
+  };
+  const sees = (c: Caller) => (r: Routine) => maySeeRoutine(hub, channelVisible, c, r);
 
   app.get("/api/agents/:id/share", async (req, reply) => {
     const c = need(req, reply, { member: true });
@@ -81,7 +87,7 @@ export function registerAgentShareApi(app: FastifyInstance, hub: Hub, { need, pa
     if (!agent) return;
     const without = (req.query as { without?: string | string[] }).without ?? [];
     try {
-      const out = await exportAgent(hub, agent, readableBy(c), new Set([without].flat()));
+      const out = await exportAgent(hub, agent, readableBy(c), sees(c), new Set([without].flat()));
       return { ...out, filename: `${agent.handle}.bubbleagent` };
     } catch (err) {
       return fail(reply, err);
@@ -99,7 +105,7 @@ export function registerAgentShareApi(app: FastifyInstance, hub: Hub, { need, pa
     if (live.n >= MAX_LIVE_CODES) return reply.code(409).send({ error: "This agent has too many share codes. Turn one off first." });
     let out;
     try {
-      out = await exportAgent(hub, agent, readableBy(c), new Set(body.without));
+      out = await exportAgent(hub, agent, readableBy(c), sees(c), new Set(body.without));
     } catch (err) {
       return fail(reply, err);
     }

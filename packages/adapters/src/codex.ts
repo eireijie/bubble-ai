@@ -6,6 +6,7 @@ import type { AdapterEvent, CatalogPlace, HarnessAdapter, RunInput, RunResult } 
 import { codexCommands } from "./commands.ts";
 import { findSkills } from "./harness-formats.ts";
 import { codexUntrusted } from "./project-settings.ts";
+import { NO_PICTURE, codexInput, shownPictures } from "./pictures.ts";
 import { commandVersion, execCommand, launched, runJsonl } from "./process.ts";
 import { codexSubAgentItem, codexSubThread } from "./subagents.ts";
 
@@ -210,7 +211,7 @@ export function codexEditSandbox(input: RunInput): string[] {
 const untrustedProject = (input: RunInput) => (codexSandbox(input) !== "danger-full-access" && !input.launch ? codexUntrusted(input.cwd) : null);
 
 /** Bubble AI's standing instructions, and the project's own when Codex won't read them by itself (codexUntrusted). */
-const codexInstructions = (input: RunInput, untrusted = untrustedProject(input)): string => [input.system?.trim() ? input.system : "", untrusted?.instructions ?? ""].filter(Boolean).join("\n\n");
+export const codexInstructions = (input: RunInput, untrusted = untrustedProject(input)): string => [input.system?.trim() ? input.system : "", untrusted?.instructions ?? ""].filter(Boolean).join("\n\n");
 
 /** CLI arguments for one run. `personalServers` and `personalSkills` are the person's own (see codexIsolation). Exported for tests. */
 export function codexArgs(input: RunInput, personalServers: string[] = [], personalSkills: CodexSkill[] = []): string[] {
@@ -275,6 +276,7 @@ export function parseCodexCatalog(raw: string): ModelOption[] {
       // Codex reserves part of the window; report what's actually usable
       contextWindow: m.context_window ? Math.round((m.context_window * (m.effective_context_window_percent ?? 100)) / 100) : undefined,
       fast: fastTier(m),
+      ...(Array.isArray(m.input_modalities) ? { images: m.input_modalities.includes("image") } : {}),
     }));
 }
 
@@ -403,6 +405,28 @@ async function readRollout(sessionId: string, input: Pick<RunInput, "env" | "pla
 }
 
 /**
+ * What of the person's own a run switches off: the servers in the config it reads (the VM's own, or this
+ * device's), by name, and their own skills on this device (a VM has none of theirs; its folders aren't
+ * read from here). And that config's text.
+ */
+export async function codexPersonal(input: RunInput): Promise<{ servers: string[]; skills: CodexSkill[]; text: string | null }> {
+  const file = input.place ? `${runCodexHome(input)}/config.toml` : path.join(runCodexHome(input), "config.toml");
+  const text = input.place ? await input.place.readFile(file).catch(() => null) : await fs.readFile(file, "utf8").catch(() => null);
+  if (input.ownPlugins === true) return { servers: [], skills: [], text };
+  return { servers: text ? codexConfiguredServers(text) : [], skills: input.place ? [] : await codexPersonalSkills(runCodexHome(input), input.env?.HOME), text };
+}
+
+/** Which model a run's config names, when the run names none and it's OpenAI's list, and the key its swap is kept under. */
+const namedModel = (input: RunInput, text: string | null) => (!input.model && text && !ownProvider(text) ? codexDefaults(text).defaultModel : undefined);
+const swapKey = (input: RunInput, named: string) => `${input.place ? "vm" : "here"} ${runCodexHome(input)} ${named}`;
+/** The model used instead of the config's own, when that one was refused lately (see `swapped`). */
+export async function codexSwappedModel(input: RunInput): Promise<string | undefined> {
+  const named = namedModel(input, (await codexPersonal(input)).text);
+  const known = named ? swapped.get(swapKey(input, named)) : undefined;
+  return known && known.until > Date.now() ? known.model : undefined;
+}
+
+/**
  * OpenAI Codex CLI: `codex exec --json [-m model] -` and `codex exec resume <id> --json -`.
  * The prompt goes in on stdin.
  */
@@ -411,6 +435,8 @@ export const codex: HarnessAdapter = {
   label: "Codex",
   binary: "codex",
   systemPrompt: true,
+  // so do OpenAI's models; one from elsewhere gets every tool in full
+  findsTools: (connection) => !connection || connection.provider === "openai",
 
   async catalog(place?: CatalogPlace): Promise<HarnessCatalog> {
     let models: ModelOption[] = [];
@@ -435,16 +461,7 @@ export const codex: HarnessAdapter = {
   },
 
   async run(input: RunInput, onEvent: (e: AdapterEvent) => void): Promise<RunResult> {
-    // the servers in the config this run reads (the VM's own, or this device's), so they can be switched off by name
-    // and the person's own skills on this device (a VM has none of theirs; its folders aren't read from here)
-    let personal: string[] = [];
-    let skills: CodexSkill[] = [];
-    const file = input.place ? `${runCodexHome(input)}/config.toml` : path.join(runCodexHome(input), "config.toml");
-    const text = input.place ? await input.place.readFile(file).catch(() => null) : await fs.readFile(file, "utf8").catch(() => null);
-    if (input.ownPlugins !== true) {
-      personal = text ? codexConfiguredServers(text) : [];
-      if (!input.place) skills = await codexPersonalSkills(runCodexHome(input), input.env?.HOME);
-    }
+    const { servers: personal, skills, text } = await codexPersonal(input);
     // the app server streams the reply as it's written; `codex exec` only says each message once it's done.
     // A Codex without a working app server (older, or it won't start) gets exec, as before.
     const go = async (i: RunInput, on: (e: AdapterEvent) => void): Promise<RunResult> => {
@@ -454,9 +471,9 @@ export const codex: HarnessAdapter = {
       }
       return runExec(this.binary, i, personal, skills, on);
     };
-    const named = !input.model && text && !ownProvider(text) ? codexDefaults(text).defaultModel : undefined;
+    const named = namedModel(input, text);
     if (!named) return go(input, onEvent);
-    const key = `${input.place ? "vm" : "here"} ${runCodexHome(input)} ${named}`;
+    const key = swapKey(input, named);
     const known = swapped.get(key);
     if (known && known.until > Date.now()) return go({ ...input, model: known.model }, onEvent);
     // its error waits until we know whether another model does the work
@@ -524,7 +541,7 @@ async function runExec(binary: string, input: RunInput, personal: string[], skil
     });
 
     if (input.signal?.aborted) throw new Error("cancelled");
-    await reportUsage(input, sessionId, tokens, onEvent);
+    await reportCodexUsage(input, sessionId, tokens, onEvent);
     if (error && !finalText) throw new Error(error);
     if (proc.exitCode !== 0 && !finalText) throw new Error(proc.stderr.trim().split("\n").pop() || `codex exited with code ${proc.exitCode}`);
     return { finalText, sessionId };
@@ -532,7 +549,7 @@ async function runExec(binary: string, input: RunInput, personal: string[], skil
 }
 
 /** The run's usage once it's over: from its session file when it can be read, else the token counts it reported. */
-async function reportUsage(input: RunInput, sessionId: string | null, tokens: ReturnType<typeof codexTokens>, onEvent: (e: AdapterEvent) => void) {
+export async function reportCodexUsage(input: RunInput, sessionId: string | null, tokens: ReturnType<typeof codexTokens>, onEvent: (e: AdapterEvent) => void) {
   if (sessionId) {
     const text = await readRollout(sessionId, input).catch(() => null);
     const usage = text ? codexUsageFromRollout(text) : null;
@@ -731,7 +748,12 @@ async function runAppServer(binary: string, input: RunInput, personal: string[],
               st.sessionId = threadId;
               onEvent({ type: "session", id: threadId });
             }
-            const turn = await call("turn/start", { threadId, input: [{ type: "text", text: input.prompt, text_elements: [] }] });
+            const pictures = shownPictures(input, input.prompt);
+            let turn = await call("turn/start", { threadId, input: codexInput(input.prompt, pictures) });
+            if (turn.error && pictures.length) {
+              onEvent({ type: "status", text: NO_PICTURE });
+              turn = await call("turn/start", { threadId, input: codexInput(input.prompt, []) });
+            }
             if (turn.error) return giveUp();
             started = true;
             const turnId = turn.result?.turn?.id;
@@ -772,7 +794,7 @@ async function runAppServer(binary: string, input: RunInput, personal: string[],
   if (input.signal?.aborted) throw new Error("cancelled");
   // it never got as far as a turn (no app server, or it wouldn't open the thread): exec runs it
   if (!started && !st.wrote) return null;
-  await reportUsage(input, st.sessionId, st.tokens, onEvent);
+  await reportCodexUsage(input, st.sessionId, st.tokens, onEvent);
   if (!st.done && !st.finalText) throw new Error(result?.stderr.trim().split("\n").pop() || "Codex stopped before it finished");
   if (st.error && !st.finalText) throw new Error(st.error);
   return { finalText: st.finalText, sessionId: st.sessionId };

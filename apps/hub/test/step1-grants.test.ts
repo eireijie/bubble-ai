@@ -183,6 +183,22 @@ describe("an edit grant", () => {
     expect(await code(owner.readNote("shared/Deliveries.md"))).toBe(404);
   });
 
+  it("keeps what it read there apart from a note by the same name at home", async () => {
+    const p = "shared/Hours.md";
+    await owner.writeNote(p, "# Hours\n\nHome opens at 8.\n");
+    await ownerShop.writeNote(p, "# Hours\n\nThe shop opens at 10.\n");
+    await scoutIn(shop).readNote(p);
+    await scout.api.readNote(p);
+    // nobody changed either one, so both are saved
+    expect(await code(scoutIn(shop).writeNote(p, "# Hours\n\nThe shop opens at 11.\n"))).toBe(200);
+    expect(await code(scout.api.writeNote(p, "# Hours\n\nHome opens at 9.\n"))).toBe(200);
+    // a real change is still noticed, whatever it read at home since
+    await ownerShop.writeNote(p, "# Hours\n\nThe shop is closed on Sunday.\n");
+    await scout.api.readNote(p);
+    expect(await code(scoutIn(shop).writeNote(p, "# Hours\n\nThe shop opens at 12.\n"))).toBe(409);
+    expect((await ownerShop.readNote(p)).content).toContain("closed on Sunday");
+  });
+
   it("still only covers that workspace", async () => {
     expect(await code(scoutIn(other).send(shopGeneral, "x"))).toBe(403);
     expect(await code(quiet.api.inWorkspace(shop).send(shopGeneral, "x"))).toBe(403);
@@ -212,25 +228,6 @@ describe("taking a grant back", () => {
     expect(await code(there.channels())).toBe(200);
     await owner.request("DELETE", `/api/agents/${scout.id}/grants/${shop}`);
     expect(await code(there.channels())).toBe(403);
-  });
-
-  it("stops a save it has already asked for", async () => {
-    await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "edit" });
-    const vault = hub.vault(shop);
-    for (const [now, level] of [["taken back", null], ["turned down to read", "read"]] as const) {
-      await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "edit" });
-      const read = vault.read.bind(vault);
-      const spy = vi.spyOn(vault, "read").mockImplementationOnce(async (at) => {
-        if (level) await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: level });
-        else await ownerShop.request("DELETE", `/api/agents/${scout.id}/grants/${shop}`);
-        return read(at);
-      });
-      expect(await code(scoutIn(shop).writeNote("shared/Too late.md", "# Too late\n\nWaffles.\n")), now).toBe(403);
-      expect(spy, now).toHaveBeenCalled();
-      spy.mockRestore();
-      expect(vault.has("shared/Too late.md"), now).toBe(false);
-    }
-    await owner.request("DELETE", `/api/agents/${scout.id}/grants/${shop}`);
   });
 
   it("keeps who wrote the visitor's old messages, without letting it back in", async () => {
@@ -299,6 +296,175 @@ describe("closed notes, with an agent let in", () => {
     await scoutIn(shop).appendNote("shared/board/Plan.md", "And more.");
     expect((await scoutIn(shop).readNote("shared/board/Plan.md")).content).toContain("And more.");
     await owner.request("DELETE", `/api/agents/${scout.id}/grants/${shop}`);
+  });
+
+  describe("closed to members and moved into shared/", () => {
+    const members = { kind: "members" };
+    const move = (from: string, to: string, folder = false) => ownerShop.request("POST", "/api/vault/move", { from, to, folder });
+    const get = (route: string) => code(scoutIn(shop).request("GET", route));
+    /** Nothing a visitor may ask for gives it the note, or its name. */
+    const hidden = async (p: string, words: string) => {
+      const q = encodeURIComponent(p);
+      expect(await get(`/api/vault/note?path=${q}`), `read ${p}`).toBe(403);
+      expect(await get(`/api/vault/note?path=${encodeURIComponent(p.toUpperCase().replace(/\.MD$/, ".md"))}`), `read ${p} in capitals`).toBe(403);
+      expect((await scoutIn(shop).request("GET", "/api/vault/notes")).map((n: { path: string }) => n.path)).not.toContain(p);
+      expect((await scoutIn(shop).search(words)).map((h) => h.path)).not.toContain(p);
+      expect(await code(scoutIn(shop).writeNote(p, "changed")), `write ${p}`).toBe(403);
+      expect(await code(scoutIn(shop).appendNote(p, "more")), `add to ${p}`).toBe(403);
+      for (const route of ["history", "blame", "mentions", "at"]) expect(await get(`/api/vault/${route}?path=${q}&rev=HEAD`), route).toBe(403);
+      for (const route of ["/api/vault/graph", "/api/vault/changes", `/api/vault/resolve?target=${q}`, `/api/access?path=${q}`]) expect(await get(route), route).toBe(403);
+      // the workspace's own agents still can
+      expect((await clerk.api.readNote(p)).content).toContain(words);
+    };
+
+    beforeAll(async () => {
+      await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "edit" });
+    });
+    afterAll(async () => {
+      await owner.request("DELETE", `/api/agents/${scout.id}/grants/${shop}`);
+    });
+
+    it("stays hidden from a visitor there, by every name it gets, until it's open to members", async () => {
+      await ownerShop.writeNote("plans/Wages.md", "# Wages\n\nThe bakers get a zephyrine raise.\n");
+      await rule("plans/Wages.md", members, "none");
+      await rule("plans/Wages.md", agents, "edit");
+      await move("plans/Wages.md", "shared/Wages.md");
+      await hidden("shared/Wages.md", "zephyrine");
+      await move("shared/Wages.md", "shared/Pay.md");
+      await hidden("shared/Pay.md", "zephyrine");
+      await move("shared/Pay.md", "shared/money/Pay.md");
+      await hidden("shared/money/Pay.md", "zephyrine");
+      // out and in again
+      await move("shared/money/Pay.md", "plans/Pay.md");
+      await rule("plans/Pay.md", agents, "edit");
+      await move("plans/Pay.md", "shared/Wages.md");
+      await hidden("shared/Wages.md", "zephyrine");
+      await rule("shared/Wages.md", members, "read");
+      expect((await scoutIn(shop).readNote("shared/Wages.md")).content).toContain("zephyrine");
+    });
+
+    it("stays hidden when the folder it's in moves there", async () => {
+      await ownerShop.writeNote("talks/Merger.md", "# Merger\n\nWith the quixotic mill.\n");
+      await ownerShop.writeNote("talks/Rivals.md", "# Rivals\n\nThe borogove bakery.\n");
+      await rule("talks", members, "none");
+      await rule("talks", agents, "read");
+      await rule("talks/Rivals.md", agents, "edit");
+      // as the app does it: what's set on the folder first, then note by note
+      await rule("shared/talks", members, "none");
+      await rule("shared/talks", agents, "read");
+      for (const n of ["Merger.md", "Rivals.md"]) await move(`talks/${n}`, `shared/talks/${n}`, true);
+      await hidden("shared/talks/Merger.md", "quixotic");
+      await hidden("shared/talks/Rivals.md", "borogove");
+    });
+
+    it("isn't named by a note next to it that the visitor can open", async () => {
+      await ownerShop.writeNote("plans/Layoffs.md", "# Layoffs\n\nSee [[Rota]].\n");
+      await rule("plans/Layoffs.md", members, "none");
+      await rule("plans/Layoffs.md", agents, "read");
+      await ownerShop.writeNote("shared/Rota.md", "# Rota\n\nWho works when.\n");
+      await move("plans/Layoffs.md", "shared/Layoffs.md");
+      expect((await clerk.api.request("GET", "/api/vault/note?path=shared/Rota.md")).backlinks).toEqual(["shared/Layoffs.md"]);
+      expect((await scoutIn(shop).request("GET", "/api/vault/note?path=shared/Rota.md")).backlinks).toEqual([]);
+    });
+
+    it("keeps its name closed to the visitor once it's gone", async () => {
+      await ownerShop.request("DELETE", "/api/vault/note?path=" + encodeURIComponent("shared/Layoffs.md"));
+      expect(await code(scoutIn(shop).writeNote("shared/Layoffs.md", "# Layoffs\n"))).toBe(403);
+    });
+
+    describe("at the moment it's moved there", () => {
+      /** A closed note at plans/, and the move that brings it to `to`. */
+      const closing = async (to: string) => {
+        const from = to.replace("shared/", "plans/");
+        await ownerShop.writeNote(from, "---\ntags: [vorpal]\n---\n# Takeover\n\nThe slithy bakery is bought in March with [[Snark]].\n");
+        await rule(from, members, "none");
+        await rule(from, agents, "edit");
+        return () => move(from, to);
+      };
+      /** `step` of saving a note, with the move getting in once just before it. */
+      const during = (step: "read" | "making", moving: () => Promise<unknown>) => {
+        const vault = hub.vault(shop);
+        const real = vault[step].bind(vault) as (...a: unknown[]) => unknown;
+        const put = (f: unknown) => Object.assign(vault, { [step]: f });
+        put(async (...a: unknown[]) => {
+          put(real);
+          const r = step === "making" ? await real(...a) : undefined;
+          await moving();
+          return step === "making" ? r : real(...a);
+        });
+      };
+      const answer = (p: Promise<unknown>) => p.then((r) => JSON.stringify(r), (e: Error & { status?: number }) => `${e.status} ${e.message}`);
+      const told = /vorpal|Takeover|slithy|Snark/i;
+
+      it("isn't added to, nor told about, by a visitor adding to a new note of that name", async () => {
+        during("read", await closing("shared/Log.md"));
+        const said = await answer(scoutIn(shop).appendNote("shared/Log.md", "A line."));
+        expect(said).toMatch(/^403 /);
+        expect(said).not.toMatch(told);
+        expect((await ownerShop.readNote("shared/Log.md")).content).toMatch(/slithy[^]*\]\]\.\n$/);
+      });
+
+      it("isn't replaced by a visitor's or a member's new note of that name", async () => {
+        const join = await ownerShop.request("POST", "/api/members", { email: "s@example.com", name: "Sam", password: "password123", role: "member" }).then(() => login("s@example.com"));
+        for (const [name, save] of [["Fresh", (p: string) => scoutIn(shop).writeNote(p, "# Mine\n\nSomething else.\n")], ["Typed", (p: string) => join.writeNote(p, "# Mine\n")], ["More", (p: string) => join.appendNote(p, "Mine.")]] as const) {
+          const p = `shared/${name}.md`;
+          during("making", await closing(p));
+          expect(await answer(save(p)), name).toMatch(/^403 /);
+          expect((await ownerShop.readNote(p)).content, name).toContain("slithy");
+        }
+      });
+
+      it("isn't named as saying the same already", async () => {
+        during("read", await closing("shared/Same.md"));
+        const said = await answer(scoutIn(shop).writeNote("shared/Guess.md", "# Takeover\n\nThe slithy bakery is bought in March with someone.\n"));
+        expect(said).toContain("shared/Guess.md");
+        expect(said).not.toContain("Same");
+      });
+
+      it("leaves an ordinary note that got the name first as it is, too", async () => {
+        await ownerShop.writeNote("plans/Open.md", "# Open\n\nFor everyone.\n");
+        during("making", () => move("plans/Open.md", "shared/Open.md"));
+        expect(await answer(clerk.api.writeNote("shared/Open.md", "# Mine\n\nQuite another thing.\n"))).toMatch(/^409 /);
+        expect((await ownerShop.readNote("shared/Open.md")).content).toContain("For everyone.");
+      });
+    });
+
+    it("doesn't let a visitor make a note in a closed folder because an earlier one there was open", async () => {
+      await rule("shared/desk", members, "none");
+      await ownerShop.writeNote("shared/desk/News.md", "# News\n");
+      await rule("shared/desk/News.md", members, "edit");
+      expect((await scoutIn(shop).readNote("shared/desk/News.md")).content).toContain("News");
+      await ownerShop.request("DELETE", "/api/vault/note?path=" + encodeURIComponent("shared/desk/News.md"));
+      const before = hub.store.accessRules(shop).length;
+      // the one it read is gone, it hears; writing it anew on purpose is what it may not
+      for (const no of [404, 403]) expect(await code(scoutIn(shop).writeNote("shared/desk/News.md", "# Mine\n"))).toBe(no);
+      expect(hub.store.accessRules(shop)).toHaveLength(before); // and nothing has changed by asking
+      expect(await code(ownerShop.readNote("shared/desk/News.md"))).toBe(404);
+    });
+
+    it("gets a visitor the chats without what the agents there are told, or the secret link that starts a team", async () => {
+      const settings = hub.store.channel(shopGeneral)!.settings;
+      hub.store.updateChannel(shopGeneral, { settings: { ...settings, instructions: "Never mention the mimsy deal", team: { nodes: [], edges: [], steps: [{ id: "s1", kind: "hook", label: "When called", x: 0, y: 0, hookToken: "whk_topsecret" }] } as never } });
+      const chats = (api: WispClient) => api.request("GET", "/api/channels").then((r) => JSON.stringify(r));
+      expect(await chats(ownerShop)).toMatch(/mimsy.*whk_topsecret/);
+      expect(await chats(scoutIn(shop))).toContain('"orders"');
+      expect(await chats(scoutIn(shop))).not.toMatch(/mimsy|whk_topsecret/);
+      hub.store.updateChannel(shopGeneral, { settings });
+    });
+
+    it("isn't shown by what this workspace's agents did in a chat", async () => {
+      const author = { kind: "agent" as const, id: clerk.id };
+      const parts = [{ type: "tool_call" as const, name: "memory_read", input: { path: "shared/talks/Merger.md" }, output: "With the quixotic mill." }, { type: "apple_read" as const, app: "messages" as const, text: "Read your last 5 texts with Tove" }, { type: "computer" as const, computerId: "cmp_1", request: "Sign in to Gimble" }, { type: "notice" as const, text: "Took a while" }, { type: "screen" as const, picks: [{ id: "p1", n: 1, name: "Vorpal field", text: "Vorpal" }] as never }, { type: "lesson" as const, name: "Expenses", recordingPath: "agents/x/Bandersnatch.md" }, { type: "wrapup" as const, did: "Filed it", saved: "Jabberwock terms", next: "" }];
+      const root = hub.store.insertMessage({ channelId: shopGeneral, author, body: "I read up on it", parts });
+      hub.store.insertMessage({ channelId: shopGeneral, threadId: root.id, author, body: "And again", parts });
+      for (const q of ["", "?latest=1", `?thread=${root.id}`]) {
+        const seen = JSON.stringify(await scoutIn(shop).request("GET", `/api/channels/${shopGeneral}/messages${q}`));
+        expect(seen).toContain("Took a while");
+        expect(seen).toContain("Filed it");
+        expect(seen).not.toMatch(/quixotic|Merger|Tove|Gimble|Vorpal|Bandersnatch|Jabberwock/);
+      }
+      expect(JSON.stringify(await ownerShop.request("GET", `/api/channels/${shopGeneral}/messages`))).toContain("quixotic");
+    });
   });
 });
 

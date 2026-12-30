@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DriveEntry } from "@bubble-ai/core/src/drive.ts";
 import { observeEvents } from "../../api.ts";
 import { useStore, useTeams } from "../../store.ts";
+import { keep, recall } from "../vault/kept.ts";
 import { Writing } from "./activity.ts";
 import type { Who } from "./paths.ts";
 
@@ -39,6 +40,9 @@ export interface Loaded<T> {
   reload(): void;
 }
 
+/** The lists that are drawn at once when you come back to them, then read again. Never a file's own text. */
+const kept = (key: string | null): string | null => (key && /^(roots|places|trash|recent|list:.*|info:.*)$/s.test(key) ? `files:${key}` : null);
+
 /**
  * `load` again whenever `key` or `changes` moves. A change keeps what's on screen until the new one
  * is in; a new key starts empty. An answer for an old request is thrown away.
@@ -53,12 +57,18 @@ export function useLoad<T>(key: string | null, load: () => Promise<T>, changes: 
     const mine = ++run.current;
     if (key === null) return;
     fn.current().then(
-      (data) => mine === run.current && setState({ key, data, error: null }),
+      (data) => {
+        if (mine !== run.current) return;
+        const name = kept(key);
+        if (name) keep(name, data);
+        setState({ key, data, error: null });
+      },
       (error: Error) => mine === run.current && setState((s) => ({ key, data: s.key === key && (error as { status?: number }).status === undefined ? s.data : null, error })),
     );
   }, [key, changes, again]);
   const reload = useCallback(() => setAgain((n) => n + 1), []);
-  return { data: state.key === key ? state.data : null, error: state.key === key ? state.error : null, reload };
+  const before = state.key !== key ? kept(key) : null;
+  return { data: state.key === key ? state.data : before ? (recall<T>(before) ?? null) : null, error: state.key === key ? state.error : null, reload };
 }
 
 export function useWho(): Who {

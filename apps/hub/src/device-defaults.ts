@@ -1,4 +1,4 @@
-import type { Agent } from "@bubble-ai/core";
+import { filesLevel, type Agent } from "@bubble-ai/core";
 import { filesOpen } from "./device-use.ts";
 import type { Hub } from "./hub.ts";
 
@@ -58,9 +58,21 @@ export function defaultDeviceUse(hub: Hub, nodeId: string): string[] {
   if (store.role(ws, node.ownerId) !== "owner") return [];
   store.setSetting(ws, doneKey(nodeId), "true");
   const changed: string[] = [];
-  for (const a of store.agents(ws)) {
-    if (!madeBy(hub, a, node.ownerId) || a.settings.useDevices?.[nodeId]) continue;
-    store.updateAgent(a.id, { settings: { ...a.settings, useDevices: { ...(a.settings.useDevices ?? {}), [nodeId]: "ask" } } });
+  // makers first: one an agent made gets it only when its maker has it
+  for (const { id } of store.agents(ws).sort((x, y) => (x.settings.madeDepth ?? 0) - (y.settings.madeDepth ?? 0))) {
+    const a = store.agent(id)!;
+    const parent = a.settings.parentAgentId;
+    const maker = parent ? store.agent(parent) : null;
+    if (!madeBy(hub, a, node.ownerId) || a.settings.useDevices?.[nodeId] || (parent && !maker?.settings.useDevices?.[nodeId])) continue;
+    // A default grant must not give a child more file access than its maker has here.
+    const capped = maker && filesLevel(maker.settings, nodeId) === "read-only" && filesLevel(a.settings, nodeId) !== "read-only";
+    store.updateAgent(a.id, {
+      settings: {
+        ...a.settings,
+        useDevices: { ...(a.settings.useDevices ?? {}), [nodeId]: "ask" },
+        ...(capped ? { deviceLevels: { ...a.settings.deviceLevels, [nodeId]: "read-only" as const } } : {}),
+      },
+    });
     changed.push(a.id);
   }
   if (changed.length) hub.broadcast(ws, { type: "agents_changed" });

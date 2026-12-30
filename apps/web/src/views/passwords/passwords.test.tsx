@@ -3,8 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { Agent, VaultAuditLine, VaultItemSummary } from "@bubble-ai/core";
 import { PasswordsView } from "../PasswordsView.tsx";
 import { Fields, addSpec, changeSpec, startValues } from "./VaultForm.tsx";
-import { accessOf, accessRequest, addKey, addLogin, addNote, deleteWarning, editEntry, entriesOf, groupsOf, lastUse, matches, problem, replaceValue, setPhoneCode, subLabel, validTotp, whenUsed, type Entry, type VaultData } from "./logic.ts";
-import { AccessList, ItemFields, ItemList, ItemTitle, LastUsed, SourceLine } from "./parts.tsx";
+import { accessOf, accessRequest, addKey, addLogin, addNote, deleteWarning, editEntry, entriesOf, groupsOf, matches, problem, setLoginCode, subLabel, usesOf, validTotp, valueField, whenUsed, whoTitle, type Entry, type VaultData } from "./logic.ts";
+import { AccessList, ItemFields, ItemList, SourceLine, UseList } from "./parts.tsx";
 
 const vault = vi.hoisted(() => ({ data: null as unknown, source: null as unknown, error: null as string | null, role: "owner", agents: [] as unknown[] }));
 vi.mock("../../theme.ts", () => ({ motionReduced: () => false, useMotionReduced: () => false, useAppearance: () => ({ resolvedMode: "dark", toggleMode: () => {} }) }));
@@ -96,9 +96,10 @@ describe("who can use it", () => {
     expect(accessRequest({ ...hollis, grants: [grant("a2", "2099-01-01T00:00:00Z")] }, "a2", "ask")?.method).toBe("DELETE");
   });
 
-  it("shows owners three buttons with the current one pressed, and members the words only", () => {
+  it("shows owners three choices with the current one marked, and members the words only", () => {
     const owner = renderToStaticMarkup(<AccessList entry={hollis} agents={agents} canChange busy={null} onSet={() => {}} />);
-    expect(owner.match(/aria-pressed="true"/g)).toHaveLength(3);
+    expect(owner.match(/aria-checked="true"/g)).toHaveLength(3);
+    for (const word of ["Always", "Ask me", "No"]) expect(owner).toContain(`>${word}</button>`);
     expect(owner).toContain('aria-label="Can Atlas use it"');
     const member = renderToStaticMarkup(<AccessList entry={hollis} agents={agents} canChange={false} busy={null} onSet={() => {}} />);
     expect(member).not.toContain("<button");
@@ -114,51 +115,46 @@ describe("who can use it", () => {
 });
 
 describe("an item's fields", () => {
-  const fields = (name: string, canChange = true) => renderToStaticMarkup(<ItemFields entry={by(name)} canChange={canChange} onChange={() => {}} />);
+  const fields = (e: Entry, canChange = true) => renderToStaticMarkup(<ItemFields entry={e} canChange={canChange} onAddCode={() => {}} />);
 
-  it("shows dots and Replace for a saved password, never a way to reveal it", () => {
-    const html = fields("Hollis Mill");
-    expect(html).toContain("••••••••••••");
-    expect(html).toContain('aria-label="Replace password"');
+  it("shows dots for a saved password, never a way to reveal it", () => {
+    const html = fields(by("Hollis Mill"));
+    expect(html).toContain("••••••••••");
     expect(html).toContain("Filled in for you");
-    expect(html).not.toMatch(/reveal|show password|<input/i);
+    expect(html).not.toMatch(/reveal|show password|<input|<button/i);
   });
 
-  it("offers Set up when there's no phone code", () => {
-    const html = renderToStaticMarkup(<ItemFields entry={{ ...by("Hollis Mill"), hasTotp: false }} canChange onChange={() => {}} />);
-    expect(html).toContain("Not set up");
-    expect(html).toContain('aria-label="Set up the phone code"');
+  it("says what a login code is when there's none, with Add", () => {
+    const html = fields({ ...by("Hollis Mill"), hasTotp: false });
+    expect(html).toContain("Login code");
+    expect(html).toContain("The 6 digits it asks for after your password");
+    expect(html).toContain('aria-label="Add the login code"');
+    // a member can't add one, so it only says there's none
+    expect(fields({ ...by("Hollis Mill"), hasTotp: false }, false)).not.toContain("<button");
   });
 
-  it("gives a key one line per value and a note a Replace", () => {
-    expect(fields("Stripe")).toContain('aria-label="Replace API_KEY"');
-    expect(fields("Alarm code")).toContain('aria-label="Replace note"');
-  });
-
-  it("can't change 1Password's, and members can't change anything", () => {
-    for (const html of [fields("Flour supplier"), fields("Hollis Mill", false), fields("Stripe", false)]) expect(html).not.toContain("<button");
-    expect(fields("Flour supplier")).not.toContain("Phone code");
-    expect(renderToStaticMarkup(<ItemTitle entry={by("Flour supplier")} />)).toContain("Change it in 1Password.");
+  it("gives a key one line per value, and 1Password's logins no code line", () => {
+    expect(fields(by("Stripe"))).toContain("API_KEY");
+    expect(fields(by("Flour supplier"))).not.toContain("Login code");
   });
 
   it("is honest that a note can be read", () => {
-    expect(renderToStaticMarkup(<ItemTitle entry={by("Alarm code")} />)).toContain("Agents you allow can read this.");
-    expect(renderToStaticMarkup(<ItemTitle entry={by("Hollis Mill")} />)).toContain("Agents sign in with this. They never see it.");
+    expect([whoTitle("note"), whoTitle("login"), whoTitle("credential")]).toEqual(["Who can read it", "Who can use it", "Who can use it"]);
   });
 });
 
-describe("last used", () => {
+describe("who used it", () => {
   const line = (detail: string, over: Partial<VaultAuditLine> = {}) => ({ id: "l", itemRef: "vault:v1", itemName: "Hollis Mill", action: "use", agentId: "a1", actorKind: "agent", actorId: "a1", detail, at: "2026-12-21T19:38:00Z", ...over }) as VaultAuditLine;
-  const said = (detail: string) => lastUse([line(detail)], by("Hollis Mill"), agents)?.text;
+  const said = (detail: string) => usesOf([line(detail)], by("Hollis Mill"), agents)[0]?.text;
 
-  it("puts the newest real use into words", () => {
+  it("puts each real use into words, newest first", () => {
     expect(said("filled on hollismill.com")).toBe("Atlas signed in to hollismill.com");
     expect(said("nothing filled (page on evil.example)")).toBe("Atlas tried to sign in to hollismill.com");
     expect(said("GET api.stripe.com/v1/charges → 200")).toBe("Atlas used it with api.stripe.com");
     expect(said("read")).toBe("Atlas read it");
     expect(said("ran deploy.sh → exit 0")).toBe("Atlas used it in a command");
-    expect(lastUse([line("x", { action: "grant" }), line("read", { agentId: "gone" })], by("Hollis Mill"), agents)?.text).toBe("A removed agent read it");
-    expect(lastUse([line("x", { action: "grant" })], by("Hollis Mill"), agents)).toBeNull();
+    expect(usesOf([line("x", { action: "grant" }), line("read", { agentId: "gone" }), line("read")], by("Hollis Mill"), agents).map((u) => u.text)).toEqual(["A removed agent read it", "Atlas read it"]);
+    expect(usesOf([line("x", { action: "grant" })], by("Hollis Mill"), agents)).toEqual([]);
   });
 
   it("says when: today, yesterday or the date", () => {
@@ -169,9 +165,9 @@ describe("last used", () => {
     expect(whenUsed(new Date(2025, 0, 3, 9, 0).toISOString(), time, now)).toContain("2025");
   });
 
-  it("draws nothing while loading, and says when it was never used", () => {
-    expect(renderToStaticMarkup(<LastUsed history={null} entry={by("Stripe")} agents={agents} time={() => ""} />)).not.toContain("Not used yet");
-    expect(renderToStaticMarkup(<LastUsed history={[]} entry={by("Stripe")} agents={agents} time={() => ""} />)).toContain("Not used yet");
+  it("says it's loading, and when it was never used", () => {
+    expect(renderToStaticMarkup(<UseList history={null} entry={by("Stripe")} agents={agents} time={() => ""} />)).not.toContain("Not used yet");
+    expect(renderToStaticMarkup(<UseList history={[]} entry={by("Stripe")} agents={agents} time={() => ""} />)).toContain("Not used yet");
   });
 });
 
@@ -187,10 +183,10 @@ describe("what was typed", () => {
 
   it("never echoes a secret into what it says is wrong", () => {
     const secret = "hunter2-very-secret";
-    for (const r of [addLogin({ site: "bad site", password: secret }), addKey({ name: "", value: secret, variable: "1", hosts: "" }), setPhoneCode({ totp: secret })]) expect(JSON.stringify(r.errors)).not.toContain(secret);
+    for (const r of [addLogin({ site: "bad site", password: secret }), addKey({ name: "", value: secret, variable: "1", hosts: "" }), setLoginCode({ totp: secret })]) expect(JSON.stringify(r.errors)).not.toContain(secret);
   });
 
-  it("takes a setup key or an otpauth link for the phone code", () => {
+  it("takes a setup key or an otpauth link for the login code", () => {
     expect(validTotp("JBSW Y3DP EHPK 3PXP")).toBe(true);
     expect(validTotp("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP")).toBe(true);
     for (const bad of ["", "123456", "otpauth://totp/x", "otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP", "not base32 !!!!!!!!!"]) expect(validTotp(bad), bad).toBe(false);
@@ -199,11 +195,26 @@ describe("what was typed", () => {
   it("changes only what was changed, and a key's other values stay", () => {
     expect(editEntry(by("Hollis Mill"), { name: "Hollis Mill", site: "hollismill.com", username: "" })).toEqual({ errors: {}, body: { username: null } });
     expect(editEntry(by("Hollis Mill"), { name: "Hollis Mill", site: "hollismill.com", username: "orders@meadowsbakery.com" }).body).toEqual({});
-    expect(replaceValue({ ...by("Stripe"), keys: ["ID", "SECRET"] }, "SECRET", { value: "new" }).body).toEqual({ values: { ID: "", SECRET: "new" } });
+    const stripe = { ...by("Stripe"), keys: ["ID", "SECRET"] };
+    expect(editEntry(stripe, { name: "Stripe", hosts: "api.stripe.com", [valueField("SECRET")]: "new" }).body).toEqual({ values: { ID: "", SECRET: "new" } });
+  });
+
+  it("puts everything about an item in its one Edit form, and an empty secret keeps what's saved", () => {
+    const hollis = by("Hollis Mill");
+    const same = { name: "Hollis Mill", site: "hollismill.com", username: "orders@meadowsbakery.com" };
+    expect(changeSpec(hollis, "edit").fields.map((f) => f.label)).toEqual(["Name", "Website", "Username or email", "New password"]);
+    expect(changeSpec(by("Stripe"), "edit").fields.map((f) => f.label)).toEqual(["Name", "Website it's for", "New API_KEY"]);
+    expect(changeSpec(by("Alarm code"), "edit").fields.map((f) => f.label)).toEqual(["Name", "New note"]);
+    // what's saved is never put in the form
+    for (const e of entries) for (const f of changeSpec(e, "edit").fields.filter((x) => x.secret || x.area)) expect(f.initial, f.label).toBeUndefined();
+    expect(editEntry(hollis, { ...same, password: "" }).body).toEqual({});
+    expect(editEntry(hollis, { ...same, password: "new-pw" }).body).toEqual({ password: "new-pw" });
+    expect(editEntry(by("Alarm code"), { name: "Alarm code", body: "1234" }).body).toEqual({ body: "1234" });
+    expect(editEntry(by("Alarm code"), { name: "Alarm code", body: " " }).body).toEqual({});
   });
 
   it("asks for a secret hidden, with autofill, saving and spellcheck off", () => {
-    const specs = [addSpec("login"), addSpec("credential"), addSpec("note"), changeSpec(by("Hollis Mill"), "password"), changeSpec(by("Hollis Mill"), "totp")];
+    const specs = [addSpec("login"), addSpec("credential"), addSpec("note"), changeSpec(by("Hollis Mill"), "edit"), changeSpec(by("Stripe"), "edit"), changeSpec(by("Alarm code"), "edit"), changeSpec(by("Hollis Mill"), "totp")];
     for (const spec of specs) {
       const html = renderToStaticMarkup(<Fields fields={spec.fields} values={startValues(spec)} errors={{}} idBase="f" onChange={() => {}} />);
       for (const f of spec.fields.filter((x) => x.secret || x.area)) {
@@ -236,30 +247,39 @@ describe("the screen", () => {
     Object.assign(vault, { data: { items: [], logins: [] } });
     expect(screen()).toContain("Nothing saved yet");
     expect(screen()).toContain("Add a sign-in");
-    expect(screen()).toContain("Connect 1Password");
     vault.role = "member";
     expect(screen()).toContain("Nothing saved yet");
     expect(screen()).not.toContain("Add a sign-in");
-    expect(screen()).not.toContain("Connect 1Password");
   });
 
-  it("shows the list beside the first item, and members get no Add, More, Replace or Last used", () => {
-    const owner = screen();
-    for (const text of ["Passwords", "Search", "Sign-ins", "Keys", "Notes", "Who can use it", "Last used", "Add", 'aria-label="Back"']) expect(owner, text).toContain(text);
-    vault.role = "member";
+  it("is a page of the Vault: the three-way switch, with Passwords the one that's on", () => {
+    const html = screen();
+    expect(html).toContain('aria-label="What to show"');
+    expect(html).toMatch(/aria-checked="true"[^>]*>Passwords</);
+    for (const other of ["Notes", "Files"]) expect(html).toMatch(new RegExp(`aria-checked="false"[^>]*>${other}<`));
+  });
+
+  it("shows the list beside the first item, and members get no Add, Edit or More", () => {
+    // 1Password's are changed there, and the page says so instead of offering Edit
+    expect(screen()).toContain("From 1Password");
+    expect(screen()).not.toContain("Edit<");
     Object.assign(vault, { data: { ...data, logins: [] } });
+    const owner = screen();
+    for (const text of ["Hollis Mill", "Stripe", "Alarm code", "Who can use it", "Edit", 'aria-label="Search passwords"', 'aria-label="Add"', 'aria-label="More"']) expect(owner, text).toContain(text);
+    vault.role = "member";
     const member = screen();
     expect(member).toContain("Who can use it");
-    for (const text of ["Last used", 'aria-label="More"', 'aria-label="Replace', "> Add<", "aria-pressed"]) expect(member, text).not.toContain(text);
+    for (const text of ["Edit<", 'aria-label="More"', 'aria-label="Add"', "Can Atlas use it"]) expect(member, text).not.toContain(text);
   });
 
   it("shows how 1Password is doing to everyone, with its buttons for owners", () => {
     const line = (over: Partial<Parameters<typeof SourceLine>[0]>) => renderToStaticMarkup(<SourceLine source={{ label: "1Password" }} problem={null} connectedBy="Maya Fields" owner onConnect={() => {}} onDisconnect={() => {}} {...over} />);
+    // connecting it is in the + menu
+    expect(line({ source: null })).toBe("");
     expect(line({})).toContain("1Password connected");
     expect(line({})).toContain("Disconnect");
     expect(line({ problem: "the token was revoked" })).toContain("1Password isn&#x27;t answering");
     expect(line({ problem: "the token was revoked" })).toContain("New token");
     expect(line({ owner: false })).not.toContain("<button");
-    expect(line({ owner: false, source: null })).toBe("");
   });
 });

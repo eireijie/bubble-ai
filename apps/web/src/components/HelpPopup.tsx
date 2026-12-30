@@ -1,8 +1,8 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toBody, useOverlay } from "../overlays.ts";
 import { Monitor } from "lucide-react";
-import { useStore } from "../store.ts";
-import { ComputerFullscreen } from "./AgentPanel.tsx";
+import { openFull, useFullView } from "../computer/fullView.ts";
+import { useStore, type ComputerInfo } from "../store.ts";
 import { ScreenThumb } from "./Screen.tsx";
 import { AgentAvatar, timeAgo } from "./ui.tsx";
 import { CardButton, dismissHelp, helpKey, useHelpSeen } from "./InboxParts.tsx";
@@ -10,32 +10,26 @@ import { useWaitingOnYou } from "../store.ts";
 
 /**
  * An agent asked you to do something on its computer (sign in, type a code): a card says who
- * and what, with a look at its screen. "Open computer" opens the screen full size, ready to
- * click into; "Not now" means later: the request stays in the chat, on Computers and in the Inbox.
+ * and what, with a look at its screen. "Open computer" opens its full view, where you take control;
+ * "Not now" means later: the request stays in the chat, on Computers and in the Inbox.
  */
 export function HelpPopup() {
   const { help } = useWaitingOnYou();
   const agents = useStore((s) => s.agents);
   const seen = useHelpSeen();
-  const [opened, setOpened] = useState<string | null>(null);
-  const c = help.find((x) => !seen.includes(helpKey(x)) || helpKey(x) === opened);
+  const full = useFullView((s) => s.open);
+  // the request whose computer you opened: done with once that view closes again
+  const [opened, setOpened] = useState<ComputerInfo | null>(null);
+  useEffect(() => {
+    if (!opened || full) return;
+    dismissHelp(opened);
+    setOpened(null);
+  }, [full]);
+  const c = opened ? undefined : help.find((x) => !seen.includes(helpKey(x)));
   const agent = c && agents.find((a) => a.id === c.help!.agentId);
   const id = useRef(Symbol("help")).current;
-  useOverlay(id, "help", !!c && !!agent && opened !== helpKey(c));
+  useOverlay(id, "help", !!c && !!agent);
   if (!c || !agent) return null;
-  if (opened === helpKey(c)) {
-    return (
-      <ComputerFullscreen
-        key={c.id}
-        agent={agent}
-        computer={c}
-        onClose={() => {
-          setOpened(null);
-          dismissHelp(c);
-        }}
-      />
-    );
-  }
   return toBody(
     <div className="fixed inset-0 win:top-(--wc-h) z-50 bg-black/60 flex items-start md:items-center justify-center px-3.5 pt-[150px] md:pt-0" role="presentation">
       <div role="dialog" aria-modal="true" aria-label={`${agent.name} needs your help`} className="w-full max-w-[460px] rounded-xl bg-card border border-control-line shadow-panel p-5 flex flex-col gap-3.5">
@@ -58,7 +52,15 @@ export function HelpPopup() {
             </span>
           )}
         </div>
-        <CardButton tone="primary" className="h-[50px] md:h-11" onClick={() => setOpened(helpKey(c))}>
+        <CardButton
+          tone="primary"
+          className="h-[50px] md:h-11"
+          onClick={() => {
+            // in the click itself, or the browser won't give it the whole screen
+            openFull({ computerId: c.id, agentId: c.help!.agentId });
+            setOpened(c);
+          }}
+        >
           Open computer
         </CardButton>
         <CardButton tone="ghost" onClick={() => dismissHelp(c)}>

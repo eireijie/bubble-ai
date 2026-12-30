@@ -40,8 +40,18 @@ describe("which pages the app trusts", () => {
 
 describe("remote desktop links", () => {
   it("opens the apps a device's page links to, and nothing that only looks like them", () => {
-    for (const u of ["rustdesk://482117903", "anydesk:123456789", "anydesk:shop@ad", "teamviewer10://control?device=123456789", "rdp://full%20address=s:shop-pc.local", "vnc://192.168.1.20:5900"]) expect(trust.isRemoteDesktopLink(u)).toBe(true);
-    for (const u of ["javascript:alert(1)", "vnc://x;rm -rf", "file:///etc/passwd", "rustdesk://a b", "teamviewer10://control?device=1&password=x", "rdp://full%20address=s:x&shell=y"]) expect(trust.isRemoteDesktopLink(u)).toBe(false);
+    for (const u of ["rustdesk://482117903", "anydesk:123456789", "anydesk:shop@ad", "teamviewer10://control?device=123456789", "rdp://full%20address=s%3Ashop-pc.local", "rdp://full%20address=s%3A192.168.1.20%3A3389", "vnc://192.168.1.20:5900"]) expect(trust.isRemoteDesktopLink(u)).toBe(true);
+    for (const u of ["javascript:alert(1)", "vnc://x;rm -rf", "file:///etc/passwd", "rustdesk://a b", "teamviewer10://control?device=1&password=x", "rdp://full%20address=s%3Ax&shell=y", "rdp://full%20address=s%3Ax%26shell=y", "rdp://full%20address=s%3Ax%20/admin"]) expect(trust.isRemoteDesktopLink(u)).toBe(false);
+  });
+});
+
+describe("opening a remote desktop link", () => {
+  const rdp = "rdp://full%20address=s%3Ashop-pc.local%3A3389";
+  it("starts Windows' own Remote Desktop there, and gives Linux the name alone", () => {
+    expect(trust.openRemoteDesktop(rdp, "darwin")).toEqual({ link: rdp });
+    expect(trust.openRemoteDesktop(rdp, "win32", "C:\\Windows")).toEqual({ program: "C:\\Windows\\System32\\mstsc.exe", args: ["/v:shop-pc.local:3389"] });
+    expect(trust.openRemoteDesktop(rdp, "linux")).toEqual({ link: "rdp://shop-pc.local:3389" });
+    for (const platform of ["darwin", "win32", "linux"]) expect(trust.openRemoteDesktop("vnc://192.168.1.20", platform)).toEqual({ link: "vnc://192.168.1.20" });
   });
 });
 

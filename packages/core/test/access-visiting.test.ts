@@ -25,4 +25,33 @@ describe("a visiting agent (cross-workspace grant)", () => {
     expect(v("shared/a.md").level).toBe("read");
     expect(v("projects/x.md").level).toBe("none");
   });
+
+  describe("what's closed to members in shared/", () => {
+    const members = { kind: "members" as const };
+    const agents = { kind: "all_agents" as const };
+    const home = { actor: { kind: "agent" as const, id: "agt_home" } };
+    const both = (...more: AccessRule[]) => [home, { actor: { kind: "agent" as const, id: "agt_visitor" }, visiting: "edit" as const }].map((v) => (p: string) => accessChecker(v, [...rules, ...more])(p).level);
+
+    it("is closed to a visitor too, though this workspace's own agents may open it", () => {
+      const [own, visitor] = both({ path: "shared/Pay.md", subject: members, level: "none" }, { path: "shared/Pay.md", subject: agents, level: "read" });
+      expect([own("shared/Pay.md"), visitor("shared/Pay.md")]).toEqual(["read", "none"]);
+      expect(visitor("Shared/PAY.md")).toBe("none");
+      expect(visitor("shared/Pay day.md")).toBe("edit");
+    });
+
+    it("stays closed to it in a closed folder, also a note there that's open to agents", () => {
+      const [own, visitor] = both({ path: "shared/board", subject: members, level: "none" }, { path: "shared/board/Plan.md", subject: agents, level: "edit" });
+      expect([own("shared/board/Plan.md"), visitor("shared/board/Plan.md")]).toEqual(["edit", "none"]);
+    });
+
+    it("opens to it once it's open to members", () => {
+      const [, visitor] = both({ path: "shared/board", subject: members, level: "none" }, { path: "shared/board/News.md", subject: members, level: "read" });
+      expect([visitor("shared/board/News.md"), visitor("shared/board/Plan.md")]).toEqual(["edit", "none"]);
+    });
+
+    it("isn't decided by one person it's closed to, or open to", () => {
+      const [, visitor] = both({ path: "shared/a.md", subject: { kind: "user", id: "usr_1" }, level: "none" }, { path: "shared/b.md", subject: members, level: "none" }, { path: "shared/b.md", subject: { kind: "user", id: "usr_1" }, level: "edit" });
+      expect([visitor("shared/a.md"), visitor("shared/b.md")]).toEqual(["edit", "none"]);
+    });
+  });
 });

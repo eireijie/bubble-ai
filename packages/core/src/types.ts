@@ -41,7 +41,17 @@ export interface UserPrefs {
   learn?: LearnProgress;
   /** the background every chat shows unless its agent has its own (AgentSettings.background) */
   background?: ChatBackground;
+  /** which agents may be sent what's on this person's screen (hub screen-content.ts); unset = any */
+  screenContent?: ScreenContent;
 }
+
+/**
+ * Who may be sent what a person points at on their own screen, and live pictures of it:
+ * any agent, any agent but saying so when its model isn't on their own computer, or only
+ * agents whose model is.
+ */
+export const SCREEN_CONTENT = ["any", "prefer-local", "local-only"] as const;
+export type ScreenContent = (typeof SCREEN_CONTENT)[number];
 
 /** Progress through Show me around: stop ids seen, and whether the tour was ever started. */
 export interface LearnProgress {
@@ -72,7 +82,7 @@ export const MAX_PINS = 9;
  */
 export type DeviceRole = "vms" | "screen" | "headless";
 
-/** How much an agent may do on its device. "full" also needs `allowFullAccess` in that device's config. */
+/** How much an agent may do on its device. "full" also needs a yes at that device: for this agent (`fullAccess`) or for every one (`allowFullAccess`), in its own config. */
 export type AccessLevel = "read-only" | "edit" | "full";
 
 /** Per-agent knobs the owner can change. Instructions live on the agent; the soul lives in the vault. */
@@ -115,7 +125,7 @@ export interface AgentSettings {
   /** how its ghost looks; unset = a default derived from its handle */
   appearance?: import("./appearance.ts").GhostAppearance;
   /** Voice IDs per speech engine; unset voices are derived from the agent handle. */
-  voice?: { device?: string; openai?: string; elevenlabs?: string };
+  voice?: { device?: string; openai?: string; elevenlabs?: string; live?: string; bubble?: string };
   /** an owner chose to run it without a computer (it can't see or use a screen) */
   headless?: boolean;
   /**
@@ -135,6 +145,11 @@ export interface AgentSettings {
    * device), unless the owner set it back to "ask" by hand (DeviceUse.decide).
    */
   useDevices?: Record<string, "ask" | "tell">;
+  /**
+   * What it may do on each of those, by device id: look at files, or change them too. Left out: what
+   * its own access allows (as before levels per computer). Set by the device's owner.
+   */
+  deviceLevels?: Record<string, "read-only" | "edit">;
   /** made before any device could run the shared computer: it gets it once one can (set by the hub) */
   waitsForShared?: boolean;
   /** set to work on its own device ("My computer"): never moved onto the shared computer on its own */
@@ -159,6 +174,12 @@ export interface AgentSettings {
   parentAgentId?: string;
   /** how many agents up the chain it was made: 1 = by a lead, 2 = a sub-agent of that one, … */
   madeDepth?: number;
+  /**
+   * What a person raised on an agent an agent made: "access", "shared" (the shared computer),
+   * "subAgents", "soulLocked" (it may rewrite its personality), a device's id, or "app:mode" and
+   * "app:<setting>" for what was chosen for its app. Its maker being changed later leaves those alone (set by the hub).
+   */
+  raisedByPerson?: string[];
   /** its first chat with the person it works for: the hello Bubble AI wrote for it, then a few questions (hub greeting.ts) */
   setup?: AgentSetup;
   /** its chat's own background; unset = each person's default (UserPrefs.background) */
@@ -218,6 +239,8 @@ export interface ModelOption {
   contextWindow?: number;
   /** a faster tier this model offers, e.g. "1.5x speed, increased usage" */
   fast?: { description?: string };
+  /** whether it sees pictures, only where its own list says so; unset = not known */
+  images?: boolean;
 }
 
 export interface HarnessCatalog {
@@ -499,8 +522,10 @@ export interface Message {
 export type MessagePart =
   | { type: "tool_call"; name: string; input: unknown; output?: unknown }
   | { type: "file"; fileId: string; name: string }
+  /** what the person pointed at on a screen with this message (Point and Chat). Its pictures are file parts too, so apps that don't know picks still show them */
+  | { type: "screen"; picks: import("./screen.ts").ScreenPick[]; /** whose own screen it shows, in a message someone else wrote: an agent that took their request on in work of its own. Only the hub sets it */ screenOf?: string }
   /** a line from Bubble AI; `link` is one place in the app it points to, an address inside the app ("#/settings/usage") */
-  | { type: "status"; text: string; link?: { label: string; href: string } }
+  | { type: "status"; text: string; link?: { label: string; href: string }; /** the computer a person just stopped holding: the agent this line wakes goes on there */ freed?: string }
   /** the run this message reports failed: what the person can do next. retry when asking again makes sense; fix when something must be signed in first */
   | {
       type: "run_failed";
@@ -530,6 +555,12 @@ export type MessagePart =
   | { type: "routine"; routineId: string }
   /** a person showed the agent how to do something (Teach a task); it saves the steps as a skill. `recordingPath` is the note with what they did */
   | { type: "lesson"; name: string; recordingPath: string }
+  /**
+   * A taught task (taught.ts): the agent is asked to write up its plan, or to try it. `screenOf`: the
+   * person whose own screen the request shows it (a recording made on their computer), so it goes only
+   * to a model they allow. Apps that don't know it show the words.
+   */
+  | { type: "taught"; taskId: string; name: string; what: "plan" | "try"; tryId?: string; screenOf?: string }
   /** this message hands out a task: people see a task card; the assignee gets its id and how to report back */
   | { type: "task"; taskId: string }
   /** an agent's answer to /context: how full its conversation is */
@@ -587,12 +618,21 @@ export interface Approval {
   apple?: import("./apple.ts").AppleRequest | null;
   /** set when an agent asks to use a person's own computer for a task ("Use my computers", ask first) */
   device?: DeviceUseRequest | null;
+  /** set when an agent asks for full access to the computer it runs on: no is said anywhere, yes only at that computer */
+  fullAccess?: FullAccessRequest | null;
   /** set when an agent asks to turn on mods that widen its reach: an owner decides, and a yes turns them on */
   mods?: { mods: Partial<Record<import("./features.ts").FeatureKey, boolean>>; requestedBy: string } | null;
   /** set when an agent asks to move this chat to another device (its harness runs there from then on) */
   move?: ChatMoveRequest | null;
   /** set when an agent asks to add or update a community mod it wrote: an owner decides */
   mod?: import("./mods.ts").ModProposal | null;
+  /**
+   * set when a taught task is to run on a schedule and nobody has looked this version over: a yes from
+   * whoever showed it (or an owner) turns the routine on with that version (`version` 0: never saved)
+   */
+  taught?: { taskId: string; routineId: string; version: number } | null;
+  /** set when an agent asks to report a problem to Bubble AI's developer: `details` is all of what a yes sends */
+  report?: { title: string } | null;
 }
 
 /** An agent asking to run this chat on another device; only that device's owner answers. */
@@ -602,6 +642,23 @@ export interface ChatMoveRequest {
   ownerId: string;
   /** what's happened in the chat so far, for the fresh session there */
   handoff: string;
+}
+
+/**
+ * An agent asking for full access (any file, any command) to the computer it runs on. The hub can't
+ * give it: the yes is a click in Bubble AI's own window at that computer, which tells the hub after.
+ */
+export interface FullAccessRequest {
+  nodeId: string;
+  deviceName: string;
+  /** whose computer it is: only they can answer */
+  ownerId: string;
+  /** Node's platform name, for "this Mac" */
+  platform: string | null;
+  /** nobody sits at it (a cloud server's own container), or full access is already on there for every agent: its owner's yes counts from anywhere */
+  anywhere?: boolean;
+  /** once there was a yes: for the job it asked for, or until it's turned off */
+  until?: "job" | "off";
 }
 
 /** An agent asking to use someone's own computer for the task at hand. */
@@ -644,6 +701,12 @@ export interface Routine {
   /** when a run it asked for last finished with a result; null until one has */
   lastCompletedAt: string | null;
   createdAt: string;
+  /** set when it does a taught task (taught.ts) */
+  taughtId?: string | null;
+  /** the version of it a person looked over, which is what runs; null: nobody has, so it can't run on its own */
+  taughtVersion?: number | null;
+  /** what fills the task's blanks each time, where its usual values aren't enough */
+  taughtInputs?: Record<string, string>;
 }
 
 /**
@@ -782,7 +845,10 @@ export interface WrapUp {
 
 /** A web page element, as a person would point at it: "the Export button on reports.example.com". */
 export interface PageElement {
+  /** the page's address; "" in an app that isn't a browser */
   url: string;
+  /** the app it's in, when that isn't the browser */
+  app?: string;
   title?: string;
   /** button, link, textbox, checkbox… */
   role: string;
@@ -790,6 +856,16 @@ export interface PageElement {
   name: string;
   /** a CSS selector when it has a stable one (id, name, data-testid) */
   selector?: string;
+  /** where it is, in the screen's own pixels (older devices don't say) */
+  rect?: { x: number; y: number; width: number; height: number };
+  /** what a field holds; never a password's */
+  value?: string;
+  /** what it sits in, outermost first */
+  path?: string[];
+  /** what can be done to it: press, edit, open */
+  can?: string[];
+  /** a password box: its value is never read, and it can't be pointed at */
+  secret?: boolean;
 }
 
 /** One thing a person did while teaching an agent a task. Coordinates are in the screenshot's pixels. */
@@ -806,8 +882,10 @@ export interface RecordedStep {
   direction?: "up" | "down" | "left" | "right";
   /** a screenshot right before this step (an uploaded file) */
   imageFileId?: string;
-  /** what was clicked, when it was in a web page on a VM */
+  /** what was clicked, or the box typed in, when it was in a web page */
   element?: PageElement;
+  /** type: it went in a password, code or card box, so `text` isn't here */
+  secret?: boolean;
 }
 
 /**

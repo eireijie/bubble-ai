@@ -42,22 +42,9 @@ export function issueToken(db: Db, kind: TokenKind, subjectId: string, workspace
   return token;
 }
 
-/**
- * A sign-in someone just proved with a password, a passkey or their own invite. It remembers when, so
- * something sensitive soon after needs no second proof. Sign-ins made from another one (a paired phone,
- * switching organization) don't count: whoever holds a stolen one could make those too.
- */
+/** A sign-in with a password, a passkey or their own invite. */
 export function issueSignIn(db: Db, userId: string, workspaceId: string, label = ""): string {
-  const token = issueToken(db, "session", userId, workspaceId, label);
-  db.prepare("UPDATE tokens SET proved_at = ? WHERE hash = ?").run(now(), sha(token));
-  return token;
-}
-
-/** When the person behind this sign-in last proved it was them; null when it was made from another sign-in. */
-export function provedAt(db: Db, token: string | undefined): number | null {
-  if (!token) return null;
-  const row = db.prepare("SELECT proved_at FROM tokens WHERE hash = ? AND kind = 'session'").get(sha(token)) as { proved_at: string | null } | undefined;
-  return row?.proved_at ? Date.parse(row.proved_at) : null;
+  return issueToken(db, "session", userId, workspaceId, label);
 }
 
 /** The organization someone lands in when they sign in: the one they used last, else the first they joined. */

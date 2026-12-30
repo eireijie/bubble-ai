@@ -41,6 +41,15 @@ rl.on("line", (line) => {
     return;
   }
   if (m.method === "turn/start") {
+    // FAKE_CODEX_MODE=pictures: says what it was given; =no-pictures: a turn with a picture can't start
+    const mode = process.env.FAKE_CODEX_MODE;
+    const pictures = m.params.input.filter((i) => i.type === "image").map((i) => i.url);
+    if (mode === "no-pictures" && pictures.length) return send({ id: m.id, error: { code: -32602, message: "unknown input type: image" } });
+    if (mode === "pictures" || mode === "no-pictures") {
+      send({ id: m.id, result: { turn: { id: "turn_1", status: "inProgress" } } });
+      note("item/completed", { threadId: thread, turnId: "turn_1", item: { type: "agentMessage", id: "p1", text: JSON.stringify({ pictures, order: m.params.input.map((i) => i.type), said: m.params.input.find((i) => i.type === "text").text }) } });
+      return note("turn/completed", { threadId: thread, turn: { id: "turn_1", status: "completed", error: null } });
+    }
     send({ id: m.id, result: { turn: { id: "turn_1", status: "inProgress" } } });
     if (process.env.FAKE_CODEX_MODE === "steer") return;
     if (refuses.includes(asked)) {

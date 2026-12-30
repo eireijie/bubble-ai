@@ -1,18 +1,23 @@
-import { Suspense, createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
+import { Fragment, Suspense, createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
 import "./composer.css";
 import { MotionMark } from "../components/MotionMark.tsx";
 import { FlowStrip } from "../team/Runs.tsx";
 import { contextWords } from "../contextWords.ts";
-import { Monitor, Archive, Book, Bot, Clock, ChevronLeft, ChevronRight, Check, CircleDot, FileText, GitPullRequest, Brain, ChevronDown, ArrowUp, AtSign, Camera, Loader2, Mic, MessageSquare, Paperclip, Plus, X, AudioLines, CornerUpLeft, Pin, ListChecks, Square, ArrowRightLeft, Link2, Zap } from "lucide-react";
+import { Monitor, Archive, Book, Bot, Clock, ChevronLeft, ChevronRight, Check, CircleDot, FileText, GitPullRequest, Brain, ChevronDown, ArrowUp, Loader2, Mic, MessageSquare, Paperclip, X, AudioLines, CornerUpLeft, Pin, ListChecks, Square, ArrowRightLeft, Link2, Zap, PictureInPicture2 } from "lucide-react";
 import { CHAT_SEARCH, takeChatSearch } from "../chatSearch.ts";
-import { HOOK_MARK, SCHEDULE_MARK, isStartMark, teamOf, type Agent, type ContextUsage, type Message, type MessagePart } from "@bubble-ai/core";
+import { HOOK_MARK, SCHEDULE_MARK, isStartMark, pickFiles, teamOf, type Agent, type ContextUsage, type Message, type MessagePart, type ScreenPick, type Session } from "@bubble-ai/core";
 import { api, fileUrl, uploadFile } from "../api.ts";
 import { conversationKey, useHandleColors, useHandleNames, useNames, usePrefs, useStore, type ChannelInfo, type LiveRun } from "../store.ts";
 import { useVisitorNames, visitorName } from "../visitors.ts";
 import { liveShape } from "../liveShape.ts";
-import { go, href, type Route } from "../router.ts";
+import { go, href, useRoute, type Route } from "../router.ts";
+import { isCompactWindow, type AskedFile, type HandedPicks } from "../desktop.ts";
+import { sessionTitle, startSession, useSessionAt } from "../sessions.ts";
+import { NewSessionIntro, SessionRead, SessionsButton, SessionsPage, SessionsPanel, StepsCard } from "../components/Sessions.tsx";
 import type { TaskRow } from "./TasksView.tsx";
 import { renderMarkdown, renderMessage } from "../markdown.ts";
+import { useFileLinks } from "../useFileLinks.tsx";
+import { Notices } from "./files/notice.tsx";
 import { lazyView } from "../lazy.tsx";
 import { ChannelSettings, landingChannel, setArchived, type ChannelSettingsTab } from "../components/Channels.tsx";
 import { ChatSearch } from "../components/ChatSearch.tsx";
@@ -22,20 +27,37 @@ import { DiscussionCard } from "../components/Discussion.tsx";
 import { ApprovalCard, ChangeCard, ChatCard, ComputerPart, RoutineChip } from "../components/AgentCards.tsx";
 import { AppleReadLines } from "../components/AppleParts.tsx";
 import { ConnectCard } from "../components/ConnectCard.tsx";
+import { TaughtCard } from "../taught/TaughtCard.tsx";
 import { FilePreview, SAVE_WORDS, useSave } from "../components/FilePreview.tsx";
 import { fileKind } from "../components/fileKind.ts";
-import { AgentAvatar, Menu, Pill, Popover, StatusDot, UserAvatar, agentColor, clockTime, cx } from "../components/ui.tsx";
+import { AgentAvatar, Menu, Pill, StatusDot, UserAvatar, agentColor, clockTime, cx } from "../components/ui.tsx";
 import { AgentHead, ChatHead } from "../components/AgentPill.tsx";
+import { HelpersCard, useChatSessions, useHelperSpots } from "../components/Helpers.tsx";
+import { RoundButton } from "../components/kit.tsx";
+import { ModelChip } from "../components/ModelMenu.tsx";
 import { usePageBackground } from "../chatBackground.ts";
 import { BannerSlot } from "../components/SuggestionBanner.tsx";
 import { linkPreviews, type LinkPreview } from "../linkPreview.ts";
 import { useLive, type CallRecord } from "../voice/live.ts";
+import { OWN_REPORTS } from "../voice/call.ts";
+import { glanceFirst } from "../voice/outgoing.ts";
 import { takeDraft } from "../draft.ts";
+import { COMPOSER_FILES, COMPOSER_PICKS, COMPOSER_REPLY, hasHeldFiles, hasHeldPicks, heldForCall, takeHeldFiles, takeHeldPicks, takeHeldReply, type BoxId } from "../desktopLaunch.ts";
+import { PlusMenu } from "../components/composer/PlusMenu.tsx";
+import { PickChips } from "../components/composer/PickChips.tsx";
+import { PickSuggestions } from "../components/composer/PickSuggestions.tsx";
+import { Numerals } from "../components/composer/Numerals.tsx";
+import { MessagePicks } from "../components/MessagePicks.tsx";
+import { holdingBox, arrive, dropPicks, keepSent, pickedThing, startPointing, takeBack, uploadPicks } from "../components/composer/pickStore.ts";
+import { readAsked } from "../components/composer/askedFiles.ts";
+import { DRAFTS_KEY, draftKey, takeWords } from "../drafts.ts";
+import { MAX_DRAFT_PICKS, TOO_MANY, joinDrafts, joinText, numberedHtml, pastedImages, type DraftPick, type EditPicks, namedWords } from "../components/composer/pickText.ts";
+import { chatAgent } from "../components/composer/plusMenu.ts";
 import { didThings, roundAction } from "../chatTint.ts";
 import { AgentPanel, panelSheet, type AgentPanelTab } from "../components/AgentPanel.tsx";
 import { slashEnterAction } from "../slashCommand.ts";
 import { slashQuery, useAgentCommands, useSlashMenu, type SlashItem } from "../components/SlashMenu.tsx";
-import { ActivityPill, runActivity, stopRuns } from "../components/ActivityPill.tsx";
+import { ActivityPill, ChatActivity, runActivity, stopRuns } from "../components/ActivityPill.tsx";
 import { chatWork, sent as bubbleSent, subscribeWork, type ChatWork } from "../components/bubbleDirector.ts";
 import { StillDots } from "../components/Bubble.tsx";
 import { useMotionReduced } from "../theme.ts";
@@ -94,6 +116,17 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
   // a chat with an agent that was removed has no agent left in it: it's gone, not a chat with nobody
   const channel = channels.find((c) => c.id === route.channelId && !(c.kind === "dm" && c.agentIds?.length === 0)) ?? (route.channelId ? undefined : landingChannel(channels));
   const dmAgentId = channel?.kind === "dm" ? channel.name.split(":").pop()! : null;
+  // in your chat with an agent a thread is a session, shown as the chat itself; a hand-off keeps its own pane
+  const handedOff = useStore((s) => {
+    const id = route.threadId;
+    if (!dmAgentId || !id) return false;
+    const root = s.roots?.[id] ?? s.messages[route.channelId!]?.find((m) => m.id === id);
+    return root?.author.id === "system" && root.parts.some((p) => p.type === "task");
+  });
+  const inSession = !!dmAgentId && (!!route.fresh || (!!route.threadId && !handedOff));
+  const threadPane = inSession ? null : route.threadId;
+  // an agent's profile opens where its sessions sit, so they make way for it
+  const profiled = useRoute().view === "agents";
   // the pane beside the chat: an agent's details or the team's info page
   const [side, setSideState] = useState<Side | null>(null);
   useEffect(() => {
@@ -116,15 +149,15 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
   };
   // a thread takes the pane's space: the pane closes (its remembered sheet stays for the next DM), so closing the thread leaves just the chat
   useEffect(() => {
-    if (route.threadId) setSideState(null);
-  }, [route.threadId]);
+    if (threadPane) setSideState(null);
+  }, [threadPane]);
   /** Open a pane; a thread that's open closes first, since they share the space. */
   const openSide = (next: Side) => {
-    if (route.threadId && channel) go({ view: "chat", channelId: channel.id, threadId: null });
+    if (threadPane && channel) go({ view: "chat", channelId: channel.id, threadId: null });
     setSide(next);
   };
   const openAgent = (agentId: string, tab: AgentPanelTab = "details") => openSide({ kind: "agent", agentId, tab });
-  const toggleInfo = () => (side?.kind === "info" && !route.threadId ? setSide(null) : openSide({ kind: "info", tab: "about" }));
+  const toggleInfo = () => (side?.kind === "info" && !threadPane ? setSide(null) : openSide({ kind: "info", tab: "about" }));
 
   // where you'd stopped reading when you opened the channel; the "NEW" divider goes there
   const [readMark, setReadMark] = useState<{ channelId: string; at: string | null } | null>(null);
@@ -148,7 +181,13 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
   const dmFull = useStore((s) => (dmAgentId ? s.agents.find((a) => a.id === dmAgentId) : undefined));
   // this chat's background (the agent's own, else the default in Settings), on the page while it is open
   usePageBackground(!!channel, dmAgentId);
+  useChatSessions(channel?.id);
   const pillRef = useRef<HTMLDivElement>(null);
+  // the desktop app can tear this chat out into a small window of its own (not from inside one)
+  const popOut = typeof window !== "undefined" && window.wispDesktop?.chatWindow && !window.wispDesktop.chatWindow.compact ? window.wispDesktop.chatWindow : null;
+  // a small window is as narrow as a phone, so sessions take the phone's form there
+  const compact = isCompactWindow();
+  const phoneSessions = !!onBack || compact;
 
   if (!channel)
     return (
@@ -168,11 +207,14 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
     );
 
   const dmAgent = dmAgentId ? names.agent(dmAgentId) : undefined;
-  const sideAgent = !route.threadId && side?.kind === "agent" ? names.agent(side.agentId) : undefined;
+  const sideAgent = !threadPane && side?.kind === "agent" ? names.agent(side.agentId) : undefined;
   // who a call reaches: the DM's agent, or in a team its lead (the first agent when none leads)
   const callee = dmAgent ?? (channel.kind === "channel" ? names.agent(teamOf(channel)?.leadId ?? channel.agentIds?.[0] ?? "") : undefined);
   const dmPanel = sideAgent && dmAgent && sideAgent.id === dmAgent.id ? (side as Extract<Side, { kind: "agent" }>).tab : null;
-  const infoOpen = side?.kind === "info" && !route.threadId && channel.kind === "channel";
+  const infoOpen = side?.kind === "info" && !threadPane && channel.kind === "channel";
+
+  // phones: the list of sessions is a page of its own
+  if (route.sessions && dmAgent && phoneSessions) return <SessionsPage agent={dmAgent} route={route} dm={channel.id} />;
 
   if (route.call && callee)
     return (
@@ -181,11 +223,14 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
       </Suspense>
     );
 
+  const smallCall = compact ? window.wispDesktop?.chatWindow?.call : undefined;
+  const startCall = compact ? smallCall && (() => smallCall(channel.id)) : () => go({ view: "chat", channelId: channel.id, threadId: null, call: true });
+
   return (
     // your bubbles are the Bubble AI violet in every chat, the same as on the iPhone and Android; the
     // chat's own background (chatBackground.ts) is painted behind it by .chat-wall
     <div className="chat-wall flex-1 min-h-0 flex">
-      <div className={cx("chat-walled relative flex-1 min-w-0 flex flex-col", route.threadId && "hidden lg:flex")}>
+      <div className={cx("chat-walled relative flex-1 min-w-0 flex flex-col", threadPane && "hidden lg:flex")}>
         <BannerSlot.Provider value={bannerSlot}>
         {/* like Messages (round 4): the agent's bubble over a small glass capsule in the middle, round glass
             buttons on either side. It floats over the chat, whose background runs up behind it */}
@@ -202,36 +247,53 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
           {dmAgent ? (
             // the agent lives here, in the middle; it opens the agent's profile
             <div ref={pillRef} className="flex min-w-0 justify-center">
-              <AgentHead agent={dmAgent} channelId={channel.id} open={!!dmPanel && dmPanel !== "computer"} onClick={() => (dmPanel && dmPanel !== "computer" ? setSide(null) : openAgent(dmAgent.id))} />
+              {inSession ? (
+                <SessionHead agent={dmAgent} channelId={channel.id} threadId={route.fresh ? null : route.threadId} fresh={!!route.fresh} onClick={() => openAgent(dmAgent.id)} />
+              ) : (
+                <AgentHead agent={dmAgent} channelId={channel.id} open={!!dmPanel && dmPanel !== "computer"} onClick={() => (dmPanel && dmPanel !== "computer" ? setSide(null) : openAgent(dmAgent.id))} />
+              )}
               {/* straight from setup: the host flies into the header */}
-              {dmFull && isFirstChat(dmFull, channel.id) && <GhostLanding key={channel.id} agent={dmFull} target={() => pillRef.current} />}
+              {!inSession && dmFull && isFirstChat(dmFull, channel.id) && <GhostLanding key={channel.id} agent={dmFull} target={() => pillRef.current} />}
             </div>
           ) : (
             <TeamHead channel={channel} open={infoOpen} onClick={toggleInfo} />
           )}
           <div className="flex items-center justify-end gap-2 pt-1.5">
-            {dmAgent && <DmContext agentId={dmAgent.id} channelId={channel.id} onOpen={() => openAgent(dmAgent.id, "thinks")} />}
-            {dmAgent?.computerId && (
-              <button type="button" onClick={() => (dmPanel === "computer" ? setSide(null) : openAgent(dmAgent.id, "computer"))} aria-pressed={dmPanel === "computer"} className={cx("lg-glass lg-round lg-press", dmPanel === "computer" && "is-on")} aria-label={`${dmAgent.name}'s screen`} title={`${dmAgent.name}'s screen`}>
-                <Monitor size={18} strokeWidth={1.8} />
+            {popOut && (
+              <button type="button" onClick={() => popOutChat(popOut, channel.id, href({ view: "chat", channelId: channel.id, threadId: route.threadId, fresh: route.fresh }))} className="lg-glass lg-round lg-press" aria-label="Pop out to window" title="Pop out to window">
+                <PictureInPicture2 size={17} strokeWidth={1.8} />
               </button>
             )}
+            {dmAgent && <DmContext agentId={dmAgent.id} channelId={channel.id} onOpen={() => openAgent(dmAgent.id, "thinks")} />}
+            {dmAgent?.computerId && (
+              <RoundButton icon={<Monitor size={17} strokeWidth={1.8} />} label={`${dmAgent.name}'s screen`} on={dmPanel === "computer"} aria-pressed={dmPanel === "computer"} onClick={() => (dmPanel === "computer" ? setSide(null) : openAgent(dmAgent.id, "computer"))} />
+            )}
+            {dmAgent && <SessionsButton agent={dmAgent} route={route} dm={channel.id} phone={phoneSessions} />}
           </div>
         </header>
         {/* one suggested step floats here, just under the header, over the messages: coming or going it never moves them (SuggestionBanner) */}
-        <div className="absolute inset-x-0 top-[var(--chat-top)] z-20 h-0">
+        <div className="absolute inset-x-0 top-[calc(var(--chat-top)+6px)] z-20 h-0">
           <div ref={setBannerSlot} className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center gap-2 px-4 empty:hidden" />
         </div>
-        <ChatSearchHost key={`search:${channel.id}`} channelId={channel.id} />
+        {!inSession && <ChatSearchHost key={`search:${channel.id}`} channelId={channel.id} />}
+        {dmAgent && !route.fresh && <SessionRead agentId={dmAgent.id} channelId={channel.id} threadId={inSession ? route.threadId : null} />}
+        {inSession && dmAgent ? (
+          <SessionBody key={route.fresh ? "new" : route.threadId!} channel={channel} agent={dmAgent} route={route} onDetails={openAgent} topRoom={bannerH} />
+        ) : (
+          <>
         <SoloAgent.Provider value={dmAgent?.id ?? null}>
           <MessageList messageId={!route.threadId ? route.messageId : undefined} onDetails={openAgent} channel={channel} readMark={readMark?.channelId === channel.id ? readMark.at : null} topRoom={bannerH} onAddAgent={() => setSettings("team")} onMembers={() => openSide({ kind: "info", tab: "members" })} />
         </SoloAgent.Provider>
         {!channel.archivedAt && dmFull && <AgentChatSetup agent={dmFull} channelId={channel.id} workspaceId={channel.workspaceId} />}
         {callRecord && callee && <CallRecordCard agent={callee} record={callRecord} onHide={() => useLive.setState({ record: null })} />}
-        {channel.archivedAt ? <ArchivedBar channel={channel} /> : <div data-tour="composer" className="contents"><Composer channelId={channel.id} agentId={dmAgent?.id} placeholder={`Message ${dmAgent ? dmAgent.name : channel.name}`} onDetails={openAgent} onCall={callee && !onCall ? () => go({ view: "chat", channelId: channel.id, threadId: null, call: true }) : undefined} callName={callee?.name} /></div>}
+        {compact && <ChatActivity channelId={channel.id} onDetails={openAgent} />}
+        {channel.archivedAt ? <ArchivedBar channel={channel} /> : <div data-tour="composer" className="contents"><Composer models channelId={channel.id} agentId={dmAgent?.id} placeholder={`Message ${dmAgent ? dmAgent.name : channel.name}`} onDetails={openAgent} onCall={callee && !onCall ? startCall : undefined} callName={callee?.name} /></div>}
+          </>
+        )}
         </BannerSlot.Provider>
       </div>
-      {route.threadId && <ThreadPanel key={route.threadId} messageId={route.messageId} channelId={channel.id} rootId={route.threadId} agentId={dmAgent?.id} />}
+      {threadPane && <ThreadPanel key={threadPane} messageId={route.messageId} channelId={channel.id} rootId={threadPane} agentId={dmAgent?.id} />}
+      {route.sessions && dmAgent && !phoneSessions && !profiled && <SessionsPanel agent={dmAgent} route={route} dm={channel.id} />}
       {sideAgent && side?.kind === "agent" && <AgentPanel key={sideAgent.id} agent={sideAgent} channelId={channel.id} tab={side.tab} inDm={sideAgent.id === dmAgent?.id} onClose={() => setSide(null)} onSheet={(tab) => setSide({ kind: "agent", agentId: sideAgent.id, tab })} />}
       {infoOpen && side?.kind === "info" && (
         // the team's info keeps its place and content, at the panel's 310 px
@@ -240,7 +302,29 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
         </div>
       )}
       {settings && <ChannelSettings key={settings} channel={channel} tab={settings} onClose={() => setSettings(null)} />}
+      {/* a file link that leads nowhere says so */}
+      <Notices />
     </div>
+  );
+}
+
+/** A session's header: the agent, and under its name what the session is called. */
+function SessionHead({ agent, channelId, threadId, fresh, onClick }: { agent: Agent; channelId: string; threadId: string | null; fresh: boolean; onClick: () => void }) {
+  const session = useSessionAt(agent.id, channelId, threadId);
+  const root = useStore((s) => (threadId ? (s.roots?.[threadId] ?? s.messages[channelId]?.find((m) => m.id === threadId)) : undefined));
+  const title = fresh ? "New session" : session ? sessionTitle(session) : root?.body.split("\n")[0] || "Session";
+  return <AgentHead agent={agent} channelId={channelId} threadId={fresh ? "new" : threadId} title={title} onClick={onClick} />;
+}
+
+/** A session in the chat's place: its messages, or for a new one the question of what it's for. */
+function SessionBody({ channel, agent, route, onDetails, topRoom }: { channel: ChannelInfo; agent: Agent; route: Extract<Route, { view: "chat" }>; onDetails: (agentId: string) => void; topRoom: number }) {
+  const threadId = route.fresh ? undefined : route.threadId!;
+  const start = (text: string, fileIds: string[], picks?: ScreenPick[]) => startSession(agent.id, channel.id, text, fileIds, picks);
+  return (
+    <SoloAgent.Provider value={agent.id}>
+      {threadId ? <MessageList messageId={route.messageId} onDetails={onDetails} channel={channel} threadId={threadId} readMark={null} topRoom={topRoom} onAddAgent={() => {}} onMembers={() => {}} /> : <NewSessionIntro agent={agent} />}
+      {channel.archivedAt ? <ArchivedBar channel={channel} /> : <Composer models channelId={channel.id} threadId={threadId} agentId={agent.id} quiet placeholder={`Message ${agent.name}`} onDetails={onDetails} onSend={threadId ? undefined : start} />}
+    </SoloAgent.Provider>
   );
 }
 
@@ -435,18 +519,26 @@ function useMessageHistory(channelId: string, threadId: string | undefined, mess
     else void (threadId ? state.loadThread(channelId, threadId) : state.loadChannel(channelId)).catch(() => {});
   };
   const controls = <>
-    {earlier && <div className="px-5 py-1 text-center"><button className="text-xs text-muted hover:text-ink hover:underline" disabled={loading} onClick={() => void loadEarlier()}>Show earlier messages</button></div>}
+    {earlier && <div className="px-5 py-1 text-center"><button className="wall-label text-xs text-muted hover:text-ink hover:underline" disabled={loading} onClick={() => void loadEarlier()}>Show earlier messages</button></div>}
     {error && <p role="alert" className="px-5 py-2 text-xs text-bad">Couldn't load messages: {error.message} <button className="underline" disabled={loading} onClick={retry}>Try again</button></p>}
   </>;
   return { controls, error, prepended };
 }
 
-function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, messageId, topRoom = 0 }: { messageId?: string; channel: ChannelInfo; /** opens an agent's panel (what it's doing, Stop) */ onDetails?: (agentId: string) => void; readMark: string | null; onAddAgent: () => void; onMembers: () => void; /** a call is on: leave room at the top for its bar, so it never covers the first message */ /** px a suggestion floating under the header covers: the top of the list starts below it */ topRoom?: number }) {
-  const messages = useStore((s) => s.messages[channel.id]);
+function MessageList({ channel, threadId, readMark, onAddAgent, onMembers, onDetails, messageId, topRoom = 0 }: { messageId?: string; channel: ChannelInfo; /** one session of a chat with an agent, in place of its main chat */ threadId?: string; /** opens an agent's panel (what it's doing, Stop) */ onDetails?: (agentId: string) => void; readMark: string | null; onAddAgent: () => void; onMembers: () => void; /** a call is on: leave room at the top for its bar, so it never covers the first message */ /** px a suggestion floating under the header covers: the top of the list starts below it */ topRoom?: number }) {
+  const replies = useStore((s) => (threadId ? s.threads[threadId] : s.messages[channel.id]));
+  // a session starts with the words that began it, once everything since them is in
+  const root = useStore((s) => (threadId ? (s.roots?.[threadId] ?? s.messages[channel.id]?.find((m) => m.id === threadId)) : undefined));
+  const earlier = useStore((s) => (threadId ? s.hasEarlier?.[conversationKey(channel.id, threadId)] : false));
+  const messages = useMemo(() => (replies && root && !earlier && !replies.some((m) => m.id === root.id) ? [root, ...replies] : replies), [replies, root, earlier]);
+  const loadThread = useStore((s) => s.loadThread);
   const replyCounts = useStore((s) => s.replyCounts);
   const me = useStore((s) => s.me);
   const ref = useRef<HTMLDivElement>(null);
-  const history = useMessageHistory(channel.id, undefined, messageId, ref, messages);
+  const history = useMessageHistory(channel.id, threadId, messageId, ref, replies);
+  useEffect(() => {
+    if (threadId) void loadThread(channel.id, threadId).catch(() => {});
+  }, [channel.id, threadId, loadThread]);
   // a reply whose words were already on screen as it streamed lands where it was, without popping in again
   const wrote = useRef(new Map<string, number>());
   const fresh = useFreshIds(channel.id, messages, (m) => m.author.kind === "agent" && Date.now() - (wrote.current.get(m.author.id) ?? 0) < 10_000);
@@ -463,11 +555,14 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
   const lastCount = useRef(0);
   // every run working at the top of this chat shows as a bubble, even before it has said anything
   // (only these re-render the list as they write; a run in a thread or another chat doesn't)
-  const runs = useLiveRuns((r) => r.channelId === channel.id && !r.threadId);
+  const runs = useLiveRuns((r) => r.channelId === channel.id && (r.threadId ?? undefined) === threadId);
   for (const r of runs) if (r.text) wrote.current.set(r.agentId, Date.now());
-  const working = useWorkingByThread(channel.id);
+  const working = useWorkingByThread(channel.id, threadId);
+  const helpers = useHelperSpots(channel.id, threadId ?? null, messages);
   // agents working on what you said: a small bubble each under your latest message (bubbleDirector.ts)
-  const work = useChatWork(channel.id);
+  const chatWork = useChatWork(channel.id);
+  // a session says what's being done in its own card; a small window in the line above its message box
+  const work = threadId || isCompactWindow() ? NO_WORK : chatWork;
 
   // what was already here when the chat opened: a reply that arrives while you watch isn't "new"
   const seenAtOpen = useRef<{ channelId: string; ids: Set<string> } | null>(null);
@@ -583,7 +678,8 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
     setNewSince(0);
   }, [channel.id]);
 
-  // stay at the bottom while what's there grows after it's drawn (a picture, a tool list, a reply)
+  // stay at the bottom while what's there grows after it's drawn (a picture, a tool list, a reply),
+  // or the space for it shrinks (chips or a reply bar over the message box)
   const loaded = !!messages;
   useEffect(() => {
     const el = ref.current;
@@ -594,6 +690,7 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
       stick();
     });
     ro.observe(col);
+    ro.observe(el);
     return () => { ro.disconnect(); window.clearTimeout(settle.current); };
   }, [channel.id, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -626,10 +723,23 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
         <div className="r11-col w-full">
         <LatestChat.Provider value={messages.at(-1)?.conversationId ?? null}>
         {history.controls}
-        {!history.error && empty && !runs.length && <ChannelIntro channel={channel} onAddAgent={onAddAgent} onMembers={onMembers} />}
+        {!threadId && !history.error && empty && !runs.length && <ChannelIntro channel={channel} onAddAgent={onAddAgent} onMembers={onMembers} />}
         {shown.map((m, i) => (
+          <Fragment key={m.id}>
+          {threadId ? (
+            <ThreadRow
+              m={m}
+              channelId={channel.id}
+              rootId={threadId}
+              stamp={places[i].stamp}
+              grouped={places[i].grouped}
+              last={places[i].last}
+              // the first message is the session itself, not a thread off it
+              replies={m.id === threadId ? undefined : replyCounts[m.id]}
+              working={m.id === threadId ? NO_RUNS : (working.get(m.id) ?? NO_RUNS)}
+            />
+          ) : (
           <ChatRow
-            key={m.id}
             m={m}
             channelId={channel.id}
             chatOf={places[i].chat ? messages : undefined}
@@ -641,11 +751,16 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
             working={working.get(m.id) ?? NO_RUNS}
             arrived={fresh.has(m.id)}
           />
+          )}
+          {helpers.map((h) => h.after === m.id && <HelperRowsAt key={h.session.id} session={h.session} />)}
+          </Fragment>
         ))}
         <WorkRows channelId={channel.id} work={work} onDetails={onDetails} />
         {runs.map((r) => (
           <StreamingItem key={r.runId} run={r} />
         ))}
+        {helpers.map((h) => h.after === null && <HelperRowsAt key={h.session.id} session={h.session} />)}
+        {threadId && <StepsAt channelId={channel.id} threadId={threadId} />}
         </LatestChat.Provider>
         </div>
       </div>
@@ -674,6 +789,27 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
 
 const NO_RUNS: LiveRun[] = [];
 const NO_WORK: ChatWork[] = [];
+
+/** A session's steps at its end while it works; with helpers, or paused, the helpers card says it. */
+function StepsAt({ channelId, threadId }: { channelId: string; threadId: string }) {
+  const soloId = useContext(SoloAgent);
+  const s = useSessionAt(soloId ?? undefined, channelId, threadId);
+  if (!s || s.subAgents.length || (s.state !== "working" && s.state !== "queued")) return null;
+  return (
+    <div className="px-(--chat-gutter) pt-1 pb-1.5">
+      <StepsCard session={s} />
+    </div>
+  );
+}
+
+/** A helpers card, lined up with the agent's messages. */
+function HelperRowsAt({ session }: { session: Session }) {
+  return (
+    <div className="px-(--chat-gutter) pt-1 pb-1.5">
+      <HelpersCard session={session} />
+    </div>
+  );
+}
 
 /** Which agents are working on something in this chat, and whether they're writing yet. */
 function useChatWork(channelId: string): ChatWork[] {
@@ -782,7 +918,7 @@ const ThreadRow = memo(function ThreadRow({ m, channelId, rootId, stamp, grouped
 
 function TimeDivider({ at }: { at: string }) {
   const { clock } = usePrefs();
-  return <div className="px-5 py-3 text-center text-[12px] font-medium text-muted"><span className="wall-pill">{stampLabel(at, (d) => clockTime(d, clock))}</span></div>;
+  return <div className="px-5 py-3 text-center text-[12px] font-medium text-muted"><span className="wall-label">{stampLabel(at, (d) => clockTime(d, clock))}</span></div>;
 }
 
 /** The chat that's going on now in this list: a reply into an earlier one says when that was. */
@@ -819,13 +955,13 @@ function ChatDivider({ at, chat, messages }: { at: string; chat: string; message
         <Menu
           items={items}
           trigger={(open, toggle) => (
-            <button type="button" onClick={toggle} aria-haspopup="menu" aria-expanded={open} aria-label={`Chat from ${label}`} className={cx("wall-pill -mx-2 rounded-md px-2 py-1 hover:text-ink", open && "text-ink")}>
+            <button type="button" onClick={toggle} aria-haspopup="menu" aria-expanded={open} aria-label={`Chat from ${label}`} className={cx("wall-label -mx-2 rounded-md px-2 py-1 hover:text-ink", open && "text-ink")}>
               {label}
             </button>
           )}
         />
       ) : (
-        <span className="wall-pill">{label}</span>
+        <span className="wall-label">{label}</span>
       )}
       <span className="wall-rule h-px flex-1 bg-line" aria-hidden />
     </div>
@@ -933,12 +1069,12 @@ function SystemItem({ m, replies, onReplies, working = [] }: { m: Message; repli
   if (start && start.type === "status") return <StartRow m={m} mark={start.text} replies={replies} onReplies={onReplies} />;
   return (
     <div className="px-5 py-1.5 text-xs text-muted flex items-center gap-2" data-message-id={m.id}>
-      <span className="h-px flex-1 bg-line" />
-      {m.parts.map((p, i) => (p.type === "status" || p.type === "notice") && <span key={i}>{p.text}</span>)}
-      {m.parts.map((p, i) => p.type === "status" && p.link?.href.startsWith("#/") && <a key={`l${i}`} href={p.link.href} className="shrink-0 whitespace-nowrap underline underline-offset-2 hover:text-ink">{p.link.label}</a>)}
-      {m.body && <span className="text-center">{m.body.replace(/\*\*/g, "")}</span>}
+      <span className="wall-rule h-px flex-1 bg-line" />
+      {m.parts.map((p, i) => (p.type === "status" || p.type === "notice") && <span key={i} className="wall-label">{p.text}</span>)}
+      {m.parts.map((p, i) => p.type === "status" && p.link?.href.startsWith("#/") && <a key={`l${i}`} href={p.link.href} className="wall-label shrink-0 whitespace-nowrap underline underline-offset-2 hover:text-ink">{p.link.label}</a>)}
+      {m.body && <span className="wall-label text-center">{m.body.replace(/\*\*/g, "")}</span>}
       {m.parts.map((p) => p.type === "routine" && <RoutineChip key={p.routineId} id={p.routineId} />)}
-      <span className="h-px flex-1 bg-line" />
+      <span className="wall-rule h-px flex-1 bg-line" />
     </div>
   );
 }
@@ -1018,12 +1154,13 @@ function HandoffRow({ m, taskId, replies, working, onOpen }: { m: Message; taskI
   );
 }
 
-function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, composerThread, working = [] }: { m: Message; grouped?: boolean; last?: boolean; replies?: number; onReplies?: () => void; inThread?: boolean; composerThread?: string; working?: LiveRun[] }) {
+export function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, composerThread, working = [] }: { m: Message; grouped?: boolean; last?: boolean; replies?: number; onReplies?: () => void; inThread?: boolean; composerThread?: string; working?: LiveRun[] }) {
   const { clock } = usePrefs();
   const names = useNames();
   const handles = useHandleNames();
   const colors = useHandleColors();
-  const rendered = useMemo(() => (m.body ? renderMessage(m.body, { handles, colors }) : ""), [m.body, handles, colors]);
+  const links = useFileLinks(m.channelId, m.author, m.parts);
+  const rendered = useMemo(() => (m.body ? renderMessage(m.body, { handles, colors, files: links.owners }) : ""), [m.body, handles, colors, links.owners]);
   // a first chat's hello types in once and underlines what it already knows
   const html = useFirstHelloHtml(m, rendered);
   const cards = useMemo(() => linkCards(m.body), [m.body]);
@@ -1064,16 +1201,21 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
   const touch = mergeTouch(press, swipe.handlers);
   const openMenu = (at: { x: number; y: number } | null) => !m.deletedAt && actions.length > 0 && setMenu({ at });
   const hasChange = m.parts.some((p) => p.type === "change");
+  // what was pointed at sits above the words, inside the message
+  const picks = useMemo(() => m.parts.flatMap((p) => (p.type === "screen" ? p.picks : [])), [m.parts]);
+  // the numbers in the words that mean one of them read as numerals, as they were typed
+  const words = useMemo(() => (picks.length ? numberedHtml(html, new Set(picks.map((p) => p.n))) : html), [html, picks]);
   const quote = m.replyTo;
   // a message that is only a link shows just its card, like Messages
-  const onlyLink = previews.length === 1 && !quote && m.body.trim() === previews[0].url;
-  const showBubble = !m.deletedAt && (!!html || !!quote) && !hasChange && !onlyLink;
+  const onlyLink = previews.length === 1 && !quote && m.body.trim() === previews[0].url && !picks.length;
+  const showBubble = !m.deletedAt && (!!html || !!quote || picks.length > 0) && !hasChange && !onlyLink;
 
   return (
     <div
       data-message-id={m.id}
       data-chat={m.conversationId}
       {...touch}
+      onClick={links.onClick}
       onContextMenu={(e) => {
         press.onContextMenu?.(e);
         if (e.defaultPrevented || window.matchMedia("(hover: none)").matches) return;
@@ -1112,13 +1254,13 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
           </span>
         )}
         {!grouped && !home && !mine && (
-          <div className="px-3.5 pb-0.5 text-[12px] text-muted flex items-center gap-1.5">
+          <div className="wall-label px-3.5 pb-0.5 text-[12px] text-muted flex items-center gap-1.5">
             {name}
             {pinned && <Pin size={11} aria-label="Pinned" />}
           </div>
         )}
         {mine && pinned && (
-          <span className="text-[11px] text-muted inline-flex items-center gap-0.5 mb-0.5 mr-1">
+          <span className="wall-label text-[11px] text-muted inline-flex items-center gap-0.5 mb-0.5 mr-1">
             <Pin size={11} /> Pinned
           </span>
         )}
@@ -1133,7 +1275,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
           <div className="bubble them text-body text-muted italic">This message was deleted.</div>
         ) : (
           showBubble && (
-            <div ref={bubbleRef} className={cx("bubble relative text-[14.5px]", mine ? "me" : "them", last && !previews.length && "tail", arrived && (mine ? "m-bubble-me" : "m-bubble-them"))} title={time}>
+            <div ref={bubbleRef} className={cx("bubble relative text-[14.5px]", mine ? "me" : "them", last && !previews.length && "tail", arrived && (mine ? "m-bubble-me" : "m-bubble-them"), picks.length > 0 && "has-picks")} title={time}>
               {quote && (
                 <button
                   type="button"
@@ -1151,13 +1293,14 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
                   <span className="line-clamp-2">{quote.deleted ? "This message was deleted." : quote.snippet}</span>
                 </button>
               )}
+              {picks.length > 0 && <MessagePicks picks={picks} />}
               {isSummary ? (
                 <details className="text-sm">
                   <summary className="cursor-pointer text-muted">Summary of the conversation</summary>
                   <div className="prose-w mt-2" dangerouslySetInnerHTML={{ __html: html }} />
                 </details>
               ) : (
-                html && <div className="prose-w" dangerouslySetInnerHTML={{ __html: m.editedAt ? withEditedMark(html, clockTime(m.editedAt, clock)) : html }} />
+                html && <div className="prose-w" dangerouslySetInnerHTML={{ __html: m.editedAt ? withEditedMark(words, clockTime(m.editedAt, clock)) : words }} />
               )}
             </div>
           )
@@ -1177,7 +1320,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
         {!m.deletedAt && previews.map((p) => <LinkCard key={p.url} preview={p} mine={mine} />)}
         {!m.deletedAt && (
           <CardAuthor.Provider value={m.author.kind === "agent" ? { agentId: m.author.id, channelId: m.channelId, threadId: m.threadId } : null}>
-            <Parts parts={m.parts} body={m.body} agentName={agent?.name} agentId={agent?.id} />
+            <Parts parts={m.parts} body={m.body} agentName={agent?.name} agentId={agent?.id} at={m.createdAt} />
           </CardAuthor.Provider>
         )}
         {!m.deletedAt && <LoopParts m={m} arrived={arrived} />}
@@ -1205,8 +1348,9 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
           source={bubbleRef.current ?? colRef.current}
           preview={
             bubbleRef.current ? (
-              <div className={cx("bubble !max-w-none text-[14.5px]", mine ? "me" : "them")}>
-                <div className="prose-w line-clamp-[12]" dangerouslySetInnerHTML={{ __html: html || "&nbsp;" }} />
+              <div className={cx("bubble text-[14.5px]", mine ? "me" : "them", picks.length ? "has-picks" : "!max-w-none")}>
+                {picks.length > 0 && <MessagePicks picks={picks} inert />}
+                {(html || !picks.length) && <div className="prose-w line-clamp-[12]" dangerouslySetInnerHTML={{ __html: words || "&nbsp;" }} />}
               </div>
             ) : undefined
           }
@@ -1215,6 +1359,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
       )}
       {editing && <EditMessageDialog m={m} onClose={() => setEditing(false)} />}
       {deleting && <DeleteMessageDialog m={m} onClose={() => setDeleting(false)} />}
+      {links.preview}
     </div>
   );
 }
@@ -1250,9 +1395,11 @@ function linkCards(body: string) {
   return out.slice(0, 3);
 }
 
-function Parts({ parts, body = "", agentName, agentId }: { parts: MessagePart[]; body?: string; agentName?: string; agentId?: string }) {
+function Parts({ parts, body = "", agentName, agentId, at }: { parts: MessagePart[]; body?: string; agentName?: string; agentId?: string; at?: string }) {
   const tools = parts.filter((p) => p.type === "tool_call");
-  const files = parts.filter((p) => p.type === "file");
+  // the pictures of what was pointed at show in the message itself, not as files too
+  const pointed = pickFiles(parts.flatMap((p) => (p.type === "screen" ? p.picks : [])));
+  const files = parts.filter((p) => p.type === "file" && !pointed.includes(p.fileId));
   const status = parts.filter((p) => p.type === "status");
   const { toolCalls } = usePrefs();
   const [open, setOpen] = useState(toolCalls === "expanded");
@@ -1271,10 +1418,11 @@ function Parts({ parts, body = "", agentName, agentId }: { parts: MessagePart[];
       {parts.map((p) => p.type === "approval" && <ApprovalCard key={p.approvalId} id={p.approvalId} />)}
       {parts.map((p) => p.type === "routine" && <RoutineChip key={p.routineId} id={p.routineId} />)}
       {parts.map((p) => p.type === "task" && <TaskChip key={p.taskId} id={p.taskId} body={body} />)}
+      {parts.map((p, i) => p.type === "taught" && <TaughtCard key={`s${i}`} taskId={p.taskId} name={p.name} />)}
       {parts.map((p, i) => p.type === "context" && <ContextCard key={`x${i}`} usage={p.usage} />)}
       {parts.map((p) => p.type === "change" && <ChangeCard key={p.changeId} id={p.changeId} fallback={body} />)}
       {parts.map((p, i) => p.type === "connect" && <ConnectCard key={`k${i}`} apps={p.apps} />)}
-      {parts.map((p, i) => p.type === "notice" && <div key={`n${i}`} className="mt-1 px-1 text-xs text-muted whitespace-pre-wrap">{p.text}</div>)}
+      {parts.map((p, i) => p.type === "notice" && <div key={`n${i}`} className="wall-label mt-1 px-1 text-xs text-muted whitespace-pre-wrap">{p.text}</div>)}
       {files.length > 0 && (
         <div className="mt-1 flex flex-wrap items-start gap-2">
           {files.map((f) => f.type === "file" && <FileChip key={f.fileId} id={f.fileId} name={f.name} />)}
@@ -1286,15 +1434,18 @@ function Parts({ parts, body = "", agentName, agentId }: { parts: MessagePart[];
           (s.text === "Voice message" || !failed) &&
           // a run you stopped didn't fail: it says so quietly
           (s.text === "Run failed: cancelled" ? (
-            <div key={i} className="mt-1 px-1 text-[14px] text-muted">Stopped.</div>
+            <div key={i} className="wall-label mt-1 px-1 text-[14px] text-muted">Stopped.</div>
+          ) : OWN_REPORTS.includes(s.text) ? (
+            // how something it did on its own went: news, not a fault
+            <div key={i} className="wall-label mt-1 px-1 text-[13px] text-muted">{s.text}</div>
           ) : (
-            <div key={i} className={cx("mt-1 px-1", s.text === "Voice message" ? "text-[11px] text-faint inline-flex items-center gap-1" : "text-sm text-bad")}>{s.text === "Voice message" && <Mic size={11} />}{s.text.replace(/`/g, "")}</div>
+            <div key={i} className={cx("mt-1 px-1", s.text === "Voice message" ? "wall-label text-[11px] text-faint inline-flex items-center gap-1" : "text-sm text-bad")}>{s.text === "Voice message" && <Mic size={11} />}{s.text.replace(/`/g, "")}</div>
           )),
       )}
-      {parts.map((p) => p.type === "run_failed" && <RunFailed key={p.runId} part={p} agentId={agentId} detail={why} />)}
+      {parts.map((p) => p.type === "run_failed" && <RunFailed key={p.runId} part={p} agentId={agentId} detail={why} at={at} />)}
       {did > 0 && (
         <div className="mt-1 w-full max-w-md">
-          <button onClick={() => setOpen(!open)} aria-expanded={open} className="wall-pill flex items-center gap-1 rounded-md px-1 text-xs leading-5 text-muted hover:text-ink">
+          <button onClick={() => setOpen(!open)} aria-expanded={open} className="wall-label flex items-center gap-1 rounded-md px-1 text-xs leading-5 text-muted hover:text-ink">
             {didThings(did)}
             <ChevronRight size={12} className={cx("shrink-0", open && "rotate-90")} aria-hidden />
           </button>
@@ -1338,7 +1489,7 @@ export function SkillLines({ parts }: { parts: MessagePart[] }) {
         <a
           key={`${p.action}:${p.skillId}`}
           href={href({ view: "settings", page: "skills", item: p.skillId })}
-          className={cx("m-work mt-1 flex w-fit max-w-full items-center gap-1.5 px-1 text-xs hover:underline", p.action === "learned" ? "font-medium text-ink" : "text-muted")}
+          className={cx("wall-label m-work mt-1 flex w-fit max-w-full items-center gap-1.5 px-1 text-xs hover:underline", p.action === "learned" ? "font-medium text-ink" : "text-muted")}
         >
           <Book size={12} strokeWidth={2} aria-hidden className={cx("shrink-0", p.action === "learned" ? "text-badge" : "text-muted")} />
           <span className="truncate">{p.action === "learned" ? `Learned: ${p.slug}` : `Using ${p.slug}`}</span>
@@ -1369,7 +1520,7 @@ function Remembered({ saved }: { saved: ReturnType<typeof savedMemories> }) {
   return (
     <>
       {saved.map((r, i) => (
-        <a key={i} href={r.path ? `#/vault/${r.path}` : "#/about"} className="m-work mt-1 flex w-fit max-w-full items-center gap-1.5 px-1 text-xs text-muted hover:underline">
+        <a key={i} href={r.path ? `#/vault/${r.path}` : "#/about"} className="wall-label m-work mt-1 flex w-fit max-w-full items-center gap-1.5 px-1 text-xs text-muted hover:underline">
           <Brain size={12} strokeWidth={2} aria-hidden className="shrink-0" />
           <span className="truncate">Remembered: {r.text}</span>
         </a>
@@ -1461,7 +1612,8 @@ function StreamingItem({ run }: { run: LiveRun }) {
   const handles = useHandleNames();
   const colors = useHandleColors();
   const agent = names.agent(run.agentId);
-  const html = useMemo(() => (run.text ? renderMarkdown(run.text, { handles, colors }) : ""), [run.text, handles, colors]);
+  const links = useFileLinks(run.channelId, { kind: "agent", id: run.agentId });
+  const html = useMemo(() => (run.text ? renderMarkdown(run.text, { handles, colors, files: links.owners }) : ""), [run.text, handles, colors, links.owners]);
   const computerId = agent?.computerId;
   const home = useContext(SoloAgent) === run.agentId;
   const screen = run.usedComputer && !!computerId;
@@ -1469,8 +1621,8 @@ function StreamingItem({ run }: { run: LiveRun }) {
   return (
     <div className="px-(--chat-gutter) pt-1 pb-1.5 flex items-end">
       <div className="min-w-0 flex flex-col items-start gap-[3px] max-w-[90%] md:max-w-[82%]">
-        {!home && <div className="px-3.5 pb-0.5 text-[12px] text-muted">{agent?.name ?? "Agent"}</div>}
-        {html && <div className="bubble them text-[14.5px]"><div className="prose-w" dangerouslySetInnerHTML={{ __html: html }} /></div>}
+        {!home && <div className="wall-label px-3.5 pb-0.5 text-[12px] text-muted">{agent?.name ?? "Agent"}</div>}
+        {html && <div className="bubble them text-[14.5px]" onClick={links.onClick}><div className="prose-w" dangerouslySetInnerHTML={{ __html: html }} /></div>}
         {screen && <ComputerPart computerId={computerId} agentId={run.agentId} />}
       </div>
     </div>
@@ -1496,6 +1648,7 @@ function ThreadPanel({ channelId, rootId, agentId, messageId }: { channelId: str
   const shape = useStore(liveShape);
   const below = useMemo(() => Object.values(shape).filter((r) => r.channelId === channelId && r.threadPath.includes(rootId)), [shape, channelId, rootId]);
   const working = useWorkingByThread(channelId, rootId);
+  const helpers = useHelperSpots(channelId, rootId, replies);
   // where each reply sits among its neighbours: worked out when the replies change, not for every word written below
   const places = useMemo(
     () =>
@@ -1559,12 +1712,16 @@ function ThreadPanel({ channelId, rootId, agentId, messageId }: { channelId: str
         )}
         <FreshMessages.Provider value={fresh}>
         {replies?.map((m, i) => (
-          <ThreadRow key={m.id} m={m} channelId={channelId} rootId={rootId} stamp={places[i].stamp} grouped={places[i].grouped} last={places[i].last} replies={replyCounts[m.id]} working={working.get(m.id) ?? NO_RUNS} />
+          <Fragment key={m.id}>
+            <ThreadRow m={m} channelId={channelId} rootId={rootId} stamp={places[i].stamp} grouped={places[i].grouped} last={places[i].last} replies={replyCounts[m.id]} working={working.get(m.id) ?? NO_RUNS} />
+            {helpers.map((h) => h.after === m.id && <HelperRowsAt key={h.session.id} session={h.session} />)}
+          </Fragment>
         ))}
         </FreshMessages.Provider>
         {streaming.map((r) => (
           <StreamingItem key={r.runId} run={r} />
         ))}
+        {helpers.map((h) => h.after === null && <HelperRowsAt key={h.session.id} session={h.session} />)}
       </div>
       {!removed && !gone && <Composer channelId={channelId} threadId={rootId} agentId={agentId} placeholder={handoff && handoff.type === "task" ? "Reply…" : "Reply…"} />}
     </RightPane>
@@ -1750,46 +1907,179 @@ interface ComposerDraft {
   files: { id: string; name: string; size?: number }[];
   /** files still going up */
   pending: { key: string; name: string; size?: number }[];
+  /** what was pointed at on a screen: in this window's memory only, never stored */
+  picks?: DraftPick[];
+  /** files "Ask Bubble" was chosen for in another app: on this computer, and only named here, until it's sent */
+  asked?: AskedFile[];
+  /** what the hub said once about the message that went */
+  notice?: string | null;
   sending: boolean;
   error: string | null;
   replyTo: ReplyTarget | null;
 }
 const emptyComposerDraft: ComposerDraft = { text: "", files: [], pending: [], sending: false, error: null, replyTo: null };
-const composerDrafts = new Map<string, ComposerDraft>();
+export const composerDrafts = new Map<string, ComposerDraft>();
 const draftListeners = new Set<() => void>();
-const subscribeDrafts = (onChange: () => void) => {
+export const subscribeDrafts = (onChange: () => void) => {
+  if (!draftListeners.size) {
+    // another window's changes weren't heard while nothing here listened: catch up first
+    catchUpDrafts();
+    if (typeof window !== "undefined") window.addEventListener("storage", onDraftsStorage);
+  }
   draftListeners.add(onChange);
-  return () => { draftListeners.delete(onChange); };
+  return () => {
+    draftListeners.delete(onChange);
+    if (draftListeners.size) return;
+    if (typeof window !== "undefined") window.removeEventListener("storage", onDraftsStorage);
+  };
 };
 
-// Drafts survive a restart: what's typed, attached and replied to is kept per conversation in this browser.
-const DRAFTS_KEY = "wisp.drafts";
-function storedDraft(key: string): ComposerDraft | undefined {
+/** This window opened as only the message box beside what was pointed at, and hasn't become the small chat yet. */
+let lone = () => typeof window !== "undefined" && !!window.wispDesktop?.chatWindow?.box;
+/**
+ * Whether a draft is only this window's. The windows share the rest through storage, but the numbers in
+ * this one's words mean what was pointed at, and that's only here: anywhere else "1" would come to mean
+ * something else.
+ */
+const holdsHere = (d: Pick<ComposerDraft, "picks" | "asked">) => !!d.picks?.length || !!d.asked?.length;
+const onlyHere = (d: Pick<ComposerDraft, "picks" | "asked">) => lone() || holdsHere(d);
+/** A draft that was only here, shared again: after what another window wrote for that box meanwhile. */
+function withShared(key: string, d: ComposerDraft): ComposerDraft {
+  const theirs = storedDraft(key).draft;
+  if (!theirs) return d;
+  return { ...d, text: [theirs.text, d.text].filter((t) => t.trim()).join("\n"), files: [...theirs.files, ...d.files.filter((f) => !theirs.files.some((x) => x.id === f.id))], replyTo: d.replyTo ?? theirs.replyTo };
+}
+/** A draft as it is now. Its words leave storage with the first pick, and are shared again once none is left. */
+function putDraft(key: string, next: ComposerDraft) {
+  const was = composerDrafts.get(key);
+  const apart = was ? onlyHere(was) : lone();
+  if (!onlyHere(next)) {
+    const shared = apart ? withShared(key, next) : next;
+    composerDrafts.set(key, shared);
+    storeDraft(key, shared);
+  } else {
+    composerDrafts.set(key, next);
+    if (!apart) storeDraft(key, emptyComposerDraft);
+  }
+  draftListeners.forEach((notify) => notify());
+}
+/** This window is going: words that were only here go where the other windows find them, with the names of what was pointed at for its numbers. */
+export function leaveDrafts() {
+  for (const [key, d] of composerDrafts) {
+    if (!onlyHere(d) || (!d.text.trim() && !d.files.length)) continue;
+    storeDraft(key, withShared(key, { ...d, text: namedWords(d) }));
+    composerDrafts.set(key, { ...d, text: "", files: [] });
+  }
+}
+// whatever the window shows by then
+if (typeof window !== "undefined") window.addEventListener?.("pagehide", leaveDrafts);
+/** The lone message box is the small chat now: its boxes are shared like any other's. */
+export function shareDrafts() {
+  if (!lone()) return;
+  lone = () => false;
+  for (const [key, d] of [...composerDrafts]) if (!onlyHere(d)) putDraft(key, withShared(key, d));
+}
+/** What a chat's boxes held only here went along to another window of the desktop app (chatHandoff): gone from this one. */
+export function handedDrafts(channelId: string) {
+  for (const [key, d] of [...composerDrafts]) {
+    if ((JSON.parse(key) as [string])[0] !== channelId || !holdsHere(d)) continue;
+    dropPicks(d.picks ?? []);
+    putDraft(key, { ...d, text: "", files: [], picks: [], asked: [], replyTo: null });
+  }
+}
+
+/**
+ * For each cached draft, the stored entry this window last took from storage or wrote there (undefined:
+ * storage had none). Unheard changes from other windows show up as a difference from it, per draft,
+ * so nothing is ever marked as caught up that wasn't (and a reply picked here, never stored, stays).
+ */
+const syncedEntries = new Map<string, string | undefined>();
+const entryJson = (d: StoredDraft | undefined) => (d ? JSON.stringify(d) : undefined);
+function catchUpDrafts() {
+  if (!draftListeners.size) syncDraftsFromStorage();
+}
+
+// Drafts survive a restart: what's typed, attached and replied to is kept per conversation in this browser (drafts.ts).
+function storedDraft(key: string): { draft?: ComposerDraft; entry?: string } {
   try {
-    const all = JSON.parse(localStorage.getItem(DRAFTS_KEY) ?? "{}") as Record<string, Pick<ComposerDraft, "text" | "files" | "replyTo">>;
-    const d = all[key];
-    return d ? { ...emptyComposerDraft, text: d.text ?? "", files: d.files ?? [], replyTo: d.replyTo ?? null } : undefined;
+    const d = (JSON.parse(localStorage.getItem(DRAFTS_KEY) ?? "{}") as StoredDrafts | null)?.[key];
+    if (!d) return {};
+    return { draft: { ...emptyComposerDraft, text: d.text ?? "", files: d.files ?? [], replyTo: d.replyTo ?? null }, entry: entryJson(d) };
   } catch {
-    return undefined;
+    return {};
   }
 }
 function storeDraft(key: string, d: ComposerDraft) {
   try {
     const all = JSON.parse(localStorage.getItem(DRAFTS_KEY) ?? "{}") as Record<string, unknown>;
-    if (!d.text.trim() && !d.files.length) delete all[key];
-    else all[key] = { text: d.text, files: d.files, replyTo: d.replyTo };
+    const entry = !d.text.trim() && !d.files.length ? undefined : { text: d.text, files: d.files, replyTo: d.replyTo };
+    if (entry) all[key] = entry;
+    else delete all[key];
     localStorage.setItem(DRAFTS_KEY, JSON.stringify(all));
+    // our own write, not another window's change; other drafts in storage stay as they were
+    syncedEntries.set(key, entryJson(entry));
   } catch {}
 }
 
-function draftKey(channelId: string, threadId?: string | null) {
-  return JSON.stringify([channelId, threadId ?? null]);
+type StoredDraft = Pick<ComposerDraft, "text" | "files" | "replyTo">;
+type StoredDrafts = Record<string, StoredDraft | undefined>;
+const parseDrafts = (json: string | null): StoredDrafts | null => {
+  try {
+    return (JSON.parse(json ?? "{}") as StoredDrafts | null) ?? {};
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Another window of this app (a pop-out chat, the main window) changed the stored drafts: bring this
+ * window's copy in line. Only drafts whose stored entry differs from what this window last synced are
+ * taken, so one that lives only here (a reply picked, nothing typed) stays. With `all`, every cached
+ * draft takes storage (all of storage was cleared).
+ */
+export function syncDraftsFromStorage(all = false) {
+  let stored: StoredDrafts | null;
+  try {
+    stored = parseDrafts(localStorage.getItem(DRAFTS_KEY));
+  } catch {
+    return false;
+  }
+  if (!stored) return false;
+  let changed = false;
+  for (const [key, cached] of composerDrafts) {
+    if (!all && onlyHere(cached)) continue;
+    const d = stored[key];
+    const entry = entryJson(d);
+    if (!all && syncedEntries.get(key) === entry) continue;
+    syncedEntries.set(key, entry);
+    const text = d?.text ?? "";
+    const files = d?.files ?? [];
+    const replyTo = d?.replyTo ?? null;
+    // all of storage cleared (signed out): what was pointed at goes too
+    const gone = all && holdsHere(cached);
+    if (!gone && cached.text === text && JSON.stringify(cached.files) === JSON.stringify(files) && JSON.stringify(cached.replyTo) === JSON.stringify(replyTo)) continue;
+    if (gone) dropPicks(cached.picks ?? []);
+    // keep this window's uploads and send state; text, files and reply come from storage
+    composerDrafts.set(key, { ...cached, text, files, replyTo, ...(gone ? { picks: [], asked: [] } : {}) });
+    changed = true;
+  }
+  if (changed) draftListeners.forEach((notify) => notify());
+  return changed;
 }
+export function onDraftsStorage(e: Pick<StorageEvent, "key">) {
+  // null key: all of storage was cleared, every draft goes
+  if (e.key === null) syncDraftsFromStorage(true);
+  else if (e.key === DRAFTS_KEY) syncDraftsFromStorage();
+}
+
 function readDraft(key: string): ComposerDraft {
+  catchUpDrafts();
   let d = composerDrafts.get(key);
   if (!d) {
-    d = storedDraft(key) ?? emptyComposerDraft;
+    const stored = lone() ? {} : storedDraft(key);
+    d = stored.draft ?? emptyComposerDraft;
     composerDrafts.set(key, d);
+    syncedEntries.set(key, stored.entry);
   }
   return d;
 }
@@ -1799,22 +2089,50 @@ function useComposerDraft(channelId: string, threadId?: string) {
   const get = () => readDraft(key);
   const draft = useSyncExternalStore(subscribeDrafts, get, get);
   const update = (change: (draft: ComposerDraft) => ComposerDraft) => {
-    const next = change(get());
-    composerDrafts.set(key, next);
-    storeDraft(key, next);
-    draftListeners.forEach((notify) => notify());
+    putDraft(key, change(get()));
   };
   return [draft, update, get] as const;
+}
+
+/** Change a draft from outside its box. */
+function writeDraft(key: string, change: (d: ComposerDraft) => ComposerDraft) {
+  putDraft(key, change(readDraft(key)));
+}
+
+// words that couldn't be sent from somewhere else (drafts.ts), for a box that wouldn't find them in storage
+takeWords((key, text) => {
+  const box = composerDrafts.get(key);
+  if (!box || !holdsHere(box)) return false;
+  writeDraft(key, (d) => ({ ...d, text: joinText(d.text, text) }));
+  return true;
+});
+
+/**
+ * The lone message box goes to another agent's chat: its words, files and what was pointed at go along.
+ * Not while the message, or a file for it, is still on its way there: answers with what to wait for.
+ */
+export function moveDraft(from: string, to: string): string | null {
+  const moving = readDraft(draftKey(from));
+  if (moving.sending) return "Wait for the message to send.";
+  if (moving.pending.length) return `Wait for the ${moving.pending.length === 1 ? "file" : "files"} to finish uploading.`;
+  writeDraft(draftKey(to), (d) => {
+    const joined = joinDrafts(d, { text: moving.text, picks: moving.picks });
+    dropPicks(joined.dropped);
+    return { ...d, text: joined.text, picks: joined.picks, files: [...d.files, ...moving.files.filter((f) => !d.files.some((x) => x.id === f.id))], asked: [...(d.asked ?? []), ...(moving.asked ?? [])] };
+  });
+  writeDraft(draftKey(from), (d) => ({ ...d, text: "", files: [], picks: [], asked: [] }));
+  return null;
+}
+
+/** A conversation's composer replies to this message from now on. */
+function setDraftReply(key: string, replyTo: ReplyTarget) {
+  putDraft(key, { ...readDraft(key), replyTo });
 }
 
 /** Reply to a message: the composer of its conversation shows "Replying to …" and takes focus. */
 function startReply(m: Message, name: string, threadId?: string) {
   const key = draftKey(m.channelId, threadId);
-  const d = readDraft(key);
-  const next = { ...d, replyTo: { id: m.id, name, snippet: snippetOf(m) } };
-  composerDrafts.set(key, next);
-  storeDraft(key, next);
-  draftListeners.forEach((notify) => notify());
+  setDraftReply(key, { id: m.id, name, snippet: snippetOf(m) });
   window.dispatchEvent(new CustomEvent(COMPOSER_FOCUS, { detail: key }));
 }
 
@@ -1822,13 +2140,64 @@ function startReply(m: Message, name: string, threadId?: string) {
 export function attachToDraft(channelId: string, file: { id: string; name: string; size?: number }) {
   const key = draftKey(channelId);
   const d = readDraft(key);
-  const next = { ...d, files: [...d.files.filter((f) => f.id !== file.id), file] };
-  composerDrafts.set(key, next);
-  storeDraft(key, next);
-  draftListeners.forEach((notify) => notify());
+  putDraft(key, { ...d, files: [...d.files.filter((f) => f.id !== file.id), file] });
+}
+
+/** Chats whose composer is holding back files from the desktop app until its message has sent (Expand waits for them too). */
+const filesAfterSend = new Set<string>();
+/** The same for things pointed at, by message box (its draft's key). */
+const picksAfterSend = new Set<string>();
+
+/** Whether a message or a file is still on its way from this window's message boxes (one chat's, or all of them), and how many show an error. */
+export function draftsOut(channelId?: string): { busy: boolean; errors: number } {
+  const mine = (key: string) => !channelId || (JSON.parse(key) as [string])[0] === channelId;
+  let busy = (channelId ? filesAfterSend.has(channelId) : filesAfterSend.size > 0) || [...picksAfterSend].some(mine);
+  let errors = 0;
+  for (const [key, d] of composerDrafts) {
+    if (!mine(key)) continue;
+    if (d.pending.length || d.sending) busy = true;
+    if (d.error) errors++;
+  }
+  return { busy, errors };
+}
+
+/**
+ * What a chat's composers in this window hold that would go with it (Expand closes a pop-out): the
+ * reply each had picked (not stored while nothing is typed), what was pointed at with its words, whether files are still going up or a
+ * message is on its way (those finish here first), and how many show an error.
+ */
+export function chatHandoff(channelId: string) {
+  const replies: { threadId: string | null; replyTo: ReplyTarget }[] = [];
+  const picks: HandedPicks[] = [];
+  for (const [key, d] of composerDrafts) {
+    const [chat, threadId] = JSON.parse(key) as [string, string | null];
+    if (chat !== channelId) continue;
+    if (d.replyTo) replies.push({ threadId, replyTo: d.replyTo });
+    // its words and files are in no storage either while something is pointed at
+    if (holdsHere(d)) picks.push({ threadId: threadId as BoxId, picks: (d.picks ?? []).map(pickedThing), ...(d.asked?.length ? { asked: d.asked } : {}), ...(d.text ? { text: d.text } : {}), ...(d.files.length ? { files: d.files } : {}) });
+  }
+  return { replies, ...draftsOut(channelId), ...(picks.length ? { picks } : {}) };
 }
 
 const fileSize = (n?: number) => (n === undefined ? "" : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} KB`);
+
+const NO_PICKS: DraftPick[] = [];
+const NO_ASKED: AskedFile[] = [];
+
+/** Pop out: what was pointed at here and not sent goes along, with its words. Not while something is on its way: that finishes here. */
+export function popOutChat(app: { open(channelId: string, route?: string, handoff?: { picks: HandedPicks[] }): Promise<boolean>; busy?: unknown }, channelId: string, route: string) {
+  const { busy, picks } = chatHandoff(channelId);
+  // an app that knows `busy` takes them (older ones would drop them)
+  if (busy || !picks || !app.busy) return void app.open(channelId, route);
+  void app.open(channelId, route, { picks }).then((opened) => opened && handedDrafts(channelId), () => {});
+}
+
+/** The numbers picks went out with: an agent helping on this screen marks things by them. */
+function tellNumbers(picks: ScreenPick[], agentId?: string) {
+  try {
+    window.wispDesktop?.point?.sent?.(picks.map(({ id, n }) => ({ id, n })), agentId);
+  } catch {} // the message went; a desktop app that didn't hear changes nothing about that
+}
 
 /** Speech to text in the message box, where the browser can do it. */
 export function useDictation(onText: (text: string) => void, resetKey = "") {
@@ -1869,16 +2238,21 @@ function agentInk(agent: Parameters<typeof agentColor>[0]) {
   return { "--agent": c, "--agent-ink": lum > 0.62 ? "#121212" : "#ffffff" } as CSSProperties;
 }
 
-export function Composer({ channelId, threadId, agentId, placeholder, onDetails, onCall, callName }: { channelId: string; threadId?: string; agentId?: string; placeholder: string; onDetails?: (agentId: string) => void; onCall?: () => void; callName?: string }) {
+export function Composer({ channelId, threadId, agentId, placeholder, onDetails, onCall, callName, quiet, onSend, layout, who, onPosted, models = false }: { channelId: string; threadId?: string; agentId?: string; placeholder: string; onDetails?: (agentId: string) => void; onCall?: () => void; callName?: string; /** the chat shows what its agent is doing: no line for that here */ quiet?: boolean; /** what Send does instead of posting here (a new session's first message); it throws to keep the words */ onSend?: (body: string, fileIds: string[], picks?: ScreenPick[]) => Promise<unknown>; /** "box": the message box alone, beside what was pointed at (views/MessageBox.tsx), with `who` in place of the + */ layout?: "box"; who?: ReactNode; /** the message went */ onPosted?: () => void; /** its agent's model and effort sit in the box, to change here */ models?: boolean }) {
   const { sendWith } = usePrefs();
   const agents = useStore((s) => s.agents);
   const canEdit = useStore((s) => s.me?.role !== "guest");
   const dmAgent = useStore((s) => (agentId ? s.agents.find((a) => a.id === agentId) : undefined));
   // who is working here, not the words: a reply being written doesn't redraw the composer (liveShape.ts)
   const live = useStore(liveShape);
-  const [{ text, files, pending, sending, error, replyTo }, updateDraft, getDraft] = useComposerDraft(channelId, threadId);
+  // a new session's words are kept apart from the main chat's
+  const draftAt = onSend ? "new" : threadId;
+  const [{ text, files, pending, sending, error, replyTo, picks = NO_PICKS, asked = NO_ASKED, notice }, updateDraft, getDraft] = useComposerDraft(channelId, draftAt);
   const uploading = pending.length;
-  const setText = (value: string) => updateDraft((d) => ({ ...d, text: value }));
+  const boxed = layout === "box";
+  // whose picks these are: a thread's, a new session's, or the chat's own
+  const boxId: BoxId = onSend ? "new" : (threadId ?? null);
+  const setText = (value: string) => updateDraft((d) => ({ ...d, text: value, notice: null }));
   const setFiles = (value: ComposerDraft["files"]) => updateDraft((d) => ({ ...d, files: value }));
   const [pick, setPick] = useState(0);
   const [caret, setCaret] = useState(0);
@@ -1890,21 +2264,23 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
   const ta = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const photoInput = useRef<HTMLInputElement>(null);
-  const key = draftKey(channelId, threadId);
+  const key = draftKey(channelId, draftAt);
   // in a thread, who's working in it (or a sub-thread of it); at the top, everyone in the channel
-  const working = Object.values(live).filter((r) => r.channelId === channelId && (!threadId || r.threadId === threadId || r.threadPath.includes(threadId)));
+  // in your chat with an agent its threads are other sessions: they aren't this box's to show or stop
+  const working = onSend ? [] : Object.values(live).filter((r) => r.channelId === channelId && (threadId ? r.threadId === threadId || r.threadPath.includes(threadId) : !(agentId && r.agentId === agentId && r.threadId)));
   // at the top of a chat, who works on what you said has a small bubble under it (WorkRows): the pill keeps the rest
-  const pillRuns = threadId ? working : working.filter((r) => r.threadId);
+  const pillRuns = quiet ? [] : threadId ? working : working.filter((r) => r.threadId);
   const channel = useStore((s) => s.channels.find((c) => c.id === channelId));
   const dictation = useDictation((t) => t && setText(`${getDraft().text}${getDraft().text && !/\s$/.test(getDraft().text) ? " " : ""}${t}`), `${channelId}/${threadId ?? ""}`);
 
-  // @mention autocomplete for the word under the cursor
-  const word = text.slice(0, caret).match(/(?:^|\s)@([\w-]*)$/)?.[1];
+  // @mention autocomplete for the word under the cursor (Esc hides it until the text changes)
+  const slashText = text.slice(0, caret);
+  const [mentionHidden, setMentionHidden] = useState<string | null>(null);
+  const word = mentionHidden === slashText ? undefined : slashText.match(/(?:^|\s)@([\w-]*)$/)?.[1];
   const suggestions = word !== undefined ? agents.filter((a) => a.handle.startsWith(word.toLowerCase()) || a.name.toLowerCase().startsWith(word.toLowerCase())).slice(0, 6) : [];
 
   // "/" at the start of the message: what each agent here can do (Esc hides it until the text changes)
   const [slashHidden, setSlashHidden] = useState<string | null>(null);
-  const slashText = text.slice(0, caret);
   const slash = useSlashMenu({ query: slashHidden === slashText ? null : slashQuery(slashText), channel, dmAgent, agents });
   function pickCommand(item: SlashItem) {
     const next = slash.textFor(item);
@@ -1918,7 +2294,7 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
 
   // words handed over from elsewhere (Home's "Try asking…") prefill the box once, ready to edit or send
   useEffect(() => {
-    if (threadId) return;
+    if (threadId || onSend) return;
     const draft = takeDraft(channelId);
     if (draft) {
       setText(draft);
@@ -1928,13 +2304,114 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
 
   // a thread opened with a mouse or trackpad ("Reply in thread") is ready to type in; phones keep their keyboard down
   useEffect(() => {
-    if (threadId && window.matchMedia?.("(pointer: fine)").matches) ta.current?.focus({ preventScroll: true });
+    if ((threadId || onSend) && window.matchMedia?.("(pointer: fine)").matches) ta.current?.focus({ preventScroll: true });
   }, [channelId, threadId]);
+
+  // files handed over by the desktop app (dropped on its bubble, a Point and Chat picture): attached here, ready to send
+  const attachRef = useRef(attach);
+  attachRef.current = attach;
+  useEffect(() => {
+    if (threadId || onSend) return;
+    const take = () => {
+      // attaching is refused while a message sends: leave the files where they are until it's done (this runs again then)
+      if (readDraft(draftKey(channelId)).sending) {
+        if (hasHeldFiles(channelId)) filesAfterSend.add(channelId);
+        return;
+      }
+      const waited = filesAfterSend.delete(channelId);
+      const files = takeHeldFiles(channelId);
+      if (files.length) {
+        void attachRef.current(files); // says what it did to the draft at once, so a waiting Expand hears
+        ta.current?.focus();
+      } else if (waited) draftListeners.forEach((notify) => notify());
+    };
+    take();
+    const on = (e: Event) => (e as CustomEvent<string>).detail === channelId && take();
+    window.addEventListener(COMPOSER_FILES, on);
+    return () => window.removeEventListener(COMPOSER_FILES, on);
+  }, [channelId, threadId, sending]);
+  // a composer that goes away holds nothing back (not on every re-run: the gap after a send must stay busy until take() runs)
+  useEffect(() => {
+    if (threadId || onSend) return;
+    return () => {
+      if (filesAfterSend.delete(channelId)) draftListeners.forEach((notify) => notify());
+    };
+  }, [channelId, threadId]);
+
+  // a reply picked in a pop-out that was expanded here: this composer takes it up (the pop-out's is the newer choice)
+  useEffect(() => {
+    if (onSend) return;
+    const take = () => {
+      const reply = takeHeldReply(channelId, threadId ?? null);
+      if (reply) setDraftReply(draftKey(channelId, threadId), reply);
+    };
+    take();
+    const on = (e: Event) => (e as CustomEvent<string>).detail === channelId && take();
+    window.addEventListener(COMPOSER_REPLY, on);
+    return () => window.removeEventListener(COMPOSER_REPLY, on);
+  }, [channelId, threadId]);
+
+  // what was pointed at on a screen, and what they began to type then: each box takes its own
+  const editPicks: EditPicks = (change) => updateDraft((d) => ({ ...d, ...change(d) }));
+  /** The keyboard in the box, after everything in it. */
+  const toEnd = () =>
+    requestAnimationFrame(() => {
+      const el = ta.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+      setCaret(el.value.length);
+    });
+  // pointed at from the live session's bar during a call: that goes with what's said next, not in here
+  const inCall = useLive((l) => l.call?.channelId === channelId);
+  useEffect(() => {
+    const take = () => {
+      if (inCall && !boxId && heldForCall(channelId)) return;
+      // like files: not while a message is on its way (this runs again when it has gone)
+      if (readDraft(key).sending) {
+        if (hasHeldPicks(channelId, boxId)) picksAfterSend.add(key);
+        return;
+      }
+      const waited = picksAfterSend.delete(key);
+      if (!hasHeldPicks(channelId, boxId)) {
+        if (waited) draftListeners.forEach((notify) => notify());
+        return;
+      }
+      const held = takeHeldPicks(channelId, boxId);
+      updateDraft((d) => {
+        const next = arrive(d, held);
+        const files = (held.files ?? []).filter((f) => !d.files.some((x) => x.id === f.id));
+        const waiting = [...(d.asked ?? []), ...(held.asked ?? []).filter((f) => !d.asked?.some((x) => x.id === f.id))];
+        const room = Math.max(0, 20 - d.files.length - files.length - d.pending.length);
+        return { ...d, text: next.text, picks: next.picks, ...(files.length ? { files: [...d.files, ...files] } : {}), ...(waiting.length ? { asked: waiting.slice(0, room) } : {}), error: next.full ? TOO_MANY : waiting.length > room ? "Attach up to 20 files per message." : d.error };
+      });
+      toEnd();
+    };
+    take();
+    const on = (e: Event) => (e as CustomEvent<string>).detail === channelId && take();
+    window.addEventListener(COMPOSER_PICKS, on);
+    return () => window.removeEventListener(COMPOSER_PICKS, on);
+  }, [channelId, threadId, sending, inCall]);
+  useEffect(() => () => {
+    if (picksAfterSend.delete(key)) draftListeners.forEach((notify) => notify());
+  }, [key]);
+  // the lone message box starts with the keyboard in it
+  useEffect(() => {
+    if (boxed) toEnd();
+  }, [channelId]);
+  // the numbers still on the screen beside it stay as the chips have them
+  const marks = picks.map((p) => `${p.id}:${p.n}`).join(" ");
+  const marked = useRef(false);
+  useEffect(() => {
+    if (!boxed || (!picks.length && !marked.current)) return;
+    marked.current = true;
+    window.wispDesktop?.point?.marks?.(picks.map(({ id, n }) => ({ id, n })));
+  }, [marks]);
 
   // "Add files" on the channel intro opens this composer's file picker; Reply on a message focuses its box
   useEffect(() => {
     const open = (e: Event) => {
-      if (!threadId && (e as CustomEvent<string>).detail === channelId) fileInput.current?.click();
+      if (!threadId && !onSend && (e as CustomEvent<string>).detail === channelId) fileInput.current?.click();
     };
     const focus = (e: Event) => {
       if ((e as CustomEvent<string>).detail === key) ta.current?.focus();
@@ -1963,6 +2440,16 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
     } else if (tall && !wraps && text.length < tallAt.current) setTall(false);
   }, [text, tall]);
 
+  /** A suggestion fills the box, with the caret at its end; sending is yours. */
+  function suggest(words: string) {
+    setText(words);
+    requestAnimationFrame(() => {
+      ta.current?.focus();
+      ta.current?.setSelectionRange(words.length, words.length);
+      setCaret(words.length);
+    });
+  }
+
   function insert(s: string) {
     const el = ta.current;
     const at = el?.selectionStart ?? text.length;
@@ -1974,6 +2461,13 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
       setCaret(at + s.length);
     });
   }
+  // the team menu's way to "@": as if typed where the caret is
+  const mention = () => insert(text && !/\s$/.test(text.slice(0, ta.current?.selectionStart ?? text.length)) ? " @" : "@");
+
+  const pointFrom = () => ({ channelId, agentId: chatAgent(channel, agents, agentId)?.id, ...(boxId ? { threadId: boxId } : {}), next: (getDraft().picks?.length ?? 0) + 1 });
+  const point = () => void startPointing(pointFrom(), () => editPicks(() => ({ error: "Couldn't open Point and Chat." })));
+  // with something pointed at in here, the Point and Chat keys add to it instead of opening another box
+  useEffect(() => (picks.length ? holdingBox(key, pointFrom()) : undefined), [key, picks.length]);
 
   function complete(handle: string) {
     const before = text.slice(0, caret).replace(/@([\w-]*)$/, `@${handle} `);
@@ -1986,17 +2480,33 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
     });
   }
 
+  /** Post it (a new session's first message goes its own way); what the hub says once about it shows by the box. */
+  const post = async (body: string, attached: ComposerDraft["files"], quoted: ReplyTarget | null, picked?: ScreenPick[]) => {
+    const fileIds = attached.map((f) => f.id);
+    // while their screen is shared with this chat, a few words of what's on it go just before
+    if (!threadId && !onSend) await glanceFirst(channelId, body);
+    const res = (onSend
+      ? await onSend(body, fileIds, picked)
+      : await api("POST", `/api/channels/${channelId}/messages`, { body, threadId, fileIds, ...(picked ? { picks: picked } : {}), ...(quoted ? { replyToId: quoted.id } : {}) })) as { threadId?: string; notice?: string } | undefined;
+    // a new session opens as a thread: its note belongs in that box
+    const notice = res?.notice;
+    if (notice) writeDraft(draftKey(channelId, (onSend && res.threadId) || draftAt), (d) => ({ ...d, notice }));
+  };
+
   async function send() {
     const current = getDraft();
-    if (current.pending.length || current.sending || (!current.text.trim() && !current.files.length)) return;
+    const pointed = current.picks ?? [];
+    if (current.pending.length || current.sending || (!current.text.trim() && !current.files.length && !holdsHere(current))) return;
+    if (holdsHere(current)) return sendPointed(current, pointed);
     const body = current.text;
     const attached = current.files;
     const quoted = current.replyTo;
-    updateDraft((d) => ({ ...d, text: "", files: [], replyTo: null, sending: true, error: null }));
+    updateDraft((d) => ({ ...d, text: "", files: [], replyTo: null, sending: true, error: null, notice: null }));
     // its bubbles turn to you and get to work (a thread's work shows in the thread)
-    if (agentId && !threadId) bubbleSent(agentId, channelId);
+    if (agentId && !threadId && !onSend) bubbleSent(agentId, channelId);
     try {
-      await api("POST", `/api/channels/${channelId}/messages`, { body, threadId, fileIds: attached.map((f) => f.id), ...(quoted ? { replyToId: quoted.id } : {}) });
+      await post(body, attached, quoted);
+      onPosted?.();
     } catch (e) {
       // Restore into this conversation, keeping anything typed while the send was in flight.
       updateDraft((d) => ({ ...d, text: body && d.text ? `${body}\n${d.text}` : body || d.text, files: attached, replyTo: d.replyTo ?? quoted, error: (e as Error).message }));
@@ -2005,7 +2515,44 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
     }
   }
 
-  async function attach(list: FileList | null) {
+  /**
+   * With something pointed at, or files "Ask Bubble" was chosen for, those go up first, and everything stays in the box until it has all
+   * gone. A message that doesn't go (an upload, the post, refused) takes its pictures and those files back off the server.
+   */
+  async function sendPointed({ text: body, files: attached, asked: waited = NO_ASKED, replyTo: quoted }: ComposerDraft, pointed: DraftPick[]) {
+    updateDraft((d) => ({ ...d, sending: true, error: null, notice: null }));
+    let picked: ScreenPick[] = [];
+    const went: string[] = [];
+    try {
+      // first: the app gives them only right after the click or key that sent this
+      const files = await readAsked(waited);
+      picked = await uploadPicks(pointed, channelId);
+      for (const f of files) went.push((await uploadFile(f, channelId)).id);
+      await post(body, [...attached, ...went.map((id) => ({ id, name: "" }))], quoted, pointed.length ? picked : undefined);
+      // only once it's taken: a refused one doesn't set the agent's bubble to work
+      if (agentId && !threadId && !onSend) bubbleSent(agentId, channelId);
+      keepSent(pointed, picked);
+      if (picked.length) tellNumbers(picked, agentId);
+      updateDraft((d) => ({
+        ...d,
+        // only what went leaves the box: words dictated meanwhile stay
+        text: d.text.startsWith(body) ? d.text.slice(body.length).trimStart() : d.text,
+        files: d.files.filter((f) => !attached.some((a) => a.id === f.id)),
+        picks: (d.picks ?? []).filter((p) => !pointed.some((x) => x.id === p.id)),
+        asked: (d.asked ?? []).filter((f) => !waited.some((x) => x.id === f.id)),
+        replyTo: d.replyTo === quoted ? null : d.replyTo,
+      }));
+      onPosted?.();
+    } catch (e) {
+      // if it did go and only the answer was lost, the server keeps what the message uses
+      takeBack([...went, ...picked.flatMap((p) => [p.fileId, p.aroundFileId])]);
+      updateDraft((d) => ({ ...d, error: (e as Error).message }));
+    } finally {
+      updateDraft((d) => ({ ...d, sending: false }));
+    }
+  }
+
+  async function attach(list: FileList | File[] | null) {
     if (!list?.length) return;
     const current = getDraft();
     if (current.sending) {
@@ -2016,9 +2563,10 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
     const all = Array.from(list);
     const tooBig = all.filter((f) => f.size > MAX_UPLOAD_BYTES);
     const sizeError = tooBig.length ? `${tooBig.length === 1 ? `"${tooBig[0].name}" is` : `${tooBig.length} files are`} over 100 MB, too large to attach.` : null;
-    const selected = all.filter((f) => !tooBig.includes(f)).slice(0, Math.max(0, 20 - current.files.length - current.pending.length));
+    const selected = all.filter((f) => !tooBig.includes(f)).slice(0, Math.max(0, 20 - current.files.length - current.pending.length - (current.asked?.length ?? 0)));
     if (!selected.length) {
-      if (sizeError) updateDraft((d) => ({ ...d, error: sizeError }));
+      // always say why nothing was attached (a waiting Expand also hears about it)
+      if (sizeError || tooBig.length < all.length) updateDraft((d) => ({ ...d, error: sizeError ?? "Attach up to 20 files per message." }));
       return;
     }
     const added = selected.map((f, i) => ({ key: `${Date.now()}-${i}`, name: f.name, size: f.size }));
@@ -2039,9 +2587,10 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
     }
   }
 
-  const hasContent = !!text.trim() || files.length > 0 || uploading > 0;
+  const hasContent = !!text.trim() || files.length > 0 || uploading > 0 || picks.length > 0 || asked.length > 0;
   // the one round button: send what's typed; with nothing typed, stop whoever works here, else call (hold to dictate), else dictate
-  const action = roundAction({ hasContent, dictating: dictation.on, working: working.length > 0, canStop: canEdit, canCall: !!onCall && !threadId, canDictate: dictation.supported });
+  // the lone message box only ever sends
+  const action = roundAction({ hasContent, dictating: dictation.on, working: working.length > 0, canStop: canEdit && !boxed, canCall: !!onCall && !threadId && !boxed, canDictate: dictation.supported && !boxed });
   const act = () => {
     if (action === "send") return send();
     if (action === "stop") return void stopRuns(working);
@@ -2072,7 +2621,7 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
   // the icon pops in when what you've typed swaps it (not when the composer first opens)
   const swapped = useChangedSinceMount(action);
   return (
-    <div className="composer-wrap r11-col shrink-0 px-4 pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))] md:pb-4 w-full flex flex-col">
+    <div className={cx("composer-wrap r11-col shrink-0 px-4 pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))] md:pb-4 w-full flex flex-col", boxed && "msgbox")}>
       <input ref={fileInput} type="file" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ""))} />
       <input ref={photoInput} type="file" accept="image/*" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ""))} />
       {/* who's working here and on what, in one line; it opens their panel */}
@@ -2093,13 +2642,22 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
           </button>
         </div>
       )}
-      {(files.length > 0 || uploading > 0) && (
+      {(files.length > 0 || uploading > 0 || asked.length > 0) && (
         <div className="mb-2 flex flex-wrap gap-2">
           {files.map((f) => (
             <span key={f.id} className={cx("flex h-9 min-w-0 max-w-[15rem] items-center gap-2 rounded-[10px] bg-card pr-1", fileKind(f.name) === "image" ? "pl-1" : "pl-3")} title={fileSize(f.size) || undefined}>
               <ChipThumb id={f.id} name={f.name} />
               <span className="min-w-0 truncate text-[14px] font-medium">{f.name}</span>
               <button onClick={() => setFiles(files.filter((x) => x.id !== f.id))} aria-label={`Remove ${f.name}`} className="size-7 shrink-0 rounded-[8px] grid place-items-center text-muted hover:bg-hover">
+                <X size={14} />
+              </button>
+            </span>
+          ))}
+          {asked.map((f) => (
+            <span key={f.id} className="asked-file flex h-9 min-w-0 max-w-[15rem] items-center gap-2 rounded-[10px] bg-card pl-3 pr-1" title={fileSize(f.size)}>
+              {sending ? <Loader2 size={15} className="shrink-0 animate-spin text-muted" /> : <FileText size={15} className="shrink-0 text-muted" />}
+              <span className="min-w-0 truncate text-[14px] font-medium">{f.name}</span>
+              <button onClick={() => updateDraft((d) => ({ ...d, asked: d.asked?.filter((x) => x.id !== f.id) }))} disabled={sending} aria-label={`Remove ${f.name}`} className="size-7 shrink-0 rounded-[8px] grid place-items-center text-muted hover:bg-hover">
                 <X size={14} />
               </button>
             </span>
@@ -2112,6 +2670,17 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
           ))}
         </div>
       )}
+      {picks.length > 0 && (
+        <PickChips
+          picks={picks}
+          edit={editPicks}
+          busy={sending}
+          // the lone box picks more by clicking the screen beside it
+          onPoint={!boxed && typeof window !== "undefined" && window.wispDesktop?.point && picks.length < MAX_DRAFT_PICKS ? point : undefined}
+          onFocusBox={() => ta.current?.focus()}
+        />
+      )}
+      {picks.length > 0 && !text && !boxed && <PickSuggestions picks={picks} onChoose={suggest} disabled={sending} />}
       <div className="relative" onDragOver={(e) => e.preventDefault()} onDrop={(e) => (e.preventDefault(), attach(e.dataTransfer.files))}>
         {slash.open && !suggestions.length && slash.render(pickCommand)}
         {suggestions.length > 0 && (
@@ -2142,24 +2711,25 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
         )}
         {/* one glass bar (board "Chat and sidebar"): + · the text · dictate · the round call or send button.
             Past one line the text takes the top row and the buttons move under it, in the same bar */}
-        <div data-tour="input" className={cx("composer-box", tall && "is-tall")} style={dmAgent ? agentInk(dmAgent) : undefined}>
+        <div data-tour="input" className={cx("composer-box", tall && "is-tall", !!text && "has-words", picks.length > 0 && "has-picks")} style={dmAgent ? agentInk(dmAgent) : undefined}>
           <span className="composer-plus-slot">
-            <Popover
-              className="w-max min-w-[168px] p-[5px]"
-              trigger={(open, toggle) => (
-                <button type="button" data-tour="attach" onClick={toggle} aria-label="Attach" aria-expanded={open} title="Attach" className={cx("composer-btn composer-plus m-press", open && "is-open")}>
-                  {uploading ? <Loader2 size={18} className="animate-spin" /> : <Plus size={19} strokeWidth={1.9} />}
-                </button>
-              )}
-            >
-              {(close) => (
-                <div role="menu">
-                  <ComposerMenuItem icon={<Camera size={18} />} label="Photos" onClick={() => (close(), photoInput.current?.click())} />
-                  <ComposerMenuItem icon={<Paperclip size={18} />} label="Files" onClick={() => (close(), fileInput.current?.click())} />
-                  {channel?.kind !== "dm" && <ComposerMenuItem icon={<AtSign size={18} />} label="Mention an agent" onClick={() => (close(), insert(text && !/\s$/.test(text.slice(0, ta.current?.selectionStart ?? text.length)) ? " @" : "@"))} />}
-                </div>
-              )}
-            </Popover>
+            {boxed ? (
+              who
+            ) : (
+              <PlusMenu
+                channelId={channelId}
+                draftKey={key}
+                kind={onSend ? "new" : threadId ? "thread" : "chat"}
+                agentId={agentId}
+                picked={picks.length}
+                busy={!!uploading}
+                onAttach={() => fileInput.current?.click()}
+                onPhotos={() => photoInput.current?.click()}
+                onMention={mention}
+                onPoint={point}
+                onError={(words) => editPicks(() => ({ error: words }))}
+              />
+            )}
           </span>
           {/* listening: a few moving bars say the microphone is on */}
           {dictation.on && (
@@ -2177,11 +2747,18 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
             value={text}
             placeholder={dictation.on && !text ? "Listening…" : replyTo ? `Reply to ${replyTo.name.split(" · ")[0]}` : placeholder}
             aria-label={placeholder}
+            // what's going with the pointed things must be what's in the box when it has gone
+            readOnly={sending && (picks.length > 0 || asked.length > 0)}
             onChange={(e) => {
               setText(e.target.value);
               setCaret(e.target.selectionStart);
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+            onPaste={(e) => {
+              // a pasted picture attaches like a dropped one; words paste as words
+              const images = pastedImages(e.clipboardData);
+              if (images.length) (e.preventDefault(), void attach(images));
+            }}
             onKeyDown={(e) => {
               if (slash.open && !suggestions.length) {
                 if (e.key === "ArrowDown" || e.key === "ArrowUp") return (e.preventDefault(), slash.move(e.key === "ArrowDown" ? 1 : -1));
@@ -2198,6 +2775,7 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
               }
               if (suggestions.length && e.key === "ArrowDown") return (e.preventDefault(), setPick(pick + 1));
               if (suggestions.length && e.key === "ArrowUp") return (e.preventDefault(), setPick(Math.max(0, pick - 1)));
+              if (suggestions.length && e.key === "Escape") return (e.preventDefault(), setMentionHidden(slashText));
               if (e.key === "Escape" && replyTo) return (e.preventDefault(), updateDraft((d) => ({ ...d, replyTo: null })));
               // phones: Enter is a newline and the send button sends. Otherwise Enter sends, or
               // ⌘/Ctrl+Enter does when the person picked that (Settings → Preferences)
@@ -2210,7 +2788,10 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
             }}
             className="composer-text"
           />
+          {picks.length > 0 && <Numerals target={ta} text={text} numbers={new Set(picks.map((p) => p.n))} />}
+          {boxed && picks.length > 0 && !text && <PickSuggestions picks={picks} onChoose={suggest} disabled={sending} />}
           <span className="composer-gap" aria-hidden />
+          {models && dmAgent && <ModelChip agent={dmAgent} />}
           {dictation.supported && action !== "dictate" && action !== "listening" && (
             <button type="button" onClick={() => dictation.toggle()} aria-label="Dictate" title="Dictate" className="composer-btn composer-mic">
               <Mic size={18} strokeWidth={1.8} />
@@ -2229,7 +2810,7 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
             onPointerLeave={holdEnd}
             onPointerCancel={holdEnd}
             onContextMenu={action === "call" || action === "listening" ? (e) => e.preventDefault() : undefined}
-            disabled={action === "send" && (!!uploading || sending || (!text.trim() && !files.length))}
+            disabled={action === "send" && (!!uploading || sending || (!text.trim() && !files.length && !picks.length && !asked.length))}
             aria-label={round.label}
             aria-pressed={action === "listening" ? true : undefined}
             title={round.title}
@@ -2246,15 +2827,11 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
           <span className="text-bad">{error}</span>
         </div>
       )}
+      {notice && !error && (
+        <div role="status" className="pt-1.5 px-2 text-xs text-muted">
+          {notice}
+        </div>
+      )}
     </div>
-  );
-}
-
-function ComposerMenuItem({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {
-  return (
-    <button role="menuitem" onClick={onClick} className="flex w-full items-center whitespace-nowrap text-left">
-      <span className="text-muted">{icon}</span>
-      {label}
-    </button>
   );
 }

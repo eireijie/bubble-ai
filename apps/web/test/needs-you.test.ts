@@ -100,7 +100,7 @@ describe("the Needs you page", () => {
     expect(html).toContain(">Needs you</h1>");
     expect(html).toContain('href="#/c/dm1"');
     expect(html).toContain("Move the dentist to Thursday at 3?");
-    for (const button of [">Allow<", ">Not now<", ">Take over<", ">Choose one<"]) expect(html).toContain(button);
+    for (const button of [">Allow<", ">Not now<", ">Take control<", ">Choose one<"]) expect(html).toContain(button);
     expect(html).toContain("Atlas needs a computer to work on.");
     // what was answered sits behind Earlier, closed
     expect(html).toContain(">Earlier<");

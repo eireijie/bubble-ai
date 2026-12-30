@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FEATURE_PRESETS } from "@bubble-ai/core";
+import { findByWords } from "../../components/searchIndex.ts";
 import { SETTINGS_PAGES, href, parseRoute, type SettingsPage } from "../../router.ts";
 import { FIVE, FIVE_LABEL, FIVE_ROUTE, MEMORY_GROUP, ROUTE_ROW, ROWS, fivePages, pageRows, rowById, rowTarget, searchableRows, settingsLanding, type Five } from "./map.ts";
+
+// the search's own list reads the theme as it loads; the map itself needs no browser
+vi.mock("../../theme.ts", () => ({ motionReduced: () => false, useMotionReduced: () => false }));
 
 const everything = { ...FEATURE_PRESETS.everything, storage: true, apple: true };
 
@@ -86,7 +90,7 @@ describe("settings rows", () => {
     for (const r of ROWS) {
       // a row only an item not yet added has (People) shows once it's added from the Marketplace
       if (r.feature && !simple[r.feature]) continue;
-      expect(pageRows(r.page, false, simple).map((x) => x.id), r.id).toContain(r.id);
+      expect(pageRows(r.page, false, simple, true).map((x) => x.id), r.id).toContain(r.id);
     }
   });
 
@@ -118,7 +122,58 @@ describe("settings rows", () => {
   });
 });
 
-describe("one home each (2026-11-28 \"Profile holds everything\")", () => {
+describe("this computer's switches (once only in the desktop app's menu bar icon)", () => {
+  // full screen moved inside Bubble's own page (bubbleEverywhere.tsx)
+  const tray = ["this-server", "this-switch", "this-device", "this-pause", "this-bubble", "auto-update", "logs"];
+
+  it("gives every one a row, on Devices or About", () => {
+    for (const id of tray) expect(["computers", "about"], id).toContain(rowById(id).page);
+    expect(pageRows("computers", false, everything, true).map((r) => r.id)).toEqual(expect.arrayContaining(tray.slice(0, 5)));
+    expect(pageRows("about", false, everything, true).map((r) => r.id)).toEqual(expect.arrayContaining(["auto-update", "logs"]));
+  });
+
+  it("shows them only in the desktop app, where search finds them too", () => {
+    for (const id of tray) expect(rowById(id).desktop, id).toBe(true);
+    expect(searchableRows(false, everything, false).map((r) => r.id)).not.toContain("this-device");
+    expect(searchableRows(false, everything, true).map((r) => r.id)).toEqual(expect.arrayContaining(tray));
+    expect(pageRows("computers", false, everything, false).some((r) => r.desktop)).toBe(false);
+  });
+
+  it("gives a guest in the desktop app every one of them: they're this computer's, not the workspace's", () => {
+    const ids = searchableRows(true, everything, true).map((r) => r.id);
+    expect(ids).toEqual(expect.arrayContaining(tray));
+    // their Computers page is only this computer: none of the workspace's computer settings
+    expect(pageRows("computers", true, everything, true).map((r) => r.id)).toEqual(tray.slice(0, 5));
+    expect(fivePages(true, everything, true)).toEqual(["you", "computers", "privacy", "about", "learn"]);
+    // on the web a guest still has no Computers page
+    expect(fivePages(true, everything, false)).toEqual(["you", "privacy", "about", "learn"]);
+  });
+});
+
+describe("Bubble on this computer", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const found = (words: string) => findByWords(words, searchableRows(false, everything, true)).map((r) => r.id);
+
+  it("opens as a sheet of the Devices page, at its own address", () => {
+    expect(rowById("this-bubble")).toMatchObject({ page: "computers", sheet: true, desktop: true, label: "Bubble on this computer" });
+    expect(settingsLanding("devices", "this-bubble")).toEqual({ page: "computers", row: "this-bubble", sheet: true });
+  });
+
+  it("is found by the words people would use for what's on it", () => {
+    for (const words of ["hey bubble", "wake word", "microphone", "bubble", "shortcut", "shortcuts", "keys", "private apps", "never seen", "pictures", "words only", "screen content", "point and chat", "see-through"]) expect(found(words), words).toContain("this-bubble");
+  });
+
+  it("is named for a Mac on a Mac, and found by full screen only there, where that switch is", async () => {
+    expect(found("full-screen")).not.toContain("this-bubble");
+    vi.stubGlobal("window", { wispDesktop: { platform: "darwin", settings: {} } });
+    vi.resetModules();
+    const onMac = await import("./map.ts");
+    expect(onMac.rowById("this-bubble").label).toBe("Bubble on this Mac");
+    expect(findByWords("full-screen", onMac.searchableRows(false, everything)).map((r) => r.id)).toContain("this-bubble");
+  });
+});
+
+describe("one home each", () => {
   it("calls each page one name", () => {
     expect(FIVE_LABEL.you).toBe("You");
     expect(FIVE_LABEL.computers).toBe("Devices");
@@ -140,9 +195,9 @@ describe("one home each (2026-11-28 \"Profile holds everything\")", () => {
 
   it("sends the sheets opened from outside their page back there", () => {
     expect(ROWS.filter((r) => r.away).map((r) => [r.id, r.away])).toEqual([
+      ["usage", "explore"],
       ["workspace", "profile"],
       ["import", "memory"],
-      ["news", "profile"],
     ]);
     for (const r of ROWS.filter((x) => x.away)) expect(r.sheet, r.id).toBe(true);
   });

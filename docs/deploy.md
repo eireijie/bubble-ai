@@ -30,6 +30,22 @@ Data is stored in `/data` in the container (`./data` with the compose file):
 
 Back up the whole folder, and the memory folder too if you moved it. The vault is a normal git repo, so you can also back it up with `git`, or use it from another computer with [Obsidian](#memory-and-obsidian).
 
+### Going back to 0.1.23
+
+0.1.24 encrypts saved AI sign-ins, which 0.1.23 can't read. So before it first changes an older database, it keeps a copy beside it, `wisp.db.before-0.1.24`, for two weeks. There's no copy if the disk was short of room, the database is over 2 GB, or copying took too long.
+
+The data folder is `~/.bubble-ai/data` for a server the app runs, `~/bubble-ai/data` for one from the installer, `/opt/wisp/data` on a cloud server the app made, and `./data` with Docker Compose.
+
+1. **Look for `wisp.db.before-0.1.24` in the data folder first.** If it isn't there, stop here: you can't go back this way.
+2. Turn off automatic updates in **Settings → About**, or 0.1.23 updates itself again. Then quit Bubble AI, or stop the server.
+3. Move `wisp.db`, and `wisp.db-wal` and `wisp.db-shm` if they're there, to a folder of your own. Don't delete them.
+4. Rename `wisp.db.before-0.1.24` to `wisp.db`.
+5. Install 0.1.23 from the [Releases page](https://github.com/eireijie/bubble-ai/releases) and start it. With Docker, use the image `ghcr.io/eireijie/bubble-ai:server-0.1.23`. On a cloud server the app made, set that image in both places in `/opt/wisp/compose.yaml`, then run `docker compose up -d` in `/opt/wisp`; otherwise it gets the newest version again that night. For a copy from the installer, run `git checkout desktop-v0.1.23 && npm ci && npm ci --prefix bin && npm run build` in `~/bubble-ai`.
+
+Messages, tasks, settings, passwords and files from after the update are gone then. Notes stay, but who may open them goes back to what it was before the update. If you closed a note to somebody since, close it again first.
+
+The copy holds AI sign-ins and keys unencrypted, as 0.1.23 kept them. Only the account Bubble AI runs under can read it. Delete it as soon as you're happy with the update; after two weeks Bubble AI does.
+
 ## Run Bubble AI in the cloud
 
 To keep Bubble AI and your agents running when your computers are off, put it on a server you rent. Agents you make in setup live on that server. You sign in to their harnesses from Bubble AI, and those sign-ins stay on the server. The Bubble AI project doesn't host anything or take payment for it. The server is in **your own** cloud account, and the provider bills you directly.
@@ -42,7 +58,7 @@ On first run (or **Create or Join Another Server…** in the menu bar), Bubble A
 2. **Choose a size.** Bubble AI picks the region nearest your time zone and offers 2, 4 and 8 GB, priced live from the provider's API per month (with Hetzner's IPv4 address). **4 GB is recommended**: Bubble AI takes about 1 GB, and an agent's computer is capped at 4 GB but idles near 1.5 GB, so 4 GB runs Bubble AI and a first agent with a computer. Move to 8 GB when a second agent gets its own computer. 2 GB only fits agents without computers. All three providers bill by the hour up to that monthly price.
 3. Enter your name, email and password for the new Bubble AI, then **Start Bubble AI**.
 
-The app creates an Ubuntu 24.04 server named `wisp-xxxxxx` with [`docker/cloud-init.yaml`](../docker/cloud-init.yaml) as its first-boot script, and shows each step with its own time: creating, starting, installing Bubble AI, making your account (usually 3–5 minutes). When a step fails, it says what to do: add a payment method, finish the provider's account check, pick another size, or keep waiting or delete a server that didn't finish. If you said agents should use this computer, it joins the new Bubble AI too, and Bubble AI offers [RustDesk](#watch-your-computer-from-anywhere-rustdesk) before opening your Bubble AI, signed in.
+The app creates an Ubuntu 24.04 server named `wisp-xxxxxx` with [`docker/cloud-init.yaml`](../docker/cloud-init.yaml) as its first-boot script, and shows each step with its own time: creating, starting, installing Bubble AI, making your account (usually 3–5 minutes). When a step fails, it says what to do: add a payment method, finish the provider's account check, pick another size, or keep waiting or delete a server that didn't finish. If you said agents should use this computer, it joins the new Bubble AI too. Then your Bubble AI opens, signed in.
 
 **Where the token goes:** only to the provider's API (`api.digitalocean.com`, `api.hetzner.cloud` or `api.vultr.com`). It's held in the setup window's memory while the server is created and is never written to disk. A DigitalOcean sign-in only allows creating, reading and deleting servers, lasts an hour, and is revoked as soon as the server is ready. The app keeps only which server it made (provider, id, name, IP) in its `desktop.json`.
 
@@ -52,7 +68,7 @@ The app creates an Ubuntu 24.04 server named `wisp-xxxxxx` with [`docker/cloud-i
 
 ### Watch your computer from anywhere (RustDesk)
 
-When agents use your own computer, Bubble AI recommends [RustDesk](https://rustdesk.com) so you can see or take over its screen from your phone. It's free and open source (AGPL-3.0), installed as its own unchanged app: Homebrew or its `.dmg` on a Mac, winget or its installer on Windows, rustdesk.com on Linux. Bubble AI shows its ID on the computer's page, and the password is yours: set it in RustDesk and keep it in your password manager. On a Mac it's the only way to see the screen remotely, since Bubble AI's own live view (VNC behind your screen code) works on Linux and Windows. `bubble-ai node rustdesk` does the same from a terminal.
+Your own computer's screen can't be watched or used from somewhere else through Bubble AI. To reach it from your phone, install a remote desktop app on it yourself, such as [RustDesk](https://rustdesk.com) (free and open source, AGPL-3.0), and put its ID on the computer's page in Bubble AI, which then opens it for you. The password is yours: set it in RustDesk and keep it in your password manager. More in [Reaching your devices](computers.md#reaching-your-devices).
 
 RustDesk's public relays are meant for testing and now ask the person connecting to sign in with Google or GitHub. Over Tailscale, connect to the computer's Tailscale address directly instead, with no relay. Running RustDesk's own relay (`hbbs`/`hbbr`, TCP 21115–21117 and UDP 21116) on your Bubble AI server is possible but not set up by Bubble AI yet.
 
@@ -178,8 +194,6 @@ tail ~/.bubble-ai/node.log
 
 Restart it with `launchctl kickstart -k gui/$(id -u)/ai.wisp.node`, and remove it with `launchctl bootout gui/$(id -u)/ai.wisp.node`. If you install a new harness later, run the snippet again so its folder is on the saved `PATH`.
 
-**Screen permission:** for agents to use this Mac's own screen, macOS has to allow whatever started `bubble-ai node`. In a terminal, that's the terminal app. As a LaunchAgent, it's the Node binary itself: in System Settings → Privacy & Security → **Accessibility** and **Screen Recording**, press **+**, press ⌘⇧G, and paste the path that `realpath "$(command -v node)"` prints (for example `/opt/homebrew/Cellar/node@22/22.x.y/bin/node`). Then restart the LaunchAgent. That path changes when Node is upgraded, so grant it again after an upgrade. `bubble-ai doctor` prints the exact path to use.
-
 ### Linux (systemd)
 
 A server or container, with no screen for agents to use:
@@ -230,6 +244,27 @@ For source installs, the hub and devices run from a git checkout of Bubble AI, s
 The restart works the same under systemd, launchd, Task Scheduler or a plain terminal: `wisp-hub` and `bubble-ai node start` run the real process as a child and start it again after an update, so the services above need no changes. The user that runs Bubble AI needs to be able to write to the checkout and to `git pull` from where it was cloned (for a private repository, a read-only deploy key works).
 
 A hub in Docker can't update itself: pull the new image and recreate the container (`docker compose pull && docker compose up -d`, or `docker pull ghcr.io/eireijie/bubble-ai` and `docker run` again with the same volume).
+
+## Forgot your password
+
+Press **Forgot password?** on the sign-in page. What it asks for depends on where you are:
+
+- **In the desktop app, on the computer Bubble AI runs on:** Touch ID or your Mac's password (on Windows, Linux and Macs without Touch ID, the app asks you itself).
+- **Anywhere else:** scan the code with a phone that's signed in. Changing the password needs a passkey on that phone. Without one, the phone can only sign the other computer in.
+- **On a server without a screen:** run the command for your server, then press **No signed-in phone?** and type the code. It works once, for 15 minutes.
+
+| Server | Command |
+| --- | --- |
+| Installed with `install.sh` | `bubble-ai reset-password` |
+| Made by the desktop app, or with `cloud-init.yaml` | `cd /opt/wisp && docker compose exec wisp bubble-ai reset-password` (newer ones: `bubble-ai reset-password`) |
+| `docker compose` in a checkout | `docker compose exec warren bubble-ai reset-password` |
+| `docker run` | `docker exec -it <container> bubble-ai reset-password` |
+
+Someone you invited: Settings → Privacy → People → **Reset password** makes a link to send them. It works once, for an hour.
+
+A new password ends every other sign-in, removes your passkeys, and cancels the invites and reset links you made. If someone else was in your account, also check People, Computers and your connected apps for anything they added.
+
+Making someone an owner, resetting an owner, and adding or changing an app that runs a command ask for your password again. The iPhone app can't ask, so do those on a computer. Whoever can write to Bubble AI's data folder can make a code, so keep that folder to yourself.
 
 ## Reaching it from your phone
 
@@ -282,6 +317,7 @@ The hub talks to `oauth2.googleapis.com` and `fcm.googleapis.com` over HTTPS, so
 | `BUBBLE_DATA_DIR` | `./data` | Database, vault and files |
 | `BUBBLE_VAULT_DIR` | `<data>/vault` | Folder for the memory vault, e.g. an existing Obsidian vault. Overrides the choice in Settings → Memory. In Docker it must be inside a mounted volume |
 | `BUBBLE_WEB_DIR` | `apps/web/dist` | Built web app to serve |
+| `BUBBLE_VOICE_DOWNLOAD` | on | `off`: the hub doesn't fetch the voice agents speak with (76 MB, once, from Hugging Face) by itself a minute after it starts. The first call that wants it still does |
 | `BUBBLE_APNS_KEY_ID` | | iOS push: your APNs key's 10-character Key ID |
 | `BUBBLE_APNS_TEAM_ID` | | iOS push: your Apple developer Team ID |
 | `BUBBLE_APNS_KEY_FILE` | | iOS push: path to the `.p8` key file (or put its contents in `BUBBLE_APNS_KEY`) |
@@ -292,7 +328,7 @@ The hub talks to `oauth2.googleapis.com` and `fcm.googleapis.com` over HTTPS, so
 | `BUBBLE_FCM_API_KEY` | | Android push: the Firebase project's Web API key |
 | `BUBBLE_FCM_SENDER_ID` | | Android push: the Firebase project number |
 
-Device daemon (`bubble-ai node start`): `--hub`, `--token`, `--name`, `--dir` (default `~/.bubble-ai`), `--allow-full-access`. Settings are saved to `~/.bubble-ai/node.json`. At the device: `bubble-ai node screen on|off` offers its own screen to you (off by default), `bubble-ai node full-access on|off` lets agents set to full access run any command there (off by default), `bubble-ai node commands on|off` lets you start commands there from Bubble AI (off by default), and `bubble-ai node pause` / `bubble-ai node resume` stop and restart everything Bubble AI does there.
+Device daemon (`bubble-ai node start`): `--hub`, `--token`, `--name`, `--dir` (default `~/.bubble-ai`), `--allow-full-access`. Settings are saved to `~/.bubble-ai/node.json`. The file keeps a sign-in for each workspace the computer joined (the current one at the top, the others under `servers`), so one that joins another Bubble AI and comes back is the same computer there; what you allowed on it takes a new yes, and forgetting the computer drops its sign-in. At the device: `bubble-ai node full-access on|off` lets agents set to full access run any command there (off by default), `bubble-ai node commands on|off` lets you start commands there from Bubble AI (off by default), and `bubble-ai node pause` / `bubble-ai node resume` stop and restart everything Bubble AI does there. A device's own screen can't be watched or used from somewhere else through Bubble AI any more, so `bubble-ai node screen on` is gone; to reach it from elsewhere, [use a remote desktop app](computers.md#reaching-your-devices).
 
 Each agent's model, reasoning effort and access level are set in Bubble AI (agent → **Model**). The device reports which models its harnesses offer, so the list always matches what's installed. Access levels map to each harness's own controls:
 
@@ -302,9 +338,9 @@ Each agent's model, reasoning effort and access level are set in Bubble AI (agen
 | Can edit files (default) | `--permission-mode acceptEdits` | `sandbox_mode = "workspace-write"` |
 | Full access | `--permission-mode bypassPermissions` | `sandbox_mode = "danger-full-access"` |
 
-**For harnesses running directly on a device, full access takes a yes at that device.** Its owner gives it in Bubble AI's menu there (**Allow Full Access on This Computer**), with `bubble-ai node full-access on`, or by starting it with `--allow-full-access`; an agent's level in Bubble AI isn't enough by itself. Without it, agents set to full access run with edit access and say so in the chat. Turning it off stops what was working with it. A device that joins another server, or is added again, takes a new yes.
+**For harnesses running directly on a device, full access takes a yes at that device**, not on the hub; an agent's level in Bubble AI isn't enough by itself. For one agent, it's given in the desktop app's own question or with `bubble-ai node allow @agent` (`disallow` takes it back). For every agent set to it, it's the app's menu there (**Allow Full Access on This Computer**), `bubble-ai node full-access on`, or a start with `--allow-full-access`. Without it, agents set to full access run with edit access and say so in the chat. Turning it off stops what was working with it, and takes back what single agents were given. A device that joins another server, or is added again, takes a new yes. See [Who can reach your computer](computers.md#who-can-reach-your-computer).
 
-**Commands you start from Bubble AI take a yes there too.** An AI app's own setup screen, command apps you add yourself and a project's checks stay closed on a device until someone there picks **Let Me Run Commands from Bubble AI** in its menu, or runs `bubble-ai node commands on`, so a sign-in alone runs nothing on it. Until then, saved keys reach agents only under names keys have (`STRIPE_KEY`, `GITHUB_TOKEN`), since other variables can make a program run something. Bubble AI never opens a shell on a device itself. Bubble AI's own apps that only talk to their service (Stripe, Notion, Slack and the like), VMs and Bubble AI's own container on a cloud server need neither; its apps for files, Git or a browser do.
+**Commands you start from Bubble AI take a yes there too.** An AI app's own setup screen, command apps you add yourself and a project's checks stay closed on a device until someone there picks **Let Me Run Commands from Bubble AI** in its menu, or runs `bubble-ai node commands on`, so a sign-in alone runs nothing on it. Where a screen code (a PIN or password) was picked before 0.1.24, those setup screens ask for it too, every time; forgot it? `bubble-ai node screen code off` at that device takes it away. Until then, saved keys reach agents only under names keys have (`STRIPE_KEY`, `GITHUB_TOKEN`), since other variables can make a program run something. Bubble AI never opens a shell on a device itself. Bubble AI's own apps that only talk to their service (Stripe, Notion, Slack and the like), VMs and Bubble AI's own container on a cloud server need neither; its apps for files, Git or a browser do.
 
 **Files that run by themselves aren't changed from Bubble AI**: hidden files and folders in the home folder (`.zshrc`, `.ssh`, `.config`), `Library`, `AppData`, programs, and the settings of Git and AI apps. iCloud Drive and other cloud folders work as usual.
 
@@ -312,6 +348,6 @@ Each agent's model, reasoning effort and access level are set in Bubble AI (agen
 
 **A repo's own AI settings count only when they can't run anything.** Below full access, Claude Code leaves out what a repo's `.claude` folder brings when any of it could: settings beyond the harmless ones, or a command, skill or agent that pre-approves edits or starts hooks (its `CLAUDE.md` and rules still count), and Codex leaves out a repo's `.codex` settings (`AGENTS.md` still counts).
 
-**On Windows, Claude Code runs commands only with full access.** It keeps commands to the agent's folder on a Mac or Linux; its sandbox doesn't run on Windows, so at "Can edit files" it refuses them there ("Strict sandbox mode is on"). Editing files still works. Harnesses running inside a VM have full access there unless set to read only.
+**On Windows, Claude Code runs commands only with full access.** It keeps commands to the agent's folder on a Mac, and on Linux with `bubblewrap` and `socat` installed; its sandbox doesn't run on Windows, so at "Can edit files" it refuses them there ("Strict sandbox mode is on"). Editing files still works. Harnesses running inside a VM have full access there unless set to read only.
 
 Agents work in `~/.bubble-ai/agents/<handle>/` on their device, the folder shared with their VM, or a task's checkout when working on a repository task.

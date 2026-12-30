@@ -1,6 +1,7 @@
+import * as near from "../src/voice/near.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ClientEvent, Message } from "@bubble-ai/core";
-import { VoiceCall } from "../src/voice/call.ts";
+import { AGAIN, SURE_MS, TONE_MS, UNFINISHED_MS, UNSURE_MS, VoiceCall } from "../src/voice/call.ts";
 import { isNoise, isSpeechEcho, isStopCommand, spokenSentences } from "../src/voice/text.ts";
 import { explainsItself, NEEDS_KEY_DESKTOP, planListening } from "../src/voice/engine.ts";
 import { createListener, effectiveListen, listenHere, listenPlan, type ListenCallbacks } from "../src/voice/providers.ts";
@@ -9,31 +10,35 @@ import type { ListenBridge, ListenEvent } from "../src/voice/native.ts";
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 /** A call whose speech finishes only when the test says so, and whose hub can stop work. */
-function fixture(o: { cutOnVoice?: boolean; messages?: Message[]; answer?: (text: string) => boolean } = {}) {
+function fixture(o: { cutOnVoice?: boolean; throughPage?: boolean; messages?: Message[]; answer?: (text: string, sure: boolean, began: number) => boolean | "unsure" | "again"; sure?: () => boolean; quiet?: () => boolean; early?: boolean; opening?: (text: string) => string | null } = {}) {
   vi.useFakeTimers();
   let cb!: ListenCallbacks;
   let done = () => {};
-  const speaker = { speak: vi.fn((_text: string, _level: (v: number) => void) => new Promise<void>((resolve) => { done = resolve; })), cancel: vi.fn(() => done()), prepare: vi.fn() };
+  const speaker = { throughPage: o.throughPage ?? o.cutOnVoice, speak: vi.fn((_text: string, _level: (v: number) => void) => new Promise<void>((resolve) => { done = resolve; })), cancel: vi.fn(() => done()), prepare: vi.fn() };
   const order: string[] = [];
   let n = 0;
-  const send = vi.fn(async (text: string) => { order.push(`send:${text}`); return { id: `sent${++n}` }; });
+  const early = vi.fn(async (_text: string): Promise<string | null> => `early${early.mock.calls.length}`), dropEarly = vi.fn();
+  const send = vi.fn(async (text: string, _early?: string) => { order.push(`send:${text}`); return { id: `sent${++n}` }; });
   const stopWork = vi.fn(async (_ids: string[]) => { order.push("stop"); });
   const threads: Record<string, Message[]> = {};
+  const says = vi.fn((_question: string | null, _from?: number) => {});
   const call = new VoiceCall({
-    agentId: "ghost", channelId: "dm", cloudListening: false, cutOnVoice: o.cutOnVoice, answer: o.answer, speaker, send, stopWork, update: () => {},
-    listener: (callbacks) => { cb = callbacks; return { start: async () => {}, stop: () => {} }; },
+    agentId: "ghost", channelId: "dm", cloudListening: false, cutOnVoice: o.cutOnVoice, answer: o.answer, says, quiet: o.quiet, ...(o.early ? { early: (words: string) => early(words), dropEarly } : {}), opening: o.opening, speaker, send, stopWork, update: () => {},
+    listener: (callbacks) => { cb = callbacks; return { start: async () => {}, stop: () => {}, sure: o.sure }; },
     messages: () => o.messages ?? [], thread: (id) => threads[id] ?? [], refresh: async () => {},
   });
   const said = () => speaker.speak.mock.calls.map((c) => c[0]);
   /** let what is being said finish */
   const finish = async () => { done(); await vi.advanceTimersByTimeAsync(0); };
   const settle = () => vi.advanceTimersByTimeAsync(0);
-  return { call, cb: () => cb, speaker, send, stopWork, said, finish, settle, order, threads };
+  return { call, cb: () => cb, speaker, early, dropEarly, send, stopWork, says, said, finish, settle, order, threads };
 }
 const message = (id: string, body: string, over: Partial<Message> = {}): Message => ({ id, channelId: "dm", threadId: null, author: { kind: "agent", id: "ghost" }, body, parts: [], hop: 1, createdAt: new Date().toISOString(), ...over });
 const posted = (m: Message): ClientEvent => ({ type: "message", message: m });
 const ran = (event: unknown, over: object = {}) => ({ type: "run_event", runId: "r1", agentId: "ghost", channelId: "dm", threadId: null, event, ...over }) as ClientEvent;
 const text = (t: string, over: object = {}) => ran({ type: "text", text: t }, over);
+
+const result_ = ran({ type: "tool_result", name: "Read", output: "" });
 
 async function started(o: Parameters<typeof fixture>[0] = {}) {
   const f = fixture(o);
@@ -85,7 +90,7 @@ describe("(b) talking over the agent", () => {
     f.call.event(text("I will sort them by year. Starting now. "));
     expect(f.call.state.speaking).toBe(true);
     const cancels = f.speaker.cancel.mock.calls.length;
-    f.cb().partial("Only the");
+    f.cb().partial("Only the ones from");
     expect(f.speaker.cancel.mock.calls.length).toBe(cancels + 1);
     expect(f.call.state.speaking).toBe(false);
     f.cb().final("Only the ones from June"); await f.settle();
@@ -144,6 +149,7 @@ describe("(b) talking over the agent", () => {
     expect(f.call.state.waiting).toBe(true);
     f.call.event(posted(message("reply", "All sorted.")));
     await f.finish();
+    await vi.advanceTimersByTimeAsync(500); // after its voice has died away
     f.cb().final("Great, thanks"); await f.settle();
     expect(f.send).toHaveBeenLastCalledWith("Great, thanks");
     f.call.stop();
@@ -212,6 +218,21 @@ describe("(c) stop, wait, never mind", () => {
   });
 });
 
+describe("everything not sent yet, heard as one, over the agent's own speech", () => {
+  it.each([
+    ["At noon with the design team. Can you move that to three instead?", "Can you move that to three instead?"],
+    ["Can you move that to 3 instead?", "Can you move that to 3 instead?"],
+  ])("%s", async (whole, sent) => {
+    const f = await started();
+    f.cb().final("When is lunch?"); await f.settle();
+    f.call.event(posted(message("a", "At noon with the design team."))); await f.settle();
+    expect(f.call.state.speaking).toBe(true);
+    f.cb().final("Can you move that to three instead?", undefined, { text: whole, parts: 0, sent: () => {} }); await f.settle();
+    expect(f.send.mock.calls.at(-1)![0]).toBe(sent);
+    f.call.stop();
+  });
+});
+
 describe("(d) speaking sentence by sentence", () => {
   it("starts at the first finished sentence and goes on as the text streams, repeating nothing", async () => {
     const f = await started();
@@ -265,6 +286,279 @@ describe("(d) speaking sentence by sentence", () => {
   });
 });
 
+describe("starting on words before it's certain that was all", () => {
+  it("starts at the pause and sends the same words with it", async () => {
+    const f = await started({ early: true });
+    f.cb().pause!("What's on tomorrow?"); await f.settle();
+    expect(f.early).toHaveBeenCalledWith("What's on tomorrow?");
+    expect(f.send).not.toHaveBeenCalled();
+    expect(f.said()).toEqual([]);
+    f.cb().final("What's on tomorrow?"); await f.settle();
+    // it's at work already, so there's time to see whether they go on
+    expect(f.send).not.toHaveBeenCalled();
+    f.cb().activity(false);
+    await vi.advanceTimersByTimeAsync(SURE_MS);
+    expect(f.send).toHaveBeenCalledExactlyOnceWith("What's on tomorrow?", "early1");
+    expect(f.dropEarly).not.toHaveBeenCalled();
+    f.call.stop(); await f.settle();
+    expect(f.dropEarly).not.toHaveBeenCalled();
+  });
+  it("takes it back when they go on, mute, hang up, or it was heard differently in the end", async () => {
+    const ends: ((f: Awaited<ReturnType<typeof started>>) => void)[] = [(f) => f.cb().resume!(), (f) => void f.call.mute(true), (f) => f.call.stop(), (f) => f.call.disconnect(), (f) => f.cb().final("What's on tomorrow morning?"), (f) => void f.call.typed("Something else")];
+    for (const end of ends) {
+      const f = await started({ early: true });
+      f.cb().pause!("What's on tomorrow?"); await f.settle();
+      end(f); await f.settle();
+      expect(f.dropEarly).toHaveBeenCalledExactlyOnceWith("early1");
+      expect(f.send.mock.calls.every((c) => c[1] === undefined)).toBe(true);
+      f.call.stop();
+    }
+  });
+  it("puts together what's said just after it seemed finished", async () => {
+    const f = await started({ early: true });
+    f.cb().pause!("Can you look in my folder?"); f.cb().final("Can you look in my folder?");
+    await vi.advanceTimersByTimeAsync(SURE_MS - 50);
+    f.cb().partial("and tell"); await f.settle();
+    expect(f.dropEarly).toHaveBeenCalledExactlyOnceWith("early1");
+    f.cb().pause!("and tell me what's in the menu."); f.cb().final("and tell me what's in the menu.");
+    await vi.advanceTimersByTimeAsync(SURE_MS);
+    expect(f.send).toHaveBeenCalledExactlyOnceWith("Can you look in my folder? and tell me what's in the menu.", "early2");
+    f.call.stop();
+  });
+  it("waits once it hears them go on, before there are words, and not for long when it was only a noise", async () => {
+    const f = await started({ early: true });
+    const ask = async () => { f.cb().pause!("What goes with mushrooms?"); f.cb().final("What goes with mushrooms?"); await vi.advanceTimersByTimeAsync(SURE_MS - 50); f.cb().activity(true); };
+    await ask();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(f.send).not.toHaveBeenCalled();
+    f.cb().partial("for someone"); f.cb().activity(false);
+    f.cb().pause!("for someone who hates garlic?"); f.cb().final("for someone who hates garlic?");
+    await vi.advanceTimersByTimeAsync(SURE_MS);
+    expect(f.send).toHaveBeenCalledExactlyOnceWith("What goes with mushrooms? for someone who hates garlic?", "early2");
+    f.call.event(posted(message("a", "Thyme."))); await f.settle(); await f.finish();
+    await ask(); await vi.advanceTimersByTimeAsync(150);
+    f.cb().activity(false); await vi.advanceTimersByTimeAsync(1000);
+    expect(f.send).toHaveBeenCalledTimes(2);
+    f.call.stop();
+  });
+  it("doesn't start on half a thought, a stop, a noise, or over its own work and speech", async () => {
+    const f = await started({ early: true });
+    for (const words of ["Send it to the", "hold on", "um", ""]) f.cb().pause!(words);
+    expect(f.early).not.toHaveBeenCalled();
+    f.cb().final("Read the menu"); await f.settle();
+    f.cb().pause!("Only the desserts please");
+    expect(f.early).not.toHaveBeenCalled();
+    f.call.event(posted(message("a", "Risotto and a green salad."))); await f.settle();
+    expect(f.call.state.speaking).toBe(true);
+    f.cb().pause!("What about dessert?");
+    expect(f.early).not.toHaveBeenCalled();
+    f.call.stop();
+  });
+  it("starts on the whole thought once its end has come", async () => {
+    const f = await started({ early: true });
+    f.cb().pause!("Send it to the"); f.cb().final("Send it to the");
+    f.cb().pause!("whole team."); await f.settle();
+    expect(f.early).toHaveBeenCalledExactlyOnceWith("Send it to the whole team.");
+    f.cb().final("whole team."); await vi.advanceTimersByTimeAsync(SURE_MS);
+    expect(f.send).toHaveBeenCalledExactlyOnceWith("Send it to the whole team.", "early1");
+    f.call.stop();
+  });
+});
+
+describe("judging by the tone whether they're done", () => {
+  const later = (done: number | null, ms: number) => new Promise<number | null>((r) => setTimeout(() => r(done), ms));
+  it("sends at once when it sounded finished, and waits when it didn't", async () => {
+    const f = await started();
+    f.cb().final("Where is the menu?", later(0.97, 100));
+    await vi.advanceTimersByTimeAsync(90);
+    expect(f.send).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(f.send).toHaveBeenCalledExactlyOnceWith("Where is the menu?");
+    f.call.event(posted(message("a", "Here."))); await f.settle(); await f.finish();
+    f.cb().final("I was looking at the menu.", later(0.03, 100));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.send).toHaveBeenCalledTimes(1);
+    f.cb().activity(true); f.cb().partial("and wondered"); f.cb().activity(false);
+    f.cb().final("and wondered what's good.", later(0.98, 50)); await vi.advanceTimersByTimeAsync(60);
+    expect(f.send).toHaveBeenLastCalledWith("I was looking at the menu. and wondered what's good.");
+    f.call.stop();
+  });
+  it("sends what there is when nothing more comes, or there's no telling", async () => {
+    const f = await started();
+    f.cb().final("I was hoping.", later(0.02, 100)); await vi.advanceTimersByTimeAsync(100 + UNFINISHED_MS);
+    expect(f.send).toHaveBeenCalledExactlyOnceWith("I was hoping.");
+    f.call.event(posted(message("a", "For what?"))); await f.settle(); await f.finish(); await vi.advanceTimersByTimeAsync(500);
+    f.cb().final("Something good.", later(null, 40)); await vi.advanceTimersByTimeAsync(40);
+    expect(f.send).toHaveBeenCalledTimes(2);
+    f.call.event(posted(message("b", "Risotto."))); await f.settle(); await f.finish(); await vi.advanceTimersByTimeAsync(500);
+    f.cb().final("What's in it?", later(0.9, 5000)); await vi.advanceTimersByTimeAsync(TONE_MS);
+    expect(f.send).toHaveBeenCalledTimes(3);
+    f.call.stop();
+  });
+  it("waits less when it's in doubt", async () => {
+    const f = await started();
+    f.cb().final("What would go with that?", later(0.3, 100));
+    await vi.advanceTimersByTimeAsync(100 + UNSURE_MS - 10);
+    expect(f.send).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(f.send).toHaveBeenCalledTimes(1);
+    f.call.stop();
+  });
+  it("never keeps a stop or a plain yes waiting", async () => {
+    const f = await started();
+    f.cb().final("Yes.", later(0.1, 100)); await f.settle();
+    expect(f.send).toHaveBeenCalledExactlyOnceWith("Yes.");
+    f.cb().final("Hold on.", later(0.1, 100)); await f.settle();
+    expect(f.stopWork).toHaveBeenCalled();
+    f.call.stop();
+  });
+  it("gives an early start the same patience", async () => {
+    const f = await started({ early: true });
+    f.cb().pause!("What goes with mushrooms?"); f.cb().final("What goes with mushrooms?", later(0.05, 200));
+    await vi.advanceTimersByTimeAsync(200 + UNFINISHED_MS - 10);
+    expect(f.send).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(f.send).toHaveBeenCalledExactlyOnceWith("What goes with mushrooms?", "early1");
+    f.call.stop();
+  });
+});
+
+describe("something fitting to say at once", () => {
+  const f0 = () => started({ opening: () => "Let me take a look." });
+  it("comes first, and the agent saying the same isn't heard twice", async () => {
+    const f = await f0();
+    f.cb().final("What's in the menu file?"); await f.settle();
+    expect(f.said()).toEqual(["Let me take a look."]);
+    f.call.event(text("I'll check the folder for it."));
+    await vi.advanceTimersByTimeAsync(1000);
+    f.call.event(ran({ type: "tool_call", name: "Read", input: { file_path: "/a/menu.txt" } }));
+    await f.finish();
+    f.call.event(result_); f.call.event(text("Mushroom risotto."));
+    f.call.event(posted(message("a", "Mushroom risotto."))); await f.settle();
+    expect(f.said()).toEqual(["Let me take a look.", "Mushroom risotto."]);
+    f.call.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("says it after all when the answer takes a while: silence is worse", async () => {
+    const f = await f0();
+    f.cb().final("What's in the menu file?"); await f.settle(); await f.finish();
+    f.call.event(text("I'll check the folder for it."));
+    f.call.event(ran({ type: "tool_call", name: "Read", input: { file_path: "/a/menu.txt" } }));
+    f.call.event(result_);
+    await vi.advanceTimersByTimeAsync(2400);
+    expect(f.said()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(200); await f.finish();
+    expect(f.said()).toEqual(["Let me take a look.", "I'll check the folder for it."]);
+    f.call.event(posted(message("a", "Mushroom risotto."))); await f.settle();
+    expect(f.said().at(-1)).toBe("Mushroom risotto.");
+    f.call.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("never swallows an answer that only sounds like that", async () => {
+    const f = await f0();
+    f.cb().final("Can you remember that?"); await f.settle(); await f.finish();
+    f.call.event(text("I'll remember that. "));
+    f.call.event(posted(message("a", "I'll remember that."))); await f.settle();
+    expect(f.said()).toEqual(["Let me take a look.", "I'll remember that."]);
+    f.call.stop();
+  });
+  it("keeps the agent's words in order when more follows", async () => {
+    const f = await f0();
+    f.cb().final("Look at the menu"); await f.settle(); await f.finish();
+    f.call.event(text("Let me see. It's a risotto. ")); await f.settle();
+    expect(f.said()).toEqual(["Let me take a look.", "Let me see. It's a risotto."]);
+    f.call.stop();
+  });
+});
+
+describe("a room with other people in it", () => {
+  const sound = (f: Awaited<ReturnType<typeof started>>, on: boolean) => f.cb().activity(on);
+  it("says the answer that came during a sound, once the sound turns out to be nothing", async () => {
+    const f = await started();
+    f.cb().final("What does the menu say?"); await f.settle();
+    sound(f, true);
+    f.call.event(posted(message("a", "Mushroom risotto.")));
+    expect(f.said()).toEqual([]);
+    sound(f, false);
+    await vi.advanceTimersByTimeAsync(900);
+    expect(f.said()).toEqual(["Mushroom risotto."]);
+    f.call.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("isn't silenced by a noise that goes on without words", async () => {
+    const f = await started();
+    f.cb().final("What does the menu say?"); await f.settle();
+    sound(f, true);
+    f.call.event(posted(message("a", "Mushroom risotto.")));
+    await vi.advanceTimersByTimeAsync(1800);
+    expect(f.said()).toEqual(["Mushroom risotto."]);
+    f.call.stop();
+  });
+  it("drops the kept answer when the person was talking to it after all", async () => {
+    const f = await started();
+    f.cb().final("What does the menu say?"); await f.settle();
+    sound(f, true); f.cb().partial("Never mind the menu");
+    f.call.event(posted(message("a", "Mushroom risotto.")));
+    sound(f, false); f.cb().final("Never mind the menu, book a table.");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.said()).not.toContain("Mushroom risotto.");
+    expect(f.send).toHaveBeenLastCalledWith("Never mind the menu, book a table.");
+    f.call.stop();
+  });
+  it("goes on talking over a sound, a scrap and an okay, and stops for words, a correction and hold up", async () => {
+    for (const [heard, stops] of [["you're", false], ["okay", false], ["Harry", false], ["Only June", true], ["hold up, hold up", true], ["No, the other menu", true]] as const) {
+      const f = await started({ throughPage: true });
+      f.cb().final("What does the menu say?"); await f.settle();
+      f.call.event(posted(message("a", "Mushroom risotto with a green salad.")));
+      expect(f.call.state.speaking).toBe(true);
+      sound(f, true); f.cb().partial(heard.split(" ")[0]!);
+      expect(f.call.state.speaking).toBe(true);
+      sound(f, false); f.cb().final(heard); await f.settle();
+      expect([heard, f.call.state.speaking]).toEqual([heard, !stops]);
+      f.call.stop();
+    }
+  });
+  it("doesn't throw away its work for a scrap", async () => {
+    const f = await started();
+    f.cb().final("Read the whole menu"); await f.settle();
+    f.cb().final("you're"); await f.settle();
+    expect(f.stopWork).not.toHaveBeenCalled();
+    expect(f.send).toHaveBeenCalledTimes(1);
+    f.cb().final("Only desserts"); await f.settle();
+    expect(f.stopWork).toHaveBeenCalledTimes(1);
+    f.call.stop();
+  });
+});
+
+describe("a sentence the agent stops writing after", () => {
+  it("is said at once, not when its tool or the rest comes, and never in place of the filler", async () => {
+    const f = await started();
+    f.cb().final("What does the menu say?"); await f.settle();
+    await vi.advanceTimersByTimeAsync(2000);
+    f.call.event(text("I'll read menu."));
+    await vi.advanceTimersByTimeAsync(100);
+    f.call.event(text("txt and tell you."));
+    expect(f.said()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(f.said()).toEqual(["I'll read menu.txt and tell you."]);
+    f.call.event(ran({ type: "tool_call", name: "Read", input: { file_path: "/a/menu.txt" } }));
+    await f.finish();
+    expect(f.said()).toHaveLength(1);
+    f.call.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("keeps the filler to itself while the agent is writing, and leaves a number whole", async () => {
+    const f = await started();
+    f.cb().final("How much is it?"); await f.settle();
+    f.call.event(text("It comes to 3."));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(f.said()).toEqual([]);
+    f.call.event(text("50 in all. "));
+    expect(f.said()).toEqual(["It comes to 3.50 in all."]);
+    f.call.stop();
+  });
+});
+
 describe("(e) saying what a slow tool is doing", () => {
   const read = (file: string) => ran({ type: "tool_call", name: "Read", input: { file_path: `/a/${file}` } });
   const result = ran({ type: "tool_result", name: "Read", output: "" });
@@ -275,7 +569,7 @@ describe("(e) saying what a slow tool is doing", () => {
     await vi.advanceTimersByTimeAsync(1000);
     f.call.event(result);
     await vi.advanceTimersByTimeAsync(1500);
-    expect(f.said()).toEqual(["On it…"]);
+    expect(f.said()).toEqual(["One sec…"]);
     await f.finish();
     f.call.event(read("main.ts"));
     await vi.advanceTimersByTimeAsync(2999);
@@ -344,6 +638,82 @@ describe("listening on the Mac", () => {
   const settings = { listen: "device", openaiKey: "" } as const;
   const tick = () => new Promise((r) => setTimeout(r, 0));
 
+  it("passes on what was heard as one, and tells the app once that has been sent", async () => {
+    const m = mac(), sent = vi.fn();
+    Object.assign(m.bridge, { sent });
+    const starting = m.listener.start();
+    await tick();
+    m.say({ type: "ready" });
+    await starting;
+    m.say({ type: "final", text: "Comps. I financed.", whole: "Things like comp sci and finance.", parts: 1 });
+    const heard = vi.mocked(m.cb.final).mock.calls[0][2]!;
+    expect(heard).toMatchObject({ text: "Things like comp sci and finance.", parts: 1 });
+    heard.sent();
+    expect(sent.mock.calls).toEqual([[7]]);
+    m.listener.stop();
+    heard.sent();
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  it("never lets a yes that isn't clearly the caller's allow something, but takes one that's typed", async () => {
+    let sure = false;
+    const answer = vi.fn((said: string, clear: boolean) => (said.startsWith("Yes") ? clear || ("unsure" as const) : false));
+    const f = await started({ answer, sure: () => sure });
+    f.cb().final("Send the email to Sam"); await f.settle();
+    f.send.mockClear(); f.stopWork.mockClear();
+    f.cb().final("Yes."); await f.settle();
+    expect(answer).toHaveBeenLastCalledWith("Yes.", false, expect.any(Number));
+    // not an answer, and not a new message that would stop the work either
+    expect(f.send).not.toHaveBeenCalled();
+    expect(f.stopWork).not.toHaveBeenCalled();
+    f.call.typed("Yes"); await f.settle();
+    expect(answer).toHaveBeenLastCalledWith("Yes", true, expect.any(Number));
+    sure = true;
+    f.cb().final("Yes."); await f.settle();
+    expect(answer).toHaveBeenLastCalledWith("Yes.", true, expect.any(Number));
+    expect(f.send).not.toHaveBeenCalled();
+    // said, as nobody can see the question ask for it again, and never in words that a "yes" could be an echo of
+    expect(f.said()).toEqual([]);
+    sure = false;
+    answer.mockReturnValueOnce("again");
+    f.cb().final("Yes."); await f.settle();
+    expect(f.said()).toEqual([AGAIN]);
+    expect(AGAIN).not.toMatch(/\b(?:yes|no|go ahead)\b/i);
+    // it asks nothing else by that
+    expect(f.says).not.toHaveBeenCalled();
+    expect(f.send).not.toHaveBeenCalled();
+    f.call.stop();
+  });
+
+  it("leaves out what someone across the room said: no words, no early start, and the turn still ends", async () => {
+    const m = mac();
+    let turn = { voiced: 100, strong: 3, clear: 0 };
+    const next = vi.fn(() => { turn = { voiced: 40, strong: 12, clear: 0 }; });
+    const only = vi.spyOn(near, "onlyNear").mockResolvedValue({ stream: {} as MediaStream, turn: () => turn, next });
+    m.cb.pause = vi.fn();
+    const starting = m.listener.start();
+    await tick();
+    m.say({ type: "ready" });
+    await starting;
+    m.say({ type: "partial", text: "for a free trial" });
+    m.say({ type: "pause", text: "For a free trial of a streaming" });
+    m.say({ type: "final", text: "For a free trial of a streaming" });
+    expect(m.cb.pause).not.toHaveBeenCalled();
+    expect(vi.mocked(m.cb.partial).mock.calls).toEqual([[""]]);
+    expect(vi.mocked(m.cb.final).mock.calls.map((c) => c[0])).toEqual([""]);
+    // the caller, softly: heard, but not sure enough for a yes to allow anything
+    m.say({ type: "partial", text: "the short" });
+    m.say({ type: "final", text: "The short version." });
+    expect(vi.mocked(m.cb.final).mock.calls.map((c) => c[0])).toEqual(["", "The short version."]);
+    expect(m.listener.sure!()).toBe(false);
+    turn = { voiced: 40, strong: 30, clear: 9 };
+    m.say({ type: "final", text: "Yes." });
+    expect(m.listener.sure!()).toBe(true);
+    expect(next).toHaveBeenCalledTimes(3);
+    m.listener.stop();
+    only.mockRestore();
+  });
+
   it("sends 16 kHz audio one piece at a time, passes words on, and stops cleanly", async () => {
     const m = mac();
     expect(listenPlan(settings).problem).toBeNull();
@@ -365,7 +735,8 @@ describe("listening on the Mac", () => {
     m.say({ type: "partial", text: "hello" });
     m.say({ type: "final", text: "hello there" });
     m.say({ id: 6, type: "final", text: "an old call" });
-    expect(m.cb.final).toHaveBeenCalledExactlyOnceWith("hello there");
+    // an older app: only the words
+    expect(m.cb.final).toHaveBeenCalledExactlyOnceWith("hello there", undefined, undefined);
     expect(vi.mocked(m.cb.partial).mock.calls).toEqual([["hello"], [""]]);
     m.listener.stop();
     expect(m.bridge.stop).toHaveBeenCalledWith(7);
@@ -476,7 +847,124 @@ describe("a yes to the question on screen", () => {
     f.cb().final("Thanks, what else?"); await f.settle();
     expect(f.send).toHaveBeenCalledWith("Thanks, what else?");
     f.cb().final("Stop"); await f.settle();
-    expect(answer).not.toHaveBeenCalledWith("Stop");
+    expect(answer.mock.calls.map(([words]) => words)).not.toContain("Stop");
+    f.call.stop();
+  });
+
+  const card = (id: string, summary: string, over: Partial<Message> = {}) => posted(message(`card ${id}`, `Can I go ahead? ${summary}`, { parts: [{ type: "approval", approvalId: id }], ...over }));
+  it("is for what it said last: it tells which question it reads out, when all of it was heard, and what else it says", async () => {
+    let quiet = false;
+    const f = await started({ quiet: () => quiet });
+    f.cb().final("Email my landlord"); await f.settle();
+    f.call.event(text("Sure, I'll write to them. "));
+    expect(f.says.mock.calls).toEqual([[null]]);
+    f.call.event(card("email", "Email the landlord that you're moving out."));
+    await f.finish();
+    expect(f.said()).toEqual(["Sure, I'll write to them.", "Can I go ahead? Email the landlord that you're moving out."]);
+    const from = Date.now();
+    expect(f.says.mock.calls.slice(1)).toEqual([["email"]]);
+    await vi.advanceTimersByTimeAsync(3000);
+    await f.finish();
+    expect(f.says.mock.calls.slice(2)).toEqual([["email", from]]);
+    // its own work, told in between, is something else
+    f.says.mockClear();
+    f.call.event(posted(message("own", "I found a flight, want me to book it?", { parts: [{ type: "status", text: "Finished on its own" }] })));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.said().at(-1)).toBe("I found a flight, want me to book it?");
+    expect(f.says.mock.calls).toEqual([[null]]);
+    await f.finish();
+    // talked over, or with its voice off, it wasn't heard
+    f.says.mockClear();
+    f.cb().final("Text Sam too"); await f.settle();
+    f.call.event(card("text", "Text Sam."));
+    f.cb().partial("wait what did you say"); await f.settle();
+    f.cb().final("Wait, what did you say?"); await f.settle();
+    quiet = true;
+    f.call.event(card("again", "Text Sam."));
+    await f.settle();
+    expect(f.says.mock.calls).toEqual([["text"], ["again"]]);
+    f.call.stop();
+  });
+  it("said before its question was read out does nothing, and the question still comes", async () => {
+    const answer = vi.fn((_text: string, _sure: boolean, _began: number) => true);
+    const f = await started({ answer, throughPage: true });
+    answer.mockReturnValueOnce(false);
+    f.cb().final("Email my landlord"); await f.settle();
+    f.call.event(text("Want me to add your flight to your calendar too? "));
+    f.call.event(card("email", "Email the landlord."));
+    f.cb().final("Yes."); await f.settle();
+    expect(answer).toHaveBeenCalledTimes(1);
+    expect(f.send).toHaveBeenCalledTimes(1);
+    // nor when its words come once that's under way
+    const began = Date.now();
+    await vi.advanceTimersByTimeAsync(500);
+    await f.finish();
+    expect(f.said().at(-1)).toBe("Can I go ahead? Email the landlord.");
+    f.cb().final("Yes.", undefined, undefined, began); await f.settle();
+    await vi.advanceTimersByTimeAsync(1100);
+    f.cb().final("Yes."); await f.settle();
+    expect(answer).toHaveBeenCalledTimes(1);
+    expect(f.call.state.speaking).toBe(true);
+    // once they've heard some of it, it's theirs to cut short
+    await vi.advanceTimersByTimeAsync(100);
+    f.cb().final("Yes."); await f.settle();
+    expect(answer).toHaveBeenLastCalledWith("Yes.", true, expect.any(Number));
+    expect(f.send).toHaveBeenCalledTimes(1);
+    f.call.stop();
+  });
+  it("reads a question out in full, however much it said before", async () => {
+    const f = await started();
+    f.cb().final("Email my landlord"); await f.settle();
+    f.call.event(text(`${"I looked at every single letter they sent since March this year. ".repeat(9)}`));
+    f.call.event(card("email", "Email the landlord that you're moving out at the end of the month and want your deposit back."));
+    await f.finish();
+    expect(f.said().at(-1)).toMatch(/Can I go ahead\? Email the landlord .* deposit back\.$/);
+    f.call.stop();
+  });
+  it("goes by when it was begun, not by when its words came", async () => {
+    const answer = vi.fn((_text: string, _sure: boolean, _began: number) => false);
+    const f = await started({ answer });
+    await vi.advanceTimersByTimeAsync(5000);
+    const began = Date.now();
+    f.cb().level(0.5);
+    await vi.advanceTimersByTimeAsync(100);
+    f.cb().level(0.5); f.cb().activity(true);
+    await vi.advanceTimersByTimeAsync(600);
+    f.cb().activity(false);
+    // another sound before the words come changes nothing
+    await vi.advanceTimersByTimeAsync(100);
+    f.cb().level(0.5); f.cb().activity(true);
+    await vi.advanceTimersByTimeAsync(300);
+    f.cb().partial("Yes"); f.cb().final("Yes."); await f.settle();
+    expect(answer).toHaveBeenLastCalledWith("Yes.", true, began);
+    // a listener that gets the words much later says when they were begun
+    f.cb().final("No.", undefined, undefined, began + 7); await f.settle();
+    expect(answer).toHaveBeenLastCalledWith("No.", true, began + 7);
+    // written: when they began to write it
+    f.call.typed("Yes", began + 9); await f.settle();
+    expect(answer).toHaveBeenLastCalledWith("Yes", true, began + 9);
+    f.call.stop();
+  });
+  it("was begun a moment before its words, however long there's been music", async () => {
+    const answer = vi.fn((_text: string, _sure: boolean, _began: number) => false);
+    const f = await started({ answer });
+    for (let i = 0; i < 100; i++) { f.cb().level(0.3); if (!i) f.cb().activity(true); await vi.advanceTimersByTimeAsync(100); }
+    f.cb().partial("Yes"); f.cb().final("Yes."); await f.settle();
+    expect(answer).toHaveBeenLastCalledWith("Yes.", true, Date.now() - 1200);
+    f.call.stop();
+  });
+  it("was begun once its voice had stopped, where the microphone heard that first", async () => {
+    const answer = vi.fn((_text: string, _sure: boolean, _began: number) => false);
+    const f = await started({ answer });
+    f.cb().final("Email my landlord"); await f.settle();
+    f.call.event(card("email", "Email the landlord."));
+    f.cb().level(0.5); f.cb().activity(true);
+    await vi.advanceTimersByTimeAsync(3000);
+    await f.finish();
+    const stopped = Date.now();
+    await vi.advanceTimersByTimeAsync(200);
+    f.cb().final("Can I go ahead email the landlord yes"); await f.settle();
+    expect(answer).toHaveBeenLastCalledWith("yes", true, stopped);
     f.call.stop();
   });
 });

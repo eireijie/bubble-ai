@@ -35,7 +35,7 @@ export function folderProblem(entry: string, home = os.homedir()): string | null
 
 /** The environment that keeps package caches in a folder the agent may write (`dir`), not ~/.npm and the like. */
 export function cacheEnv(dir: string): Record<string, string> {
-  return { npm_config_cache: path.join(dir, "npm"), PIP_CACHE_DIR: path.join(dir, "pip") };
+  return { npm_config_cache: path.join(dir, "npm"), PIP_CACHE_DIR: path.join(dir, "pip"), UV_CACHE_DIR: path.join(dir, "uv") };
 }
 
 export function expandHome(p: string, home = os.homedir()): string {

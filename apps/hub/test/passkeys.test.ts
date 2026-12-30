@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { buildHub } from "../src/app.ts";
 import type { Hub } from "../src/hub.ts";
-import { CHALLENGE_TTL_MS, Challenges, FRESH_SIGN_IN_MS, passkeySite } from "../src/passkeys.ts";
+import { CHALLENGE_TTL_MS, Challenges, passkeySite } from "../src/passkeys.ts";
 import { SoftPasskey } from "./soft-passkey.ts";
 
 let dir: string;
@@ -33,9 +33,6 @@ async function api<T = any>(method: string, url: string, body?: unknown, token: 
   });
   return { status: res.status, data: (res.text ? JSON.parse(res.text) : null) as T };
 }
-
-/** Make the session look like it was proved a while ago. */
-const age = (ms: number) => hub.store.db.prepare("UPDATE tokens SET proved_at = ? WHERE kind = 'session' AND proved_at IS NOT NULL").run(new Date(Date.now() - ms).toISOString());
 
 async function addPasskey(key = new SoftPasskey(), origin = HOME(), token = owner) {
   const options = await api("POST", "/api/me/passkeys/options", { password: "password123" }, token, origin);
@@ -150,13 +147,19 @@ describe("signing in with a passkey", () => {
 });
 
 describe("adding and removing", () => {
-  it("asks for the password again once the sign-in isn't fresh", async () => {
-    age(FRESH_SIGN_IN_MS + 1000);
-    const no = await api("POST", "/api/me/passkeys/options", {});
+  it("asks for the password again, however fresh the sign-in", async () => {
+    const fresh = (await api("POST", "/api/auth/login", { email: "me@example.com", password: "password123" }, null)).data.token;
+    const no = await api("POST", "/api/me/passkeys/options", {}, fresh);
     expect(no.status).toBe(403);
-    expect(no.data.needsPassword).toBe(true);
+    expect(no.data.needsPassword).toBe("true");
     expect((await api("POST", "/api/me/passkeys/options", { password: "wrong-password" })).status).toBe(403);
     expect((await api("POST", "/api/me/passkeys/options", { password: "password123" })).status).toBe(200);
+  });
+
+  it("or another passkey, used just now", async () => {
+    const { key } = await addPasskey();
+    const token = (await api("POST", "/api/auth/passkey", { response: key.get(await signInOptions(), { origin: HOME() }) }, null)).data.token;
+    expect((await api("POST", "/api/me/passkeys/options", {}, token)).status).toBe(200);
   });
 
   it("a sign-in made from another sign-in isn't proof", async () => {
@@ -166,7 +169,7 @@ describe("adding and removing", () => {
     await api("POST", `/api/pair/${pair.id}/claim`, { secret: q.get("s"), deviceName: "Phone" }, null);
     await api("POST", `/api/pair/${pair.id}/confirm`);
     const phone = (await api("POST", `/api/pair/${pair.id}/status`, { secret: q.get("s") }, null)).data.token;
-    expect((await api("POST", "/api/me/passkeys/options", {}, phone)).data.needsPassword).toBe(true);
+    expect((await api("POST", "/api/me/passkeys/options", {}, phone)).data.needsPassword).toBe("true");
   });
 
   it("only you can rename or remove yours", async () => {
@@ -182,13 +185,13 @@ describe("adding and removing", () => {
 
   it("someone else's half-finished passkey can't be finished on your account", async () => {
     const sam = (await api("POST", "/api/auth/login", { email: "sam@example.com", password: "password456" }, null)).data.token;
-    const o = (await api("POST", "/api/me/passkeys/options", {}, sam)).data;
+    const o = (await api("POST", "/api/me/passkeys/options", { password: "password456" }, sam)).data;
     expect((await api("POST", "/api/me/passkeys", { response: new SoftPasskey().create(o, { origin: HOME() }) })).status).toBe(400);
   });
 
   it("an owner's reset leaves no passkey behind", async () => {
     const sam = (await api("POST", "/api/auth/login", { email: "sam@example.com", password: "password456" }, null)).data.token;
-    const o = (await api("POST", "/api/me/passkeys/options", {}, sam)).data;
+    const o = (await api("POST", "/api/me/passkeys/options", { password: "password456" }, sam)).data;
     const key = new SoftPasskey();
     expect((await api("POST", "/api/me/passkeys", { response: key.create(o, { origin: HOME() }) }, sam)).status).toBe(200);
     const samId = (await api("GET", "/api/members")).data.find((m: { email: string }) => m.email === "sam@example.com").id;

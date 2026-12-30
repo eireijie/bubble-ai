@@ -1,151 +1,325 @@
 import SwiftUI
 
 /**
- * Model (agent-Model.dc.html): Harness default or one of the models its device reports, the
- * reasoning effort, and Fast mode. Choices save as they are made. "More options" holds a model
- * id of your own and a reset (agent-ModelCustom.dc.html).
+ * Setup (board "A on iPhone", 2026-12-28): how it runs, a row each. The model, effort and speed change right
+ * here; everything with more to it says what it's set to and opens its page. All of it is what the app reports
+ * where the agent runs; what it hasn't said isn't shown.
  */
-struct AgentModelPage: View {
+struct AgentSetupTab: View {
   @Environment(Store.self) private var store
   var agent: Agent
-  @State private var models: AgentModels?
-  @State private var loadError: String?
-  @State private var action = FormAction()
+  @State private var think = AgentThink()
+  /** the computer agents share, and whether that's known yet: nothing is claimed before it is */
+  @State private var sharedId: String?
+  @State private var placed = false
+  @State private var watching: WatchingInfo?
 
-  private var current: Agent { store.agent(agent.id) ?? agent }
-  private var catalog: AgentModels.Catalog? { models?.catalog }
-  private var model: String { current.model ?? "" }
-  private var selected: ModelOption? { catalog?.models.first { $0.id == (model.isEmpty ? catalog?.defaultModel : model) } }
-  private var efforts: [String] { selected?.efforts ?? catalog?.efforts ?? [] }
-  private var effort: String { current.settings?.effort ?? "" }
-  private var label: String { HarnessChoice.label(current.harness) }
+  private var canEdit: Bool { AgentHold.canEdit(store, agent) }
+  private var outside: Bool { Readiness.runsOutside(agent.harness) }
+  private var app: String { HarnessChoice.label(agent.harness) }
+  private var device: AgentNode? { store.nodes.first { $0.id == agent.nodeId } }
 
   var body: some View {
-    AgentFrame(title: "Model", subtitle: current.name) {
-      if let catalog {
-        CardCaption("Model")
-        CardGroup {
-          ChoiceRow(title: "Harness default", selected: model.isEmpty) { pick("") }
-          ForEach(catalog.models) { option in
-            ChoiceRow(title: option.label, subtitle: option.description, selected: model == option.id) { pick(option.id) }
+    AgentTabScroll(spacing: 18) {
+      VStack(spacing: 0) {
+        if canEdit && !outside {
+          rows
+          unknown
+        } else {
+          KitCard {
+            KitRow("sparkles", "Model", value: think.loaded || agent.model != nil ? AgentModelList.value(agent, think.info) : "", end: .none)
+            if !outside, !AgentModelList.offered(think.info, agent.model).efforts.isEmpty {
+              KitRow("gauge.with.dots.needle.50percent", "Effort", value: think.effort(agent).map(AgentModelList.effortFull) ?? "Automatic", end: .none)
+            }
+            runsOn
           }
-          if !model.isEmpty, !catalog.models.contains(where: { $0.id == model }) {
-            ChoiceRow(title: model, selected: true) {}
-          }
         }
-        .disabled(!store.canManage || action.busy)
-        if !efforts.isEmpty {
-          CardCaption("Reasoning effort")
-          Segments(options: efforts.map { ($0, AgentLine.effort($0)) }, selection: Binding(get: { effort }, set: { setEffort($0) }), allowsNone: "", id: "model-effort")
-            .disabled(!store.canManage || action.busy)
-          CardCaption("More effort thinks longer before answering.")
-        }
-        if let tier = selected?.fast {
-          CardGroup {
-            SwitchRow(title: "Fast mode", subtitle: tier.description ?? "Quicker replies, uses your allowance faster",
-                      isOn: Binding(get: { current.settings?.fast ?? false }, set: { setFast($0) }), id: "model-fast")
-          }.disabled(!store.canManage || action.busy)
-        }
-      } else if let loadError {
-        AgentError(text: loadError)
-        PillButton(title: "Try again", kind: .secondary) { Task { await load() } }
-      } else if models != nil {
-        AgentCard {
-          Text(current.nodeId == nil ? "This agent isn't on a device yet. Pick one under Computer to see its models." : "No models reported by this device yet.")
-            .font(.system(size: 15)).foregroundStyle(Palette.muted)
-        }
-      } else {
-        ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+        AgentError(text: think.action.error)
       }
-      if store.canManage {
-        CardGroup {
-          NavigationLink { AgentModelMore(agent: current, models: models) } label: {
-            RowLabel(title: "More options")
-          }.buttonStyle(.plain).accessibilityIdentifier("model-more")
-        }
+      KitCard {
+        AgentLink(symbol: device?.capabilities?.platform == "darwin" ? "laptopcomputer" : "desktopcomputer", title: "Computer", value: placed ? works : "", id: "setup-computer") { AgentComputersPage(agent: agent) }
+        AgentLink(symbol: "checkmark.shield", title: "Permissions", value: think.loaded ? AccessReach.word(agent, catalog: think.info?.catalog, device: device?.name, can: device?.capabilities) : "", id: "setup-permissions") { AgentPermissions(agent: agent) }
       }
-      AgentError(text: action.error)
+      KitCard {
+        AgentLink(symbol: "puzzlepiece.extension", title: "Apps and skills", value: on == 0 ? "None" : "\(on) on", id: "setup-apps") { AgentAppsPage(agent: agent) }
+        AgentLink(symbol: "clock", title: "Routines", value: AgentLine.byItself(store.routines.filter { $0.agentId == agent.id }, checks: watching?.checksIn == true), id: "setup-routines") { RoutinesView(agent: agent, onProfile: true) }
+        AgentLink(symbol: "book", title: "Memory", value: notes == 0 ? "None yet" : "\(notes) \(notes == 1 ? "note" : "notes")", id: "setup-memory") { AgentMemoryPage(agent: agent, onProfile: true) }
+      }
     }
-    .task { await load() }
+    .task(id: AgentThink.key(agent)) { await think.load(store, agent.id) }
+    .task(id: agent.computerId) {
+      sharedId = (try? await store.computerSettings())?.sharedComputerId
+      placed = true
+    }
+    .task(id: store.backgroundVersion) { watching = await store.watchingInfo(agent.id) ?? watching }
+    .task { if store.features.apple && store.apple == nil { await store.refreshApple() } }
   }
 
-  private func load() async {
-    do { models = try await store.agentModels(current.id); loadError = nil }
-    catch { loadError = error.localizedDescription }
+  private var works: String {
+    AgentLine.worksOn(agent, computer: store.computers.first { $0.id == agent.computerId }, sharedId: sharedId, device: device)
   }
 
-  private func pick(_ id: String) {
-    guard id != model else { return }
-    action.run { try await AgentModelPage.save(current, model: id, effort: effort, fast: current.settings?.fast ?? false, models: models, store: store) }
+  private var notes: Int { store.notes.filter { AgentLine.ownNote(agent.id, $0.path) }.count }
+
+  /** how many apps and skills are on for it, as their page's switches show them */
+  private var on: Int {
+    let apple = store.features.apple && store.apple.map { $0.on != false && $0.settings.allows(agent.id) } == true
+    return store.skills.filter { $0.has(agent.id) }.count + store.connectors.filter { $0.has(agent.id) }.count + (apple ? 1 : 0)
   }
 
-  private func setEffort(_ value: String) {
-    action.run { try await AgentModelPage.save(current, model: model, effort: value, fast: current.settings?.fast ?? false, models: models, store: store) }
+  /** the app it runs on: joined from outside, it's only said */
+  @ViewBuilder private var runsOn: some View {
+    if outside {
+      KitRow("apple.terminal", "Runs on", value: app, end: .none)
+    } else {
+      AgentLink(symbol: "apple.terminal", title: "Runs on", value: app, id: "agent-harness") { AgentAppPage(agent: agent, think: think) }
+    }
   }
 
-  private func setFast(_ on: Bool) {
-    action.run { try await AgentModelPage.save(current, model: model, effort: effort, fast: on, models: models, store: store) }
+  @ViewBuilder private var rows: some View {
+    let offer = AgentModelList.offered(think.info, agent.model)
+    let mine = agent.settings?.effort.flatMap { offer.efforts.contains($0) ? $0 : nil }
+    KitCard {
+      AgentLink(symbol: "sparkles", title: "Model", value: AgentModelList.set(agent, think.info, loaded: think.loaded), id: "agent-model") {
+        AgentModelsPage(agent: agent, think: think)
+      }
+      if offer.efforts.count > 1 {
+        Menu {
+          Picker("Effort", selection: Binding(get: { mine ?? "" }, set: { think.setEffort(store, agent, $0) })) {
+            Text(offer.usual.map { "Automatic · \(AgentModelList.effortFull($0))" } ?? "Automatic").tag("")
+            ForEach(offer.efforts, id: \.self) { Text(AgentModelList.effortFull($0)).tag($0) }
+          }
+          .pickerStyle(.inline).labelsHidden()
+        } label: {
+          KitRow("gauge.with.dots.needle.50percent", "Effort", value: mine.map(AgentModelList.effortFull) ?? offer.usual.map { "Automatic · \(AgentModelList.effortFull($0))" } ?? "Automatic", end: .menu)
+        }
+        .buttonStyle(.plain).disabled(think.action.busy)
+        .accessibilityIdentifier("agent-effort")
+      }
+      if let fast = offer.model?.fast {
+        KitSwitch("bolt", "Fast mode", sub: AgentModelList.fastWords(fast.description), isOn: Binding(get: { agent.settings?.fast == true }, set: { think.setFast(store, agent, $0) }))
+          .disabled(think.action.busy).accessibilityIdentifier("model-fast")
+      }
+      runsOn
+    }
   }
 
-  /** Saves the model, and the effort and fast mode it supports (the others are dropped). */
-  @MainActor static func save(_ agent: Agent, model: String, effort: String, fast: Bool, models: AgentModels?, store: Store) async throws {
-    _ = try await store.updateAgent(agent.id, AgentModels.modelFields(models, model: model, effort: effort, fast: fast))
+  /** its own effort isn't one this model has */
+  @ViewBuilder private var unknown: some View {
+    let offer = AgentModelList.offered(think.info, agent.model)
+    if let mine = agent.settings?.effort, !mine.isEmpty, !offer.efforts.isEmpty, !offer.efforts.contains(mine) {
+      note("\(offer.model.map(AgentModelList.name(of:)) ?? "This model") has no \(AgentModelList.effortFull(mine)), so it uses its usual one.")
+    }
+  }
+
+  private func note(_ text: String) -> some View {
+    Text(text).font(.system(size: 14)).foregroundStyle(Palette.muted).padding(.horizontal, 16).padding(.top, 8)
+      .frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 
-/** More options on Model: a model id you type yourself, and putting everything back to the harness's own. */
-struct AgentModelMore: View {
+/** The models, on a page of their own; picking one goes back. */
+struct AgentModelsPage: View {
   @Environment(Store.self) private var store
   @Environment(\.dismiss) private var dismiss
   var agent: Agent
-  var models: AgentModels?
+  var think: AgentThink
+
+  var body: some View {
+    KitPage("Model") {
+      AgentModelRows(agent: store.agent(agent.id) ?? agent, think: think, cards: true) { dismiss() }
+      AgentError(text: think.action.error)
+    }
+  }
+}
+
+/** Runs on: which app, and that app's own settings, as it reports them. */
+struct AgentAppPage: View {
+  @Environment(Store.self) private var store
+  var agent: Agent
+  var think: AgentThink
+  @State private var run = RunInfo()
+
+  private var current: Agent { store.agent(agent.id) ?? agent }
+  private var canEdit: Bool { AgentHold.canEdit(store, current) }
+
+  var body: some View {
+    let app = HarnessChoice.label(current.harness)
+    let options = think.info?.catalog?.options ?? []
+    let quick = options.filter { $0.id == "alwaysThinkingEnabled" }
+    let rest = options.filter { $0.id != "alwaysThinkingEnabled" }
+    KitPage("Runs on", spacing: 20) {
+      if canEdit { HarnessChoices(agent: current, info: run) } else { KitCard { KitRow("apple.terminal", app, end: .none) } }
+      KitCard {
+        ForEach(quick) { row($0, icons: true) }
+        KitRow("slider.horizontal.3", "Everything else in \(app)", sub: AgentLine.ownSettings(current.harness), minHeight: 62) { EmptyView() }
+          .accessibilityElement(children: .combine).accessibilityIdentifier("agent-app")
+      }
+      if !rest.isEmpty {
+        VStack(spacing: 0) {
+          KitCaption("More in \(app)")
+          // rows get icons only when every one of them has its own
+          let drawn = rest.allSatisfy { AgentOptionWords.icon($0.id) != nil }
+          KitCard(inset: drawn ? 50 : 16) { ForEach(rest) { row($0, icons: drawn) } }
+        }
+      }
+      AgentError(text: think.action.error)
+    }
+    // another app has its own settings
+    .task(id: AgentThink.key(current)) {
+      await think.load(store, agent.id)
+      if let dm = AgentNotify.chat(store, agent.id) { await run.load(store, agent: current, channel: dm.id, thread: nil) }
+    }
+  }
+
+  private func row(_ option: HarnessOptionItem, icons: Bool) -> some View {
+    AgentOptionRow(option: option, value: current.settings?.harnessSettings?[option.id], icon: icons ? AgentOptionWords.icon(option.id) : nil,
+                   canEdit: canEdit) { think.setOption(store, current, option.id, $0) }
+      .disabled(think.action.busy)
+  }
+}
+
+/** Plainer words and line icons for the app's own settings (AgentThinking.tsx). */
+enum AgentOptionWords {
+  static func title(_ o: HarnessOptionItem) -> String { o.id == "alwaysThinkingEnabled" ? "Think before every answer" : o.label }
+  /** these names already say it */
+  static func sub(_ o: HarnessOptionItem) -> String? { ["alwaysThinkingEnabled", "outputStyle", "includeCoAuthoredBy"].contains(o.id) ? nil : o.description }
+
+  static func icon(_ id: String) -> String? {
+    switch id {
+    case "alwaysThinkingEnabled": "hourglass"
+    case "outputStyle": "pencil.line"
+    case "autoCompactEnabled": "arrow.down.right.and.arrow.up.left"
+    case "includeCoAuthoredBy": "person.line.dotted.person"
+    case "model_verbosity": "text.alignleft"
+    case "model_reasoning_summary": "list.bullet.indent"
+    case "web_search": "globe"
+    case "sandbox_workspace_write.network_access": "wifi"
+    case "hide_agent_reasoning": "eye.slash"
+    case "shell_environment_policy.inherit": "apple.terminal"
+    default: nil
+    }
+  }
+
+  /** A value in words, for someone who can't change it. */
+  static func word(_ o: HarnessOptionItem, _ value: JSONAny?) -> String {
+    guard let v = value ?? o.default else { return "Default" }
+    if case .bool(let on) = v { return on ? "On" : "Off" }
+    let text = v.settingText ?? "Default"
+    return o.choices?.first { $0.value == text }?.label ?? text
+  }
+}
+
+/** One of the app's own settings: a switch, a menu, or a box to type in. */
+struct AgentOptionRow: View {
+  var option: HarnessOptionItem
+  var value: JSONAny?
+  var icon: String?
+  var canEdit: Bool
+  var onSet: (JSONAny) -> Void
+  @State private var draft = ""
+  @FocusState private var focused: Bool
+
+  private var shown: String { (value ?? option.default)?.settingText ?? "" }
+
+  var body: some View {
+    let title = AgentOptionWords.title(option)
+    let sub = AgentOptionWords.sub(option)
+    if !canEdit {
+      face(title, sub) { KitValue(AgentOptionWords.word(option, value), end: .none) }
+    } else if option.type == "bool" {
+      KitSwitch(icon, title, sub: sub, isOn: Binding(get: { (value ?? option.default) == .bool(true) }, set: { onSet(.bool($0)) }))
+        .accessibilityIdentifier("setting-\(option.id)")
+    } else if option.type == "enum" {
+      Menu {
+        ForEach(option.choices ?? [], id: \.value) { c in
+          Button { onSet(.string(c.value)) } label: {
+            if c.value == shown { Label(c.label ?? c.value, systemImage: "checkmark") } else { Text(c.label ?? c.value) }
+          }
+        }
+      } label: {
+        face(title, sub) { KitValue(AgentOptionWords.word(option, value), end: .menu) }
+      }
+      .menuOrder(.fixed)
+      .accessibilityIdentifier("setting-\(option.id)")
+    } else {
+      face(title, sub) {
+        TextField("Default", text: $draft)
+          .multilineTextAlignment(.trailing).font(.system(size: 16)).foregroundStyle(Palette.muted)
+          .keyboardType(option.type == "number" ? .numbersAndPunctuation : .default)
+          .textInputAutocapitalization(.never).autocorrectionDisabled()
+          .frame(maxWidth: option.type == "number" ? 90 : 160, minHeight: 44)
+          .focused($focused).submitLabel(.done).onSubmit(save)
+          .accessibilityLabel(title).accessibilityIdentifier("setting-\(option.id)")
+      }
+      .onAppear { draft = shown }
+      .onChange(of: shown) { _, new in draft = new }
+      .onChange(of: focused) { _, on in if !on { save() } }
+    }
+  }
+
+  @ViewBuilder private func face<T: View>(_ title: String, _ sub: String?, @ViewBuilder _ end: () -> T) -> some View {
+    if let icon { KitRow(icon, title, sub: sub, trailing: end) }
+    else { KitRow(title, sub: sub, leading: { EmptyView() }, trailing: end) }
+  }
+
+  private func save() {
+    let t = draft.trimmingCharacters(in: .whitespaces)
+    guard t != shown, !t.isEmpty else { draft = shown; return }
+    if option.type == "number" {
+      guard let n = Double(t), n.isFinite else { draft = shown; return }
+      onSet(.number(n))
+    } else {
+      onSet(.string(t))
+    }
+  }
+}
+
+/** A model id typed by hand, for one the list doesn't have, and putting everything back to the app's own. */
+struct AgentTypeModelPage: View {
+  @Environment(Store.self) private var store
+  @Environment(\.dismiss) private var dismiss
+  var agent: Agent
+  var think: AgentThink
   @State private var id = ""
   @State private var loaded = false
-  @State private var other = false
   @State private var action = FormAction()
 
   private var current: Agent { store.agent(agent.id) ?? agent }
-  private var catalog: AgentModels.Catalog? { models?.catalog }
-  private var known: Bool { !other && (id.isEmpty || (catalog?.models.contains { $0.id == id } ?? false)) }
 
   var body: some View {
-    AgentFrame(title: "Model", subtitle: "More options") {
-      CardCaption("Model")
-      CardGroup {
-        ChoiceRow(title: "Harness default", selected: known && id.isEmpty) { id = ""; other = false }
-        ForEach(catalog?.models ?? []) { option in
-          ChoiceRow(title: option.label, subtitle: option.description, selected: known && id == option.id) { id = option.id; other = false }
+    KitPage("Model", spacing: 22) {
+      VStack(spacing: 0) {
+        KitCaption("Its exact name")
+        KitCard(inset: 16) {
+          TextField(current.harness == "codex" ? "gpt-6.1-sol" : "claude-opus-5-5", text: $id)
+            .font(.system(size: 16)).textInputAutocapitalization(.never).autocorrectionDisabled()
+            .padding(.horizontal, 16).frame(minHeight: 52)
+            .accessibilityLabel("The model's exact name").accessibilityIdentifier("model-id")
         }
-        ChoiceRow(title: "Other model…", selected: !known) { other = true }
       }
-      if !known {
-        FieldCard(label: "Model id", text: $id, prompt: "sol-6.1-preview", lowercase: true)
-          .accessibilityIdentifier("model-id")
-        CardCaption("Use the exact id your harness expects. Bubble AI passes it through unchanged.")
-      }
-      PillButton(title: "Save", busy: action.busy, id: "model-save") {
+      KitPill(title: "Save", main: true, grow: true) {
         action.run {
-          let value = id.trimmingCharacters(in: .whitespaces)
-          try await AgentModelPage.save(current, model: value, effort: current.settings?.effort ?? "", fast: current.settings?.fast ?? false, models: models, store: store)
+          _ = try await store.updateAgent(current.id, AgentModelList.change(current, think.info, to: id.trimmed))
           dismiss()
         }
       }
-      .disabled(action.busy || id.count > 200)
-      CardGroup {
+      .disabled(action.busy || id.trimmed.isEmpty || id.count > 200)
+      .accessibilityIdentifier("model-save")
+      KitCard(inset: 16) {
         Button {
           action.run {
-            try await AgentModelPage.save(current, model: "", effort: "", fast: false, models: models, store: store)
-            id = ""
+            _ = try await store.updateAgent(current.id, ["model": AnyEncodable.null, "settings": AnyEncodable(["effort": AnyEncodable.null, "fast": AnyEncodable(false)])])
+            dismiss()
           }
-        } label: { RowLabel(title: "Reset to default", chevron: false) }
-          .buttonStyle(.plain).accessibilityIdentifier("model-reset")
+        } label: { KitRow("arrow.uturn.backward", "Reset to default") { EmptyView() } }
+          .buttonStyle(.plain).disabled(action.busy).accessibilityIdentifier("model-reset")
       }
       AgentError(text: action.error)
     }
     .onAppear {
       guard !loaded else { return }
       id = current.model ?? ""; loaded = true
-      other = !id.isEmpty && !(catalog?.models.contains { $0.id == id } ?? false)
     }
   }
 }

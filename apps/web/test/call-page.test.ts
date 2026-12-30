@@ -8,22 +8,34 @@ vi.stubGlobal("window", { innerWidth: 1440, innerHeight: 900, addEventListener()
 import { CallBar, CallPage } from "../src/voice/CallScreen.tsx";
 import { INITIAL_CALL, callPhase, type CallState } from "../src/voice/call.ts";
 import { dropJobs, endJobs, helperJob, jobNote, jobText, startJob, type CallJob } from "../src/voice/jobs.ts";
-import { askAnsweredBy, askIsSpoken, endCall, hideAsk, showAsk, startCall, useLive } from "../src/voice/live.ts";
+import { askAnsweredBy, askIsSpoken, endCall, hideAsk, saidAloud, showAsk, startCall, useLive } from "../src/voice/live.ts";
 import { askFrom, plainAsk } from "../src/voice/ask.tsx";
 import { spokenAnswer } from "../src/voice/text.ts";
+import { callVoices } from "../src/voice/VoiceRow.tsx";
 import { useStore } from "../src/store.ts";
 
 const scout = { id: "a1", name: "Scout", handle: "scout", status: "online", settings: {} };
 const who = { agentId: "a1", channelId: "dm1", mention: false };
 const live = (patch: Partial<CallState> = {}): CallState => { const s = { ...INITIAL_CALL, ready: true, startedAt: 1000, ...patch }; return { ...s, phase: callPhase(s) }; };
 beforeEach(() => { useStore.setState({ agents: [scout] as never, connected: true }); });
-afterEach(() => { useLive.setState({ call: null, state: null, seconds: 0, lines: [], controls: null, ask: null, talkedPast: [], record: null }); });
+afterEach(() => { useLive.setState({ call: null, state: null, seconds: 0, lines: [], controls: null, speak: null, ask: null, talkedPast: [], record: null }); });
 // a server render reads a store's first state, so the call is put there too
 const draw = (what: "page" | "bar") => {
   const had = [useLive, useStore].map((s) => { const first = s.getInitialState() as object; const was = { ...first }; Object.assign(first, s.getState()); return () => Object.assign(first, was); });
   try { return renderToStaticMarkup(what === "page" ? createElement(CallPage, { who, name: "Scout" }) : createElement(CallBar)); }
   finally { had.forEach((undo) => undo()); }
 };
+
+describe("the call's page with a lot of text", () => {
+  it("stays as tall as the window, so its buttons are always there, and your words keep to a few lines", () => {
+    startCall(who);
+    useLive.setState({ state: live({ userCaption: "I was thinking about it. ".repeat(80), agentCaption: "Sure." }) });
+    const html = draw("page");
+    // without min-h-0 the page grows with its text and pushes the buttons out of the window
+    expect(/<section aria-label="Call with Scout" class="([^"]*)"/.exec(html)![1].split(" ")).toEqual(expect.arrayContaining(["min-h-0", "flex-1", "flex-col"]));
+    expect(html).toMatch(/<p class="max-h-\[100px\][^"]*overflow-y-auto[^"]*">“I was thinking/);
+  });
+});
 
 describe("one call for the whole app", () => {
   it("asking for the same call again changes nothing; a call with someone else ends the first and keeps its record", () => {
@@ -60,6 +72,15 @@ describe("the call's page", () => {
     for (const t of ["Scout", "4:12", "“Order it.”", "Ordered for Tuesday.", "Searched the web", "bread flour", "Using Messages", "Now", "Mute", "Type", "End"]) expect(html).toContain(t);
     expect(html).toContain('aria-label="Go back and keep talking"');
   });
+  it("has Voice between Type and End, for the people who can change the agent", () => {
+    startCall(who);
+    useLive.setState({ speak: "openai", state: live() });
+    const labels = () => [...draw("page").matchAll(/<\/span>(Mute|Type|Voice|End)<\/button>/g)].map((m) => m[1]);
+    expect(labels()).toEqual(["Mute", "Type", "Voice", "End"]);
+    useStore.setState({ me: { role: "guest" } as never });
+    expect(labels()).toEqual(["Mute", "Type", "End"]);
+    useStore.setState({ me: null });
+  });
   it("says what's wrong with the microphone and offers to try again", () => {
     startCall(who);
     useLive.setState({ state: { ...live({ ready: false, needsMic: true, error: "Permission denied" }), phase: "error" } });
@@ -71,6 +92,21 @@ describe("the call's page", () => {
     startCall(who);
     useLive.setState({ state: live({ agentCaption: "<img src=x onerror=alert(1)>" }) });
     expect(draw("page")).toContain("&lt;img src=x");
+  });
+});
+
+describe("the voices offered on a call", () => {
+  const mac = [["Bubbles", "en-US"], ["Eddy (English (United States))", "en-US"], ["Samantha", "en-US"], ["Daniel", "en-GB"], ["Karen", "en-AU"], ["Moira", "en-IE"], ["Tessa", "en-ZA"]].map(([name, lang]) => ({ name, lang, voiceURI: name }));
+  const offer = (o: Partial<Parameters<typeof callVoices>[0]>) => { const { now, list } = callVoices({ engine: "device", voices: mac, language: "en-US", handle: "harry", saved: undefined, ...o }); return { now, names: list.map((v) => v.name) }; };
+  it("the good ones of the computer, marking the one it speaks with even when none was picked", () => {
+    expect(offer({})).toEqual({ now: "Daniel", names: ["Samantha", "Daniel", "Karen", "Moira"] });
+  });
+  it("one picked from the full list comes first", () => {
+    expect(offer({ saved: { device: "Eddy (English (United States))" } })).toEqual({ now: "Eddy (English (United States))", names: ["Eddy", "Samantha", "Daniel", "Karen"] });
+  });
+  it("the online ones when those speak on calls", () => {
+    expect(offer({ engine: "openai", saved: { openai: "nova" } })).toEqual({ now: "nova", names: ["Nova", "Alloy", "Ash", "Ballad"] });
+    expect(offer({ engine: "elevenlabs", saved: { elevenlabs: "mine" } }).names[0]).toBe("Saved voice");
   });
 });
 
@@ -95,6 +131,11 @@ describe("what it gets done on a call", () => {
     expect(words(jobs)).toEqual([["Searched the web", "flour prices"], ["Read 2 pages", ""], ["Using Google drive", "Now"]]);
     expect(words(endJobs(jobs)).at(-1)).toEqual(["Used Google drive", ""]);
     expect(words(endJobs(jobs, true)).at(-1)).toEqual(["Used Google drive", "Didn't work"]);
+  });
+  it("says when it works in an app on your Mac, and leaves out its looks at your screen", () => {
+    const jobs = run(["mcp__wisp__screen_see", {}], ["mcp__wisp__mac_look", { app: "Numbers" }], ["mcp__wisp__mac_do", { app: "Numbers" }]);
+    expect(words(jobs)).toEqual([["Working in an app on your Mac", "Now"]]);
+    expect(words(endJobs(jobs))).toEqual([["Took 2 steps on your Mac", ""]]);
   });
   it("leaves out planning, memory look-ups and Bubble AI's own odds and ends", () => {
     expect(run(["TodoWrite", {}], ["mcp__wisp__memory_search", { q: "x" }], ["mcp__wisp__something", {}])).toEqual([]);
@@ -154,6 +195,80 @@ describe("answering its question out loud", () => {
       vi.advanceTimersByTime(1300);
       expect(askAnsweredBy(true)).toBeNull();
     } finally { vi.useRealTimers(); }
+  });
+  /** A call with one question on screen for five seconds; what's done then is up to the test. */
+  const asking = (run: (now: () => number) => void, seen = true) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    try {
+      startCall(who);
+      useLive.setState({ state: live({ startedAt: 1_000_000 }) });
+      showAsk("q", at(1_000_000), true, seen);
+      vi.advanceTimersByTime(5000);
+      run(() => Date.now());
+    } finally { vi.useRealTimers(); }
+  };
+  it("goes by when the yes was begun, however late its words come", () => asking((now) => {
+    hideAsk("q");
+    showAsk("q", at(1_000_000), true);
+    const shown = now();
+    vi.advanceTimersByTime(3000);
+    expect(askAnsweredBy(true, shown - 300)).toBeNull();
+    expect(askAnsweredBy(true, shown + 1100)).toBeNull();
+    // that yes was for something else, and one more is for this
+    expect(askAnsweredBy(true, shown + 1200)).toBe("q");
+  }));
+  it("isn't for a question nobody can see, until it was read out", () => asking((now) => {
+    expect(askIsSpoken(useLive.getState())).toBe(false);
+    expect(askAnsweredBy(true)).toBeNull();
+    // it's being read out
+    const from = now();
+    saidAloud("q");
+    vi.advanceTimersByTime(2000);
+    expect(askAnsweredBy(true)).toBeNull();
+    saidAloud("q", from);
+    expect(askIsSpoken(useLive.getState())).toBe(true);
+    expect(askAnsweredBy(true, from + 500)).toBeNull();
+    expect(askAnsweredBy(true)).toBe("q");
+  }, false));
+  it("is for what the agent said last, and only that", () => asking((now) => {
+    expect(askIsSpoken(useLive.getState())).toBe(true);
+    // "Want me to add your flight to your calendar?"
+    saidAloud(null);
+    expect(askIsSpoken(useLive.getState())).toBe(false);
+    expect(askAnsweredBy(true)).toBeNull();
+    // nor is the same yes once more, as nothing seemed to happen
+    expect(askAnsweredBy(true)).toBeNull();
+    // asked again, it's what was asked last: for a yes begun since, not for one that's still to the words before it
+    saidAloud(null);
+    saidAloud("q");
+    expect(askIsSpoken(useLive.getState())).toBe(true);
+    const back = now();
+    vi.advanceTimersByTime(3000);
+    expect(askAnsweredBy(true, back - 200)).toBeNull();
+    expect(askAnsweredBy(true, back + 1100)).toBeNull();
+    expect(askAnsweredBy(true, back + 1200)).toBe("q");
+  }));
+  it("shows \"Say yes, or\", and \"Say it again, or\" once a yes was too soft", () => {
+    const createdAt = new Date().toISOString();
+    startCall(who);
+    useStore.setState({ approvals: { q: { id: "q", agentId: "a1", channelId: "dm1", threadId: null, status: "pending", createdAt, summary: "Email the landlord" } } as never });
+    useLive.setState({ state: live({ startedAt: Date.now() }) });
+    showAsk("q", createdAt, true);
+    expect(draw("page")).toContain("Say yes, or");
+    useLive.setState({ missed: "q" });
+    expect(draw("page")).toContain("Say it again, or");
+    useStore.setState({ approvals: {} });
+  });
+  it("shows the question it read out last first, then others of this call, then its other jobs'", () => {
+    const a = (id: string, threadId: string | null) => ({ id, agentId: "a1", channelId: "dm1", threadId, status: "pending", createdAt: `2026-01-0${id}`, summary: id }) as never;
+    const all = { 1: a("1", null), 2: a("2", null), 3: a("3", "asked1"), 4: a("4", "job") };
+    const call = { read: null, talkedPast: [] as string[], roots: ["asked1"] };
+    const first = (over: object = {}) => askFrom(all, "a1", "dm1", "owner", { ...call, ...over })?.id;
+    expect(first()).toBe("3");
+    expect(first({ roots: [] })).toBe("2");
+    expect(first({ read: { id: "1", at: null } })).toBe("1");
+    expect(first({ read: { id: "1", at: null }, talkedPast: ["1"] })).toBe("3");
+    expect(askFrom({ 4: all[4] }, "a1", "dm1", "owner", call)?.id).toBe("4");
   });
   it("shows the newest question of this agent in this chat, and none to guests", () => {
     const a = (id: string, over: object = {}) => ({ id, agentId: "a1", channelId: "dm1", status: "pending", createdAt: `2026-01-0${id}`, summary: id, ...over }) as never;

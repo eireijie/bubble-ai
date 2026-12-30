@@ -6,12 +6,15 @@ export type Place =
   /** a folder or file of the drive; "" is the screen itself */
   | { kind: "drive"; path: string }
   | { kind: "trash" }
+  /** what changed lately, wherever it is */
+  | { kind: "recent" }
   | { kind: "storage"; id: string; path: string }
   | { kind: "computer"; id: string };
 
 export function placeOf(path: string | null): Place {
   const parts = (path ?? "").split("/").filter(Boolean);
   if (parts[0] === "trash") return { kind: "trash" };
+  if (parts[0] === "recent") return { kind: "recent" };
   if (parts[0] === "storage" && parts[1]) return { kind: "storage", id: parts[1], path: "/" + parts.slice(2).join("/") };
   if (parts[0] === "computer" && parts[1]) return { kind: "computer", id: parts[1] };
   return { kind: "drive", path: parts.join("/") };
@@ -39,12 +42,12 @@ export interface Who {
 export function rootName(root: string, who: Who): string {
   const [space, id] = root.split("/");
   if (space === "shared") return "Shared";
-  if (space === "people") return id === who.meId ? "Only you" : `${who.members.find((m) => m.id === id)?.name ?? "Someone"}'s files`;
-  if (space === "agents") return `${who.agents.find((a) => a.id === id)?.name ?? "Removed agent"}'s files`;
+  if (space === "people") return id === who.meId ? "Only you" : (who.members.find((m) => m.id === id)?.name ?? "Someone");
+  if (space === "agents") return who.agents.find((a) => a.id === id)?.name ?? "Removed agent";
   return who.teams.find((t) => t.id === id)?.name ?? "Removed team";
 }
 
-/** A doc is shown by its title; everything else by its whole name. */
+/** What a doc is called when its file ending would be in the way: in a rename box, in a sentence. */
 export const isDocName = (name: string) => /\.(md|markdown)$/i.test(name);
 export const displayName = (name: string) => (isDocName(name) && name.lastIndexOf(".") > 0 ? name.slice(0, name.lastIndexOf(".")) : name);
 
@@ -75,7 +78,7 @@ export function agentPath(path: string, agentId: string, who: Who): string {
   return (team ? `teams/${team}` : root) + rest;
 }
 
-export type EntryKind = "folder" | "doc" | "pdf" | "image" | "audio" | "video" | "csv" | "text" | "other";
+export type EntryKind = "folder" | "doc" | "pdf" | "image" | "audio" | "video" | "csv" | "sheet" | "text" | "other";
 
 export function kindOf(e: { kind: DriveEntry["kind"]; name: string }): EntryKind {
   if (e.kind === "folder") return "folder";
@@ -83,6 +86,7 @@ export function kindOf(e: { kind: DriveEntry["kind"]; name: string }): EntryKind
   if (/\.(mp3|m4a|wav|ogg|oga|flac|aac)$/i.test(e.name)) return "audio";
   if (/\.(mp4|mov|m4v|webm|ogv)$/i.test(e.name)) return "video";
   if (/\.(csv|tsv)$/i.test(e.name)) return "csv";
+  if (/\.(xlsx|xlsm)$/i.test(e.name)) return "sheet";
   const kind = fileKind(e.name);
   if (kind === "image" || /\.svg$/i.test(e.name)) return "image";
   return kind === "pdf" ? "pdf" : kind === "text" ? "text" : "other";
@@ -114,6 +118,34 @@ export function whenLabel(iso: string | null | undefined, now = new Date(), cloc
   if (days === 1) return "Yesterday";
   if (days < 7) return at.toLocaleDateString("en-US", { weekday: "long" });
   return at.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(at.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+}
+
+/** The same, after who did it: "Atlas, 12:48 AM", "Fern, yesterday", "You, Saturday". */
+export function whenWord(iso: string | null | undefined, now = new Date(), clock?: "auto" | "12h" | "24h"): string {
+  const label = whenLabel(iso, now, clock);
+  if (label.startsWith("Today, ")) return label.slice(7);
+  return label === "Now" || label === "Yesterday" ? label.toLowerCase() : label;
+}
+
+export type SortBy = "name" | "changed" | "size";
+export interface Sort {
+  by: SortBy;
+  /** the other way round: Z to A, oldest first, smallest first */
+  down: boolean;
+}
+
+/** Folders first, whatever the order; then by the column picked. With none picked, the latest changed first (inOrder). */
+export function sorted(entries: DriveEntry[], sort: Sort | null): DriveEntry[] {
+  if (!sort) return inOrder(entries);
+  const byName = (a: DriveEntry, b: DriveEntry) => a.name.localeCompare(b.name, undefined, { numeric: true });
+  const value: Record<SortBy, (a: DriveEntry, b: DriveEntry) => number> = {
+    name: byName,
+    // newest and biggest first is the plain way round
+    changed: (a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
+    size: (a, b) => (b.size ?? b.items ?? 0) - (a.size ?? a.items ?? 0),
+  };
+  const turn = sort.down ? -1 : 1;
+  return [...entries].sort((a, b) => Number(b.kind === "folder") - Number(a.kind === "folder") || turn * value[sort.by](a, b) || byName(a, b));
 }
 
 /** A name nothing in `taken` has: "Menu.md", "Menu (2).md". */

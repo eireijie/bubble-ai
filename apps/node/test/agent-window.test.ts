@@ -45,7 +45,7 @@ describe("web addresses", () => {
 
 describe("finding a browser", () => {
   it("looks where each system keeps them", () => {
-    expect(browserPlaces("darwin", {}, "/Users/me").map((p) => p.bin)).toContain("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+    expect(browserPlaces("darwin", {}, "/Users/me").map((p) => p.bin)).toContain(path.join("/Applications", "Google Chrome.app/Contents/MacOS/Google Chrome"));
     expect(browserPlaces("win32", { PROGRAMFILES: "C:\\Program Files" }).map((p) => p.bin)).toContain("C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe");
     expect(browserPlaces("linux", { PATH: "/usr/bin" }).map((p) => p.bin)).toContain("/usr/bin/chromium");
     expect(windowCapability(null)).toMatchObject({ ok: false });

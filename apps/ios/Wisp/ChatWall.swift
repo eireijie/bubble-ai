@@ -128,6 +128,19 @@ enum ChatWall {
     return (top, hex, end, dark ? 0.06 : 0.45)
   }
 
+  /**
+   * Whether the small lines straight on this background (the times, names in a team) are white with a soft
+   * shadow, as on the web: over a photo, over any colour in dark mode, and over a deep one in light mode.
+   * White would vanish on a pale colour or the plain page, so those keep the usual grey.
+   */
+  static func whiteLabels(_ background: ChatBackground, dark: Bool) -> Bool {
+    switch background {
+    case .none: false
+    case .photo: true
+    case .color(let saved): dark || lightness(shown(saved, dark: false)) < 0.7
+    }
+  }
+
   static func color(_ hex: String) -> Color {
     guard let c = rgb(hex) else { return .clear }
     return Color(red: c.0 / 255, green: c.1 / 255, blue: c.2 / 255)
@@ -235,8 +248,54 @@ struct WallTint: View {
   }
 }
 
+/** A chat over its background: bars stay see-through, and the small lines on it know how to stand out (WallLabel). */
+private struct OverWall: ViewModifier {
+  @Environment(\.colorScheme) private var scheme
+  var background: ChatBackground
+
+  /** a photo still loading shows the plain page */
+  private var loaded: Bool {
+    if case .photo(let url) = background { WallPhotos.shared.images[url] != nil } else { true }
+  }
+
+  func body(content: Content) -> some View {
+    content
+      .environment(\.hasWall, true)
+      .environment(\.whiteLabels, loaded && ChatWall.whiteLabels(background, dark: scheme == .dark))
+  }
+}
+
+/** A small line straight on a chat's background: no pill, white letters with one light shadow (the web's .wall-label). `plain` is its colour everywhere else. */
+private struct WallLabel: ViewModifier {
+  @Environment(\.whiteLabels) private var white
+  var plain: Color
+
+  @ViewBuilder func body(content: Content) -> some View {
+    if white {
+      content
+        .fontWeight(.semibold)
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.6), radius: 1, y: 1)
+        .shadow(color: .black.opacity(0.3), radius: 3)
+    } else {
+      content.foregroundStyle(plain)
+    }
+  }
+}
+
+extension View {
+  func overWall(_ background: ChatBackground) -> some View { modifier(OverWall(background: background)) }
+  func wallLabel(_ plain: Color) -> some View { modifier(WallLabel(plain: plain)) }
+}
+
 private struct HasWallKey: EnvironmentKey { static let defaultValue = false }
+private struct WhiteLabelsKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
+  /** the small lines on this screen are white with a shadow (ChatWall.whiteLabels) */
+  var whiteLabels: Bool {
+    get { self[WhiteLabelsKey.self] }
+    set { self[WhiteLabelsKey.self] = newValue }
+  }
   /** a background is drawn behind this screen: bars over it stay see-through instead of the plain app colour */
   var hasWall: Bool {
     get { self[HasWallKey.self] }

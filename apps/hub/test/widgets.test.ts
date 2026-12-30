@@ -203,7 +203,7 @@ beforeAll(async () => {
   ownerToken = setup.token;
   ws = setup.workspace.id;
   ownerId = (await api("GET", "/api/me")).data.user.id;
-  await api("PUT", "/api/agent-policy", { maxRunsPerMinute: 1000 });
+  await api("PUT", "/api/settings/agents", { maxRunsPerMinute: 200 });
   const made = (await api("POST", "/api/nodes", { name: "box" })).data;
   nodeId = made.node.id;
   nodeToken = made.token;
@@ -352,7 +352,8 @@ describe("the snapshot", () => {
     expect(r.data.needsYou).toHaveLength(5);
     expect(r.data.counts.needsYou).toBe(6);
     expect(Buffer.byteLength(r.text)).toBeLessThan(8192);
-  }, 30_000);
+    // setting up twenty agents takes 7 s on a quiet computer; it is the size that counts here
+  }, 120_000);
 });
 
 describe("custom widgets", () => {

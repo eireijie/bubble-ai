@@ -27,7 +27,7 @@ describe("the saved list", () => {
     const store = new ComputerStore(dir);
     for (const c of good) store.add(c);
     const file = path.join(dir, "computers.json");
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     expect(JSON.parse(fs.readFileSync(file, "utf8")).version).toBe(1);
     expect(fs.readdirSync(dir)).toEqual(["computers.json"]);
     const again = new ComputerStore(dir);

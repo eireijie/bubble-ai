@@ -358,7 +358,11 @@ export function setupChat(hub: Hub, m: { channelId: string; threadId?: string | 
   return null;
 }
 
-/** The person wrote in the setup DM: keep what they said. A setup takes at most SETUP_REPLIES of their messages. */
+/**
+ * The person wrote in the setup DM: keep what they typed. A setup takes at most SETUP_REPLIES of their
+ * messages. What they pointed at or attached isn't kept: these words go into later prompts and notes,
+ * where nobody is asked whether an agent may see their screen.
+ */
 export function recordSetupReply(hub: Hub, msg: Message): void {
   if (msg.author.kind !== "user" || msg.threadId) return;
   const { store } = hub;
@@ -367,6 +371,7 @@ export function recordSetupReply(hub: Hub, msg: Message): void {
     const agent = store.agent(m.id);
     const s = agent && activeSetup(agent, msg.channelId);
     if (!agent || !s || s.userId !== msg.author.id) continue;
+    if (!msg.body.trim()) continue;
     const replies = [...s.replies, msg.body.trim().slice(0, REPLY_CHARS)];
     store.updateAgent(agent.id, { settings: { setup: { ...s, replies, done: store.prefs(s.userId).experience === "simple" ? replies.length >= 3 : replies.length > SETUP_REPLIES } } });
     void saveSetupNote(hub, agent.id).catch(() => undefined);

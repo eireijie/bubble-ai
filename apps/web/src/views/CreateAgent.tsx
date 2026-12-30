@@ -6,8 +6,10 @@ import { newBubbleLook, shuffleBubbleLook, type GhostAppearance } from "@bubble-
 import { Ghost } from "../components/Ghost.tsx";
 import { HarnessLogo } from "../components/HarnessLogo.tsx";
 import { ConnectionInstructions } from "../components/ConnectionInstructions.tsx";
-import { effortName, prettyModel } from "../components/EffortSlider.tsx";
+import { effortName } from "../components/EffortSlider.tsx";
+import { prettyModel } from "../models.ts";
 import { friendlyModel } from "@bubble-ai/core/src/agent-summary.ts";
+import { modelNames } from "@bubble-ai/core/src/model-name.ts";
 import { AppTile } from "../components/MarketParts.tsx";
 import { AGENT_TYPES, START_APPS, type AgentType, type AgentTypeId } from "./onboarding/agentTypes.ts";
 import { HARNESSES, accountsSignedIn, offerToSetUp, preferSignedIn, roleSentence, runsInVm, type Agent, type AgentSignIn, type Connector, type DiscoveredAgent, type Skill } from "@bubble-ai/core";
@@ -123,7 +125,7 @@ export function ComputerPicker({
           { kind: "later" },
           <Plus size={15} />,
           "Decide later",
-          "You can pick on its Computer tab.",
+          "You can pick in its profile, under Setup.",
         )}
       </div>
       <MoreOptions className="mt-2">
@@ -847,7 +849,7 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
                             <option value="">Auto</option>
                             {models.map((m) => (
                               <option key={m.id} value={m.id}>
-                                {prettyModel(m.label)}
+                                {modelNames(models).get(m.id)}
                               </option>
                             ))}
                             {model && !models.some((m) => m.id === model) && <option value={model}>{friendlyModel(model)}</option>}

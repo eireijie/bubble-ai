@@ -1,4 +1,4 @@
-/** Files people and agents share: folders, docs, PDFs and the rest, all found by the address. */
+/** The Vault's files: folders, docs, PDFs and the rest people and agents share, all found by the address. */
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import type { DriveEntry } from "@bubble-ai/core/src/drive.ts";
 import { cx } from "../components/ui.tsx";
@@ -11,8 +11,9 @@ import { drive } from "./files/driveApi.ts";
 import { DocView } from "./files/doc/DocView.tsx";
 import { FolderView } from "./files/FolderView.tsx";
 import { useDriveVersion, useLoad, useWho } from "./files/hooks.ts";
-import { Notices } from "./files/notice.tsx";
-import { inOrder, isDocName, isDrivePath, isRoot, kindOf, parentOf, placeOf } from "./files/paths.ts";
+import { fail, Notices, notify } from "./files/notice.tsx";
+import { followPath } from "./files/actions.tsx";
+import { baseName, displayName, isDocName, isDrivePath, isRoot, kindOf, parentOf, placeOf, rootOf } from "./files/paths.ts";
 import { Bar, Blank, fileHref, Quiet } from "./files/parts.tsx";
 import { PdfEditor } from "./files/PdfEditor.tsx";
 import { ComputerView, StorageView } from "./files/Places.tsx";
@@ -58,7 +59,8 @@ export function FilesView({ path, onBack }: { path: string | null; onBack?: () =
   const folder = entry ? (isFile ? parentOf(entry.path) : entry.path) : "shared";
   const fallback = roots.data?.find((r) => r.path === "shared");
   const target = entry ? (entry.access === "edit" ? folder : null) : fallback?.access === "edit" ? "shared" : null;
-  const list = useLoad(entry && !isFile ? `list:${entry.path}` : null, () => drive.list(entry!.path).then((r) => inOrder(r.entries)), changes);
+  const list = useLoad(entry && !isFile ? `list:${entry.path}` : null, () => drive.list(entry!.path).then((r) => r.entries), changes);
+  const recent = useLoad(place.kind === "recent" ? "recent" : null, drive.recent, changes);
 
   const [creating, setCreating] = useState<"doc" | "folder" | null>(null);
   const create = creating && target && (
@@ -95,10 +97,26 @@ export function FilesView({ path, onBack }: { path: string | null; onBack?: () =
 
   const columnPage = place.kind === "drive" && !place.path;
   const back = phone ? up(at && !top ? parentOf(at) : "") : undefined;
-  const selected = place.kind === "trash" ? "trash" : place.kind === "drive" ? (isFile ? folder : at) : `${place.kind}:${place.id}`;
+  // the column marks whose files these are, however deep the folder
+  const selected = place.kind === "trash" || place.kind === "recent" ? place.kind : place.kind === "drive" ? rootOf(isFile ? folder : at) : `${place.kind}:${place.id}`;
   const noDrop = (e: DragEvent) => e.dataTransfer.types.includes("Files") && e.preventDefault();
 
+  /** something dragged onto a place in the column: moved to its top folder, with a way back */
+  const dropInto = async (from: string, to: string) => {
+    if (parentOf(from) === to || from === to) return;
+    try {
+      const now = await drive.move(from, `${to}/${baseName(from)}`);
+      changed();
+      followPath(at, from, now.path);
+      notify({ text: `${displayName(now.name)} was moved.`, action: { label: "Undo", run: () => void drive.move(now.path, from).then(changed, fail) } });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const folderView = { who, version: changes, onBack: back, onNewDoc: () => setCreating("doc"), onNewFolder: () => setCreating("folder"), changed };
   const main = () => {
+    if (place.kind === "recent") return <FolderView key="recent" {...folderView} path={null} list={recent} access={target ? "edit" : "read"} />;
     if (place.kind === "trash") return <TrashView who={who} list={trash} onBack={back} changed={changed} />;
     if (place.kind === "storage") return <StorageView place={places.data?.find((p) => p.kind === "storage" && p.id === place.id)} id={place.id} path={place.path} onBack={back} />;
     if (place.kind === "computer") return <ComputerView place={places.data?.find((p) => p.kind === "computer" && p.id === place.id)} id={place.id} onBack={back} />;
@@ -107,7 +125,7 @@ export function FilesView({ path, onBack }: { path: string | null; onBack?: () =
       if (kindOf(entry) === "doc") return <DocView key={entry.id} entry={entry} who={who} version={version} onBack={back} changed={changed} />;
       return <Viewer key={entry.id} entry={entry} who={who} onBack={back} changed={changed} />;
     }
-    if (entry) return <FolderView key={entry.path} who={who} path={entry.path} list={list} access={entry.access} onBack={back} onNewDoc={() => setCreating("doc")} onNewFolder={() => setCreating("folder")} changed={changed} />;
+    if (entry) return <FolderView key={entry.path} {...folderView} path={entry.path} list={list} access={entry.access} />;
     const error = loaded.error ?? (top ? roots.error : null) ?? (!isDrivePath(at) || (top && roots.data) ? new Error("There’s nothing there, or you can’t open it.") : null);
     return (
       <section className="flex flex-1 flex-col min-w-0 min-h-0">
@@ -118,7 +136,7 @@ export function FilesView({ path, onBack }: { path: string | null; onBack?: () =
   };
 
   return (
-    <div data-files className="relative flex flex-1 h-full min-w-0 min-h-0" onDragOver={noDrop} onDrop={noDrop}>
+    <div data-files className="mem-walled vault relative" onDragOver={noDrop} onDrop={noDrop}>
       <Column
         who={who}
         path={place.kind === "drive" ? (isFile ? folder : at) : ""}
@@ -127,13 +145,12 @@ export function FilesView({ path, onBack }: { path: string | null; onBack?: () =
         places={places.data ?? []}
         trashCount={trash.data?.length ?? null}
         version={version + made}
-        target={target}
-        onNewDoc={() => setCreating("doc")}
-        onNewFolder={() => setCreating("folder")}
+        phone={phone}
+        onDrop={(from, to) => void dropInto(from, to)}
         onBack={onBack}
-        className={cx("md:w-64 md:shrink-0 md:border-r md:border-line", columnPage ? "max-md:flex-1" : "max-md:hidden")}
+        className={cx(!columnPage && "max-md:hidden")}
       />
-      <div className={cx("flex flex-1 min-w-0 min-h-0", columnPage && "max-md:hidden")}>{main()}</div>
+      <main className={cx("vault-main", columnPage && "max-md:hidden")}>{main()}</main>
       {create}
       <Uploads />
       <Notices />

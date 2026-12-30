@@ -58,5 +58,10 @@ export function stoppedWorkNote(store: Store, agentId: string, trigger: Message)
     .all(agentId, trigger.channelId, since, until, trigger.id) as { body: string }[];
   if (!asked.length) return "";
   const list = asked.map((a) => `"${a.body.length > 400 ? `${a.body.slice(0, 400)}…` : a.body}"`).join(" and ");
-  return `\n\n${isVoiceMessage(trigger) ? "They talked over you" : "They told you to stop"}, so your work on ${list} was stopped before you answered. What they say now replaces or adds to it: act on the new words, and don't finish the old request first unless they still want it.`;
+  const overIt = isVoiceMessage(trigger) && !saysStop(trigger.body);
+  // talking over an agent stops it whatever was said, so a passing question mustn't cost them the work
+  const then = overIt
+    ? "If what they say now is only a question or a remark, answer it, then carry on with the stopped work from where it was, without doing again what's done. If it changes or replaces that work, do that instead."
+    : "What they say now replaces or adds to it: act on the new words, and don't finish the old request first unless they still want it.";
+  return `\n\n${isVoiceMessage(trigger) ? "They talked over you" : "They told you to stop"}, so your work on ${list} was stopped before you answered. ${then}`;
 }

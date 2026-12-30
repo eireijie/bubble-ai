@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ApiError } from "../api.ts";
+import { passkeyProblem } from "../passkeys.ts";
 import { Button, Input, Modal } from "./ui.tsx";
 
 /** Your own password again, before something a stolen sign-in mustn't be able to do. */
@@ -19,7 +20,7 @@ export function ConfirmPassword({ action, onClose, onSubmit }: { action: string;
     try {
       await onSubmit(password);
     } catch (err) {
-      setError(err instanceof ApiError && err.status < 500 ? err.message : "Can't reach your Bubble AI. Try again.");
+      setError(passkeyProblem(err));
     } finally {
       setBusy(false);
     }

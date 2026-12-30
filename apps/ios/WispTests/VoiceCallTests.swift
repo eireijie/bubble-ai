@@ -20,6 +20,7 @@ private final class FakeListener: CallListener {
 private final class FakeSpeaker: CallSpeaker {
   var said: [String] = []
   var cancels = 0
+  var echoCancelled = false
   var finish: CheckedContinuation<Void, Never>?
   /** hold the speech open until `end()`, like real playback */
   var hold = true
@@ -48,11 +49,25 @@ final class VoiceCallTests: XCTestCase {
     return try! Wire.decoder.decode(Message.self, from: Data(json.utf8))
   }
 
-  private func makeSession(cloud: Bool = false, filler: Duration = .seconds(30)) async -> VoiceCallSession {
+  /** the question on screen: a yes or no begun after `askedFrom` is for it */
+  private var question: String?
+  private var askedFrom = Date.distantPast
+  private var passed = 0, missed = 0
+  private var answers: [String] = []
+  private var arrives = true
+  /** the call's clock while `sound` moves it on, else the real one */
+  private var clock: Date?
+  private var questions: CallQuestions {
+    CallQuestions(
+      asked: { [self] began in began >= askedFrom ? question : nil }, waiting: { [self] in question != nil }, passed: { [self] in passed += 1; question = nil }, missed: { [self] in missed += 1 },
+      answer: { [self] id, yes, said in await session.answered(said, yes: yes) { answers.append("\(id) \(yes ? "yes" : "no")"); if arrives { question = nil }; return arrives } })
+  }
+
+  private func makeSession(cloud: Bool = false, filler: Duration = .seconds(30), restBegun: Duration = .seconds(6)) async -> VoiceCallSession {
     let s = VoiceCallSession(agentId: "a1", channelId: "c1", cloudListening: cloud,
       listener: { [self] cb in callbacks = cb; return listener }, speaker: speaker,
       send: { [self] text in if let sendError { throw sendError }; sent.append(text) },
-      messages: { [self] in list }, timing: CallTiming(filler: filler, longWork: .seconds(60), micHint: .seconds(60)))
+      messages: { [self] in list }, questions: questions, timing: CallTiming(filler: filler, longWork: .seconds(60), micHint: .seconds(60), restBegun: restBegun, answer: .milliseconds(120), now: { [self] in clock ?? Date() }))
     session = s
     await s.start()
     return s
@@ -390,6 +405,449 @@ final class VoiceCallTests: XCTestCase {
     XCTAssertFalse(VoiceText.isSpeechEcho(heard: "", spoken: "Hi"))
   }
 
+  func testOnlyThePersonsWordsAreLeft() {
+    let greeting = "Hey Mia! Good to hear from you. What's on your mind?"
+    let cases = [
+      ("Hey, God. Good.", greeting, ""),
+      ("good to hear from you actually tell me about friday", greeting, "actually tell me about friday"),
+      ("monday or tuesday tuesday", "Is it Monday or Tuesday?", "tuesday"),
+      ("I moved it to Friday at 10", "I moved it to Friday at ten.", ""),
+      ("I moved meeting to Friday", "I moved the meeting to Friday.", ""),
+      ("Yes, good idea.", "It would be a good time to call them.", "Yes, good idea."),
+      ("Tell me about Friday.", greeting, "Tell me about Friday."),
+    ]
+    for (heard, spoken, left) in cases { XCTAssertEqual(VoiceText.withoutEcho(heard: heard, spoken: spoken), left, heard) }
+  }
+
+  func testAQuickAnswerIsKept() {
+    let greeting = "Hey Mia! Good to hear from you. What's on your mind?", ask = "I wrote the email to Sam. Should I send it?"
+    let cases = [
+      ("should I send it yes", ask, "yes"), ("Yes.", ask, "Yes."), ("Yes, do it.", ask, "Yes, do it."),
+      ("Thanks.", ask, "Thanks."), ("Dunn.", "Done.", ""),
+      ("what's on your mind the budget", greeting, "the budget"), ("what's on your mine the budget", greeting, "the budget"),
+      ("what's on your mine", greeting, ""), ("Hey god good to hear from you what's on your mine", greeting, ""),
+      ("Hey, God. Good.", greeting, ""), ("should I go a head", "All set. Should I go ahead?", ""),
+      ("No.", "It's done. If you need more, let me know.", ""),
+    ]
+    for (heard, spoken, left) in cases { XCTAssertEqual(VoiceText.quickAnswer(heard: heard, spoken: spoken), left, heard) }
+  }
+
+  // MARK: hearing itself
+
+  private let greeting = "Hey Mia, good to hear from you. What's on your mind?"
+
+  /** a call in the middle of saying `body` */
+  private func speaking(_ body: String, cloud: Bool = false, cancelled: Bool = false) async -> VoiceCallSession {
+    speaker.echoCancelled = cancelled
+    let s = await makeSession(cloud: cloud)
+    callbacks.final("hi"); await settle()
+    list = [msg("m2", body: body, at: 2)]
+    s.sync(); await settle()
+    sent = []; speaker.cancels = 0
+    return s
+  }
+
+  func testItsOwnGreetingHeardBackIsNeitherSentNorCutOff() async {
+    let s = await speaking(greeting)
+    callbacks.activity(true)
+    XCTAssertFalse(s.state.talking)
+    callbacks.partial("Hey God")
+    callbacks.final("Hey, God. Good."); await settle()
+    XCTAssertTrue(sent.isEmpty)
+    XCTAssertEqual(speaker.cancels, 0)
+    XCTAssertEqual(speaker.said, [greeting])
+    XCTAssertTrue(s.state.speaking)
+    XCTAssertEqual(s.state.userCaption, "hi")
+  }
+
+  func testThePersonCanInterruptTheDeviceVoice() async {
+    let s = await speaking(greeting)
+    callbacks.activity(true)
+    callbacks.partial("good to hear from you actually tell me about Friday")
+    XCTAssertFalse(s.state.speaking)
+    callbacks.final("good to hear from you actually tell me about Friday"); await settle()
+    XCTAssertEqual(sent, ["actually tell me about Friday"])
+  }
+
+  func testAnInterruptionLateInALongAnswer() async {
+    // the phone reads the first two sentences out
+    let s = await speaking("You have three things today. The first is a call with Sam at ten, then lunch with the design team, and a review of the beta feedback at four.")
+    callbacks.partial("You have three things today. The first is a call with Samaten.")
+    XCTAssertTrue(s.state.speaking)
+    callbacks.partial("You have three things today. The first is a call with Samaten. Actually, tell me about")
+    XCTAssertFalse(s.state.speaking)
+    callbacks.final("You have 3 things today. The 1st is a call with Samaten. Actually, tell me about Friday instead. And a review of the beta feedback at four."); await settle()
+    XCTAssertEqual(sent, ["Samaten. Actually, tell me about Friday instead."])
+  }
+
+  func testAFewOfItsWordsMisheardHereAndThere() async {
+    let s = await speaking("I moved the meeting to Friday at ten and told Priya about the new room.")
+    callbacks.partial("I moved the meeting too Friday at tan and told Maria about the noon room")
+    callbacks.final("I moved the meeting too Friday at tan and told Maria about the noon room"); await settle()
+    XCTAssertTrue(s.state.speaking)
+    XCTAssertTrue(sent.isEmpty)
+  }
+
+  func testAVoicePickedWhileItTalksIsHeardAtOnce() async {
+    let s = await speaking(greeting)
+    s.voiceChanged(); await settle()
+    XCTAssertEqual(speaker.said, [greeting, greeting])
+    XCTAssertTrue(s.state.speaking)
+    speaker.end(); await settle()
+    XCTAssertFalse(s.state.speaking)
+    s.voiceChanged(); await settle()
+    XCTAssertEqual(speaker.said.last, newVoiceLine)
+    XCTAssertTrue(sent.isEmpty)
+  }
+
+  func testStopOverTheDeviceVoice() async {
+    let s = await speaking(greeting)
+    callbacks.activity(true); callbacks.partial("Stop")
+    XCTAssertFalse(s.state.speaking)
+    callbacks.final("Stop."); await settle()
+    XCTAssertEqual(sent, ["Stop."])
+  }
+
+  func testAOneWordAnswerJustAfterItStops() async {
+    _ = await speaking("Monday or Tuesday?")
+    speaker.end(); await settle()
+    try? await Task.sleep(for: .milliseconds(450))
+    callbacks.activity(true); callbacks.partial("Tuesday"); callbacks.final("Tuesday"); await settle()
+    XCTAssertEqual(sent, ["Tuesday"])
+  }
+
+  func testAYesTheMomentItStops() async {
+    _ = await speaking("I wrote the email to Sam. Should I send it?")
+    callbacks.activity(true); callbacks.partial("Should I send it")
+    speaker.end(); await settle()
+    callbacks.final("Should I send it? Yes."); await settle()
+    XCTAssertEqual(sent, ["Yes."])
+  }
+
+  func testItNeverAnswersItsOwnQuestion() async {
+    _ = await speaking("All set. Should I go ahead?")
+    callbacks.partial("Should I go")
+    speaker.end(); await settle()
+    callbacks.final("Go ahead."); callbacks.final("should I go a head"); await settle()
+    XCTAssertTrue(sent.isEmpty)
+  }
+
+  func testCloudListeningDoesNotCutOffTheDeviceVoice() async {
+    let s = await speaking(greeting, cloud: true)
+    callbacks.activity(true); callbacks.activity(false); callbacks.partial("Transcribing…"); callbacks.partial("")
+    callbacks.final("Hey God good to hear from you"); await settle()
+    XCTAssertEqual(speaker.cancels, 0)
+    XCTAssertTrue(sent.isEmpty)
+    XCTAssertTrue(s.state.speaking)
+  }
+
+  func testAnEchoArrivingAfterTheSpeechEndedIsDropped() async {
+    let s = await speaking(greeting)
+    callbacks.activity(true); callbacks.partial("Hey God")
+    speaker.end(); await settle()
+    XCTAssertFalse(s.state.talking)
+    try? await Task.sleep(for: .milliseconds(450))
+    callbacks.final("Hey God good to hear from you"); await settle()
+    XCTAssertTrue(sent.isEmpty)
+  }
+
+  // MARK: answers in its own words
+
+  /** when the sound going on began and was last there, and is someone "talking": as the app's detector tells it */
+  private var soundSince: Date?
+  private var soundLast = Date.distantPast
+  private var soundOn = false
+  /** the microphone for a while: someone makes a sound, or nobody (0) */
+  private func sound(_ ms: Int, _ level: Double = 0.5) async {
+    for _ in 0..<(ms / 50) {
+      let now = clock!
+      callbacks.level(level)
+      if level > 0 {
+        soundLast = now
+        if soundSince == nil { soundSince = now }
+        if !soundOn, now.timeIntervalSince(soundSince!) > 0.09 { soundOn = true; callbacks.activity(true) }
+      } else { soundSince = nil }
+      if soundOn, now.timeIntervalSince(soundLast) > 0.55 { soundOn = false; callbacks.activity(false) }
+      await settle()
+      clock! += 0.05
+    }
+  }
+  private func quiet(_ ms: Int) async { await sound(ms, 0) }
+  /** a call that says `body`, on a clock of its own */
+  private func asking(_ body: String, cloud: Bool = false, cancelled: Bool = true) async -> VoiceCallSession {
+    session?.stop()
+    list = []; clock = Date(); soundSince = nil; soundLast = .distantPast; soundOn = false
+    return await speaking(body, cloud: cloud, cancelled: cancelled)
+  }
+  private func stopsSpeaking() async { speaker.end(); await settle() }
+  /** it goes on with another line; nothing was heard in between */
+  private func says(_ body: String) async {
+    await session.turn("and"); sent = []
+    list = [msg("m3", body: body, at: 5)]
+    session.sync(); await settle()
+  }
+
+  private let which = "Do you want the short version or the long version?"
+  private let answersInItsWords = [
+    ("You mean podcasts about computer science and AI, rather than finance?", "Yeah, podcasts about computer science and AI."),
+    ("You mean podcasts about computer science and AI, rather than finance?", "Computer science and AI."),
+    ("Yeah, I'm listening. What did you want me to focus on?", "I want you to focus on computer science."),
+    ("Do you want the short version or the long version?", "The short version."),
+    ("Do you want the short version or the long version?", "Long version please."),
+    ("Should I book it for Friday at ten?", "Yeah book it for Friday at ten."),
+    ("Do you want the short version or the long version?", "The long version, but make it funny."),
+    ("Should I send it to Sam?", "Send it to Sam tomorrow"),
+    ("What should it be about? Computer science and AI?", "Computer science and AI."),
+  ]
+
+  func testAnAnswerInItsOwnWordsBegunOverTheEndOfTheQuestion() async {
+    for (body, said) in answersInItsWords {
+      let s = await asking(body)
+      await quiet(1000)
+      await sound(300)
+      await stopsSpeaking()
+      await sound(200)
+      callbacks.partial(String(said.prefix(5)))
+      await sound(700)
+      callbacks.partial(said)
+      XCTAssertEqual(s.state.userCaption, said)
+      await quiet(650)
+      callbacks.final(said); await settle()
+      XCTAssertEqual(sent, [said])
+    }
+  }
+
+  func testAnAnswerInItsOwnWordsBegunRightAfterItStopped() async {
+    // (the phone's own voice, turned down: the microphone doesn't make a sound of it)
+    for cancelled in [true, false] {
+      for (body, said) in answersInItsWords {
+        let s = await asking(body, cancelled: cancelled)
+        await quiet(1000)
+        await stopsSpeaking()
+        await quiet(200)
+        await sound(900)
+        callbacks.partial(said)
+        XCTAssertEqual(s.state.userCaption, said)
+        await quiet(650)
+        callbacks.final(said); await settle()
+        XCTAssertEqual(sent, [said], cancelled ? "its own voice" : "the phone's voice")
+      }
+    }
+    // heard loud and written down, the phone's voice is in front of the answer, and left out
+    _ = await asking(which, cancelled: false)
+    await sound(1000)
+    callbacks.partial("do you want the short")
+    await sound(1000)
+    callbacks.partial("do you want the short version or the long version")
+    await stopsSpeaking()
+    await quiet(200)
+    await sound(900)
+    callbacks.partial("do you want the short version or the long version the short version")
+    await quiet(650)
+    callbacks.final("Do you want the short version or the long version the short version"); await settle()
+    XCTAssertEqual(sent, ["the short version"])
+  }
+
+  func testOnlyItsWholeLastSentenceIsCutFromAnAnswer() {
+    let ask = "I wrote the email to Sam. Should I send it to him now?"
+    let cases = [
+      ("The long version please", which, "The long version please"),
+      ("The long version, yeah.", which, "The long version, yeah."),
+      ("Send it to him now and tell Priya", ask, "Send it to him now and tell Priya"),
+      ("Should I send it to him now? Send it to Priya.", ask, "Send it to Priya."),
+      ("The long version.", "Which one? The long version?", "The long version."),
+    ]
+    for (heard, spoken, left) in cases { XCTAssertEqual(VoiceText.answerAfter(heard: heard, spoken: spoken), left, heard) }
+  }
+
+  func testWhatIsSaidWhileCuttingInIsKeptWhole() async {
+    for (first, said) in [("Wait I actually want", "Wait I actually want the short version"), ("No", "No the short version")] {
+      let s = await asking(which + " I can also send it to Sam.")
+      await quiet(1000)
+      await sound(600)
+      callbacks.partial(first)
+      XCTAssertFalse(s.state.speaking)
+      await sound(400)
+      callbacks.partial(said)
+      await quiet(650)
+      callbacks.final(said); await settle()
+      XCTAssertEqual(sent, [said])
+    }
+  }
+
+  /** Its voice is taken out of the sound, but a trace too soft to be anyone can still be written down. */
+  func testATraceOfItsVoiceIsNotThePersons() async {
+    let cases = [
+      // body, what is written while it's quiet, then with the person, and what is left
+      (which, "the long version", "the long version the short version", "the short version"),
+      ("I moved the meeting to Friday at ten.", "Friday at 10", "Friday at 10 thanks and tell Priya too", "thanks and tell Priya too"),
+      ("I wrote the email to Sam. Should I send it to him now?", "should I send it to them now", "should I send it to them now no wait until Monday", "no wait until Monday"),
+    ]
+    for (body, trace, heard, left) in cases {
+      _ = await asking(body)
+      await quiet(2000)
+      callbacks.partial(trace)
+      await quiet(200)
+      await stopsSpeaking()
+      await quiet(200)
+      await sound(900)
+      callbacks.partial(heard)
+      await quiet(650)
+      callbacks.final(heard); await settle()
+      XCTAssertEqual(sent, [left])
+      // nobody, but for a cough or a click
+      for noise in [200, 50] {
+        _ = await asking(body)
+        await quiet(2000)
+        callbacks.partial(trace)
+        await quiet(200)
+        await stopsSpeaking()
+        await quiet(450)
+        await sound(noise)
+        await quiet(650)
+        callbacks.final(trace); await settle()
+        XCTAssertEqual(sent, [])
+      }
+    }
+  }
+
+  func testItsOwnVoiceAloneIsStillLeftOut() async {
+    for cancelled in [true, false] {
+      // the room's echo, then quiet
+      let s = await asking(which, cancelled: cancelled)
+      await sound(1000)
+      await stopsSpeaking()
+      await sound(200)
+      callbacks.partial("the short version or the long version")
+      await quiet(650)
+      callbacks.final("The short version or the long version."); await settle()
+      XCTAssertEqual(sent, [])
+      XCTAssertFalse(s.state.talking)
+      // a television goes on after it, but its words were written down as it spoke
+      _ = await asking("You have three things today. " + which, cancelled: cancelled)
+      await sound(1000)
+      callbacks.partial("You have three things")
+      await sound(3000)
+      await stopsSpeaking()
+      await sound(1200)
+      callbacks.partial("You have three things today do you want the short version or the long version")
+      callbacks.final("You have three things today do you want the short version or the long version"); await settle()
+      XCTAssertEqual(sent, [])
+    }
+  }
+
+  func testANoiseRightAfterALineNeitherKeepsItFromGoingOnNorLetsItsVoiceThrough() async {
+    let s = await asking("Let me check your calendar.")
+    await stopsSpeaking()
+    await quiet(150)
+    await sound(200)
+    XCTAssertFalse(s.state.talking)
+    await says("I also told Priya about the new room.")
+    await quiet(1000)
+    callbacks.partial("I also told Priya about")
+    XCTAssertTrue(s.state.speaking)
+    callbacks.final("I also told Priya about"); await settle()
+    XCTAssertEqual(sent, [])
+    // nor one later on
+    _ = await asking("Let me check your calendar.")
+    await stopsSpeaking()
+    await quiet(500)
+    await sound(200)
+    await quiet(700)
+    await says("I also told Priya about the new room.")
+    await quiet(1000)
+    callbacks.partial("I also told Priya about")
+    callbacks.final("I also told Priya about"); await settle()
+    XCTAssertEqual(sent, [])
+  }
+
+  func testItsVoiceMisheardWithAClickIsNotSomeoneCuttingIn() async {
+    _ = await asking("Hey Mia, good to hear from you. What's on your mind?")
+    await quiet(500)
+    await sound(50)
+    await quiet(150)
+    callbacks.partial("Hey God")
+    await quiet(300)
+    callbacks.partial("Hey God good to hear from you what's on your mine")
+    await quiet(450)
+    callbacks.final("Hey God good to hear from you what's on your mine"); await settle()
+    XCTAssertEqual(sent, [])
+  }
+
+  func testASoundStillGoingWhenItGoesOnDoesNotLetItsVoiceThrough() async {
+    let s = await asking("Let me check your calendar.", cancelled: false)
+    await stopsSpeaking()
+    await quiet(150)
+    await sound(400)
+    await says("I also told Priya about the new room.")
+    await sound(1000)
+    callbacks.partial("I also told Priya about")
+    XCTAssertTrue(s.state.speaking)
+    callbacks.final("I also told Priya about"); await settle()
+    XCTAssertEqual(sent, [])
+  }
+
+  func testWithOpenAIListeningTwoNoisesDoNotCutOffTheReply() async {
+    let s = await asking("Let me check your calendar.", cloud: true, cancelled: false)
+    await stopsSpeaking()
+    await quiet(600)
+    await sound(200); await quiet(650)
+    callbacks.partial("Transcribing…")
+    await sound(200); await quiet(650)
+    await says("You are free on Friday.")
+    XCTAssertTrue(s.state.speaking)
+    callbacks.partial(""); callbacks.final("")
+    callbacks.partial("Transcribing…"); await settle()
+    XCTAssertTrue(s.state.speaking)
+    callbacks.partial(""); callbacks.final(""); await settle()
+    XCTAssertTrue(s.state.speaking)
+    XCTAssertEqual(sent, [])
+  }
+
+  func testWithOpenAIListeningEverySoundIsJudgedByItself() async {
+    // what was heard of it ends with it; its words come when someone has begun to answer
+    _ = await asking(which, cloud: true, cancelled: false)
+    await sound(400)
+    await stopsSpeaking()
+    speaker.echoCancelled = true
+    await quiet(650)
+    callbacks.partial("Transcribing…"); callbacks.partial("")
+    await sound(300)
+    callbacks.final("Short version or the long version."); await settle()
+    XCTAssertEqual(sent, [])
+    await sound(600); await quiet(650)
+    callbacks.partial("Transcribing…"); callbacks.partial("")
+    callbacks.final("The short version."); await settle()
+    XCTAssertEqual(sent, ["The short version."])
+
+    // an answer begun over its last words is one
+    _ = await asking(which, cloud: true)
+    await quiet(400)
+    await sound(300)
+    await stopsSpeaking()
+    await sound(800); await quiet(650)
+    callbacks.partial("Transcribing…"); callbacks.partial("")
+    callbacks.final("The short version."); await settle()
+    XCTAssertEqual(sent, ["The short version."])
+
+    // two sentences of the phone's own voice with a pause between them, written down when it's done
+    _ = await asking("Sam wrote back. She wants to move lunch.", cloud: true, cancelled: false)
+    await sound(1000); await quiet(650)
+    callbacks.partial("Transcribing…")
+    await sound(1000)
+    callbacks.partial(""); callbacks.final("Sam wrote back."); await settle()
+    await stopsSpeaking()
+    await quiet(650)
+    callbacks.partial("Transcribing…"); callbacks.partial("")
+    callbacks.final("She wants to move lunch."); await settle()
+    XCTAssertEqual(sent, [])
+  }
+
+  func testAVoiceTypeThisAppDoesNotKnowIsThePhonesOwn() {
+    XCTAssertEqual(["device", "openai", "elevenlabs", "bubble", "robot", ""].map(AgentVoices.known), ["device", "openai", "elevenlabs", "bubble", "device", "device"])
+    XCTAssertEqual(CallEngines.engineLabel(VoicePreferences(listen: "device", speak: "robot", openaiKey: "", elevenlabsKey: "")), "On this device")
+  }
+
   func testVoiceIndexMatchesTheWeb() {
     // voiceIndex("atlas", 10) in the web's text.ts: hash = 31-multiply over UTF-16 units, unsigned 32-bit
     XCTAssertEqual(VoiceText.voiceIndex("atlas", 10), 3)
@@ -425,6 +883,408 @@ final class VoiceCallTests: XCTestCase {
     state.activity = ""
     XCTAssertEqual(facts(state).phase, .thinking)
     XCTAssertEqual(facts(state).activity, "")
+  }
+
+  func testAMutedCallStaysMutedWhenItIsPickedBackUp() async {
+    let s = await makeSession()
+    await s.mute(true)
+    for cut in [s.disconnect, s.pauseForInterruption] {
+      cut()
+      XCTAssertFalse(s.state.ready)
+      await s.resume()
+      XCTAssertTrue(s.state.muted)
+      XCTAssertTrue(s.state.ready)
+      XCTAssertEqual(s.state.error, "")
+      XCTAssertEqual(listener.starts, 1, "the microphone stays off")
+    }
+    await s.mute(false)
+    XCTAssertEqual(listener.starts, 2)
+  }
+
+  // MARK: a pause in the middle of a thought
+
+  func testAPauseInTheMiddleOfAThoughtIsToldFromTheEndOfOne() {
+    for t in ["I'm all right. The only...", "I was thinking, maybe,", "Can you send it to the", "So I looked at it and"] { XCTAssertTrue(VoiceText.unfinished(t), t) }
+    for t in ["Hello?", "What's up", "Five years ago.", "Check my calendar.", "Yes", "I am", "What is that for", "Send it to Sam"] { XCTAssertFalse(VoiceText.unfinished(t), t) }
+  }
+
+  private func pausing(cloud: Bool = false) async -> VoiceCallSession {
+    let s = VoiceCallSession(agentId: "a1", channelId: "c1", cloudListening: cloud, listener: { [self] cb in callbacks = cb; return listener }, speaker: speaker,
+      // a request made in a cancelled task never leaves the phone
+      send: { [self] text in try Task.checkCancellation(); sent.append(text) }, messages: { [self] in list },
+      timing: CallTiming(filler: .seconds(30), longWork: .seconds(60), micHint: .seconds(60), rest: .milliseconds(150), restBegun: .seconds(3), restTalking: .seconds(20)))
+    session = s
+    await s.start()
+    return s
+  }
+
+  func testTheRestOfAThoughtIsWaitedForAndSentWithIt() async throws {
+    let s = await pausing()
+    callbacks.final("I'm all right. The only...")
+    await settle()
+    XCTAssertEqual(sent, [])
+    callbacks.partial("problem is")
+    XCTAssertEqual(s.state.userCaption, "I'm all right. The only... problem is")
+    try await Task.sleep(for: .milliseconds(400))
+    XCTAssertEqual(sent, [], "it has begun again, so it's waited for longer")
+    callbacks.final("problem is the heating.")
+    await settle()
+    XCTAssertEqual(sent, ["I'm all right. The only... problem is the heating."])
+  }
+
+  func testWhatThereIsIsSentWhenNothingMoreComesAndNothingAfterMuting() async throws {
+    let s = await pausing()
+    callbacks.final("Send it to the")
+    try await Task.sleep(for: .milliseconds(400))
+    XCTAssertEqual(sent, ["Send it to the"])
+    callbacks.final("And then the")
+    await s.mute(true)
+    try await Task.sleep(for: .milliseconds(400))
+    XCTAssertEqual(sent.count, 1)
+  }
+
+  func testWithOpenAIListeningTheRestIsWaitedForWhileTheyTalk() async throws {
+    let s = await pausing(cloud: true)
+    callbacks.activity(true); callbacks.activity(false)
+    callbacks.final("Send it to the")
+    callbacks.activity(true)
+    // no words until they stop: longer than any pause is waited for
+    try await Task.sleep(for: .milliseconds(1000))
+    XCTAssertEqual(sent, [])
+    callbacks.activity(false)
+    callbacks.partial("Transcribing…"); callbacks.partial(""); callbacks.final("people on the list.")
+    await settle()
+    XCTAssertEqual(sent, ["Send it to the people on the list."])
+    s.stop()
+  }
+
+  func testWhatWasSaidIsNotLostWithTheMicrophone() async {
+    let s = await pausing()
+    callbacks.final("Send it to the")
+    s.pauseForInterruption()
+    await settle()
+    XCTAssertEqual(sent, ["Send it to the"], "a phone call came in")
+    await s.resume()
+    callbacks.final("And ask them if")
+    callbacks.error("Couldn't hear that.")
+    await settle()
+    XCTAssertEqual(sent.last, "And ask them if")
+    XCTAssertEqual(s.state.error, "Couldn't hear that.", "why it can't hear stays on screen")
+  }
+
+  // MARK: a question on the call
+
+  func testAYesToTheQuestionOnScreenAnswersItOnceNothingMoreComes() async throws {
+    let s = await makeSession()
+    question = "q1"
+    callbacks.final("Yes, please.")
+    await settle()
+    XCTAssertEqual(answers, [], "there may be more to come")
+    XCTAssertEqual(s.state.userCaption, "Yes, please.")
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(answers, ["q1 yes"])
+    XCTAssertEqual(sent, [], "it's an answer, not a message")
+    XCTAssertTrue(s.state.waiting)
+    list = [msg("m1", body: "Sent.", at: 3)]
+    s.sync(); await settle()
+    XCTAssertEqual(speaker.said, ["Sent."], "what comes of it is read out")
+  }
+
+  func testAYesWithMoreAfterItIsAMessageAndTheQuestionStays() async throws {
+    _ = await makeSession()
+    question = "q1"
+    callbacks.final("Yes")
+    callbacks.partial("but only")
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(answers, [], "they went on talking")
+    callbacks.final("but only to Sam")
+    await settle()
+    XCTAssertEqual(sent, ["Yes but only to Sam"])
+    XCTAssertEqual(passed, 1)
+    callbacks.final("yes")
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(answers, [], "only its buttons answer it now")
+  }
+
+  func testAYesBegunBeforeTheQuestionWasReadIsNotForIt() async throws {
+    _ = await makeSession()
+    callbacks.partial("yes")
+    question = "q1"; askedFrom = Date()
+    callbacks.final("yes")
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(answers, [])
+    XCTAssertEqual(sent, ["yes"])
+  }
+
+  func testAYesIsNotGivenWhenTheMicrophoneIsLostOrMuted() async throws {
+    let s = await makeSession()
+    question = "q1"
+    callbacks.final("go ahead")
+    s.pauseForInterruption()
+    try await Task.sleep(for: .milliseconds(300))
+    await s.start()
+    callbacks.final("yes")
+    await s.mute(true)
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(answers, [])
+    XCTAssertEqual(sent, [])
+  }
+
+  func testNoIsAnAnswerTooAndTypingItWorks() async throws {
+    let s = await makeSession()
+    question = "q1"
+    callbacks.final("Not now.")
+    try await Task.sleep(for: .milliseconds(300))
+    question = "q2"
+    await s.typed("go for it")
+    question = "q3"
+    await s.typed("which Sam?")
+    XCTAssertEqual(answers, ["q1 no", "q2 yes"])
+    XCTAssertEqual(sent, ["which Sam?"])
+  }
+
+  func testAnAnswerThatDoesNotArriveLeavesTheCallAsItWas() async throws {
+    let s = await makeSession()
+    question = "q1"; arrives = false
+    callbacks.final("yes")
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(answers, ["q1 yes"])
+    XCTAssertEqual(question, "q1")
+    XCTAssertFalse(s.state.waiting)
+  }
+
+  func testAYesWaitsForWhatIsStillBeingTranscribed() async throws {
+    _ = await makeSession(cloud: true, restBegun: .milliseconds(50))
+    question = "q1"
+    callbacks.final("Yes")
+    callbacks.activity(true)
+    callbacks.activity(false)
+    callbacks.partial("Transcribing…")
+    try await Task.sleep(for: .milliseconds(200))
+    XCTAssertEqual(answers, [], "there's more, and nobody knows yet what it is")
+    callbacks.partial("")
+    callbacks.final("but only to Sam")
+    await settle()
+    XCTAssertEqual(sent, ["Yes but only to Sam"])
+    XCTAssertEqual(answers, [])
+  }
+
+  func testAYesSaidTwiceIsStillAYes() async throws {
+    _ = await makeSession()
+    question = "q1"
+    callbacks.final("Yes")
+    callbacks.final("yes")
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(answers, ["q1 yes"])
+    question = "q2"
+    callbacks.final("no")
+    callbacks.final("yes")
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(answers, ["q1 yes"], "which of the two is for the agent to ask")
+    XCTAssertEqual(sent, ["no yes"])
+  }
+
+  func testAYesTheListenerSaysWasBegunEarlierIsNotForAQuestionThatCameLater() async throws {
+    _ = await makeSession(cloud: true)
+    let before = Date()
+    question = "q1"; askedFrom = before.addingTimeInterval(5)
+    callbacks.began(before)
+    callbacks.final("yes")
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(answers, [])
+    await session.typed("yes", began: before)
+    XCTAssertEqual(answers, [], "typed before it came up")
+  }
+
+  func testAYesThatMayBeItsOwnEchoIsAskedForAgain() async throws {
+    let s = await makeSession()
+    await s.turn("Write to Sam"); await settle()
+    question = "q1"
+    list = [msg("m1", body: "Can I go ahead? Send the email to Sam", at: 2)]
+    s.sync(); await settle()
+    callbacks.partial("go ahead")
+    speaker.end(); await settle()
+    callbacks.final("go ahead")
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(answers, [], "it never answers its own question")
+    XCTAssertEqual(missed, 1)
+  }
+
+  func testAYesInItsOwnWordsIsOnlyTakenOnceItCannotBeItsVoice() async throws {
+    let ready = "The email to Sam is ready. Can I go ahead?"
+    // someone makes a sound as it stops, or after it, or nobody does, and its own "go ahead" is written down only then
+    for (over, after) in [(300, 0), (0, 200), (0, 0)] {
+      let s = await asking(ready)
+      question = "q1"; answers = []; missed = 0
+      await quiet(1000)
+      if over > 0 { await sound(over) }
+      await stopsSpeaking()
+      if after > 0 { await quiet(after) }
+      if over + after > 0 { await sound(900) } else { await quiet(500) }
+      callbacks.partial("go ahead")
+      await quiet(650)
+      callbacks.final("go ahead")
+      try await Task.sleep(for: .milliseconds(200))
+      XCTAssertEqual(answers, [], "\(over) \(after)")
+      XCTAssertEqual(sent, [], "nor is it a message")
+      XCTAssertEqual(missed, 1)
+      XCTAssertFalse(s.state.talking)
+      // said again, as the screen asks
+      await sound(500)
+      callbacks.partial("go ahead")
+      await quiet(650)
+      callbacks.final("go ahead")
+      try await Task.sleep(for: .milliseconds(200))
+      XCTAssertEqual(answers, ["q1 yes"])
+    }
+    // a "yes" it didn't say is the person's at once, also after a trace of its voice
+    let send = "The email to Sam is ready. Should I send it?"
+    for (body, trace, heard) in [(ready, "", "Yes."), (ready, "", "Can I go head? Yes."), (send, "email to Sam is ready", "email to Sam is ready yes go ahead")] {
+      _ = await asking(body)
+      question = "q2"; answers = []; missed = 0
+      await quiet(1000)
+      if !trace.isEmpty { callbacks.partial(trace) }
+      await stopsSpeaking()
+      await quiet(200)
+      await sound(500)
+      callbacks.partial(heard)
+      await quiet(650)
+      callbacks.final(heard)
+      try await Task.sleep(for: .milliseconds(200))
+      XCTAssertEqual(answers, ["q2 yes"], heard)
+    }
+    // and with nothing on screen to allow, it's what they said
+    question = nil
+    _ = await asking(ready)
+    await stopsSpeaking()
+    await quiet(200)
+    await sound(500)
+    callbacks.partial("go ahead")
+    await quiet(650)
+    callbacks.final("go ahead"); await settle()
+    XCTAssertEqual(sent, ["go ahead"])
+  }
+
+  func testAClickDoesNotMakeItsOwnGoAheadAYes() async throws {
+    // for a moment there's a sound: a click after it stopped, or its own last word; nobody talks
+    for (before, click, after) in [(200, 50, 200), (0, 0, 450)] {
+      _ = await asking("The email to Sam is ready. Can I go ahead?")
+      question = "q1"; answers = []; missed = 0
+      await quiet(1000)
+      if click == 0 { await sound(50) }
+      await stopsSpeaking()
+      if click > 0 { await quiet(before); await sound(click) }
+      await quiet(after)
+      callbacks.partial("go ahead")
+      // nor does someone who talks only after it was written
+      await sound(300)
+      await quiet(650)
+      callbacks.final("go ahead")
+      try await Task.sleep(for: .milliseconds(200))
+      XCTAssertEqual(answers, [])
+      XCTAssertEqual(missed, 1)
+      // the person's own, written down late
+      await sound(300)
+      await quiet(650)
+      callbacks.partial("go ahead")
+      callbacks.final("go ahead")
+      try await Task.sleep(for: .milliseconds(200))
+      XCTAssertEqual(answers, ["q1 yes"])
+    }
+  }
+
+  func testAYesOverItsLastWordWaitsForTheRestWithOpenAIListening() async throws {
+    for cancelled in [true, false] {
+      _ = await asking("The email to Sam is ready. Should I send it?", cloud: true, cancelled: cancelled)
+      question = "q1"; answers = []; passed = 0
+      await quiet(1000)
+      await sound(150)
+      await stopsSpeaking()
+      await sound(300); await quiet(650)
+      callbacks.partial("Transcribing…")
+      await quiet(150)
+      await sound(500)
+      callbacks.partial(""); callbacks.final("Yes.")
+      try await Task.sleep(for: .milliseconds(250))
+      XCTAssertEqual(answers, [], "they are still talking")
+      await sound(1000); await quiet(650)
+      callbacks.partial("Transcribing…")
+      try await Task.sleep(for: .milliseconds(250))
+      XCTAssertEqual(answers, [], "and that isn't written down yet")
+      callbacks.partial(""); callbacks.final("But only to Sam, not to Priya.")
+      try await Task.sleep(for: .milliseconds(250))
+      XCTAssertEqual(answers, [])
+      XCTAssertEqual(sent, ["Yes. But only to Sam, not to Priya."])
+    }
+  }
+
+  func testANoIsNotToldItIsOnIt() async throws {
+    let s = await makeSession(filler: .milliseconds(50))
+    question = "q1"
+    callbacks.final("no")
+    try await Task.sleep(for: .milliseconds(400))
+    XCTAssertEqual(answers, ["q1 no"])
+    XCTAssertEqual(speaker.said, [])
+    question = "q2"
+    callbacks.final("yes")
+    try await Task.sleep(for: .milliseconds(400))
+    XCTAssertEqual(speaker.said, ["On it…"])
+    _ = s
+  }
+
+  func testItDoesNotSayItIsWorkingWhileItWaitsForYou() async throws {
+    let s = await makeSession(filler: .milliseconds(50))
+    await s.turn("Write to Sam")
+    question = "q1"
+    try await Task.sleep(for: .milliseconds(200))
+    XCTAssertEqual(speaker.said, [])
+  }
+
+  func testWhichQuestionAYesIsFor() throws {
+    func approval(_ more: String = "") throws -> Approval {
+      try Wire.decoder.decode(Approval.self, from: Data(#"{"id":"q1","agentId":"a1","channelId":"c1","threadId":null,"summary":"Send the email to Sam?","details":"","status":"pending","decidedBy":null,"note":"","createdAt":"2026-12-29T10:00:10.000Z","decidedAt":null\#(more)}"#.utf8))
+    }
+    let start = try XCTUnwrap(Wire.date("2026-12-29T10:00:00.000Z")), seen = start.addingTimeInterval(11)
+    var state = CallState(); state.ready = true; state.startedAt = start
+    var ask = CallAsk()
+    XCTAssertNil(ask.meant(from: seen, state))
+    ask.show(try approval(), now: seen)
+    XCTAssertNil(ask.meant(from: seen.addingTimeInterval(0.5), state), "nobody has read it yet")
+    XCTAssertEqual(ask.meant(from: seen.addingTimeInterval(1.5), state), "q1")
+    var busy = ask; busy.answering = "q0"
+    XCTAssertFalse(busy.isSpoken(state), "one at a time")
+    var muted = state; muted.muted = true
+    XCTAssertFalse(ask.isSpoken(muted))
+    var later = state; later.startedAt = start.addingTimeInterval(600)
+    XCTAssertFalse(ask.isSpoken(later), "asked before this call")
+    let second = UUID()
+    ask.show(try approval(), card: second, now: seen.addingTimeInterval(60))
+    XCTAssertEqual(ask.meant(from: seen.addingTimeInterval(1.5), state), "q1", "the same question, drawn again")
+    ask.hide(card: UUID())
+    XCTAssertTrue(ask.isSpoken(state), "the first card leaving doesn't take the second one's question away")
+    ask.passed()
+    XCTAssertFalse(ask.isSpoken(state))
+    ask.hide(card: second)
+    XCTAssertNil(ask.shown)
+    for kind in [#""device":{"node":"n"}"#, #""mods":{}"#, #""move":{}"#, #""mod":{}"#, #""taught":{"taskId":"t"}"#, #""report":{"title":"It broke"}"#, #""flow":{"flowId":"f","stepId":"s"}"#] {
+      let bigger = try approval("," + kind)
+      XCTAssertFalse(bigger.plain, kind)
+      var other = CallAsk(); other.show(bigger, now: seen)
+      XCTAssertFalse(other.isSpoken(state), kind)
+    }
+    XCTAssertTrue(try approval(#","login":null,"device":null,"taught":null"#).plain)
+  }
+
+  func testStopAndTypingDoNotWaitForTheRest() async throws {
+    let s = await pausing()
+    callbacks.final("Send it to the")
+    callbacks.final("Stop.")
+    await settle()
+    XCTAssertEqual(sent, ["Stop."])
+    callbacks.final("Send it to the")
+    await s.turn("team")
+    try await Task.sleep(for: .milliseconds(400))
+    XCTAssertEqual(sent, ["Stop.", "Send it to the team"], "one message, and nothing after it")
   }
 
   func testLostMicrophonePausedAndFailedCallsLookDifferent() {

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { CONNECTOR_HELP, connectorUnsupportedReason, harnessSupportsConnectors, isMasked, SIGN_IN_PROVIDERS, trustLabel, type Agent, type CatalogConnector, type CatalogField, type Connector, type ConnectorKind, type MarketplaceEntry, type MarketplaceInstall } from "@bubble-ai/core";
 import { api } from "../api.ts";
+import { useOwnPassword } from "../components/ConfirmPassword.tsx";
 import { AreaBox, Circle, Dlg, Label, Labeled, Prim, Seg, TextBox } from "../components/MarketParts.tsx";
 import { AgentPicker } from "../components/ShopParts.tsx";
 import { useDevices, type DeviceInfo } from "../devices.ts";
@@ -221,6 +222,7 @@ export function ConnectorForm({ entry, existing, agents, taken, onClose, onSaved
       .map((l) => l.trim())
       .filter(Boolean);
 
+  const { withPassword, prompt } = useOwnPassword("Continue");
   async function save() {
     setError(null);
     const env = Object.fromEntries(rows.filter((r) => r.key.trim() && (r.value.trim() || r.saved)).map((r) => [r.key.trim(), r.value.trim() || r.saved!]));
@@ -235,8 +237,10 @@ export function ConnectorForm({ entry, existing, agents, taken, onClose, onSaved
     if (kind === "mcp-http") Object.assign(body, { url: url.trim(), headers: hdrs });
     setBusy(true);
     try {
-      if (existing) onSaved(await api<Connector>("PATCH", `/api/connectors/${existing.id}`, body));
-      else onSaved(await api<Connector>("POST", "/api/connectors", { ...body, kind, catalogId: entry?.id ?? null }));
+      await withPassword(async (own) => {
+        const saved = existing ? await api<Connector>("PATCH", `/api/connectors/${existing.id}`, { ...body, ...own }) : await api<Connector>("POST", "/api/connectors", { ...body, kind, catalogId: entry?.id ?? null, ...own });
+        onSaved(saved);
+      });
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -244,6 +248,7 @@ export function ConnectorForm({ entry, existing, agents, taken, onClose, onSaved
     }
   }
 
+  if (prompt) return prompt;
   const setRow = (i: number, patch: Partial<Row>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const title = titleOverride ?? (existing ? `Edit ${existing.name}` : entry ? `Connect ${entry.name}` : "Add your own app");
   const saveLabel = existing ? "Save" : custom ? "Save app" : "Add";

@@ -40,9 +40,12 @@ export interface Viewer {
   teams?: string[]; // agents: names of the channels whose teams they're on
   teamRoles?: { team: string; role: string }[]; // agents: their role on each team, when they have one
   soulLocked?: boolean; // agents
+  /** the agent that made this one: it gets no further into notes than that one, unless a rule names it */
+  maker?: Viewer;
   /**
    * An agent from another workspace, let in by an owner of both (a cross-workspace grant): it reaches
-   * only this workspace's shared/ notes, at most as far as its grant says, whatever else the rules give.
+   * only this workspace's shared/ notes that aren't closed to its members, at most as far as its grant
+   * says, whatever else the rules give.
    */
   visiting?: "read" | "edit";
 }
@@ -52,6 +55,8 @@ export const VISITOR_FOLDER = "shared";
 
 /** Any visiting agent: no rule there names one, so what they may open is the same for all of them. */
 export const VISITOR: Viewer = { actor: { kind: "agent", id: "" }, visiting: "edit" };
+/** Any member: what they may open that no rule about one person decides. */
+const MEMBER: Viewer = { actor: { kind: "user", id: "" }, role: "member" };
 
 export const atLeast = (have: MemoryLevel, need: MemoryLevel) => MEMORY_LEVELS.indexOf(have) >= MEMORY_LEVELS.indexOf(need);
 
@@ -206,10 +211,18 @@ export function accessChecker(v: Viewer, rules: AccessRule[]): (path: string) =>
     .filter((r) => r.spec > 0)
     .sort((a, b) => depth(b.key) - depth(a.key) || b.spec - a.spec || Number(!!a.rule.builtin) - Number(!!b.rule.builtin) || MEMORY_LEVELS.indexOf(b.rule.level) - MEMORY_LEVELS.indexOf(a.rule.level));
   const soul = v.actor.kind === "agent" && v.soulLocked ? pathKey(soulPath(v.actor.id)) : null;
+  // the one that made it, as far as that one gets, and every maker above it by its own rules alone
+  const maker = v.maker && accessChecker(v.maker, rules);
+  const above: ((path: string) => Decision)[] = [];
+  for (let m = v.maker; m; m = m.maker) above.push(accessChecker({ ...m, maker: undefined }, rules));
+  const member = v.visiting ? accessChecker(MEMBER, rules) : null;
   return (path) => {
     const p = pathKey(path);
     // a visitor: shared/ only, never more than its grant
     if (v.visiting && !covers(VISITOR_FOLDER, p)) return { level: "none", rule: null };
+    // and nothing that's closed to members, which may still be open to this workspace's own agents
+    const closed = member?.(p);
+    if (closed?.level === "none") return closed;
     const least = privatePart(p); // as in reaches()
     const hit = mine.find((r) => r.key.length >= least && (r.key === "" || p === r.key || p.startsWith(r.key + "/")));
     if (!hit) return { level: "none", rule: null };
@@ -219,6 +232,21 @@ export function accessChecker(v: Viewer, rules: AccessRule[]): (path: string) =>
     if (v.actor.kind === "agent" && level === "manage") level = "edit";
     if (v.role === "guest" && atLeast(level, "edit")) level = "read";
     if (soul && p === soul && atLeast(level, "edit")) level = "read";
+    // What a rule for all agents opens to it goes no further than its maker. Where a person named one of its
+    // makers, that holds for it too, and so does a role a maker has unless it has one of its own: the nearest
+    // of each. A rule naming the agent itself stands, and so do its own teams' folders.
+    const kind = hit.rule.subject.kind;
+    const cap = (d: Decision) => void (atLeast(level, d.level) && (level = d.level));
+    if (kind === "all_agents" && maker) cap(maker(path));
+    let role = kind === "role";
+    if (kind !== "agent")
+      for (const check of above) {
+        const d = check(path);
+        const by = d.rule?.subject.kind;
+        if (by === "agent" || (by === "role" && !role)) cap(d);
+        if (by === "agent") break;
+        role ||= by === "role";
+      }
     return { level, rule: hit.rule };
   };
 }

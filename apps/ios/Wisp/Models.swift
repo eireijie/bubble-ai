@@ -140,6 +140,8 @@ struct Agent: Codable, Identifiable, Hashable {
     var soulLocked: Bool?
     /** its harness may load the device owner's own plugins and helpers (off unless set; only that owner turns it on) */
     var ownPlugins: Bool?
+    /** it may split its work between helpers (its harness's sub-agents) */
+    var subAgents: Bool?
     /** its people's own computers it may use, by device id: "ask" first or "tell" after; left out it can't */
     var useDevices: [String: String]?
     var anyoneCanAsk: Bool?
@@ -335,6 +337,10 @@ enum MessagePart: Codable, Hashable {
   case appleRead(app: String, text: String)
   /** apps the agent suggests connecting, each with a one-tap Connect (round 7's connect_suggest; Composio always first) */
   case connect([ConnectSuggestion])
+  /** what a person pointed at with the message (Point and Chat); its pictures are file parts of their own */
+  case screen([ScreenPick])
+  /** a person asked an agent to write up a task they showed it ("plan"), or to try it ("try") */
+  case taught(taskId: String, name: String, what: String, tryId: String? = nil)
   case other(String)
 
   /** what an agent saved about someone during a reply (the "Remembered" chip): the kind of note, its words, and the note it went to */
@@ -344,7 +350,7 @@ enum MessagePart: Codable, Hashable {
     var path: String?
   }
 
-  private enum K: String, CodingKey { case runId, retry, fix, reason, why, harness, nodeId, type, name, fileId, text, computerId, request, approvalId, changeId, taskId, routineId, discussionId, usage, input, output, replies, did, saved, next, action, skillId, slug, app, apps }
+  private enum K: String, CodingKey { case runId, retry, fix, reason, why, harness, nodeId, type, name, fileId, text, computerId, request, approvalId, changeId, taskId, routineId, discussionId, usage, input, output, replies, did, saved, next, action, skillId, slug, app, apps, picks, what, tryId }
 
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: K.self)
@@ -389,6 +395,13 @@ enum MessagePart: Codable, Hashable {
     case "connect":
       let apps = ((try? c.decode([LossyItem<ConnectSuggestion>].self, forKey: .apps)) ?? []).compactMap(\.value)
       self = apps.isEmpty ? .other(type) : .connect(apps)
+    case "taught":
+      let id = (try? c.decode(String.self, forKey: .taskId)) ?? ""
+      guard !id.isEmpty else { self = .other(type); return }
+      self = .taught(taskId: id, name: (try? c.decode(String.self, forKey: .name)) ?? "", what: (try? c.decode(String.self, forKey: .what)) ?? "plan", tryId: try? c.decode(String.self, forKey: .tryId))
+    case "screen":
+      let picks = ((try? c.decode([LossyItem<ScreenPick>].self, forKey: .picks)) ?? []).compactMap(\.value)
+      self = picks.isEmpty ? .other(type) : .screen(picks)
     default: self = .other(type)
     }
   }
@@ -433,6 +446,8 @@ struct RunFailure: Hashable {
     if fix == "device" { return .device }
     return retry ? .retry : .none
   }
+  /** Worth telling Bubble AI's developer about? Not a sign-in, a missing app, a device that's off or a plan's limit. */
+  var reportable: Bool { fix == nil && (reason == nil || reason == "error") }
   /** The short reason on the line. */
   var line: String { let t = why?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""; return t.isEmpty ? "Couldn't finish." : t }
 }
@@ -495,6 +510,14 @@ struct Message: Codable, Identifiable, Hashable {
 
   var date: Date { Wire.date(createdAt) ?? .distantPast }
   var files: [(id: String, name: String)] { parts.compactMap { if case .file(let id, let name) = $0 { (id, name) } else { nil } } }
+  /** what was pointed at with it */
+  var pointed: [ScreenPick] { parts.compactMap { if case .screen(let picks) = $0 { picks } else { nil } }.flatMap { $0 } }
+  /** a message with no words, in a few, as the server says it: "Pointed at Export CSV and 1 more"; "" when nothing was */
+  var pointedText: String {
+    let picks = pointed
+    guard let first = picks.first else { return "" }
+    return "Pointed at \(first.name)\(picks.count > 1 ? " and \(picks.count - 1) more" : "")"
+  }
 }
 
 /** How full an agent's conversation is (ContextUsage in packages/core/src/types.ts). */
@@ -530,7 +553,12 @@ struct MessagePage: Codable {
 }
 
 struct Computer: Codable, Identifiable, Hashable {
-  struct Controller: Codable, Hashable { var id: String; var since: String }
+  /**
+   * `screen`: the agent whose own screen they have, on a computer with one for each; nil: the whole computer, or with
+   * `signin` only the shared screen, to sign an app in, which stops no agent that has a screen of its own.
+   */
+  struct Controller: Codable, Hashable { var id: String; var since: String; var screen: String? = nil; var signin: Bool? = nil }
+  struct Config: Codable, Hashable { var shared: Bool? = nil }
   struct Help: Codable, Hashable { var agentId: String; var request: String; var channelId: String; var threadId: String?; var at: String? }
 
   var id: String
@@ -553,6 +581,11 @@ struct Computer: Codable, Identifiable, Hashable {
   /** what an agent did on it last */
   var activity: Activity?
   struct Activity: Codable, Hashable { var agentId: String; var text: String; var at: String }
+  /** where each agent has a screen of its own (the shared computer): the ones whose screen is up. nil: one screen for all */
+  var screens: [String]? = nil
+  /** its device is on its way back */
+  var arriving: Bool? = nil
+  var config: Config? = nil
 
   /** The word for this screen's code. */
   var codeLabel: String { code == "pin" ? "PIN" : "password" }
@@ -602,6 +635,20 @@ struct Approval: Codable, Identifiable, Hashable {
   }
   /** set when an agent asks to send a text or change an event or reminder (Apple) */
   var apple: AppleRequest? = nil
+  /** set when an agent asks for full access to the computer it runs on: no is said here, yes only at that computer */
+  var fullAccess: FullAccess? = nil
+  struct FullAccess: Codable, Hashable {
+    var nodeId: String
+    var deviceName: String
+    var ownerId: String
+    /** nobody sits at it (a cloud server): the owner's yes counts from here too */
+    var anywhere: Bool?
+    /** once there was a yes: "job" (what it asked it for) or "off" (until it's turned off) */
+    var until: String?
+  }
+  /** set when it asks to use an app on a computer, to change the workspace's features, to move the chat, to add a mod it wrote, to run a taught task by itself, or to report a problem to Bubble AI's developer */
+  var device: Present? = nil, mods: Present? = nil, move: Present? = nil, mod: Present? = nil, taught: Present? = nil, report: Present? = nil
+  struct Present: Codable, Hashable {}
 }
 
 struct Frame { var image: Data; var width: Int; var height: Int }

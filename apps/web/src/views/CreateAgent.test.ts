@@ -4,7 +4,10 @@ import { api, uploadFile } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
 import { resolveComputer } from "../agentComputer.ts";
 import { Composer } from "./ChannelView.tsx";
-import { AgentDetail, ThinksWith, mergeSavedFields, type NodeInfo } from "./AgentSettings.tsx";
+import { AgentDetail, mergeSavedFields, type NodeInfo } from "./AgentSettings.tsx";
+import { SetupTab } from "./AgentSetup.tsx";
+import { EffortList, ModelChip, ModelList, ModelRows } from "../components/ModelMenu.tsx";
+import { modelValue } from "../agentPages.ts";
 import { AGENT_NAMES, CreateAgent, ImportAgent, autoHandle, nameProblem, runsOnLine, sampleGreeting, suggestName } from "./CreateAgent.tsx";
 import { openDm } from "../openDm.ts";
 import { setChannelPrefs } from "../components/Channels.tsx";
@@ -69,6 +72,7 @@ vi.mock("../api.ts", () => ({ api: vi.fn(), uploadFile: vi.fn(), getToken: () =>
 vi.mock("../openDm.ts", async (original) => ({ ...(await original<typeof import("../openDm.ts")>()), openDm: vi.fn(async () => {}) }));
 vi.mock("../theme.ts", () => ({ motionReduced: () => false, useMotionReduced: () => false }));
 vi.mock("../markdown.ts", () => ({ renderMarkdown: (s: string) => s }));
+vi.mock("../voice/live.ts", () => ({ useLive: Object.assign((select: (s: any) => any) => select({ call: null, record: null }), { setState: vi.fn() }) }));
 const novnc = vi.hoisted(() => ({ construct: vi.fn() }));
 vi.mock("@novnc/novnc", () => ({ default: class { constructor(...args: any[]) { novnc.construct(...args); } } }));
 
@@ -254,28 +258,26 @@ describe("settings regressions", () => {
 
   it("W10: retains a failed background scope draft and clears it after success", async () => {
     vi.mocked(api).mockImplementation(async (method, path) => {
-      if (method === "GET" && path.endsWith("/background")) return { background: { enabled: true, focus: "saved", everyMinutes: 60 }, followups: [], sources: [], usage: {} };
+      if (method === "GET" && path.endsWith("/background")) return { background: { enabled: true, focus: "saved", everyMinutes: 60 }, followups: [], sources: [], usage: { checksToday: 0, todayTokens: null, weekTokens: null } };
       return { agents: [], models: [] };
     });
     const m = mount(() => BackgroundPanel({ agent, active: true }));
     await tick();
-    const choice = () => find(m.render(), (el) => el.type.name === "Choice" && el.props.label === "saved")!;
-    const close = vi.fn();
-    let popup = choice().props.children(close);
-    named(popup, "Textarea").props.onChange({ target: { value: "local scope" } });
+    const words = () => field(m.render(), "What it looks at");
+    const button = (text: string) => find(m.render(), (el) => el.type.name === "PillButton" && el.props.children === text);
+    expect(words().props.value).toBe("saved");
+    // nothing to save yet: no Save button
+    expect(button("Save")).toBeUndefined();
+    words().props.onChange({ target: { value: "local scope" } });
     vi.mocked(api).mockRejectedValueOnce(new Error("scope failed"));
-    popup = choice().props.children(close);
-    named(popup, "Button").props.onClick();
+    button("Save")!.props.onClick();
     await tick();
-    popup = choice().props.children(close);
-    expect(named(popup, "Textarea").props.value).toBe("local scope");
-    expect(close).not.toHaveBeenCalled();
-    expect(find(m.tree, (el) => el.props.children === "scope failed")).toBeDefined();
-    named(popup, "Button").props.onClick();
+    expect(words().props.value).toBe("local scope");
+    expect(find(m.render(), (el) => el.props.text === "scope failed")).toBeDefined();
+    button("Save")!.props.onClick();
     await tick();
-    popup = choice().props.children(close);
-    expect(named(popup, "Textarea").props.value).toBe("saved");
-    expect(close).toHaveBeenCalledOnce();
+    expect(words().props.value).toBe("saved");
+    expect(button("Save")).toBeUndefined();
   });
 
   it("W13: rolls back channel preferences and unread state and reports the failure", async () => {
@@ -800,31 +802,189 @@ describe("New agent from the + menu (compact)", () => {
   });
 });
 
-describe("Model row with the device offline", () => {
+const says = (tree: any): string => (Array.isArray(tree) ? tree.map(says).join("") : isValidElement(tree) ? says((tree as El).props.children) : tree === null || tree === undefined || typeof tree === "boolean" ? "" : String(tree));
+
+/** The model's rows on the profile's Setup tab, "Effort|High". */
+const labels = (tree: any): string[] => all(tree, (el) => el.type.name === "Opens" || el.type.name === "KitRow").map((el) => [el.props.label, el.props.value].filter(Boolean).join("|"));
+/** What a menu offers to pick. */
+const items = (tree: any): string[] => all(tree, (el) => el.type.name === "Item").map((el) => el.props.name);
+const all = (tree: any, test: (el: El) => boolean): El[] => (Array.isArray(tree) ? tree.flatMap((x) => all(x, test)) : isValidElement(tree) ? [...(test(tree as El) ? [tree as El] : []), ...all((tree as El).props.children, test)] : []);
+
+describe("Its models with the device offline", () => {
   const saved = { ...agent, model: "claude-sonnet-5-5" } as Agent;
   const open = async () => {
     vi.mocked(api).mockImplementation(async (_method, path) => (path === "/api/agents/a/models" ? { device: { name: "Mac", online: false }, catalog: null } : []));
-    const m = mount(() => ThinksWith({ agent: saved, nodes: [device("node")] }));
+    const m = mount(() => SetupTab({ agent: saved, nodes: [device("node")] }));
     await tick();
     m.render();
     return m;
   };
 
-  it("reads the saved model as itself and keeps Advanced closed", async () => {
+  it("shows the saved model as itself, and says why there are no others", async () => {
     const m = await open();
-    const model = field(m.tree, "Model");
-    expect(model.props.value).toBe("claude-sonnet-5-5");
-    const options = (model.props.children as any[]).flat().filter(isValidElement).map((o: any) => [o.props.value, o.props.children]);
-    expect(options).toContainEqual(["claude-sonnet-5-5", "Sonnet 5.5"]);
-    expect(named(m.tree, "AdvancedRows").props.start).toBe(false);
+    const rows = named(m.tree, "ModelRows");
+    expect(modelValue(rows.props.agent, rows.props.info)).toBe("Sonnet 5.5");
+    expect(says(m.tree)).toContain("Mac is offline, so its other models can't be shown.");
+    // nothing is offered that its app hasn't said it has
+    const shown = mount(() => rows.type(rows.props));
+    expect(labels(shown.tree)).toEqual(["Model|Sonnet 5.5"]);
   });
 
-  it("opens the custom editing only when Other model… is picked", async () => {
+  it("asks for an exact name only when you want to type one", async () => {
     const m = await open();
-    field(m.tree, "Model").props.onChange({ target: { value: "__custom" } });
+    const onType = vi.fn();
+    const r = mount(() => ModelList({ thinking: named(m.tree, "ModelRows").props, onDone: vi.fn(), onType }));
+    expect(items(r.tree)).toEqual(["Automatic", "Sonnet 5.5"]);
+    find(r.tree, (el) => el.type === "button" && says(el).includes("Type a model's name"))!.props.onClick();
+    expect(onType).toHaveBeenCalledOnce();
+  });
+});
+
+describe("The model in the message box", () => {
+  const catalog = { harness: "claude-code", version: "2", efforts: ["low", "medium", "high", "xhigh", "max"], models: [{ id: "opus", label: "Opus 5.6", fast: { description: "Faster output, higher usage" } }, { id: "claude-opus-4-6", label: "Opus 4.6", efforts: ["low", "medium", "high", "max"] }, { id: "haiku", label: "Haiku 5.5", efforts: [] }] };
+  const scout = { ...agent, model: "opus", settings: { effort: "xhigh" } } as Agent;
+  const chip = async (a: Agent = scout) => {
+    vi.mocked(api).mockImplementation(async (method, path) => (method === "GET" && String(path).endsWith("/models") ? { device: { id: "node", name: "Mac", online: true }, catalog, models: null } : []));
+    const outer = mount(() => ModelChip({ agent: a }));
+    const inner = named(outer.tree, "Chip");
+    if (!inner) return null;
+    const m = mount(() => inner.type(inner.props));
+    await tick();
     m.render();
-    expect(field(m.tree, "Model").props.value).toBe("__custom");
-    expect(named(m.tree, "AdvancedRows").props.start).toBe(true);
+    return m;
+  };
+  const patches = () => vi.mocked(api).mock.calls.filter(([method]) => method === "PATCH").map((c) => c[2]);
+
+  it("says the model and its effort, and opens the card", async () => {
+    const m = (await chip())!;
+    const button = find(m.tree, (el) => el.type === "button")!;
+    expect(button.props).toMatchObject({ "aria-label": "Model, Opus 5.6, Extra High effort", "aria-haspopup": "dialog", "aria-expanded": false });
+    expect(named(m.tree, "ModelPop")).toBeUndefined();
+    button.props.onClick();
+    m.render();
+    expect(named(m.tree, "ModelPop")).toBeDefined();
+  });
+
+  it("isn't there for a guest, for an agent that joins from outside, or on someone else's device", async () => {
+    useStore.setState({ me: { role: "guest", user: { id: "u" } } } as never);
+    expect(await chip()).toBeNull();
+    useStore.setState({ me: { role: "owner", user: { id: "u" } } } as never);
+    expect(await chip({ ...scout, harness: "grok" } as Agent)).toBeNull();
+    expect(await chip()).not.toBeNull();
+  });
+
+  const card = async (a: Agent) => {
+    const { ModelCard } = await import("../components/ModelMenu.tsx");
+    const save = vi.fn(async () => true);
+    return { save, m: mount(() => ModelCard({ agent: a, info: { device: null, computer: null, catalog, connection: null, models: null }, loaded: true, save, onList: vi.fn() })) };
+  };
+
+  it("saves the effort once the slider rests, not at every level it passes", async () => {
+    vi.useFakeTimers();
+    const { m, save } = await card(scout);
+    const slide = (level: string) => (named(m.tree, "EffortSlider").props.onChange(level), m.render());
+    slide("high");
+    slide("medium");
+    expect(named(m.tree, "EffortSlider").props.value).toBe("medium");
+    expect(save).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(save.mock.calls).toEqual([[{ settings: { effort: "medium" } }]]);
+    // closing it before the slider rested saves too
+    slide("max");
+    m.dispose();
+    expect(save).toHaveBeenLastCalledWith({ settings: { effort: "max" } });
+    vi.useRealTimers();
+  });
+
+  it("goes back to automatic in one press, and offers fast mode only where the model has it", async () => {
+    const { m, save } = await card(scout);
+    field(m.tree, "Fast mode").props.onClick();
+    expect(save).toHaveBeenLastCalledWith({ settings: { fast: true } });
+    field(m.tree, "Back to automatic").props.onClick();
+    expect(save).toHaveBeenLastCalledWith({ model: null, settings: { effort: null, fast: false } });
+    const plain = await card({ ...scout, model: "claude-opus-4-6", settings: {} } as Agent);
+    expect(field(plain.m.tree, "Fast mode")).toBeUndefined();
+    // Claude Code doesn't say which level it uses by itself, so none is claimed
+    expect(named(plain.m.tree, "EffortSlider").props).toMatchObject({ value: null, levels: ["low", "medium", "high", "max"] });
+    // a model with no levels has no slider
+    expect(named((await card({ ...scout, model: "haiku" } as Agent)).m.tree, "EffortSlider")).toBeUndefined();
+  });
+
+  it("drops an effort the new model doesn't have", async () => {
+    const save = vi.fn(async () => true);
+    const m = mount(() => ModelList({ thinking: { agent: scout, info: { device: null, computer: null, catalog, connection: null, models: null }, loaded: true, save }, onDone: vi.fn(), onType: vi.fn() }));
+    const pick = (name: string) => find(m.tree, (el) => el.type.name === "Item" && el.props.name === name)!.props.onPick();
+    pick("Opus 4.6");
+    expect(save).toHaveBeenLastCalledWith({ model: "claude-opus-4-6", settings: { effort: null } });
+    pick("Automatic");
+    expect(save).toHaveBeenLastCalledWith({ model: null });
+    // the one in use isn't saved again
+    save.mockClear();
+    pick("Opus 5.6");
+    expect(save).not.toHaveBeenCalled();
+    expect(patches()).toEqual([]);
+  });
+
+  // a real Hermes list, shortened
+  const hermes = {
+    harness: "hermes", version: "2026.9.24", efforts: ["none", "low", "high", "ultra"], defaultModel: "openai-codex:gpt-6-luna",
+    models: [
+      { id: "moa:default", label: "Mixture of Agents · default" },
+      ...["opus-5-6", "opus-5-5", "sonnet-5-6", "haiku-5-5", "opus-4-5-20251101"].map((m) => ({ id: `anthropic:claude-${m}`, label: `Anthropic · claude-${m}` })),
+      ...["6.3-astra", "6.3-astra-900k", "6-sol", "6-luna", "5.6-luna"].map((m) => ({ id: `openai-codex:gpt-${m}`, label: `ChatGPT or Codex Subscription · gpt-${m}` })),
+    ],
+  };
+  const harry = { ...agent, harness: "hermes", model: "anthropic:claude-opus-5-5", settings: { effort: "high" } } as Agent;
+  const thinking = (a: Agent, save = vi.fn(async () => true)) => ({ agent: a, info: { device: null, computer: null, catalog: hermes, connection: null, models: null }, loaded: true, save });
+
+  it("opens on the newest models under whose they are, by their short names, and has the rest one press away", () => {
+    const m = mount(() => ModelList({ thinking: thinking(harry), onDone: vi.fn(), onType: vi.fn() }));
+    const heads = () => all(m.tree, (el) => el.props.role === "group").map((el) => el.props["aria-label"]);
+    // the one in use shows too, though a newer one is out
+    expect(items(m.tree)).toEqual(["Automatic", "Opus 5.6", "Opus 5.5", "Sonnet 5.6", "Haiku 5.5", "GPT-6.3 Astra", "GPT-6 Sol", "GPT-6 Luna"]);
+    expect(heads()).toEqual(["Claude", "ChatGPT"]);
+    expect(find(m.tree, (el) => el.type.name === "Item")!.props.sub).toBe("GPT-6 Luna for now");
+    find(m.tree, (el) => el.type === "button" && says(el) === "All 11 models")!.props.onClick();
+    m.render();
+    expect(items(m.tree)).toEqual(["Automatic", "Opus 5.6", "Opus 5.5", "Opus 4.5", "Sonnet 5.6", "Haiku 5.5", "GPT-6.3 Astra", "GPT-6.3 Astra 900K", "GPT-6 Sol", "GPT-6 Luna", "GPT-5.6 Luna", "Mixture of Agents"]);
+    expect(heads()).toEqual(["Claude", "ChatGPT", "Other"]);
+  });
+
+  it("is plain rows on the profile, with no slider, and fast mode only where the model has it", () => {
+    const rows = (props: any) => mount(() => ModelRows(props));
+    const m = rows(thinking(harry));
+    expect(labels(m.tree)).toEqual(["Model|Opus 5.5", "Effort|High"]);
+    expect(named(m.tree, "EffortSlider")).toBeUndefined();
+    // what Automatic comes to is said, when the app says it
+    expect(labels(rows(thinking({ ...harry, model: null, settings: {} } as Agent)).tree)).toEqual(["Model|Automatic · GPT-6 Luna", "Effort|Automatic"]);
+    expect(labels(rows({ ...thinking(harry), agent: scout, info: { device: null, computer: null, catalog, connection: null, models: null } }).tree)).toEqual(["Model|Opus 5.6", "Effort|Extra High", "Fast mode"]);
+  });
+
+  it("opens each row's own menu, and saves the level picked", () => {
+    const save = vi.fn(async () => true);
+    const m = mount(() => ModelRows(thinking(harry, save)));
+    const opens = (label: string) => find(m.tree, (el) => el.type.name === "Opens" && el.props.label === label)!;
+    expect(named(m.tree, "ModelPop")).toBeUndefined();
+    opens("Effort").props.onOpen();
+    m.render();
+    expect(named(m.tree, "ModelPop").props.start).toBe("effort");
+    expect(opens("Effort").props.open).toBe(true);
+    named(m.tree, "ModelPop").props.onClose();
+    m.render();
+    opens("Model").props.onOpen();
+    m.render();
+    expect(named(m.tree, "ModelPop").props.start).toBe("list");
+    const done = vi.fn();
+    const levels = mount(() => EffortList({ thinking: thinking(harry, save), onDone: done }));
+    expect(items(levels.tree)).toEqual(["Automatic", "None", "Low", "High", "Ultra"]);
+    const pick = (name: string) => find(levels.tree, (el) => el.type.name === "Item" && el.props.name === name)!.props.onPick();
+    pick("High");
+    expect(save).not.toHaveBeenCalled();
+    pick("Ultra");
+    expect(save).toHaveBeenLastCalledWith({ settings: { effort: "ultra" } });
+    pick("Automatic");
+    expect(save).toHaveBeenLastCalledWith({ settings: { effort: null } });
+    expect(done).toHaveBeenCalledTimes(3);
   });
 });
 

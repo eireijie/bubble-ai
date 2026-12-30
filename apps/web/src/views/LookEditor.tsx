@@ -1,15 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronDown, Loader2, RotateCcw, Shuffle } from "lucide-react";
-import type { Agent } from "@bubble-ai/core";
-import { BUBBLE_COLORS, BUBBLE_SHAPES, cleanLook, GHOST_EYES, GHOST_MOTIONS, defaultAppearance, shuffleBubbleLook, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
-import { api } from "../api.ts";
-import { mergeLook } from "../components/lookPhoto.tsx";
-import { useStore } from "../store.ts";
+import { BUBBLE_COLORS, BUBBLE_SHAPES, cleanLook, GHOST_EYES, GHOST_MOTIONS, shuffleBubbleLook, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { BUBBLE_DEFS, bubbleColor, bubbleParts, bubbleShape } from "../components/Bubble.tsx";
 import { BubbleField } from "../components/BubbleField.tsx";
 import { Ghost } from "../components/Ghost.tsx";
 import { Button, cx } from "../components/ui.tsx";
-import { SaveBar } from "./SettingsParts.tsx";
 import { looksFromWords } from "./lookWords.ts";
 import "./look-rows.css";
 
@@ -36,12 +31,12 @@ export function withParts(look: GhostAppearance, seed = ""): GhostAppearance {
 }
 
 /** The moods you can preview a look in. */
-type PreviewMood = "awake" | "working" | "waiting" | "asleep";
+type PreviewMood = "awake" | "working" | "waiting" | "away";
 const MOODS: [PreviewMood, string][] = [
   ["awake", "Idle"],
   ["working", "Working"],
   ["waiting", "Needs you"],
-  ["asleep", "Offline"],
+  ["away", "Can't be reached"],
 ];
 
 const lower = (c: string | undefined) => c?.toLowerCase();
@@ -104,7 +99,7 @@ export function DescribeLook({ look, onPick, hint = true, size = 52 }: { look: G
           maxLength={120}
           className="h-10 min-w-0 flex-1 rounded-[12px] bg-hover px-3 text-[15px] text-ink outline-none placeholder:text-muted focus-visible:ring-2 focus-visible:ring-ring/40 max-sm:h-11"
         />
-        <button type="button" onClick={show} disabled={!words.trim()} className="r11-done h-10! disabled:opacity-40 max-sm:h-11!">
+        <button type="button" onClick={show} disabled={!words.trim()} className="kit-pill is-main h-10! max-sm:h-11!">
           Show
         </button>
       </div>
@@ -307,44 +302,6 @@ export function LookEditorScreen({ initial, name, onSave, onBack, saving = false
         <h2 className="text-[13px] font-medium text-muted">Or describe it</h2>
         <DescribeLook look={look} onPick={(o) => setLook(withParts(o, who))} />
       </section>
-    </div>
-  );
-}
-
-/** The look in the agent's profile (its avatar's pencil): the editor, saved with the save bar. Its voice is the profile's Voice tab. */
-export function LookPanel({ agent, onDirty, active }: { agent: Agent; onDirty: (d: boolean) => void; active: boolean }) {
-  const refreshAgents = useStore((s) => s.refreshAgents);
-  const fallback = useMemo(() => withParts(defaultAppearance(agent.handle), agent.handle), [agent.handle]);
-  const saved = useMemo(() => (agent.settings.appearance ? withParts(agent.settings.appearance, agent.handle) : fallback), [agent.settings.appearance, agent.handle, fallback]);
-  const [look, setLook] = useState<GhostAppearance>(saved);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const dirty = JSON.stringify(look) !== JSON.stringify(saved);
-  useEffect(() => {
-    onDirty(dirty);
-  }, [dirty, onDirty]);
-
-  const save = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      // laid over what's saved, so a photo (iPhone, or Bubble look) and newer fields aren't lost
-      await api("PATCH", `/api/agents/${agent.id}`, { settings: { appearance: mergeLook(agent.settings.appearance, look) } });
-      await refreshAgents();
-    } catch (e) {
-      setError((e as Error).message);
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div className="flex flex-col items-center">
-      {/* drawing the bubble means using it: a photo face gives way, as on the iPhone */}
-      <LookEditor value={look} onChange={(l) => setLook({ ...l, photo: undefined })} name={agent.name} onReset={() => setLook({ ...fallback, photo: undefined })} />
-      {error && <p className="mt-3 text-sm text-bad">{error}</p>}
-      <SaveBar dirty={dirty} saving={saving} onSave={save} onDiscard={() => setLook(saved)} active={active} />
     </div>
   );
 }

@@ -220,8 +220,8 @@ afterAll(async () => {
 describe("computers", () => {
   it("knows what each device offers and which agents already live there", async () => {
     const node = await waitFor(async () => (await owner.request<any[]>("GET", "/api/nodes")).find((n) => n.capabilities && n.discovered.length));
-    // a device's own screen is off until someone at the device turns it on
-    expect(node.capabilities).toMatchObject({ screen: { ok: false, off: true }, vm: { ok: true } });
+    // nobody's own screen is offered
+    expect(node.capabilities).toMatchObject({ screen: { ok: false }, vm: { ok: true } });
     expect(node.discovered.map((d: any) => d.key).sort()).toEqual(["claude-code:reviewer", "hermes:default"]);
     // contents stay on the device until someone imports one
     expect(node.discovered[0].soul).toBeUndefined();
@@ -311,10 +311,31 @@ describe("computers", () => {
     await owner.request("POST", `/api/computers/${vm.id}/control`, { take: true });
     expect((await owner.request("GET", `/api/computers/${vm.id}`)).controller).toMatchObject({ kind: "user" });
 
-    // half a minute without touching it, and the agent that needs it gets it back
+    // half a minute isn't long enough; the time in Settings (10 minutes) is, and the agent gets it back
     (hub.computers as any).control.get(vm.id).touched -= 31_000;
+    await expect(agentApi.computer({ action: "click", x: 1, y: 1 })).rejects.toThrow(/is using/);
+    (hub.computers as any).control.get(vm.id).touched -= 10 * 60_000;
     await agentApi.computer({ action: "click", x: 1, y: 1 });
     expect((await owner.request("GET", `/api/computers/${vm.id}`)).controller).toBeNull();
+  });
+
+  it("wakes an agent it refused, in the same chat, once you hand the computer back", async () => {
+    const vm = (await owner.request<any[]>("GET", "/api/computers")).find((c) => c.kind === "vm");
+    const dm = await owner.request("POST", `/api/dm/${agentId}`);
+    await owner.request("POST", `/api/computers/${vm.id}/control`, { take: true });
+    let refused = "";
+    duringRun = async () => {
+      duringRun = null;
+      refused = await agentApi.computer({ action: "click", x: 1, y: 1 }).then(() => "", (e) => (e as Error).message);
+      return "I'm waiting for the computer.";
+    };
+    await owner.send(dm.id, "click the button");
+    await waitFor(async () => (await owner.messages(dm.id)).messages.find((m) => m.body === "I'm waiting for the computer."));
+    expect(refused).toMatch(/You'll hear when it's free/);
+    const before = calls.length;
+    await owner.request("POST", `/api/computers/${vm.id}/control`, { take: false });
+    await waitFor(() => calls.length > before || undefined);
+    expect(calls.at(-1)!.prompt).toContain(`Me handed ${vm.name} back. You were refused`);
   });
 
   it("serves the screen as an image", async () => {
@@ -363,9 +384,11 @@ describe("computers", () => {
     const got: Buffer[] = [];
     ws.on("message", (d) => got.push(Buffer.from(d as Buffer)));
     await new Promise((r) => ws.once("open", r));
-    ws.send(Buffer.from("ping"));
-    await waitFor(() => Buffer.concat(got).toString().includes("ping"));
-    expect(Buffer.concat(got).toString()).toBe("RFB 003.008\nping");
+    // the hub checks what a viewer sends, so it's RFB: the handshake, then a picture request (the fake echoes)
+    const hello = Buffer.concat([Buffer.from("RFB 003.008\n"), Buffer.from([1, 1]), Buffer.from([3, 0, 0, 0, 0, 0, 5, 0, 3, 32])]);
+    ws.send(hello);
+    await waitFor(() => Buffer.concat(got).length >= 12 + hello.length);
+    expect(Buffer.concat(got)).toEqual(Buffer.concat([Buffer.from("RFB 003.008\n"), hello]));
     ws.close();
     // the ticket was single-use
     const again = new WebSocket(url.replace("http", "ws") + view.url);
@@ -420,7 +443,10 @@ describe("computers", () => {
   it("never advertises native screen control after a legacy screen-on setting", async () => {
     await fs.writeFile(path.join(nodeDir, "node.json"), JSON.stringify({ shareScreen: true }));
     await waitFor(async () => !(await owner.request<any[]>("GET", "/api/nodes"))[0].paused);
-    expect((await owner.request<any[]>("GET", "/api/nodes"))[0].capabilities.screen).toMatchObject({ ok: false, off: true });
+    const node = (await owner.request<any[]>("GET", "/api/nodes"))[0];
+    expect(node.capabilities.screen).toMatchObject({ ok: false });
+    // what the device itself said
+    expect(hub.store.nodeCapabilities(node.id)!.screen).toMatchObject({ ok: false, off: true });
   });
 });
 
@@ -762,11 +788,16 @@ describe("the Vault", () => {
 });
 
 describe("RustDesk", () => {
-  it("ignores legacy automatic RustDesk enrollment", async () => {
- await fs.writeFile(path.join(nodeDir,"node.json"),JSON.stringify({shareScreen:true,rustdesk:{id:"482117903"}}));
- await new Promise(r=>setTimeout(r,1200));
- expect((await owner.request<any[]>("GET","/api/nodes"))[0].capabilities?.rustdesk).toBeUndefined();
-});
+  it("shows the ID set up at the device to its owner only, until it's turned off there", async () => {
+    const mine = async (who = owner) => (await who.request<any[]>("GET", "/api/nodes"))[0].capabilities;
+    await fs.writeFile(path.join(nodeDir, "node.json"), JSON.stringify({ shareScreen: true, rustdesk: { id: "482117903" } }));
+    await waitFor(async () => (await mine())?.rustdesk?.id === "482117903");
+    const theirs = await mine(member);
+    expect(theirs).toBeTruthy();
+    expect(theirs.rustdesk).toBeUndefined();
+    await fs.writeFile(path.join(nodeDir, "node.json"), JSON.stringify({ shareScreen: true }));
+    await waitFor(async () => !(await mine())?.rustdesk);
+  });
 
   it("keeps the app its owner already uses to themselves, and checks what they enter", async () => {
     await expect(owner.request("PATCH", `/api/nodes/${nodeId}`, { remoteDesktop: { app: "rdp", value: "javascript:alert(1)" } })).rejects.toThrow(/computer name or address/);
@@ -776,6 +807,31 @@ describe("RustDesk", () => {
     expect((await member.request<any[]>("GET", "/api/nodes"))[0].remoteDesktop).toBeNull();
     await owner.request("PATCH", `/api/nodes/${nodeId}`, { remoteDesktop: null });
     expect((await owner.request<any[]>("GET", "/api/nodes"))[0].remoteDesktop).toBeNull();
+  });
+
+  it("saves one per app, and an app from before there could be several changes only the one it shows", async () => {
+    const node = async (who = owner) => (await who.request<any[]>("GET", "/api/nodes"))[0];
+    const save = (body: object, who = owner) => who.request("PATCH", `/api/nodes/${nodeId}`, body);
+    const rustdesk = { app: "rustdesk", value: "482117903" };
+    const anydesk = { app: "anydesk", value: "123456789" };
+    const teamviewer = { app: "teamviewer", value: "987654321" };
+    await expect(save({ remoteDesktops: [anydesk, { ...anydesk, value: "111222333" }] })).rejects.toThrow(/once/);
+    await expect(save({ remoteDesktops: [anydesk, { app: "rdp", value: "javascript:alert(1)" }] })).rejects.toThrow(/computer name or address/);
+    await expect(save({ remoteDesktops: [anydesk] }, member)).rejects.toThrow(/only the person who connected/);
+    await save({ remoteDesktops: [rustdesk, anydesk] });
+    expect(await node()).toMatchObject({ remoteDesktops: [rustdesk, anydesk], remoteDesktop: anydesk });
+    expect((await node(member)).remoteDesktops).toEqual([]);
+    await save({ remoteDesktop: teamviewer });
+    expect((await node()).remoteDesktops).toEqual([teamviewer, rustdesk]);
+    await save({ remoteDesktop: null });
+    expect((await node()).remoteDesktops).toEqual([rustdesk]);
+    await save({ remoteDesktops: [] });
+    expect(await node()).toMatchObject({ remoteDesktops: [], remoteDesktop: null });
+  });
+
+  it("still reads the one app saved before there could be several", async () => {
+    hub.store.db.prepare("UPDATE nodes SET remote_desktop_json = ? WHERE id = ?").run(JSON.stringify({ app: "vnc", value: "shop-pc.local" }), nodeId);
+    expect((await owner.request<any[]>("GET", "/api/nodes"))[0]).toMatchObject({ remoteDesktop: { app: "vnc", value: "shop-pc.local" }, remoteDesktops: [{ app: "vnc", value: "shop-pc.local" }] });
   });
 });
 
@@ -799,7 +855,7 @@ describe("routines", () => {
     expect(calls.at(-1)!.prompt).toContain("Export the CSV");
   });
 
-  it("turns what a person showed into a skill, not a routine", async () => {
+  it("turns what a person showed into a task to write up, then a skill, never a routine", async () => {
     const vm = (await owner.request<any[]>("GET", "/api/computers")).find((c) => c.kind === "vm");
     const routinesBefore = (await owner.request<any[]>("GET", "/api/routines")).length;
     const before = calls.length;
@@ -815,23 +871,29 @@ describe("routines", () => {
         { at: 5000, kind: "key", keys: "Enter" },
       ],
     });
-    expect(r).toMatchObject({ name: "File expenses", recordingPath: `agents/${agentId}/lessons/file-expenses.md`, channelId: expect.any(String), messageId: expect.any(String) });
-    // no routine: a skill has no schedule
+    expect(r).toMatchObject({ name: "File expenses", channelId: expect.any(String), messageId: expect.any(String), threadId: null, taskId: expect.any(String) });
+    // nothing is kept as a note: a recording in the memory history couldn't be taken back
+    expect(hub.vault(hub.store.agent(agentId)!.workspaceId).list((p) => p.startsWith(`agents/${agentId}/lessons/`))).toEqual([]);
     expect((await owner.request<any[]>("GET", "/api/routines")).length).toBe(routinesBefore);
-    const rec = await owner.readNote(r.recordingPath);
-    expect(rec.content).toContain('2. [0:04] typed "receipts"');
-    // what was clicked on a web page, not only where
-    expect(rec.content).toContain('1. [0:01] clicked at (40, 80) on the button "New expense" (#new) at https://expenses.example.com/');
-    expect(rec.content).toContain("Receipts are in the shared inbox.");
+    const task = await owner.request("GET", `/api/taught/${r.taskId}`);
+    expect(task).toMatchObject({ status: "draft", recording: { name: "File expenses", on: { kind: "computer", computerId: vm.id } } });
+    // what was clicked on a web page, not only where, and what was said as a note at the end
+    expect(task.recording.steps).toMatchObject([
+      { kind: "click", on: { role: "button", name: "New expense", selector: "#new", url: "https://expenses.example.com/" } },
+      { kind: "fill", text: "receipts" },
+      { kind: "key", keys: "Enter" },
+      { kind: "note", text: "Receipts are in the shared inbox." },
+    ]);
     await waitFor(() => calls.length > before);
     const prompt = calls.at(-1)!.prompt;
-    expect(prompt).toContain("## Learning a skill: File expenses");
-    expect(prompt).toContain('skill_save (name "File expenses")');
+    expect(prompt).toContain("## Write up the task");
+    expect(prompt).toContain("taught_plan");
+    expect(prompt).toContain('clicked the button "New expense"');
     expect(prompt).toContain("Receipts are in the shared inbox.");
 
-    const { skill } = await agentApi.saveSkill({ name: "File expenses", content: "1. Open the shared inbox\n2. Search for receipts" });
-    expect(skill).toMatchObject({ source: "learned", learnedBy: agentId, slug: "file-expenses" });
-    expect((await owner.request<any[]>("GET", "/api/skills")).some((s) => s.id === skill.id)).toBe(true);
+    await owner.request("PUT", `/api/taught/${r.taskId}/plan`, { plan: { name: "File expenses", steps: [{ id: "p1", say: "Open the shared inbox" }] } });
+    const saved = await owner.request("POST", `/api/taught/${r.taskId}/save`);
+    expect((await owner.request<any[]>("GET", "/api/skills")).find((s) => s.id === saved.skillId)).toMatchObject({ source: "learned", learnedBy: agentId, slug: "file-expenses" });
   });
 
   it("won't start teaching while saving skills is off", async () => {
@@ -938,8 +1000,8 @@ describe("Orgo", () => {
     expect([...(await next(2))]).toEqual([1, 1]); // no password asked of the browser
     ws.send(Buffer.from([1]));
     expect([...(await next(3))]).toEqual([0, 0, 0, 0]);
-    ws.send(Buffer.from("ping"));
-    expect((await next(4)).toString()).toBe("ping"); // through to the screen and back
+    ws.send(Buffer.from([1, 3, 0, 0, 0, 0, 0, 5, 0, 3, 32])); // ClientInit and a picture request
+    expect([...(await next(4))]).toEqual([1, 3, 0, 0, 0, 0, 0, 5, 0, 3, 32]); // through to the screen and back
     ws.close();
 
     await owner.request("DELETE", `/api/computers/${cloud.id}`);

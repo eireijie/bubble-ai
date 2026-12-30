@@ -36,6 +36,8 @@ const page: string = "../../../web/src/voice/macWork.ts";
 const { startMacWork } = await import(page);
 const { createHands } = createRequire(import.meta.url)("../../../desktop/src/hands.cjs");
 const native = fileURLToPath(new URL("../../../desktop/native/hands", import.meta.url));
+const build: string = "../../../desktop/scripts/build-hands.mjs";
+const { sources } = await import(build);
 const want = process.argv.slice(2);
 let failed = 0;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -45,14 +47,14 @@ const until = async <T>(what: string, fn: () => T | Promise<T>, ms = 150_000): P
 };
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bubble-mac-live-"));
-const swift = (src: string, out: string) => execFileSync("xcrun", ["swiftc", "-O", "-swift-version", "5", path.join(native, src), "-o", out], { stdio: ["ignore", "ignore", "inherit"] });
+const swift = (files: string[], out: string) => execFileSync("xcrun", ["swiftc", "-O", "-swift-version", "5", ...files, "-o", out], { stdio: ["ignore", "ignore", "inherit"] });
 const contents = path.join(dir, "Orders.app/Contents");
 fs.mkdirSync(path.join(contents, "MacOS"), { recursive: true });
 const name = `Order Desk`;
 const BUNDLE = `test.bubble.orders.${process.pid}`;
 fs.writeFileSync(path.join(contents, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${BUNDLE}</string><key>CFBundleExecutable</key><string>Check</string><key>CFBundleName</key><string>${name}</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>`);
-swift("check-app.swift", path.join(contents, "MacOS/Check"));
-swift("main.swift", path.join(dir, "bubble-hands"));
+swift([path.join(native, "check-app.swift")], path.join(contents, "MacOS/Check"));
+swift(sources("hands"), path.join(dir, "bubble-hands"));
 
 const log = path.join(dir, "log.txt");
 const read = () => { try { return fs.readFileSync(log, "utf8").trim().split("\n"); } catch { return []; } };

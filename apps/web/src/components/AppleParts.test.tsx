@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import type { Approval } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { useStore } from "../store.ts";
-import { AppleApprovalCard } from "./AppleParts.tsx";
+import { AppleApprovalCard, appleIconUrl } from "./AppleParts.tsx";
 
 const state = vi.hoisted(() => ({ role: "owner" }));
 vi.mock("react", async (original) => ({ ...(await original<typeof import("react")>()), useState: vi.fn(), useEffect: vi.fn(), useLayoutEffect: vi.fn() }));
@@ -153,4 +153,19 @@ describe("Apple approval card", () => {
     expect(button(tree, "Send")).toBeUndefined();
     expect(text(tree)).toContain("Waiting for an owner to answer.");
   });
+});
+
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("keeps the line icon for a successful fallback response, and retries after Apple changes", async () => {
+  const fetchIcon = vi.fn().mockResolvedValue(new Response(new Uint8Array([1]), { headers: { "x-apple-icon-fallback": "1" } }));
+  vi.stubGlobal("fetch", fetchIcon);
+  expect(await appleIconUrl("location")).toBeNull();
+  expect(fetchIcon).toHaveBeenCalledOnce();
+  const { observeEvents } = await import("../api.ts");
+  vi.mocked(observeEvents).mock.calls[0][0]({ type: "apple_changed" } as any);
+  await Promise.resolve();
+  await appleIconUrl("location");
+  expect(fetchIcon).toHaveBeenCalledTimes(2);
 });

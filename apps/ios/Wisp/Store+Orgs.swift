@@ -103,9 +103,10 @@ extension Store {
   }
 
   /** Stops what an agent is doing now: its current run if the hub said which, else its latest running one. */
-  func stopAgent(_ agentId: String) async throws {
-    var runId = activityRun[agentId]
-    if runId == nil { runId = try await agentRuns(agentId).first { $0.status == "running" }?.id }
+  /** Stop what an agent is on: in `channel` only the work there, since it can be on something else too. */
+  func stopAgent(_ agentId: String, in channel: String? = nil, thread: String? = nil) async throws {
+    var runId = channel.map { run(of: agentId, in: $0, thread: thread)?.runId ?? work.one($0, thread: thread, agent: agentId).flatMap { $0.going ? $0.runId : nil } } ?? activityRun[agentId]
+    if runId == nil && (channel == nil || !runPlaces.contains { $0.agentId == agentId }) { runId = try await agentRuns(agentId).first { $0.status == "running" }?.id }
     guard let runId else { throw API.Failure(status: 0, message: "It isn't working on anything right now.") }
     try await fetch { try await $0.post("/api/runs/\(runId)/cancel", Empty()) }
   }

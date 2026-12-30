@@ -5,12 +5,14 @@ import {
   stepAgentId,
   stepGraph,
   stepLabel,
+  stepNeedsAgent,
   stepOrder,
   stepPrompt,
   stepsAfter,
   startSteps,
   workSteps,
   type Actor,
+  type Channel,
   type ChannelTeam,
   type FlowCarry,
   type FlowLane,
@@ -22,6 +24,7 @@ import {
 } from "@bubble-ai/core";
 import { id } from "./auth.ts";
 import type { Hub } from "./hub.ts";
+import { keptPointedAt } from "./picks.ts";
 import { reportTask } from "./task-report.ts";
 
 type Task = NonNullable<ReturnType<Hub["store"]["task"]>>;
@@ -180,6 +183,17 @@ export class TeamFlows {
     return !!channel && channel.kind === "channel" && !channel.archivedAt && !!channel.settings.team?.steps?.length;
   }
 
+  /**
+   * The agents a new message would set to work in a stepped channel: those of the steps nothing comes
+   * before, and, after an if/else that decides by itself, of every step it leads to.
+   */
+  firstAgents(channel: Pick<Channel, "settings">): string[] {
+    const team = channel.settings.team?.steps?.length ? (migrateTeam(channel.settings.team) as ChannelTeam & { steps: TeamStep[] }) : null;
+    if (!team) return [];
+    const at = startSteps(team.steps).flatMap((s) => (s.kind === "branch" && s.rule ? team.steps.filter((x) => stepsAfter(team.steps, s.id).has(x.id)) : [s]));
+    return [...new Set(at.filter(stepNeedsAgent).flatMap((s) => this.agentFor(team, s)?.id ?? []))];
+  }
+
   /** Is this schedule's last run still going? */
   scheduleBusy(channelId: string, scheduleId: string): boolean {
     return this.flows(channelId).some((f) => f.scheduleId === scheduleId && (f.status === "running" || f.status === "waiting"));
@@ -202,7 +216,8 @@ export class TeamFlows {
       channelId: channel.id,
       threadId: msg.id,
       status: "running",
-      request: msg.body,
+      // shown as the request's words, and quoted in every step's brief
+      request: msg.body.trim() ? msg.body : keptPointedAt(msg.parts),
       requestedBy,
       stepId: starters[0]?.id ?? scheduleId!,
       ...(scheduleId ? { scheduleId } : {}),
@@ -437,6 +452,7 @@ export class TeamFlows {
       if (t.toAgentId && t.channelId && t.threadId) {
         const runs = this.hub.store.db.prepare("SELECT id FROM runs WHERE agent_id = ? AND channel_id = ? AND thread_id = ? AND status IN ('queued', 'running')").all(t.toAgentId, t.channelId, t.threadId) as { id: string }[];
         for (const r of runs) this.hub.cancelRun(r.id);
+        this.hub.sessions.unpause({ agentId: t.toAgentId, channelId: t.channelId, threadId: t.threadId });
       }
       this.hub.store.updateTask(t.id, "failed", note);
       cancelled = true;

@@ -66,18 +66,11 @@ extension Store {
    * sub-thread under it; `topOnly` keeps just the ones at the top of the channel.
    */
   func working(in channelId: String, thread: String? = nil, topOnly: Bool = false) -> [Agent] {
-    agents.filter { a in
-      guard a.status == .busy, activityChannel[a.id] == channelId else { return false }
-      let here = activityThread[a.id]
-      if topOnly { return here == nil }
-      guard let thread else { return true }
-      return here == thread || (activityPath[a.id] ?? []).contains(thread)
-    }
-  }
-
-  /** Whether an agent working under `thread` is in a sub-thread of it rather than in it. */
-  func inSubThread(_ agentId: String, of thread: String) -> Bool {
-    activityThread[agentId] != thread
+    agents(of: runPlaces.filter { run in
+      guard run.channelId == channelId else { return false }
+      if topOnly { return run.threadId == nil }
+      return thread.map(run.under) ?? true
+    })
   }
 
   /** A thread's root wherever it was loaded: at the top of a channel, as a thread's root, or as a reply. */
@@ -217,16 +210,18 @@ extension Store {
     try await fetch { try await $0.get("/api/agents/\(id)/runs") }
   }
 
-  func personality(_ id: String) async throws -> String {
-    struct Note: Decodable { var content: String }
-    do {
-      let note: Note = try await fetch { try await $0.get("/api/vault/note", ["path": "agents/\(id)/SOUL.md"]) }
-      return note.content
-    } catch let error as API.Failure where error.status == 404 { return "" }
+  /** `version`: which text this is, named again when saving it (0: nothing written yet). */
+  struct Personality: Decodable { var content: String; var version: Int? }
+
+  func personality(_ id: String) async throws -> Personality {
+    do { return try await fetch { try await $0.get("/api/vault/note", ["path": "agents/\(id)/SOUL.md"]) } }
+    catch let error as API.Failure where error.status == 404 { return Personality(content: "", version: 0) }
   }
 
-  func savePersonality(_ agent: Agent, content: String) async throws {
-    try await fetch { try await $0.put("/api/vault/note", ["path": "agents/\(agent.id)/SOUL.md", "content": content, "message": "Update soul of @\(agent.handle)"]) }
+  func savePersonality(_ agent: Agent, content: String, version: Int? = nil) async throws {
+    var body = ["path": AnyEncodable("agents/\(agent.id)/SOUL.md"), "content": AnyEncodable(content), "message": AnyEncodable("Update soul of @\(agent.handle)")]
+    if let version { body["version"] = AnyEncodable(version) }
+    try await fetch { [body] in try await $0.put("/api/vault/note", body) }
   }
 
   func harnessState(_ id: String) async throws -> HarnessState {
@@ -237,6 +232,8 @@ extension Store {
     struct Result: Decodable { var computerId: String }
     let result: Result = try await fetch { try await $0.withTimeout(10 * 60 + 10).post("/api/agents/\(id)/signin", Empty()) }
     await refreshComputers()
+    // the page it's finished on gives control back when it closes
+    controls.signingIn(ScreenId(computerId: result.computerId))
     return result.computerId
   }
 }

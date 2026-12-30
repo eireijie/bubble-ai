@@ -2,17 +2,22 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Approval } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { href } from "../router.ts";
+import { useWindowVisible } from "../seen.ts";
 import { useStore } from "../store.ts";
-import { askIsSpoken, hideAsk, showAsk, useLive } from "./live.ts";
+import { askIsSpoken, hideAsk, ofThisCall, showAsk, useLive } from "./live.ts";
 import { cx } from "../components/ui.tsx";
 
-/** What this agent is waiting for you to answer in this chat, newest first. Guests answer nothing. */
-export function askFrom(approvals: Record<string, Approval>, agentId: string, channelId: string, role: string | undefined): Approval | null {
+/**
+ * What this agent is waiting for you to answer in this chat, the newest. On a `call`, the question it read out last
+ * comes first, then the others of this call, then what its other jobs ask. Guests answer nothing.
+ */
+export function askFrom(approvals: Record<string, Approval>, agentId: string, channelId: string, role: string | undefined, call?: Pick<ReturnType<typeof useLive.getState>, "read" | "talkedPast" | "roots">): Approval | null {
   if (role === "guest") return null;
+  const first = (a: Approval) => (!call || !ofThisCall(a.threadId, call) ? 0 : call.read?.id === a.id && !call.talkedPast.includes(a.id) ? 2 : 1);
   return (
     Object.values(approvals)
       .filter((a) => a.status === "pending" && a.agentId === agentId && a.channelId === channelId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null
+      .sort((a, b) => first(b) - first(a) || b.createdAt.localeCompare(a.createdAt))[0] ?? null
   );
 }
 
@@ -20,7 +25,7 @@ export function askFrom(approvals: Record<string, Approval>, agentId: string, ch
  * Can it be answered with a plain yes or no, here or out loud? The ones with a draft to read first,
  * a sign-in, or a bigger choice open their own card in the chat instead.
  */
-export const plainAsk = (a: Approval): boolean => !a.login && !a.storage && !a.apple && !a.device && !a.mods && !a.move && !a.mod && !a.flow;
+export const plainAsk = (a: Approval): boolean => !a.login && !a.storage && !a.apple && !a.device && !a.mods && !a.move && !a.mod && !a.flow && !a.fullAccess && !a.taught && !a.report;
 
 /** Answer it. The list changes at once, and goes back if the answer didn't arrive. */
 export async function answerAsk(a: Approval, approve: boolean): Promise<void> {
@@ -39,16 +44,23 @@ export function AskPill({ ask, onAnswered, className }: { ask: Approval; onAnswe
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const plain = plainAsk(ask);
+  // another job's question is never read out here, so a "yes" on the call can't be for it: only its buttons are
+  const ours = useLive((l) => ofThisCall(ask.threadId, l));
+  // the strip over the Mac's screen shows it too, when this window is out of the way
+  const strip = useLive((l) => l.mac.state === "on" || (l.sharing?.agentId === ask.agentId && l.sharing.channelId === ask.channelId));
+  const seen = useWindowVisible() || strip;
+  useEffect(() => { setBusy(false); setError(""); }, [ask.id]);
   useEffect(() => {
-    setBusy(false); setError("");
-    showAsk(ask.id, ask.createdAt, plain);
+    showAsk(ask.id, ask.createdAt, plain && ours, seen);
     return () => hideAsk(ask.id);
-  }, [ask.id, ask.createdAt, plain]);
+  }, [ask.id, ask.createdAt, plain, ours, seen]);
   // "say yes" only while it's listening and a yes still counts
-  const spoken = useLive((l) => l.ask?.id === ask.id && askIsSpoken(l));
+  const spoken = useLive((l) => askIsSpoken(l, ask.id));
+  const missed = useLive((l) => l.missed === ask.id);
   const answer = async (approve: boolean) => {
     setBusy(true); setError("");
-    try { await answerAsk(ask, approve); onAnswered(); }
+    // what comes of another job's isn't said here, so the call doesn't wait for it
+    try { await answerAsk(ask, approve); if (ours) onAnswered(); }
     catch (e) { setError((e as Error).message); setBusy(false); }
   };
   return (
@@ -59,7 +71,7 @@ export function AskPill({ ask, onAnswered, className }: { ask: Approval; onAnswe
       </span>
       {plain ? (
         <>
-          {spoken && <span className="shrink-0 text-[13px] text-muted max-md:mr-auto">Say yes, or</span>}
+          {spoken && <span className="shrink-0 text-[13px] text-muted max-md:mr-auto">{missed ? "Say it again, or" : "Say yes, or"}</span>}
           <button type="button" disabled={busy} onClick={() => void answer(true)} className="h-[34px] shrink-0 rounded-full max-md:h-11 max-md:px-5 bg-ink px-3.5 text-[14px] font-medium text-app disabled:opacity-50">Allow</button>
           <button type="button" disabled={busy} onClick={() => void answer(false)} className="h-[34px] shrink-0 rounded-full max-md:h-11 max-md:px-5 border border-line2 px-3.5 text-[14px] font-medium disabled:opacity-50">Not now</button>
         </>

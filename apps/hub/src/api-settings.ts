@@ -13,7 +13,7 @@ import type { FileRecord } from "./store.ts";
 import { ASK_BEFORE, agentPolicy } from "./policy.ts";
 import { DEFAULT_TOPIC } from "./apns.ts";
 import { parseServiceAccount } from "./fcm.ts";
-import { forgetPasskeys } from "./passkeys.ts";
+import { dropResets, ownsOne, setNewPassword, whyNotReset } from "./password-reset.ts";
 import { registerHarnessSettingsApi } from "./api-harness-settings.ts";
 import { featureOn } from "./features.ts";
 import { CHAT_BACKGROUND, PERSON_PHOTO, backgroundProblem, personPhotoProblem, photoHere } from "./chat-background.ts";
@@ -63,9 +63,6 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
 
   // --- you ------------------------------------------------------------------------------------
 
-  /** Is this person an owner, here or in another organization? */
-  const ownsAny = (userId: string) => !!db.prepare("SELECT 1 FROM memberships WHERE user_id = ? AND role = 'owner' LIMIT 1").get(userId);
-
   app.patch("/api/me", async (req, reply) => {
     const c = need(req, reply, { user: true });
     if (!c) return;
@@ -83,7 +80,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       const other = store.userByEmail(body.email);
       if (other && other.id !== c.actor.id) return reply.code(409).send({ error: "another account already uses that email" });
       // an owner signs in with it: a stolen sign-in mustn't be able to lock them out
-      if (body.email.toLowerCase() !== store.user(c.actor.id)?.email && ownsAny(c.actor.id) && !hub.proof.forOwners(req, reply, c.actor.id)) return;
+      if (body.email.toLowerCase() !== store.user(c.actor.id)?.email && ownsOne(hub, c.actor.id) && !hub.proof.forOwners(req, reply, c.actor.id)) return;
     }
     const user = store.updateUser(c.actor.id, { ...body, preferredName: body.preferredName === "" ? null : body.preferredName });
     return user && { ...user, photo: photoHere(store, c.workspaceId, user.photo) };
@@ -118,6 +115,8 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!body) return;
     if (!hub.proof.byPassword(reply, c.actor.id, body.current, "Enter your current password.")) return;
     store.updateUser(c.actor.id, { passwordHash: hashPassword(body.next) });
+    dropResets(hub, c.actor.id);
+    hub.signInsEndedAt.set(c.actor.id, Date.now());
     const mine = sha(bearer(req.headers.authorization) ?? "");
     db.prepare("DELETE FROM tokens WHERE kind = 'session' AND subject_id = ? AND hash != ?").run(c.actor.id, mine);
     hub.disconnectRevokedSessions(c.actor.id);
@@ -135,6 +134,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const c = need(req, reply, { user: true });
     if (!c) return;
     if (!store.revokeTokenById("session", (req.params as { id: string }).id, { subjectId: c.actor.id })) return reply.code(404).send({ error: "sign-in not found" });
+    hub.signInsEndedAt.set(c.actor.id, Date.now());
     hub.disconnectRevokedSessions(c.actor.id);
     return { ok: true };
   });
@@ -144,6 +144,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     const mine = sha(bearer(req.headers.authorization) ?? "");
     const n = db.prepare("DELETE FROM tokens WHERE kind = 'session' AND subject_id = ? AND hash != ?").run(c.actor.id, mine).changes;
+    hub.signInsEndedAt.set(c.actor.id, Date.now());
     hub.disconnectRevokedSessions(c.actor.id);
     return { signedOut: n };
   });
@@ -328,6 +329,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     hub.roleChanged(c.workspaceId, m.id);
     db.prepare("DELETE FROM tokens WHERE created_by = ? AND workspace_id = ?").run(m.id, c.workspaceId);
     hub.disconnectUser(m.id);
+    hub.computers.dropControlOf(c.workspaceId, m.id);
     return { ok: true };
   });
 
@@ -337,23 +339,12 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     const m = memberOf(c, (req.params as { id: string }).id);
     if (!m) return reply.code(403).send({ error: "They aren't in this organization." });
-    // their own takes the old one: a stolen sign-in mustn't be able to lock its owner out
-    if (m.id === c.actor.id) return reply.code(403).send({ error: "Change your own password in Settings." });
-    // accounts are hub-wide: someone who's also in another organization is only the hub owner's to reset
-    const first = store.firstWorkspace();
-    const hubOwner = !!first && store.role(first.id, c.actor.id) === "owner";
-    const elsewhere = db.prepare("SELECT 1 FROM memberships WHERE user_id = ? AND workspace_id != ? LIMIT 1").get(m.id, c.workspaceId);
-    if (elsewhere && !hubOwner) return reply.code(403).send({ error: "They're also in another organization, so only the hub's owner can reset their password." });
-    if (ownsAny(m.id) && !hub.proof.forOwners(req, reply, c.actor.id)) return;
+    const no = whyNotReset(hub, { userId: c.actor.id, workspaceId: c.workspaceId }, m.id);
+    if (no) return reply.code(403).send({ error: no });
+    if (ownsOne(hub, m.id) && !hub.proof.forOwners(req, reply, c.actor.id)) return;
     const body = parse(z.object({ password: z.string().min(8).max(200) }), req.body, reply);
     if (!body) return;
-    store.updateUser(m.id, { passwordHash: hashPassword(body.password) });
-    db.prepare("DELETE FROM tokens WHERE kind = 'session' AND subject_id = ?").run(m.id);
-    // a reset is a clean start: no way in from before is left
-    forgetPasskeys(db, m.id);
-    // whoever had their sign-in may have made these
-    db.prepare("UPDATE invites SET revoked = 1 WHERE created_by = ? AND used_by IS NULL").run(m.id);
-    hub.disconnectRevokedSessions(m.id);
+    setNewPassword(hub, m.id, body.password);
     return { ok: true };
   });
 
@@ -576,7 +567,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   app.get("/api/export/vault.zip", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
-    const child = spawn(programPath("git"), ["-C", hub.vault(c.workspaceId).root, "archive", "--format=zip", "--prefix=memory/", "HEAD"], { env: trustVaultGit(process.env), stdio: ["ignore", "pipe", "ignore"] });
+    const child = spawn(programPath("git"), ["-C", hub.vault(c.workspaceId).root, "archive", "--format=zip", "--prefix=memory/", "HEAD"], { env: trustVaultGit(process.env), stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
     reply.header("content-type", "application/zip").header("content-disposition", `attachment; filename="wisp-memory-${new Date().toISOString().slice(0, 10)}.zip"`);
     return reply.send(child.stdout);
   });

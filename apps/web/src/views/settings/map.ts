@@ -5,7 +5,7 @@ import type { SettingsPage } from "../../router.ts";
  * Settings is five pages, and Learn Bubble AI, listed on the Profile (settings/home.tsx). Every
  * setting is one row on one of them, in small titled groups, all shown: two clicks (the Profile,
  * then the page) reach any of them, and search finds them by name. A few sheets are opened from
- * outside their page (`away`): from the Profile itself, or from Memory's View menu. The old routes
+ * outside their page (`away`): from your settings' first page, Memory's View menu or Explore. The old routes
  * (SETTINGS_PAGES) still open: each lands on the row that holds its content now. This file is the
  * whole map, with no React in it, so it can be tested.
  */
@@ -34,13 +34,22 @@ export interface SettingRow {
   feature?: FeatureKey;
   /** the mod this row is (or holds the settings of): always listed; its sheet offers to turn it on while it's off */
   mod?: FeatureKey;
-  /** a sheet opened from outside its page: from the Profile, or from Memory's View menu. Its Back goes there */
-  away?: "profile" | "memory";
+  /** a sheet opened from outside its page: beside the pages in your settings, from Memory's View menu, or from Explore. Its Back goes there */
+  away?: "profile" | "memory" | "explore";
+  /** only in the desktop app: this computer's own switches (they lived in its menu bar icon) */
+  desktop?: boolean;
 }
 
-type Opts = Pick<SettingRow, "sheet" | "opens" | "noGuests" | "feature" | "mod" | "away">;
+type Opts = Pick<SettingRow, "sheet" | "opens" | "noGuests" | "feature" | "mod" | "away" | "desktop">;
 const row = (page: Five, id: string, label: string, route: SettingsPage, words: string, opts: Opts = {}): SettingRow => ({ id, page, label, route, words, ...opts });
 const A: Opts = { noGuests: true };
+const D: Opts = { desktop: true };
+
+// the desktop app says what it runs on before any of this is read
+const onMac = typeof window !== "undefined" && window.wispDesktop?.platform === "darwin";
+/** The name of this computer's own page: "Bubble on this Mac", elsewhere "Bubble on this computer". */
+const THIS_BUBBLE = `Bubble on this ${onMac ? "Mac" : "computer"}`;
+const BUBBLE_WORDS = `floating bubble desk companion show hide desktop launcher size agent see-through tuck away shortcut shortcuts keys point and chat open chat${onMac ? " live session" : ""} hey bubble wake word voice listen listening microphone music sound playing stop never seen private apps always allowed pictures words only screen content what bubble saw and did history${onMac ? " over full-screen fullscreen full screen apps spaces" : ""}`;
 
 /** Every row, in the order its page shows it. */
 export const ROWS: SettingRow[] = [
@@ -67,7 +76,8 @@ export const ROWS: SettingRow[] = [
   row("agents", "asks", "Ask me before", "agents", "approvals asks first permissions allow rules sending paying deleting posting sign up sharing", { ...A, sheet: true }),
   row("agents", "learn", "Learn skills on their own", "agents", "learned skill teach", A),
   // chats, follow-ups and check-backs use tokens whatever is added, and Bubble AI's own usage warnings link here
-  row("agents", "usage", "Usage and daily limit", "usage", "limits cost spend tokens budget allowance", { ...A, sheet: true }),
+  // it's a page of its own in Explore, not a row on this one
+  row("agents", "usage", "Usage", "usage", "daily limit limits cost spend tokens budget allowance plan subscription claude chatgpt left resets", { ...A, sheet: true, away: "explore" }),
   row("agents", "accounts", "AI accounts and keys", "harnesses", "api key keys model models provider subscription plan sign in claude chatgpt openai anthropic", { ...A, sheet: true }),
   row("agents", "tools", "AI on each computer", "harnesses", "harness harnesses install claude code codex hermes gemini kimi config setup acp", { ...A, sheet: true }),
   row("agents", "skills", "Skills", "skills", "learned teach built in import", { ...A, sheet: true }),
@@ -87,6 +97,13 @@ export const ROWS: SettingRow[] = [
   row("computers", "vm-size", "New computers", "devices", "size vm small medium large", A),
   row("computers", "pick", "Pick each agent's computer", "devices", "choose where agents run myself", A),
   row("computers", "cloud", "Orgo cloud", "devices", "api key cloud computers", { ...A, sheet: true }),
+  // this computer, in the desktop app: what its menu bar icon used to hold. They're this computer's, not
+  // the workspace's, so a guest has them too (signed out or offline, the app's own This computer window has them)
+  row("computers", "this-server", "Server", "devices", "hub running joined copy address share other computers", D),
+  row("computers", "this-switch", "Create or join another server", "devices", "switch server hub cloud new join another unfinished", D),
+  row("computers", "this-device", "Agents can use this computer", "devices", "connect disconnect this computer device mac pc agents run here", D),
+  row("computers", "this-pause", "Pause agents on this computer", "devices", "pause stop resume agents here", D),
+  row("computers", "this-bubble", THIS_BUBBLE, "devices", BUBBLE_WORDS, { ...D, sheet: true }),
 
   row("privacy", "password", "Password", "security", "change password security", { sheet: true }),
   row("privacy", "passkeys", "Passkeys", "security", "passkey touch id face id windows hello security key sign in", { sheet: true }),
@@ -104,13 +121,14 @@ export const ROWS: SettingRow[] = [
   row("privacy", "import", "Import memory", "memory", "import from another ai chatgpt claude gemini bring memory", { ...A, sheet: true, away: "memory" }),
 
   row("about", "version", "Version", "updates", "update updates release check now"),
-  // the Profile's Help card opens it
-  row("about", "news", "What's new", "updates", "changes changelog", { sheet: true, away: "profile" }),
+  row("about", "auto-update", "Update automatically", "updates", "auto update automatic download install desktop app", D),
+  row("about", "logs", "Logs", "updates", "show logs log folder troubleshoot debug", D),
+  row("about", "news", "What's new", "updates", "changes changelog", { sheet: true }),
   row("about", "source", "Open source, Apache-2.0", "updates", "source code github license"),
   row("about", "hub", "Hub address", "updates", "url server", A),
   row("about", "remove", "Remove Bubble AI from this computer", "updates", "uninstall delete app", A),
 
-  // what setup left to do; Show me around itself starts from the Profile and Help
+  // what setup left to do (Explore's Finish setup); Show me around itself starts from Help
   row("learn", "tour", "Finish setup", "learn", "tour learn bubble ai wisp guide how does it work finish setup getting started show me around"),
 ];
 
@@ -178,22 +196,27 @@ export function rowTarget(r: SettingRow): { page: SettingsPage; item?: string } 
 
 export type FeatureFlags = Partial<Record<FeatureKey, boolean>>;
 
-/** Can this person use the row: guests and switched-off mods leave some out. */
-export function rowAvailable(r: SettingRow, guest: boolean, features: FeatureFlags): boolean {
-  return !(guest && r.noGuests) && (!r.feature || !!features[r.feature]);
+/** In Bubble AI's desktop app, which can say what this computer is doing (older apps can't). */
+export function inDesktopApp(): boolean {
+  return typeof window !== "undefined" && !!window.wispDesktop?.settings;
+}
+
+/** Can this person use the row: guests, switched-off mods and (outside the desktop app) this computer's switches leave some out. */
+export function rowAvailable(r: SettingRow, guest: boolean, features: FeatureFlags, desktop = inDesktopApp()): boolean {
+  return !(guest && r.noGuests) && (!r.feature || !!features[r.feature]) && (!r.desktop || desktop);
 }
 
 /** The rows a page lists for this person, all of them. */
-export function pageRows(page: Five, guest: boolean, features: FeatureFlags): SettingRow[] {
-  return ROWS.filter((r) => r.page === page && rowAvailable(r, guest, features));
+export function pageRows(page: Five, guest: boolean, features: FeatureFlags, desktop = inDesktopApp()): SettingRow[] {
+  return ROWS.filter((r) => r.page === page && rowAvailable(r, guest, features, desktop));
 }
 
 /** The pages with anything on them for this person (a guest has no Agents, Mods or Computers page). */
-export function fivePages(guest: boolean, features: FeatureFlags): Five[] {
-  return FIVE.filter((p) => pageRows(p, guest, features).length > 0);
+export function fivePages(guest: boolean, features: FeatureFlags, desktop = inDesktopApp()): Five[] {
+  return FIVE.filter((p) => pageRows(p, guest, features, desktop).length > 0);
 }
 
 /** What the settings search looks through: every row this person can use. */
-export function searchableRows(guest: boolean, features: FeatureFlags): SettingRow[] {
-  return ROWS.filter((r) => rowAvailable(r, guest, features));
+export function searchableRows(guest: boolean, features: FeatureFlags, desktop = inDesktopApp()): SettingRow[] {
+  return ROWS.filter((r) => rowAvailable(r, guest, features, desktop));
 }

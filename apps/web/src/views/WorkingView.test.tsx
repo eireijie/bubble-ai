@@ -2,16 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Session } from "@bubble-ai/core";
 import { WorkingList, ran, type RowContext } from "./WorkingView.tsx";
+import { pausedLine } from "../working.ts";
 
 vi.mock("../theme.ts", () => ({ motionReduced: () => true, useMotionReduced: () => true }));
 
 const at = new Date().toISOString();
 const session = (id: string, over: Partial<Session> = {}): Session => ({
   id, runId: `run-${id}`, agentId: id, agentName: id, agentHandle: id, channelId: "ch", threadId: null, channelName: "bakery-ops", dm: false,
-  asked: `asked ${id}`, state: "working", note: null, app: { harness: "claude-code", label: "Claude Code", model: null }, device: null,
+  title: `asked ${id}`, last: null, asked: `asked ${id}`, state: "working", note: null, app: { harness: "claude-code", label: "Claude Code", model: null }, device: null,
   startedAt: at, finishedAt: null, lastActivityAt: at, step: null, tokens: null, subAgents: [], background: false, retryable: false, steerable: false, ...over,
 });
-const ctx: RowContext = { agents: [], notes: {}, busy: {}, waitingLine: (s) => `Waiting for you: ${s.note}`, onStop: vi.fn(), onOpen: vi.fn(), onChat: vi.fn(), onRetry: vi.fn(), onFresh: vi.fn() };
+const ctx: RowContext = { agents: [], notes: {}, busy: {}, waitingLine: (s) => `Waiting for you: ${s.note}`, onStop: vi.fn(), onPause: vi.fn(), onResume: vi.fn(), onOpen: vi.fn(), onChat: vi.fn(), onRetry: vi.fn(), onFresh: vi.fn() };
 const render = (sessions: Session[] | null, more: Partial<RowContext> = {}, error: string | null = null) =>
   renderToStaticMarkup(<WorkingList sessions={sessions} error={error} onReload={() => {}} ctx={{ ...ctx, ...more }} />);
 /** the names on a page's buttons */
@@ -22,7 +23,7 @@ describe("Working now rows", () => {
     expect([ran(0), ran(48_000), ran(252_000), ran(3_729_000), ran(-5)]).toEqual(["0:00", "0:48", "4:12", "1:02:09", "0:00"]);
   });
 
-  it("shows a working agent with its chat, its step, its helpers, chat and Stop", () => {
+  it("shows a working agent with what it was asked, its step, its helpers, and chat, Pause and Stop", () => {
     const html = render([
       session("Scout", {
         step: "Comparing flour prices",
@@ -32,8 +33,10 @@ describe("Working now rows", () => {
         ],
       }),
     ]);
-    for (const words of ["Scout", "bakery-ops", "Comparing flour prices", "Prices", "Reading the price list", "Read reviews", "Working. ", "Done. "]) expect(html).toContain(words);
-    expect(buttons(html)).toEqual(["Tell Scout something", "Stop Scout"]);
+    for (const words of ["Scout", "bakery-ops", "asked Scout", "Comparing flour prices", "Prices", "Reading the price list", "Read reviews", ">Working<", ">Done<"]) expect(html).toContain(words);
+    expect(buttons(html)).toEqual(["Tell Scout something", "Pause Scout", "Stop Scout"]);
+    // a check it runs on its own can only be stopped
+    expect(buttons(render([session("Scout", { background: true })]))).toEqual(["Tell Scout something", "Stop Scout"]);
     expect(html).toContain("0:00");
   });
 
@@ -42,6 +45,16 @@ describe("Working now rows", () => {
     expect(html).toContain("text-st-needs");
     expect(html).toContain("Waiting for you: Sign the form");
     expect(buttons(html)).toEqual(["Open what Atlas is waiting on"]);
+  });
+
+  it("has Resume and Stop on a paused row, and says how many messages wait", () => {
+    const html = render([session("Fern", { state: "paused", note: "Paused by Maya.", messagesWaiting: 2 })]);
+    expect(html).toContain("Paused. 2 messages waiting");
+    expect(html).not.toContain("0:00");
+    expect(buttons(html)).toEqual(["Resume Fern", "Stop Fern"]);
+    expect(pausedLine(session("a", { state: "paused", note: "Paused by Maya." }))).toBe("Paused");
+    expect(pausedLine(session("a", { state: "paused", note: "Paused by Maya.", messagesWaiting: 1 }))).toBe("Paused. 1 message waiting");
+    expect(pausedLine(session("a", { state: "paused", note: "Paused by Maya. MacBook was offline. It's told to stop when it reconnects." }))).toBe("Paused. MacBook was offline. It's told to stop when it reconnects.");
   });
 
   it("shows queued work waiting its turn, with no clock", () => {
@@ -53,9 +66,10 @@ describe("Working now rows", () => {
 
   it("offers Try again where the hub allows it, Start fresh in a chat, and neither in a finished thread", () => {
     const done = (id: string, over: Partial<Session>) => session(id, { state: "done", finishedAt: at, ...over });
-    expect(buttons(render([done("A", { state: "failed", retryable: true, note: "Sign in first." })]))).toEqual(["Try again: A"]);
-    expect(buttons(render([done("B", {})]))).toEqual(["Start fresh: B"]);
-    expect(buttons(render([done("C", { threadId: "m1" })]))).toEqual([]);
+    expect(buttons(render([done("A", { state: "failed", retryable: true, note: "Sign in first." })]))).toEqual(["Try again: A", "Open A&#x27;s chat"]);
+    // Start fresh is in the row's menu
+    expect(buttons(render([done("B", {})]))).toEqual(["Open B&#x27;s chat", "More for B"]);
+    expect(buttons(render([done("C", { threadId: "m1" })]))).toEqual(["Open C&#x27;s chat"]);
     const html = render([done("A", { state: "failed", note: "Sign in first." }), done("D", { state: "stopped" })]);
     expect(html).toContain("Sign in first.");
     expect(html).toContain("Stopped · asked D");
@@ -80,7 +94,7 @@ describe("Working now rows", () => {
     const many = Array.from({ length: 200 }, (_, i) => session(`agent-${i}`, { agentName: i ? `agent-${i}` : "A".repeat(80) }));
     const html = render(many);
     expect(html.match(/aria-label="Stop /g)).toHaveLength(200);
-    expect(html).toContain("truncate");
+    expect(html).toContain("wk-name");
   });
 
   it("never turns what an agent wrote into markup", () => {

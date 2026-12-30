@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ChevronLeft, Laptop, Plus, Smartphone, X } from "lucide-react";
+import { Laptop, Plus, Smartphone } from "lucide-react";
 import { api } from "../api.ts";
 import { computerProblem } from "@bubble-ai/core";
 import { useStore, type ComputerInfo } from "../store.ts";
-import { BackButton } from "../components/BackButton.tsx";
-import { href } from "../router.ts";
 import { AddDeviceDialog, type AddStep } from "../components/AddDevice.tsx";
 import { ScreenThumb } from "../components/Screen.tsx";
+import { PillButton, PopTop, RoundButton } from "../components/kit.tsx";
 import { AgentAvatar, Button, agentColor, cx } from "../components/ui.tsx";
 import { useInPopup } from "../components/SettingsDialog.tsx";
 import { computerTiles, tileStatus, type ComputerTile, type Tone } from "./computerState.ts";
@@ -129,15 +128,14 @@ export function TilePicture({ tile, status, className, ghost = 22 }: { tile: Pic
 }
 
 /** One computer: its screen, its name, one status line. On phones a quiet one is a row; a working one stays big. */
-function Tile({ tile, open }: { tile: ComputerTile; open: boolean }) {
+function Tile({ tile }: { tile: ComputerTile }) {
   const status = useTileStatus(tile);
   return (
     <a
       href={tile.to}
-      aria-current={open ? "page" : undefined}
       className={cx("flex min-w-0 rounded-[12px] outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-offset-4 focus-visible:ring-offset-panel", status.working ? "flex-col gap-2" : "items-center gap-3 sm:flex-col sm:items-stretch sm:gap-2")}
     >
-      <TilePicture tile={tile} status={status} className={cx("aspect-[16/10] shrink-0 sm:w-full", status.working ? "w-full" : "w-24", open && !status.working && "ring-2 ring-line2")} />
+      <TilePicture tile={tile} status={status} className={cx("aspect-[16/10] shrink-0 sm:w-full", status.working ? "w-full" : "w-24")} />
       <span className="min-w-0 flex-1 px-0.5">
         <span className="flex items-center gap-1.5 text-[15px] font-semibold leading-5">
           {tile.kind === "device" && tile.device && <RoleIcon kind={roleOf(tile.device)} size={14} />}
@@ -152,82 +150,43 @@ function Tile({ tile, open }: { tile: ComputerTile; open: boolean }) {
 
 /**
  * Computers: a title, one plus, and one tile per computer (devices, their VMs, cloud computers,
- * paired phones), newest activity first. The open computer's sheet sits beside the grid on
- * desktops and over it on phones.
+ * paired phones), newest activity first. Opening one is its own page (DevicePage.tsx).
  */
-export function ComputersHome({ nodes, open, children }: { nodes: NodeInfo[] | null; open?: string | null; children?: ReactNode }) {
+export function ComputersHome({ nodes }: { nodes: NodeInfo[] | null }) {
   const computers = useStore((s) => s.computers);
   const phones = usePhones();
   const add = useAddFlow();
   const all = computerTiles(nodes ?? [], computers, phones);
   // shared computers have their own list above the grid
   const tiles = all.filter((t) => !(t.computer?.kind === "vm" && isSharedComputer(t.computer)));
-  // in the pop-up (desktops): its padding, room for its close button, and the sheet always beside the grid
+  // in the pop-up (desktops): it sets the width
   const pop = !!useInPopup();
   return (
-    <div className="flex min-h-0 flex-1">
-      <div className="min-w-0 flex-1 overflow-y-auto">
-        <div data-tour="computers-list" className={cx("mx-auto space-y-5 pb-[max(2rem,env(safe-area-inset-bottom))]", pop ? "px-7 pt-6" : "max-w-[1120px] px-5 pt-6 md:px-12 md:pt-10")}>
-          <header className={cx("flex items-center gap-3", pop && !children && "pr-10")}>
-            <h1 className="t-title min-w-0 flex-1 truncate">Computers</h1>
-            {/* when there are none, the empty state's own button is the only way in */}
-            {!(nodes && all.length === 0) && <button type="button" onClick={() => add.start()} aria-label="Add a computer or phone" className="m-press grid h-[34px] w-[35px] shrink-0 place-items-center rounded-[8px] bg-side-active text-ink outline-none hover:bg-line2 focus-visible:ring-2 focus-visible:ring-ring/40 max-md:size-11">
-              <Plus size={16} strokeWidth={1.8} />
-            </button>}
-          </header>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <PopTop title="Computers">
+        {/* when there are none, the empty state's own button is the only way in */}
+        {!(nodes && all.length === 0) && <RoundButton icon={<Plus size={16} strokeWidth={1.8} aria-hidden />} label="Add a computer or phone" onClick={() => add.start()} />}
+      </PopTop>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div data-tour="computers-list" className={cx("mx-auto space-y-5 px-5 pb-[max(2rem,env(safe-area-inset-bottom))] pt-1.5", !pop && "max-w-[1120px] md:px-12")}>
           {nodes && <SharedComputers nodes={nodes} />}
           {nodes && all.length === 0 ? (
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <p className="text-[14px] text-muted">No computers yet.</p>
-              <Button variant="primary" onClick={() => add.start()}>
+              <PillButton main onClick={() => add.start()}>
                 Add a computer
-              </Button>
+              </PillButton>
             </div>
           ) : (
-            <div className={cx("grid gap-x-[18px] gap-y-5 sm:grid-cols-2 sm:gap-y-6", pop ? (children ? "" : "lg:grid-cols-3") : children ? "2xl:grid-cols-3" : "xl:grid-cols-3")}>
+            <div className={cx("grid gap-x-[18px] gap-y-5 sm:grid-cols-2 sm:gap-y-6", pop ? "lg:grid-cols-3" : "xl:grid-cols-3")}>
               {tiles.map((t) => (
-                <Tile key={t.key} tile={t} open={open === t.key} />
+                <Tile key={t.key} tile={t} />
               ))}
             </div>
           )}
         </div>
       </div>
-      {/* the open computer's sheet: 310 px beside the grid on desktops (it pushes the grid as it opens), the whole screen on phones */}
-      {children && (
-        <aside aria-label="Computer details" className={cx("m-details flex min-h-0 flex-col overflow-hidden bg-panel", pop ? "relative w-[310px] shrink-0 border-l border-line pt-10" : "fixed inset-0 win:max-lg:top-(--wc-h) z-40 safe-top lg:relative lg:inset-auto lg:z-auto lg:w-[310px] lg:shrink-0 lg:border-l lg:border-line")}>
-          {/* its own 310 px, so nothing reflows while the sheet opens */}
-          <div className={cx("flex min-h-0 flex-1 flex-col", pop ? "w-[310px]" : "lg:w-[310px]")}>{children}</div>
-        </aside>
-      )}
       {add.element}
-    </div>
-  );
-}
-
-/** The top of a computer's sheet: its name and Close (Back on phones). `back` is set while one of its rows is open in place. */
-export function SheetHead({ title, back }: { title: string; back?: { label: string; onClick: () => void } }) {
-  const list = href({ view: "computers", computerId: null });
-  // in the pop-up its own close sits above the sheet, so the sheet closes with Back to Computers
-  const pop = !!useInPopup();
-  return (
-    <div className="flex h-14 shrink-0 items-center gap-2 px-3">
-      {back ? (
-        <button type="button" onClick={back.onClick} className="circle circle-sm" aria-label={back.label}>
-          <ChevronLeft size={18} />
-        </button>
-      ) : (
-        <BackButton fallback={{ view: "computers", computerId: null }} label="Back to Computers" className={cx("circle circle-sm", !pop && "lg:hidden")}>
-          <ChevronLeft size={18} />
-        </BackButton>
-      )}
-      <h2 className={cx("min-w-0 flex-1 truncate font-semibold", back ? "text-center text-[14px]" : "text-[15px] lg:pl-1")}>{title}</h2>
-      {!pop && (
-        <a href={list} className="circle circle-sm max-lg:hidden" aria-label="Close">
-          <X size={16} />
-        </a>
-      )}
-      {/* phones: keeps a centred title centred, with no Close beside it */}
-      {back && <span className="w-11 shrink-0 lg:hidden" aria-hidden />}
     </div>
   );
 }

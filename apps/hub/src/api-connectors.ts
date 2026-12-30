@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { type CatalogConnector, type Connector, type SignInOption, CONNECTOR_CATALOG, SETTINGS_HARNESSES, SIGN_IN_PROVIDERS, catalogConnector, signInReturnsTo, BUBBLE_COMMANDS, agentSkillPath, catalogSkill, fillTemplate, harnessLabel, skillBody, skillFile, skillSlug, skillTitle, type HarnessSkillFile, type Skill } from "@bubble-ai/core";
+import { type CatalogConnector, type Connector, type SignInOption, CONNECTOR_CATALOG, SETTINGS_HARNESSES, SIGN_IN_PROVIDERS, catalogConnector, signInReturnsTo, BUBBLE_COMMANDS, catalogSkill, fillTemplate, harnessLabel, skillBody, skillSlug, skillTitle, type HarnessSkillFile, type Skill, builtInCommand, agentSkillPath, skillFile } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
 import type { Hub } from "./hub.ts";
 import { CALLBACK_PATH, ConnectorAuth, isPublicUrl } from "./connector-auth.ts";
@@ -11,6 +11,8 @@ import { MAX_LEARNED, holdsSecret } from "./connectors.ts";
 import { checkConnector } from "./glance.ts";
 import { checkLinkedApps } from "./composio.ts";
 import { agentPolicy } from "./policy.ts";
+import { skillHolders, syncSkillFiles } from "./skill-files.ts";
+import { skillRemoved } from "./taught-save.ts";
 
 interface Helpers {
   need(req: FastifyRequest, reply: FastifyReply, opts?: { owner?: boolean; user?: boolean; member?: boolean }): Caller | null;
@@ -36,8 +38,9 @@ const CONNECTOR = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("secret"), name: NAME, catalogId: z.string().max(300).nullish(), env: ENV.refine((o) => Object.values(o).some(Boolean), "add at least one value"), hosts: HOSTS.optional(), enabled: z.boolean().optional(), agentIds: AGENT_IDS.optional(), allAgents: z.boolean().optional() }),
 ]);
 
+/** `ownPassword` is only there for proof.ts, which reads it itself. */
 const CONNECTOR_PATCH = z
-  .object({ name: NAME, command: z.string().trim().min(1).max(1000), args: z.array(z.string().max(4000)).max(100), url: URL_, headers: HEADERS, env: ENV, hosts: HOSTS, enabled: z.boolean(), agentIds: AGENT_IDS, allAgents: z.boolean(), nodeId: z.string().max(100).nullable() })
+  .object({ ownPassword: z.string().max(1000), name: NAME, command: z.string().trim().min(1).max(1000), args: z.array(z.string().max(4000)).max(100), url: URL_, headers: HEADERS, env: ENV, hosts: HOSTS, enabled: z.boolean(), agentIds: AGENT_IDS, allAgents: z.boolean(), nodeId: z.string().max(100).nullable() })
   .partial()
   .strict();
 
@@ -184,6 +187,8 @@ export function registerConnectorApi(app: FastifyInstance, hub: Hub, h: Helpers)
     if (body.kind === "mcp-http" && !(await addressAllowed(c, body.url, body.env, reply))) return;
     if (connectors.byName(c.workspaceId, body.name)) return reply.code(409).send({ error: `there's already a connected app named "${body.name}"` });
     if (body.kind === "mcp-stdio" && !homeAllowed(c, body.nodeId, reply)) return;
+    // Bubble AI's own apps that can't touch the computer go without it (the device lets those start by themselves too)
+    if (body.kind === "mcp-stdio" && !builtInCommand(connectors.wouldRun(body)) && !hub.proof.forCommand(req, reply, c.actor.id)) return;
     const agentIds = agentsIn(c, body.agentIds ?? [], reply);
     if (!agentIds || !deviceAllows(c, agentIds, reply)) return;
     const conn = connectors.create(c.workspaceId, c.actor.id, body);
@@ -420,6 +425,8 @@ export function registerConnectorApi(app: FastifyInstance, hub: Hub, h: Helpers)
       const other = connectors.byName(c.workspaceId, body.name);
       if (other && other.id !== conn.id) return reply.code(409).send({ error: `there's already a connected app named "${body.name}"` });
     }
+    const instead = connectors.wouldRunInstead(conn.id, body);
+    if (instead && !builtInCommand(instead) && !hub.proof.forCommand(req, reply, c.actor.id)) return;
     if (body.agentIds) {
       const ids = agentsIn(c, body.agentIds, reply);
       if (!ids) return;
@@ -500,19 +507,8 @@ export function registerConnectorApi(app: FastifyInstance, hub: Hub, h: Helpers)
 
   // --- skills -----------------------------------------------------------------------------------
 
-  /** Put the skill's SKILL.md in each agent's folder (or take it out). */
-  async function syncFiles(c: Caller, s: Skill, agentIds: string[], on: boolean) {
-    for (const agentId of agentIds) {
-      const p = agentSkillPath(agentId, s.slug);
-      const handle = store.agent(agentId)?.handle ?? agentId;
-      const vault = hub.vault(c.workspaceId);
-      if (on) await vault.write(p, skillFile(s), commitAuthor(c), `Skill "${s.name}" for @${handle}`);
-      else await vault.remove(p, commitAuthor(c)).catch(() => {});
-    }
-  }
-
-  /** Agents that have the skill: every agent in the workspace when it's on for all, else the ones given it. */
-  const holders = (s: Skill) => (s.allAgents ? store.agents(s.workspaceId).map((a) => a.id) : s.agentIds);
+  const syncFiles = (c: Caller, s: Skill, agentIds: string[], on: boolean) => syncSkillFiles(hub, s, agentIds, on, commitAuthor(c));
+  const holders = (s: Skill) => skillHolders(hub, s);
 
   app.get("/api/skills", async (req, reply) => {
     const c = need(req, reply, { user: true });
@@ -571,6 +567,9 @@ export function registerConnectorApi(app: FastifyInstance, hub: Hub, h: Helpers)
     const agent = store.agent(c.actor.id)!;
     const slug = skillSlug(body.slug ?? body.name);
     const mine = learnedMatch(c.workspaceId, agent.id, body);
+    // one a person taught it is theirs to change (taught.ts)
+    const taught = mine && hub.taught.rows.bySkill(mine.id);
+    if (taught) return reply.code(409).send({ error: hub.taught.theirs(taught) });
     let skill: Skill;
     if (mine) {
       const shared = mine.allAgents ? holders(mine).filter((a) => a !== agent.id) : [];
@@ -690,6 +689,8 @@ export function registerConnectorApi(app: FastifyInstance, hub: Hub, h: Helpers)
     if (body.allAgents !== undefined && body.allAgents !== s.allAgents && !isOwner(c)) return reply.code(403).send({ error: "Only an owner can give a skill to every agent" });
     // its text goes into the prompt of every agent that has it
     if (!deviceAllows(c, [...holders(s), ...(body.agentIds ?? [])], reply)) return;
+    // a taught task's skill is its plan, which has a page of its own
+    if (body.content !== undefined && body.content !== s.content && hub.taught.rows.bySkill(s.id)) return reply.code(409).send({ error: "Change it on its own page." });
     const { agentIds, ...patch } = body;
     const ids = agentIds && agentsIn(c, agentIds, reply);
     if (agentIds && !ids) return;
@@ -716,6 +717,7 @@ export function registerConnectorApi(app: FastifyInstance, hub: Hub, h: Helpers)
     if (!s || !deviceAllows(c, holders(s), reply)) return;
     await syncFiles(c, s, holders(s), false);
     skills.remove(s.id);
+    skillRemoved(hub.taught, s.id);
     changed(c);
     return { ok: true };
   });

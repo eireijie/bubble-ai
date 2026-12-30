@@ -5,7 +5,7 @@ import type { DeviceInfo } from "../devices.ts";
 
 vi.mock("../api.ts", () => ({ api: vi.fn() }));
 vi.mock("../theme.ts", () => ({ motionReduced: () => false }));
-const { computerTiles, tileStatus, sheetTarget, screenSwitch, askLevel, updateExists, sizeLine, isWatchHash, watchHref, PHONES } = await import("./computerState.ts");
+const { computerTiles, tileStatus, sheetTarget, screenSwitch, askLevel, updateExists, sizeLine, watchHref, PHONES } = await import("./computerState.ts");
 
 const now = new Date().toISOString();
 const device = (id: string, more: Partial<DeviceInfo> = {}): DeviceInfo => ({ id, name: id, online: true, agents: [], ...more });
@@ -40,7 +40,7 @@ describe("a tile's one status line", () => {
     expect(status({ kind: "device", device: device("mac") })).toMatchObject({ text: "Ready", tone: "ok" });
     expect(status({ kind: "device", device: device("mac", { online: false }) }).text).toBe("Offline");
     expect(status({ kind: "device", device: device("mac", { online: false, arriving: true }) }).text).toBe("Connecting");
-    expect(status({ kind: "device", device: device("mac", { paused: true }) }).text).toBe("Paused");
+    expect(status({ kind: "device", device: device("mac", { paused: true }) }).text).toBe("Off for agents");
     expect(status({ kind: "device", device: device("mac", { update: { state: "restarting", message: "" } }) }).text).toBe("Updating");
     expect(status({ kind: "device", device: device("mac", { update: { state: "failed", message: "" } }) })).toMatchObject({ text: "Update failed", tone: "bad" });
     expect(status({ kind: "phone" }).text).toBe("Paired");
@@ -83,10 +83,7 @@ describe("what an address opens", () => {
   });
   it("knows the live view's address", () => {
     expect(watchHref("vm")).toBe("#/computers/vm/watch");
-    expect(isWatchHash("#/computers/vm/watch")).toBe(true);
-    expect(isWatchHash("#/computers/vm")).toBe(false);
-    expect(isWatchHash("#/computers/vm/teach/atlas")).toBe(false);
-    expect(isWatchHash("#/computers/d/mac")).toBe(false);
+    expect(watchHref("vm", "atlas")).toBe("#/computers/vm/watch/atlas");
   });
 });
 

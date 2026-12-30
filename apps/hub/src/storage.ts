@@ -20,6 +20,7 @@ import {
 } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
 import { featureOn } from "./features.ts";
+import { agentMayCopy } from "./file-access.ts";
 import type { Hub } from "./hub.ts";
 import { DROPBOX, DriveProvider, DropboxProvider, GOOGLE, StorageError, WebdavProvider, mimeOf, type DropboxEndpoints, type GoogleEndpoints, type StorageProvider } from "./storage-providers.ts";
 
@@ -489,7 +490,7 @@ export class Storage {
     let file: ReturnType<Hub["store"]["file"]> | undefined;
     if (action === "put") {
       file = fileId ? this.hub.store.file(fileId) : undefined;
-      if (!file || file.workspaceId !== agent.workspaceId) throw new StorageError("No such Bubble AI file. Upload it with file_upload first.", 404);
+      if (!file || file.workspaceId !== agent.workspaceId || !agentMayCopy(this.hub, agent, file)) throw new StorageError("No such Bubble AI file. Upload it with file_upload first.", 404);
       if (file.size > MAX_FILE_BYTES) throw new StorageError(`That file is over ${MAX_FILE_BYTES / 1024 / 1024} MB.`, 413);
     }
     const there = await this.use(r, (pr) => pr.stat(p));

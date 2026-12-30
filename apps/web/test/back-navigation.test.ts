@@ -55,13 +55,11 @@ async function load(startHash: string, startState: unknown = null) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Back", () => {
-  it("goes back through A, B, C to B then A, then falls back", async () => {
+  it("goes to the last chat, not through the pages after it, then falls back", async () => {
     const { router } = await load("#/c/a");
     router.go({ view: "tasks" });
     router.go({ view: "help" });
     expect(location.hash).toBe("#/help");
-    router.goBack({ view: "chats" });
-    expect(location.hash).toBe("#/tasks");
     router.goBack({ view: "chats" });
     expect(location.hash).toBe("#/c/a");
     expect(router.canGoBack()).toBe(false);
@@ -89,16 +87,33 @@ describe("Back", () => {
   });
 
   it("keeps the index across a reload and honours leave guards", async () => {
-    const { router, history, earlier } = await load("#/tasks", { bubbleNav: 3 });
+    const { router, earlier } = await load("#/tasks", { bubbleNav: 3 });
     earlier("#/help");
     expect(router.canGoBack()).toBe(true);
     router.guardLeaving(() => "Discard?");
     vi.mocked(confirm).mockReturnValue(false);
     router.goBack({ view: "chats" });
-    expect(history.back).toHaveBeenCalledTimes(1);
     expect(confirm).toHaveBeenCalledTimes(1);
     // the guard refused: still on the page
     expect(router.useRoute()).toEqual({ view: "tasks" });
+    expect(location.hash).toBe("#/tasks");
+  });
+
+  it("asks once about unsaved work, and staying keeps the chat to go back to", async () => {
+    const { router, history, entries } = await load("#/c/a");
+    router.go({ view: "tasks" });
+    router.go({ view: "help" });
+    const unguard = router.guardLeaving(() => "Discard?");
+    vi.mocked(confirm).mockReturnValue(false);
+    // the button, then the browser's own Back
+    router.goBack({ view: "chats" });
+    history.back();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(location.hash).toBe("#/help");
+    expect(entries.map((e) => e.hash)).toEqual(["#/c/a", "#/tasks", "#/help"]);
+    unguard();
+    router.goBack({ view: "chats" });
+    expect(location.hash).toBe("#/c/a");
   });
 });
 

@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { applySubAgent, type SubAgent } from "@bubble-ai/core";
 import { ClaudeLiveSession, ClaudeTurn, acpSubAgents, codex, codexServerEvent, newServerRunState, parseAcpUpdate, parseCodexLine, type AdapterEvent, type RunInput } from "../src/index.ts";
+import { fakeProgram } from "./fake-program.ts";
 
 /**
  * Sub-agents as each AI app reports them. The Claude Code and Codex lines are cut down from real
@@ -13,7 +14,7 @@ import { ClaudeLiveSession, ClaudeTurn, acpSubAgents, codex, codexServerEvent, n
  */
 
 const FAKE_CLAUDE = fileURLToPath(new URL("./fake-claude.mjs", import.meta.url));
-const FAKE_CODEX = fileURLToPath(new URL("./fake-codex-app-server.mjs", import.meta.url));
+const FAKE_CODEX = new URL("./fake-codex-app-server.mjs", import.meta.url).href;
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "subagents-"));
 
 const texts = (events: AdapterEvent[]) => events.flatMap((e) => (e.type === "text" ? [e.text] : [])).join("");
@@ -170,10 +171,9 @@ describe("Codex", () => {
   });
 
   it("takes more words while it works", async () => {
-    fs.chmodSync(FAKE_CODEX, 0o755);
     process.env.FAKE_CODEX_MODE = "steer";
     const bin = codex.binary;
-    (codex as { binary: string }).binary = FAKE_CODEX;
+    (codex as { binary: string }).binary = fakeProgram(cwd, "codex", `import ${JSON.stringify(FAKE_CODEX)};\n`);
     try {
       let steer: ((t: string) => Promise<boolean>) | undefined;
       const run = codex.run({ prompt: "go", cwd, onSteerable: (s) => (steer = s) } as RunInput, () => {});

@@ -425,11 +425,11 @@ describe("Introduce yourself: what the agent hears", () => {
     expect(picksMessage([], "")).toBe("I'm not sure yet what I'd like help with.");
   });
   it("puts the about-you text, the talk style and the check-ins in its instructions", () => {
-    const s = yoursInstructions("Tony", "Yug Patel", ["days"], "short", "needed", "I love hiking");
+    const s = yoursInstructions("Tony", "Mia Lopez", ["days"], "short", "needed", "I love hiking");
     expect(s).toContain("keeping my days on track");
-    expect(s).toContain('About Yug, in their words: "About me: I love hiking."');
+    expect(s).toContain('About Mia, in their words: "About me: I love hiking."');
     expect(s).toContain("Keep messages short");
-    expect(s).toContain("Only message Yug when something matters.");
+    expect(s).toContain("Only message Mia when something matters.");
   });
 });
 

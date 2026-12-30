@@ -44,10 +44,10 @@ describe("live Claude Code sessions", () => {
   it("two messages in a chat go through one process, which remembers the first", async () => {
     const p = pool();
     const events: AdapterEvent[] = [];
-    const a = await p.run("larry:dm:main", input("my name is Yug"), (e) => events.push(e), "run-1");
+    const a = await p.run("larry:dm:main", input("my name is Mia"), (e) => events.push(e), "run-1");
     const b = await p.run("larry:dm:main", input("what's my name?", { sessionId: a.sessionId }, "run-2"), (e) => events.push(e), "run-2");
     expect(reply(b).pid).toBe(reply(a).pid);
-    expect(reply(b).history).toEqual(["my name is Yug", "what's my name?"]);
+    expect(reply(b).history).toEqual(["my name is Mia", "what's my name?"]);
     expect(b.sessionId).toBe(a.sessionId);
     // the same events a one-shot run reports: session, streamed text (once), "/" list, usage
     expect(events.filter((e) => e.type === "session")).toHaveLength(2);
@@ -83,6 +83,16 @@ describe("live Claude Code sessions", () => {
     const d = await p.run("k", input("three", { sessionId: a.sessionId, model: "sonnet", system: "You are @larry. Be brief." }), () => {});
     expect(reply(d).pid).not.toBe(reply(c).pid);
     expect(p.size).toBe(1);
+  });
+
+  it("restarts once for a message that asks for a workflow, and keeps the tool from then on", async () => {
+    const p = pool();
+    const a = await p.run("k", input("one"), () => {});
+    const b = await p.run("k", input("use a workflow for this", { sessionId: a.sessionId }), () => {});
+    expect(reply(b).pid).not.toBe(reply(a).pid);
+    expect(reply(b).resume).toBe(a.sessionId);
+    const c = await p.run("k", input("thanks", { sessionId: b.sessionId }), () => {});
+    expect(reply(c).pid).toBe(reply(b).pid);
   });
 
   it("an idle process closes after the timeout", async () => {

@@ -1,6 +1,29 @@
 import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
-const { IDS, permissionStatus, screenShouldTurnOn, consentNeeded, fullAccessPrompt, ownCommandsPrompt, requestPermission } = createRequire(import.meta.url)("../src/permissions.cjs");
+const { IDS, PANE, askFirst, permissionStatus, screenShouldTurnOn, consentNeeded, fullAccessPrompt, ownCommandsPrompt, requestPermission } = createRequire(import.meta.url)("../src/permissions.cjs");
+describe("before System Settings opens", () => {
+  it("asks macOS itself first, which is what puts Bubble AI in its list", async () => {
+    const systemPreferences = { isTrustedAccessibilityClient: vi.fn(() => false) };
+    const desktopCapturer = { getSources: vi.fn(async () => { throw new Error("denied"); }) };
+    await askFirst("screen", { systemPreferences, desktopCapturer });
+    expect(desktopCapturer.getSources).toHaveBeenCalledWith({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } });
+    expect(systemPreferences.isTrustedAccessibilityClient).not.toHaveBeenCalled();
+    await askFirst("accessibility", { systemPreferences, desktopCapturer });
+    expect(systemPreferences.isTrustedAccessibilityClient).toHaveBeenCalledWith(true);
+    expect(desktopCapturer.getSources).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the panes \"Hey Bubble\" leads to", () => {
+  it("are System Settings' own, and not ones a page can ask for", () => {
+    expect(PANE.speech).toContain("Privacy_SpeechRecognition");
+    expect(PANE.microphone).toContain("Privacy_Microphone");
+    expect(PANE.keyboard).toContain("Keyboard-Settings");
+    expect(IDS).not.toContain("speech");
+    expect(IDS).not.toContain("keyboard");
+  });
+});
+
 describe("optional desktop permissions", () => {
   it("offers working in your apps together, audio and notifications; reading where they stand never asks, and the screen isn't looked at", () => {
     const prefs = { getMediaAccessStatus: vi.fn(() => "denied"), isTrustedAccessibilityClient: vi.fn(() => false) };

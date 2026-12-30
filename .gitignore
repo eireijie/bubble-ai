@@ -7,9 +7,12 @@ data
 .claude/
 apps/ios/**/xcuserdata/
 apps/ios/build/
+apps/desktop/dist-beta/
 apps/desktop/build/wisp-runtime/
 apps/desktop/build/listen/
 apps/desktop/build/hands/
+apps/desktop/build/eyes/
+apps/desktop/build/sound/
 apps/desktop/build/warren-runtime/
 apps/desktop/build/git-download/
 apps/desktop/build/node-download/

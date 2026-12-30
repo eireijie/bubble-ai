@@ -137,7 +137,7 @@ async function main() {
       await fs.writeFile(file, ORDERS_APP);
       try {
         const a = await make("Dee", AIS[0]);
-        await api("POST", "/api/connectors", { kind: "mcp-stdio", name: "Bakery orders", command: process.execPath, args: [file], agentIds: [a.id] });
+        await api("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: "Bakery orders", command: process.execPath, args: [file], agentIds: [a.id] });
         const said = await ask(a, "Where is order 88 right now?");
         const b = await make("Eli", other(AIS[0]));
         const without = await ask(b, "Where is bakery order 88 right now? If you have no way to check, just say you can't check.");

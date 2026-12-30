@@ -7,6 +7,7 @@ import { agentColor, cx } from "../components/ui.tsx";
 import { inkOn } from "../chatTint.ts";
 import { useStore } from "../store.ts";
 import { paneState, useAgentLines, type CodeTask, type LineKind, type PaneState } from "./data.ts";
+import { FullAccessCard } from "../components/FullAccessCard.tsx";
 
 /**
  * One agent's pane: its steps on this task drawn like its own terminal (Watch), its requests for
@@ -131,11 +132,13 @@ function Ask({ approval, agent }: { approval: Approval; agent: Agent }) {
       setBusy(false);
     }
   };
+  // a yes to this is said at that computer, so it has its own card
+  if (approval.fullAccess) return <FullAccessCard approval={approval} className="mt-2 font-sans" />;
   return (
     <div className="m-fade-in mt-2 rounded-lg border border-[#ffb340]/45 bg-[#ffb340]/[.07] px-3 py-2.5 font-sans">
       <div className="mb-2 text-[12.5px] text-[#f2f2f4]">
         <b>{agent.name} wants to</b> {approval.summary}
-        {approval.details && <div className="mt-1 line-clamp-3 whitespace-pre-wrap text-[12px] text-[#a1a1aa]">{approval.details}</div>}
+        {approval.details && <div className={`mt-1 whitespace-pre-wrap text-[12px] text-[#a1a1aa] ${approval.report ? "max-h-60 overflow-y-auto break-words" : "line-clamp-3"}`}>{approval.details}</div>}
       </div>
       <div className="flex gap-1.5">
         <button type="button" disabled={busy} onClick={() => decide(true)} className="inline-flex h-7 items-center rounded-[7px] border border-[#f2f2f4] bg-[#f2f2f4] px-2.5 text-[12.5px] font-semibold text-[#0d0d0d] transition-[background-color,transform] hover:bg-white active:scale-[.96] disabled:opacity-50">

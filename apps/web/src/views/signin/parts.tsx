@@ -4,15 +4,15 @@ import { AuthButton, AuthError } from "../../components/auth.tsx";
 import { MotionMark } from "../../components/MotionMark.tsx";
 import { spacedCode, type PhoneState } from "./logic.ts";
 
-/** The sign-in pages: the bubble, one title, one column of buttons, no card. */
-export function SignInPage({ title, children, line }: { title: string; line?: ReactNode; children?: ReactNode }) {
+/** The sign-in pages: the bubble (or a picture), one title, one column of buttons, no card. */
+export function SignInPage({ title, children, line, picture }: { title: string; line?: ReactNode; children?: ReactNode; picture?: ReactNode }) {
   return (
     <main className="safe-top flex min-h-full w-full items-center justify-center bg-panel px-[22px] py-10">
       <div className="flex w-full max-w-[360px] flex-col items-stretch">
         <div className="flex justify-center">
-          <MotionMark size={96} mood="drift" />
+          {picture ?? <MotionMark size={96} mood="drift" />}
         </div>
-        <h1 className={`mt-6 text-center text-[24px] font-semibold leading-tight ${line ? "mb-1.5" : "mb-[18px]"}`}>{title}</h1>
+        <h1 className={`mt-6 text-balance text-center text-[24px] font-semibold leading-tight ${line ? "mb-1.5" : "mb-[18px]"}`}>{title}</h1>
         {line && <p className="mb-3.5 text-center text-muted">{line}</p>}
         {children}
       </div>
@@ -91,12 +91,12 @@ export function PasskeyOffer({ line, busy, error, onAdd, onLater }: { line: stri
   );
 }
 
-/** "Use my phone": the code to scan, and what became of it. */
-export function PhoneSignIn({ state, qr, left, onAgain, onBack }: { state: PhoneState; qr: string | null; left: string; onAgain: () => void; onBack: () => void }) {
+/** "Use my phone": the code to scan, and what became of it. With onOther it's "Reset with your phone", and there's another way. */
+export function PhoneSignIn({ state, qr, left, onAgain, onBack, backTo = "Other ways to sign in", onOther }: { state: PhoneState; qr: string | null; left: string; onAgain: () => void; onBack: () => void; backTo?: string; onOther?: () => void }) {
   const over =
     state.step === "denied" ? "Your phone said no." : state.step === "expired" ? "That code ran out." : state.step === "failed" ? state.message : state.step === "unreachable" ? "A phone can't reach this computer." : null;
   return (
-    <SignInPage title="Use your phone" line={over ? undefined : "Scan this with its camera."}>
+    <SignInPage title={onOther ? "Reset with your phone" : "Use your phone"} line={over ? undefined : onOther ? "Scan this with a phone that's signed in." : "Scan this with its camera."}>
       {over ? (
         <>
           <p role="alert" className="mb-1 text-center text-muted">
@@ -125,7 +125,8 @@ export function PhoneSignIn({ state, qr, left, onAgain, onBack }: { state: Phone
           )}
         </div>
       )}
-      <QuietLink onClick={onBack}>Other ways to sign in</QuietLink>
+      {onOther && <QuietLink onClick={onOther}>No signed-in phone?</QuietLink>}
+      <QuietLink onClick={onBack}>{backTo}</QuietLink>
     </SignInPage>
   );
 }

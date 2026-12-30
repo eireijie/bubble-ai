@@ -161,8 +161,10 @@ describe("the door", () => {
     const { server, scout } = await serve();
     const auth = { authorization: `Bearer ${scout.key}` };
     const big = JSON.stringify({ pad: "x".repeat(70_000) });
-    expect((await send(server.port, { ...auth, "content-length": String(Buffer.byteLength(big)) }, big)).status).toBe(413);
-    expect((await send(server.port, { ...auth, "transfer-encoding": "chunked" }, big)).status).toBe(413);
+    // it hangs up on what's too big, and on Windows that can reach the sender before the answer does
+    const refused = (r: Promise<{ status: number }>) => r.then((x) => x.status, (e: NodeJS.ErrnoException) => (process.platform === "win32" && e.code === "ECONNRESET" ? 413 : Promise.reject(e)));
+    expect(await refused(send(server.port, { ...auth, "content-length": String(Buffer.byteLength(big)) }, big))).toBe(413);
+    expect(await refused(send(server.port, { ...auth, "transfer-encoding": "chunked" }, big))).toBe(413);
     expect((await send(server.port, auth, "{nope")).status).toBe(400);
     expect((await send(server.port, auth, '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')).status).toBe(400);
     expect((await send(server.port, auth, "", "PUT")).status).toBe(405);

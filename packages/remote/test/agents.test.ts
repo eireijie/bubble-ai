@@ -39,7 +39,7 @@ describe("keys", () => {
     expect(s.key).toMatch(/^br_[A-Za-z0-9_-]{43}$/);
     const file = path.join(s.dir, "agents.json");
     expect(fs.readFileSync(file, "utf8")).not.toContain(s.key.slice(3));
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     expect(s.desk.authenticate(s.key)).toEqual(s.scout);
     expect(s.desk.authenticate(`${s.key}x`)).toBeNull();
     expect(s.desk.authenticate("")).toBeNull();
@@ -324,7 +324,7 @@ describe("the log", () => {
     for (let i = 0; i < 6; i++) await s.desk.key(s.scout.id, undefined, "enter");
     expect(s.desk.log()).toHaveLength(5);
     const file = path.join(s.dir, "activity.json");
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     expect(new Desk({ dir: s.dir, computers: s.computers }).log()).toHaveLength(5);
   });
 });

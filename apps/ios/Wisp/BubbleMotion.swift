@@ -4,6 +4,8 @@ import SwiftUI
  * How bubbles move (2026-11-30, canvas "Agents that follow you and react", approved). The same
  * numbers and steps as the web's bubbleMath.ts and bubbleSequence.ts. The eyes themselves are
  * BubbleEyes.swift and how a face behaves is BubbleFace below (2026-12-20, after the reference app's).
+ * Where one clip ends in another pose than the next starts in, a face turns between them in 0.35 s, and
+ * a full turn under way is finished before it rests.
  */
 
 extension BubbleMath {
@@ -158,23 +160,29 @@ extension BubbleFace {
     /** one step: `playing` (big, or tapped), `look` the pointer's gaze (nothing on a phone), `form` for the gaze's reach */
     mutating func step(_ now: Double, playing: Bool, look: (Double, Double)? = nil, form: BubbleForm = .round, compact: Bool = false) {
       let want = playing || now < playUntil
-      if mode != .clip { spin = 0 }
       let seqList = compact ? BubbleFace.idleCompact : BubbleFace.idleSeq
+      // leaving part way round a full turn would jump, so it finishes the turn first (unless no step came until the clip was over)
+      let turning = mode == .clip && abs(spin.remainder(dividingBy: 360)) > 0.5 && (now - clipT0) / 1000 < seqList[seq % seqList.count].d
       if want && (mode == .rest || mode == .leave) { mode = .enter; from = pose; t0 = now }
-      else if !want && (mode == .enter || mode == .clip) { mode = .leave; from = pose; t0 = now }
+      else if !want && !turning && (mode == .enter || mode == .clip) { mode = .leave; from = pose; t0 = now }
+      // a clip that is over hands on to the next one
+      while mode == .clip && (now - clipT0) / 1000 >= seqList[seq % seqList.count].d {
+        let ended = seqList[seq % seqList.count]
+        clipT0 += ended.d * 1000
+        seq = (seq + 1) % seqList.count
+        fired = 0
+        // the next one starts in another pose than this one ended in: turn there first on the bridge in, from when it ended
+        let a = BubbleFace.clipPose(ended, ended.d), z = BubbleFace.clipPose(seqList[seq], 0)
+        if max(abs(a.yaw - z.yaw), abs(a.pitch - z.pitch), abs(a.roll - z.roll)) > 0.5 { mode = .enter; from = a; t0 = clipT0 }
+      }
+      if mode != .clip { spin = 0 }
       switch mode {
       case .enter:
         let e = BubbleFace.bezier((now - t0) / BubbleFace.bridgeMs)
         pose = from.mix(BubbleFace.clipPose(seqList[seq % seqList.count], 0), e)
         if now - t0 >= BubbleFace.bridgeMs { mode = .clip; clipT0 = now; fired = 0 }
       case .clip:
-        var c = seqList[seq % seqList.count]
-        while (now - clipT0) / 1000 >= c.d {
-          clipT0 += c.d * 1000
-          seq = (seq + 1) % seqList.count
-          fired = 0
-          c = seqList[seq % seqList.count]
-        }
+        let c = seqList[seq % seqList.count]
         let t = (now - clipT0) / 1000
         let turn = BubbleFace.clipTurn(c, t)
         pose = turn.pose
@@ -688,9 +696,9 @@ struct WorkingRows: View {
           .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      .accessibilityLabel("\(a.name) \(ActivityText.phrase(store.activity[a.id])). Show what it's doing")
+      .accessibilityLabel("\(a.name) \(ActivityText.phrase(store.doing(a.id, in: channel.id))). Show what it's doing")
     }
-    .sheet(item: $open) { AgentWorkSheet(agentId: $0.id, others: list.map(\.id), hereThread: nil) }
+    .sheet(item: $open) { AgentWorkSheet(agentId: $0.id, others: list.map(\.id), channelId: channel.id, hereThread: nil) }
   }
 }
 
@@ -704,8 +712,8 @@ extension Store {
     return agents.filter { a in
       if director.chatState(agent: a.id, channel: channel.id) != nil { return true }
       guard a.status == .busy else { return false }
-      if activityChannel[a.id] == channel.id { return activityThread[a.id] == nil }
-      return activityChannel[a.id] == nil && dmAgent(channel)?.id == a.id
+      let runs = runPlaces.filter { $0.agentId == a.id }
+      return runs.isEmpty ? dmAgent(channel)?.id == a.id : runs.contains { $0.channelId == channel.id && $0.threadId == nil }
     }
   }
 }

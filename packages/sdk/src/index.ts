@@ -1,4 +1,4 @@
-import type { MacAnswer, MacRequest, Agent, AgentWatching, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, DriveEntry, PdfFieldInfo, PdfPageInfo, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, VaultListing, Watch, WatchService, WatchServiceInfo, Session, SessionState, SessionStep, CustomWidget, WidgetContent } from "@bubble-ai/core";
+import type { ComputerMarkRequest, MacAnswer, MacMode, MacRequest, MacSurface, Agent, AgentWatching, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, DriveEntry, PdfFieldInfo, PdfPageInfo, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, VaultListing, Watch, WatchService, WatchServiceInfo, Session, SessionState, SessionStep, CustomWidget, WidgetContent, Recording, TaskPlan, TaughtTaskView, TaughtHandedIn, TaughtTryReport, TaughtTryStarted, TaughtVersion, TaughtWork } from "@bubble-ai/core";
 
 export interface WispClientOptions {
   /** give up on a request after this long (default: wait) */
@@ -185,13 +185,21 @@ export class WispClient {
   computer<T = any>(action: ComputerAction, on?: { device: string; why?: string }) {
     return this.request<T>("POST", "/api/computers/mine/act", { action, ...(on ? { on: on.device, ...(on.why ? { why: on.why } : {}) } : {}) });
   }
-  /** Is someone working with this agent on their own Mac right now? */
+  /** Draw on this agent's own computer's screen for the people watching it; no marks takes them away. */
+  computerMarks(marks: ComputerMarkRequest["marks"], space: ComputerMarkRequest["space"]) {
+    return this.request<{ ok: true }>("POST", "/api/computers/mine/marks", { marks, space });
+  }
+  /** Is someone sharing their own Mac with this agent right now, and how far? */
   macWork() {
-    return this.request<{ on: boolean; person: string | null }>("GET", "/api/work/mac");
+    return this.request<{ on: boolean; person: string | null; mode?: MacMode; surface?: MacSurface }>("GET", "/api/work/mac");
   }
   /** The next step there: read an app's window, or press, fill, type, scroll or use a menu in it. */
   mac(request: MacRequest) {
     return this.request<MacAnswer>("POST", "/api/work/mac/act", request);
+  }
+  /** Take a task on in a session of the agent's own, beside the chat it was asked in. */
+  workOnMyOwn(task: string) {
+    return this.request<{ sessionId: string; threadId: string; message: string }>("POST", "/api/work/own", { task });
   }
   /** Its person's devices this agent may use: on or asleep, OS, how it asks, and what it may do there (look, change, run). */
   devices() {
@@ -330,6 +338,14 @@ export class WispClient {
   requestApproval(summary: string, details = "") {
     return this.request<Approval>("POST", "/api/approvals", { summary, details });
   }
+  /** Ask for full access to the computer this agent runs on: a card, and a yes only at that computer. */
+  requestFullAccess(say: string, task: string) {
+    return this.request<{ text: string }>("POST", "/api/full-access", { say, task });
+  }
+  /** Ask the person to let this problem in Bubble AI go to its developer: a card with all that would be sent. */
+  askToReport(report: { title: string; what: string; error?: string }) {
+    return this.request<{ approvalId: string; message: string }>("POST", "/api/reports/ask", report);
+  }
   /** Write to the person this agent works for, in their DM; it reaches their phone by push. */
   messagePerson(text: string, fileIds: string[] = [], replies: string[] = [], about?: string, due?: string) {
     return this.request<{ messageId: string; channelId: string }>("POST", "/api/message-person", { text, fileIds, replies, ...(about ? { about } : {}), ...(due ? { due } : {}) });
@@ -430,8 +446,72 @@ export class WispClient {
     return this.request<Routine[]>("GET", "/api/routines");
   }
   saveRoutine(r: { routineId?: string; name?: string; steps: string; schedule?: string | null; timezone?: string }) {
-    return this.request<Routine>("POST", "/api/routines/save", r);
+    return this.request<Routine & { /** why it's off for now */ waiting?: string }>("POST", "/api/routines/save", r);
   }
+  // --- taught tasks (core taught.ts): a person shows one, the agent writes it up, they check and save it ---
+
+  /**
+   * The ones you may see: yours, all of the workspace's for an owner, an agent's own. Without the recorded
+   * steps (`recorded` says how many) unless `full`; taughtTask has them.
+   */
+  taughtTasks(agentId?: string, o: { full?: boolean } = {}) {
+    const q = [agentId ? `agent=${encodeURIComponent(agentId)}` : "", o.full ? "full=1" : ""].filter(Boolean).join("&");
+    return this.request<TaughtTaskView[]>("GET", `/api/taught${q ? `?${q}` : ""}`);
+  }
+  taughtTask(id: string) {
+    return this.request<TaughtTaskView>("GET", `/api/taught/${encodeURIComponent(id)}`);
+  }
+  /** Hand a recording to an agent. Upload its pictures first and put their ids in the steps. */
+  startTaught(agentId: string, recording: Recording) {
+    return this.request<{ task: TaughtTaskView; channelId: string; threadId: string; messageId: string }>("POST", "/api/taught", { agentId, recording });
+  }
+  /** Put a recorded step out (or back), or mark it as the part that matters; only until it's saved. */
+  markTaughtStep(id: string, stepId: string, mark: { left?: boolean; important?: boolean }) {
+    return this.request<TaughtTaskView>("PATCH", `/api/taught/${encodeURIComponent(id)}/steps`, { id: stepId, ...mark });
+  }
+  /** Ask the agent to write the plan, or write it again. */
+  askForPlan(id: string, note?: string) {
+    return this.request<TaughtTaskView>("POST", `/api/taught/${encodeURIComponent(id)}/write`, note ? { note } : {});
+  }
+  changeTaught(id: string, plan: TaskPlan) {
+    return this.request<TaughtTaskView>("PUT", `/api/taught/${encodeURIComponent(id)}/plan`, { plan });
+  }
+  /** Save the plan as the agent's skill; left-out steps and their pictures are gone for good. */
+  saveTaught(id: string) {
+    return this.request<TaughtTaskView>("POST", `/api/taught/${encodeURIComponent(id)}/save`);
+  }
+  taughtVersions(id: string) {
+    return this.request<TaughtVersion[]>("GET", `/api/taught/${encodeURIComponent(id)}/versions`);
+  }
+  /** An older version's plan becomes a new saved version. */
+  restoreTaught(id: string, version: number) {
+    return this.request<TaughtTaskView>("POST", `/api/taught/${encodeURIComponent(id)}/versions/${version}/restore`);
+  }
+  /** Try all of it, or one step. For a task on your own computer, send `say` in `channelId` to start it. */
+  tryTaught(id: string, o: { step?: string; inputs?: Record<string, string>; channelId?: string } = {}) {
+    return this.request<TaughtTryStarted>("POST", `/api/taught/${encodeURIComponent(id)}/try`, o);
+  }
+  deleteTaught(id: string) {
+    return this.request<{ ok: true }>("DELETE", `/api/taught/${encodeURIComponent(id)}`);
+  }
+  /** Your yes, after looking `version` over: it runs on this schedule from now on. */
+  scheduleTaught(id: string, o: { version: number; schedule: string; timezone: string; inputs?: Record<string, string>; channelId?: string | null }) {
+    return this.request<TaughtTaskView>("POST", `/api/taught/${encodeURIComponent(id)}/schedule`, o);
+  }
+  unscheduleTaught(id: string) {
+    return this.request<TaughtTaskView>("DELETE", `/api/taught/${encodeURIComponent(id)}/schedule`);
+  }
+  /** For agents: is this request about a taught task? */
+  taughtWork() {
+    return this.request<TaughtWork>("GET", "/api/taught/work");
+  }
+  handInPlan(id: string, plan: unknown) {
+    return this.request<TaughtHandedIn>("POST", `/api/taught/${encodeURIComponent(id)}/plan`, { plan });
+  }
+  taughtDone(id: string, tryId: string, report: TaughtTryReport) {
+    return this.request<{ ok: true }>("POST", `/api/taught/${encodeURIComponent(id)}/tries/${encodeURIComponent(tryId)}/done`, report);
+  }
+
   /** Save how this agent did something as a skill (or update one it learned before, by name or slug). */
   saveSkill(s: { name: string; description?: string; content: string; slug?: string }) {
     return this.request<{ skill: Skill }>("POST", "/api/skills/learn", s);
@@ -498,8 +578,8 @@ export class WispClient {
   driveTrash(path: string) {
     return this.request<{ id: string; path: string }>("POST", "/api/drive/trash", { path });
   }
-  /** A drive file as a chat attachment; post it with send()'s fileIds. */
-  driveShare(path: string, channelId: string, asPdf = false) {
+  /** A drive file as a chat attachment; post it with send()'s fileIds. Without a chat, an agent's file goes with the reply it's writing. */
+  driveShare(path: string, channelId?: string, asPdf = false) {
     return this.request<{ id: string; name: string; size: number }>("POST", "/api/drive/share", { path, channelId, ...(asPdf ? { asPdf } : {}) });
   }
   /** `text`: the words on each page as well */

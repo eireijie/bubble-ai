@@ -1,4 +1,4 @@
-import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
+import { channel } from "@bubble-ai/core";
 import { envVar } from "@bubble-ai/core";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -7,7 +7,9 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { REMOTE_APPS, formatRustdeskId } from "@bubble-ai/core";
+import type { Agent } from "@bubble-ai/core";
 import { deviceAdapters } from "@bubble-ai/adapters";
+import { WispClient } from "@bubble-ai/sdk";
 import { detectEngine } from "./computers/index.ts";
 import { ensureImage } from "./computers/docker.ts";
 import { remoteDesktopSupport, setUpRemoteDesktop } from "./computers/remote-desktop.ts";
@@ -15,16 +17,19 @@ import { detectRemoteApps } from "./remote-apps.ts";
 import { rustdeskId, rustdeskInstalled, setUpRustdesk } from "./rustdesk.ts";
 import { codeProblem, hashCode, type CodeKind } from "./screen-lock.ts";
 import { installService, isService, serviceStatus, servicePort, uninstallService, type ServiceKind } from "./service.ts";
-import { NodeDaemon, fullAccessAtStart, normalizeHubUrl, switchedFullAccess, type NodeConfig } from "./daemon.ts";
+import { NodeDaemon, firstSettings, fullAccessAtStart, normalizeHubUrl, switchedFullAccess, type NodeConfig } from "./daemon.ts";
 import { expandHome, folderProblem } from "./agent-folders.ts";
+import { changeGiven, givenIn } from "./full-access.ts";
 import { findProgram, programPath } from "@bubble-ai/core/src/programs.ts";
 import { REPO_ROOT, RESTART_CODE, checkForUpdate, leaveOldKeeper, runUpdate, underKeeper, version, watchForUpdates } from "@bubble-ai/update";
 
 import { migrateHomes, defaultHubDataDir } from "./migrate-home.ts";
 import { migrateServices } from "./migrate-services.ts";
-import { findMovedWisp, joinTarget, joinWisp } from "./join.ts";
+import { findMovedWisp, joinTarget, joinWisp, keepSignIns } from "./join.ts";
 import { doctor } from "./doctor.ts";
+import { APP_NOTE, appInstead, appName, fromApp, sayOwnCommand } from "./from-app.ts";
 import { Reach } from "../../hub/src/reach.ts";
+import { writeLocalReset } from "../../hub/src/password-reset-local.ts";
 
 const HELP = `bubble-ai — start Bubble AI on this computer, or join your Bubble AI
 
@@ -37,6 +42,8 @@ Usage:
       Start Bubble AI on this computer (default http://localhost:4747).
   bubble-ai setup-code
       Show the code (and link) that makes the first account on a new Bubble AI.
+  bubble-ai reset-password
+      Forgot your password? Run this on the computer Bubble AI runs on for a code to choose a new one.
   bubble-ai service install hub
   bubble-ai service install node [--hub URL --token TOKEN | --local] [--name NAME]
       Start Bubble AI or this computer's connection again when you log in.
@@ -46,8 +53,8 @@ Usage:
       Get agent computers ready; asks before installing a VM engine.
   bubble-ai node start [--hub URL --token TOKEN] [--name NAME] [--dir DIR] [--allow-full-access]
       Connect with saved settings; the older --hub and --token flags still work.
-  Personal-device screen control is not available in core.
-      Control screen sharing and its code on this computer.
+  bubble-ai node screen code off
+      Take away the PIN or password AI apps' setup screens ask for here, picked on an earlier version.
   bubble-ai node files on|off
       Let agents you allowed use files in your home folder here (on unless turned off).
   bubble-ai node full-access on|off
@@ -58,8 +65,11 @@ Usage:
       Off unless turned on here.
   bubble-ai node folders [add|remove <folder>]
       Folders agents may change with their own tools at "Can edit files", besides their working folders.
-  Configure your own remote-desktop app outside Bubble AI.
-      Configure and authenticate your own app outside Bubble AI.
+  bubble-ai node allow [@agent]
+      Give one agent full access here (any file, any command) until you take it back; without a name, who has it.
+  bubble-ai node disallow @agent
+  bubble-ai node rustdesk off
+      Stop showing this computer's RustDesk ID in Bubble AI.
   bubble-ai node pause | bubble-ai node resume
       Pause or resume agents on this computer.
   bubble-ai migrate [--json]
@@ -77,6 +87,8 @@ Settings in DIR/node.json (all optional):
   "ownCommands": true      what \`bubble-ai node commands on\` sets
   "agentFolders": ["~/Projects/site"]   what \`bubble-ai node folders add\` sets
 `;
+
+sayOwnCommand();
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -111,8 +123,13 @@ function isInviteAddress(raw: string): boolean {
   try { return !!joinTarget(raw).invite; } catch { return false; }
 }
 
+const inApp = appInstead(cmd, sub, values.check);
+
 if (values.help || !cmd) {
-  console.log(HELP);
+  console.log(fromApp() ? `${HELP}\n${APP_NOTE()}` : HELP);
+} else if (inApp) {
+  console.log(inApp.say);
+  process.exitCode = inApp.code;
 } else if (cmd === "migrate") {
   const services = migrateServices({ home: os.homedir(), log: (line) => migrationLines.push(line) });
   if (values.json) console.log(JSON.stringify({ home: migration, services, messages: migrationLines }));
@@ -131,6 +148,8 @@ if (values.help || !cmd) {
   await setup(values.yes ?? false);
 } else if (cmd === "setup-code") {
   if (!printSetupLink()) console.log("This Bubble AI already has an owner, so it doesn't need a setup code.");
+} else if (cmd === "reset-password") {
+  resetPassword();
 } else if (cmd === "service") {
   await service(sub, positionals[2]);
 } else if (cmd === "node" && sub === "start") {
@@ -145,7 +164,7 @@ if (values.help || !cmd) {
   const kept = underKeeper();
   // two daemons with one token would take turns replacing each other on the hub
   // the installed service uses the default folder, so a device kept in another folder (--dir) is a different device
-  const service = envVar("SERVICE") || dir !== path.join(os.homedir(), ".bubble-ai") ? null : serviceStatus("node", dir);
+  const service = envVar("SERVICE") || channel().beta || dir !== path.join(os.homedir(), ".bubble-ai") ? null : serviceStatus("node", dir);
   if (service?.running && !isService(service)) {
     console.error(`This computer is already connected to your Bubble AI in the background, so there's nothing to start. To run it in this terminal instead: bubble-ai service uninstall node`);
     process.exit(1);
@@ -158,7 +177,9 @@ if (values.help || !cmd) {
   if (hubId && nodeId)
     daemon.relocate = async () => {
       const url = await findMovedWisp({ hubId, nodeId, token: cfg.token }, cfg.hub);
-      if (url) fs.writeFileSync(configFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(configFile, "utf8")), hub: url }, null, 2), { mode: 0o600 });
+      const now = url ? JSON.parse(fs.readFileSync(configFile, "utf8")) : null;
+      // left for another server meanwhile: its address isn't this one's
+      if (now?.token === cfg.token) fs.writeFileSync(configFile, JSON.stringify({ ...now, hub: url }, null, 2), { mode: 0o600 });
       return url;
     };
   // the desktop app asks for this, so it can add this computer again instead of leaving a dead device running
@@ -181,7 +202,7 @@ if (values.help || !cmd) {
       void daemon.stop().finally(() => process.exit(0));
     });
 } else if (cmd === "node" && sub === "screen") {
-  await screen(positionals[2], positionals[3]);
+  screen(positionals[2], positionals[3]);
 } else if (cmd === "node" && sub === "files") {
   // agents using this device's files is decided here, like its screen; on unless turned off
   const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
@@ -206,10 +227,13 @@ if (values.help || !cmd) {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(configFile, JSON.stringify(saved, null, 2), { mode: 0o600 });
   }
+  const some = Object.keys(givenIn(saved.fullAccess)).length;
   console.log(
     saved.allowFullAccess === true
       ? "Full access is on. Agents set to it in Bubble AI can run any command and change any file on this computer, as you. `bubble-ai node full-access off` to stop it."
-      : "Full access is off. Every agent here is kept to its own folder. `bubble-ai node full-access on` to let the agents set to it run any command.",
+      : some
+        ? `Full access is on for ${some === 1 ? "one agent" : `${some} agents`} only. \`bubble-ai node allow\` shows which; \`bubble-ai node full-access off\` to take it back.`
+        : "Full access is off. Every agent here is kept to its own folder. `bubble-ai node allow @agent` to give it to one, or `bubble-ai node full-access on` for every agent set to it.",
   );
   if (what && what !== "on" && what !== "off") process.exit(1);
 } else if (cmd === "node" && sub === "commands") {
@@ -254,8 +278,10 @@ if (values.help || !cmd) {
       ? `Agents at "Can edit files" can change files in their own working folders and in:\n${now.map((f) => `  ${f}`).join("\n")}\nEverything else here they can only read, or change through Bubble AI after asking you.`
       : "Agents at \"Can edit files\" can change files only in their own working folders here; anything else they change through Bubble AI after asking you. `bubble-ai node folders add <folder>` to give them another folder.",
   );
+} else if (cmd === "node" && (sub === "allow" || sub === "disallow")) {
+  await allowAgent(sub === "allow", positionals[2]);
 } else if (cmd === "node" && sub === "rustdesk") {
-  await rustdesk(positionals[2]);
+  rustdesk(positionals[2]);
 } else if (cmd === "node" && (sub === "pause" || sub === "resume")) {
   const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
   saved.paused = sub === "pause";
@@ -332,19 +358,27 @@ async function pickCode(): Promise<NonNullable<NodeConfig["screenCode"]> | null>
   return null;
 }
 
-/** `bubble-ai node screen on|off|code|remote`: everything about this device's own screen, decided here. */
-async function screen(_what: string | undefined, _arg: string | undefined) {
-  throw new Error(HOST_CONTROL_REMOVED);
+/** `bubble-ai node screen code off`: what's left of this device's own screen in Bubble AI is the code picked for it. */
+function screen(what: string | undefined, arg: string | undefined) {
+  const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
+  if (what === "code" && arg === "off") {
+    if (!saved.screenCode) return console.log("This computer has no code.");
+    delete saved.screenCode;
+    fs.writeFileSync(configFile, JSON.stringify(saved, null, 2), { mode: 0o600 });
+    return console.log("This computer has no code now. AI apps' setup screens don't ask for one any more.");
+  }
+  console.log("This computer's own screen can't be watched or used from Bubble AI any more.");
+  if (saved.screenCode) console.log(`AI apps' setup screens here still ask for your ${saved.screenCode.kind === "pin" ? "PIN" : "password"}. \`bubble-ai node screen code off\` to take it away.`);
+  if (what) process.exitCode = 1;
 }
 
-/** `bubble-ai node rustdesk [off]`: set RustDesk up here and show its ID in Bubble AI, or stop showing it. */
 /** `bubble-ai doctor`'s Remote desktop lines (the mod): what else reaches this computer from anywhere. */
 async function remoteDesktopDoctor() {
   let saved: Partial<NodeConfig> = {};
   try { saved = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {}; } catch {}
   const lines: string[] = [];
   if (saved.rustdesk) lines.push(`RustDesk on, ID ${formatRustdeskId(saved.rustdesk.id)}`);
-  else if (await rustdeskInstalled().catch(() => false)) lines.push("RustDesk installed, not shown in Bubble AI (`bubble-ai node rustdesk`)");
+  else if (await rustdeskInstalled().catch(() => false)) lines.push("RustDesk installed, not shown in Bubble AI (add its ID on this device's page)");
   const others = await detectRemoteApps().catch(() => []);
   if (others.length) lines.push(`Also here: ${others.map((a) => REMOTE_APPS[a].label).join(", ")} (pick it under Remote desktop on this device's page)`);
   if (!lines.length) return;
@@ -352,8 +386,18 @@ async function remoteDesktopDoctor() {
   for (const line of lines) console.log(`  ${line}`);
 }
 
-async function rustdesk(_what: string | undefined) {
-  throw new Error("Configure and sign into your own remote-desktop app; Bubble AI no longer installs it.");
+/** `bubble-ai node rustdesk off`: stop showing the RustDesk ID set up here on an earlier version. */
+function rustdesk(what: string | undefined) {
+  if (what === "off") {
+    const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
+    if (saved.rustdesk) {
+      delete saved.rustdesk;
+      fs.writeFileSync(configFile, JSON.stringify(saved, null, 2), { mode: 0o600 });
+    }
+    return console.log("Bubble AI doesn't show this computer's RustDesk ID. RustDesk itself stays as it is.");
+  }
+  console.log("Bubble AI doesn't install RustDesk any more. Set it up yourself, then add its ID on this computer's page in Bubble AI.");
+  process.exitCode = 1;
 }
 
 /** Run a command with the terminal attached, showing it first. */
@@ -365,6 +409,31 @@ function run(cmd: string, args: string[]): boolean {
   } catch {
     return false;
   }
+}
+
+/** Full access for one agent on this computer is given and taken back here (or in the desktop app's own question), never by the hub. */
+async function allowAgent(allow: boolean, who: string | undefined) {
+  const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
+  if (!saved.hub || !saved.token) {
+    if (!fromApp()) throw new Error("Run bubble-ai join to connect this computer to your Bubble AI first.");
+    console.error(`Turn on this computer in the ${appName()} app first (Settings → Devices).`);
+    process.exitCode = 1;
+    return;
+  }
+  const agents = await new WispClient({ url: saved.hub, token: saved.token }).request<Agent[]>("GET", "/api/node/agents");
+  const given = givenIn(saved.fullAccess);
+  if (!who) {
+    const has = agents.filter((a) => given[a.id]).map((a) => `@${a.handle}${given[a.id].until === "job" ? " (until its job is done)" : ""}`);
+    console.log(has.length ? `Full access here: ${has.join(", ")}` : "No agent has full access here.");
+    return;
+  }
+  const agent = agents.find((a) => a.id === who || a.handle === who.replace(/^@/, "").toLowerCase());
+  if (!agent) throw new Error(`No agent called ${who} runs on this computer. The ones that do: ${agents.map((a) => `@${a.handle}`).join(", ") || "none"}`);
+  changeGiven(configFile, (all) => {
+    if (allow) all[agent.id] = { until: "off", at: new Date().toISOString() };
+    else delete all[agent.id];
+  });
+  console.log(allow ? `@${agent.handle} can open any file and run any command on this computer. \`bubble-ai node disallow @${agent.handle}\` to take it back.` : `@${agent.handle} no longer has full access here.`);
 }
 
 /** Merges --hub, --token, --name and --allow-full-access into DIR/node.json; exits if hub or token is missing. */
@@ -387,8 +456,12 @@ function saveNodeConfig(): NodeConfig {
     allowFullAccess: fullAccessAtStart(values["allow-full-access"], saved),
     dir,
   };
+  // a new token is a new device: full access given on the last one isn't given on it
+  if (cfg.token !== (saved.token ?? "")) delete cfg.fullAccess;
   // --local: the hub on this computer hands over the connection once its first account exists
   if (!cfg.token && (values.local || saved.local)) {
+    // a file that's there already is taken at its word: an update allows nothing nobody allowed
+    if (!fs.existsSync(configFile)) Object.assign(cfg, firstSettings());
     const { dir: _d, ...keep } = { ...cfg, local: true };
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(configFile, JSON.stringify(keep, null, 2), { mode: 0o600 });
@@ -405,7 +478,13 @@ function saveNodeConfig(): NodeConfig {
     process.exit(1);
   }
   fs.mkdirSync(dir, { recursive: true });
-  const { dir: _dir, ...keep } = cfg;
+  const { dir: _dir, ...keep } = cfg as NodeConfig & { nodeId?: string; servers?: Parameters<typeof keepSignIns>[0]["servers"] };
+  if (saved.token && cfg.token !== saved.token) {
+    // which computer it was on one server says nothing about this sign-in; the old one is kept for coming back
+    delete keep.nodeId;
+    delete keep.hubId;
+    keep.servers = keepSignIns(saved as Parameters<typeof keepSignIns>[0], keep);
+  }
   fs.writeFileSync(configFile, JSON.stringify(keep, null, 2), { mode: 0o600 });
   return cfg;
 }
@@ -428,6 +507,19 @@ function printSetupLink(): boolean {
   console.log(`Make your account at http://localhost:${process.env.PORT ?? "4747"}/#/setup/${code}`);
   console.log(`(setup code: ${code})`);
   return true;
+}
+
+/** A code to choose a new password with (apps/hub/src/password-reset.ts). Being able to write to the data folder is the proof. */
+function resetPassword() {
+  const data = hubDataDir();
+  // a person reads the code off this screen; a script or an agent has no business asking for one
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    console.error("Run this yourself in a terminal: it shows a code for you to type. (In Docker, add -it.)");
+    process.exitCode = 1;
+  } else if (!fs.existsSync(path.join(data, "wisp.db"))) {
+    console.error(`No Bubble AI keeps its data in ${data}. Run this on the computer Bubble AI runs on.`);
+    process.exitCode = 1;
+  } else console.log(`Your code: ${writeLocalReset(data)}\n\nOn the sign-in page, press Forgot password?, then No signed-in phone?, and type it there.\nIt works once, for 15 minutes.`);
 }
 
 /**
@@ -456,6 +548,12 @@ async function waitForLocalHub(cfg: NodeConfig): Promise<NodeConfig> {
 /** `bubble-ai service`: start the hub or this device at login and keep it running. */
 async function service(action: string | undefined, kind: string | undefined) {
   const kinds: ServiceKind[] = ["hub", "node"];
+  // background services are the released Bubble AI's (a terminal install): Bubble Beta mustn't show or remove them
+  if (fromApp() && channel().beta && (action === "status" || action === "uninstall")) {
+    if (values.json) console.log(JSON.stringify((kind ? [kind] : kinds).map((k) => ({ kind: k, installed: false, running: false }))));
+    else console.log("Bubble Beta has no background services: the app runs everything while it's open.");
+    return;
+  }
   if (action === "status") {
     const states = [];
     for (const k of kind ? [kind as ServiceKind] : kinds) {
@@ -464,6 +562,7 @@ async function service(action: string | undefined, kind: string | undefined) {
       if (!values.json) console.log(`${(k === "hub" ? "Bubble AI" : "This computer").padEnd(13)} ${s.running ? "running" : s.installed ? "installed, not running" : "not installed"}${s.installed ? ` (${s.name}, log: ${s.log})` : ""}`);
     }
     if (values.json) console.log(JSON.stringify(states));
+    else if (fromApp() && !states.some((s) => s.installed)) console.log("The Bubble AI app runs both itself while it's open.");
     return;
   }
   if ((action !== "install" && action !== "uninstall") || !kinds.includes(kind as ServiceKind)) {
@@ -476,7 +575,8 @@ async function service(action: string | undefined, kind: string | undefined) {
     console.log(`Removed ${s.name}. Bubble AI's data and settings are untouched.`);
     // Tailscale keeps serving the address on its own; left on, it would send visitors to whatever
     // uses this port next
-    if (k === "hub") {
+    // unless the app runs Bubble AI here: its server keeps that address
+    if (k === "hub" && !fromApp()) {
       const reach = new Reach(Number(process.env.PORT ?? 4747));
       const t = await reach.tailscale(true).catch(() => null);
       if (t?.serving || t?.connectors) {

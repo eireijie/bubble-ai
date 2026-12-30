@@ -362,18 +362,21 @@ struct VoiceSettingsView: View {
   @State private var preferences: VoicePreferences?
   @State private var listen = "device"
   @State private var speak = "device"
+  @State private var live = "off"
   @State private var openai = ""
   @State private var elevenlabs = ""
   @State private var action = FormAction()
   @State private var saved = false
 
+  /** a hub from before Bubble's own voice has neither that nor live voice */
+  private var own: Bool { preferences?.own != nil }
   private var needsOpenAI: Bool { listen == "openai" || speak == "openai" }
 
   var body: some View {
     SettingsPage("Voice", id: "voice") {
       CardGroup {
         PickerRow(title: "Listening", options: [("device", "On this device"), ("openai", "OpenAI (online)")], selection: $listen, id: "voice-listen")
-        PickerRow(title: "Speaking", options: [("device", "On this device"), ("openai", "OpenAI (online)"), ("elevenlabs", "ElevenLabs (online)")], selection: $speak, id: "voice-speak")
+        PickerRow(title: "Speaking", options: (own ? [("bubble", "Bubble's voice")] : []) + [("device", "On this device"), ("openai", "OpenAI (online)"), ("elevenlabs", "ElevenLabs (online)")], selection: $speak, id: "voice-speak")
       }
       if needsOpenAI || speak == "elevenlabs" {
         CardLabel("One more thing")
@@ -383,9 +386,15 @@ struct VoiceSettingsView: View {
         }
         CardHint("Keys stay in your Bubble AI, hidden. Clear one and save to remove it.")
       }
+      if own {
+        CardGroup {
+          PickerRow(title: "Live voice", subtitle: "Goes to OpenAI", options: [("off", "Off"), ("chatgpt", "Agents on ChatGPT"), ("all", "Every agent")], selection: $live, id: "voice-live")
+        }
+        if live != "off" { CardHint("For calls on your computer. This phone doesn't have it yet.") }
+      }
       CardGroup {
         NavigationLink { VoiceTryOutView(speak: speak) } label: { RowLabel(title: "Try it out") }.accessibilityIdentifier("voice-try")
-        NavigationLink { AgentVoicesView() } label: { RowLabel(title: "Each agent's voice", subtitle: store.agents.prefix(3).map(\.name).joined(separator: ", ")) }.accessibilityIdentifier("voice-agents")
+        NavigationLink { AgentVoicesView(speak: speak) } label: { RowLabel(title: "Each agent's voice", subtitle: store.agents.prefix(3).map(\.name).joined(separator: ", ")) }.accessibilityIdentifier("voice-agents")
         if !needsOpenAI && speak != "elevenlabs" {
           MoreOptionsRow {
             FieldRow(title: "OpenAI key", text: $openai, secure: true, id: "voice-openai-more")
@@ -396,29 +405,38 @@ struct VoiceSettingsView: View {
       StatusLine(error: action.error, saved: saved ? "Saved. Your next call will use these settings." : nil)
       Button("Save") {
         action.run {
-          let data = try await store.connection().put("/api/voice/settings", VoicePreferences(listen: listen, speak: speak, openaiKey: openai, elevenlabsKey: elevenlabs))
-          preferences = try Wire.decoder.decode(VoicePreferences.self, from: data)
-          openai = preferences?.openaiKey ?? ""; elevenlabs = preferences?.elevenlabsKey ?? ""; saved = true
+          guard var next = preferences else { return }
+          next.listen = listen; next.engine = speak; next.openaiKey = openai; next.elevenlabsKey = elevenlabs
+          if own { next.live = live }
+          show(try Wire.decoder.decode(VoicePreferences.self, from: try await store.connection().put("/api/voice/settings", next)))
+          saved = true
         }
       }.buttonStyle(.pill(.primary)).disabled(preferences == nil || action.busy).accessibilityIdentifier("voice-save")
     }
-    .task { do { preferences = try await store.connection().get("/api/voice/settings"); listen = preferences?.listen ?? "device"; speak = preferences?.speak ?? "device"; openai = preferences?.openaiKey ?? ""; elevenlabs = preferences?.elevenlabsKey ?? "" } catch { action.error = error.localizedDescription } }
-    .onChange(of: listen) { saved = false }
-    .onChange(of: speak) { saved = false }
+    .task { do { show(try await store.connection().get("/api/voice/settings")) } catch { action.error = error.localizedDescription } }
+    .onChange(of: [listen, speak, live]) { saved = false }
+  }
+
+  private func show(_ now: VoicePreferences) {
+    preferences = now
+    listen = now.listen; speak = now.engine; live = now.live ?? "off"; openai = now.openaiKey; elevenlabs = now.elevenlabsKey
   }
 }
 
 /** Each agent's voice: tap one to pick it and hear a sample. */
 struct AgentVoicesView: View {
   @Environment(Store.self) private var store
+  /** what speaks, as picked on the page before */
+  var speak: String
   @State private var editing: Agent?
+  @State private var installed: [DeviceVoice] = []
 
   var body: some View {
     SettingsPage("Each agent's voice", id: "agent-voices") {
       CardGroup {
         ForEach(store.agents) { agent in
           Button { editing = agent } label: {
-            RowLabel(title: agent.name, value: agent.settings?.voice?.device ?? agent.settings?.voice?.openai ?? agent.settings?.voice?.elevenlabs ?? "Default") {
+            RowLabel(title: agent.name, value: AgentVoices.name(agent.settings?.voice, engine: speak, handle: agent.handle, installed: installed)) {
               AgentAvatar(agent: agent, size: 30, showStatus: false)
             }
           }.buttonStyle(.plain)
@@ -426,6 +444,8 @@ struct AgentVoicesView: View {
         if store.agents.isEmpty { RowLabel(title: "No agents yet", chevron: false) }
       }
     }
+    // listing them takes a moment
+    .task { if speak == "device" { installed = DeviceVoices.installed() } }
     .sheet(item: $editing) { AgentVoiceSheet(agent: $0).environment(store) }
   }
 }

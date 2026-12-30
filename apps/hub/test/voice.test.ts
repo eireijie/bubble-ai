@@ -22,13 +22,22 @@ const settings = { listen: "device", speak: "device", openaiKey: "sk-private-sec
 describe("personal voice credentials and proxy", () => {
   it("requires authentication, defaults to free, masks and isolates personal keys", async () => {
     expect((await api("GET", "/api/voice/settings", undefined, "")).statusCode).toBe(401);
-    expect((await api("GET", "/api/voice/settings")).json()).toEqual({ listen: "device", speak: "device", openaiKey: "", elevenlabsKey: "" });
+    expect((await api("GET", "/api/voice/settings")).json()).toEqual({ listen: "device", speak: "device", own: true, openaiKey: "", elevenlabsKey: "" });
     const saved = (await api("PUT", "/api/voice/settings", settings)).json();
     expect(saved.openaiKey).toBe("••••1234");
     expect(saved.elevenlabsKey).toBe("••••5678");
     expect((await api("PUT", "/api/voice/settings", saved)).json()).toEqual(saved);
     expect((await api("GET", "/api/voice/settings", undefined, second)).json().openaiKey).toBe("");
     expect((await api("PUT", "/api/voice/settings", { ...settings, listen: "openai", openaiKey: "" })).statusCode).toBe(400);
+  });
+  it("gives apps from before Bubble's voice only words they know, and they can't switch it off by saving", async () => {
+    const old = { listen: "device", speak: "device", openaiKey: "", elevenlabsKey: "" };
+    const save = async (body: object) => (await api("PUT", "/api/voice/settings", body, second)).json();
+    expect(await save(old)).toMatchObject({ speak: "device", own: true });
+    expect(await save({ ...old, own: false })).toMatchObject({ speak: "device", own: false });
+    expect(await save(old)).toMatchObject({ speak: "device", own: false });
+    expect((await api("PUT", "/api/voice/settings", { ...old, speak: "bubble" }, second)).statusCode).toBe(400);
+    await save({ ...old, own: true });
   });
   it("uses only fixed upstreams and the caller's saved key, with no credential in a response", async () => {
     const fetcher = vi.fn(async (_url: string, _init: RequestInit) => new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "audio/mpeg" } }));
@@ -112,7 +121,14 @@ describe("personal voice credentials and proxy", () => {
     const next = (await api("POST", `/api/channels/${dm.id}/messages`, { body: "Only the ones from June", voice: true })).json();
     const prompt = await built.hub.buildPrompt(agent.id, dm.id, null, next.id);
     expect(prompt).toContain('your work on "Sort every photo" was stopped');
-    expect(prompt).toContain("don't finish the old request first");
+    // a passing question is answered and the work goes on; other words replace it; "stop" ends it
+    expect(prompt).toContain("only a question or a remark, answer it, then carry on with the stopped work");
+    expect(prompt).toContain("If it changes or replaces that work, do that instead");
+    const enough = (await api("POST", `/api/channels/${dm.id}/messages`, { body: "Never mind, stop.", voice: true })).json();
+    const ended = await built.hub.buildPrompt(agent.id, dm.id, null, enough.id);
+    expect(ended).toContain('your work on "Sort every photo" was stopped');
+    expect(ended).toContain("don't finish the old request first");
+    expect(ended).not.toContain("carry on with the stopped work");
     const typed = (await api("POST", `/api/channels/${dm.id}/messages`, { body: "Typed this" })).json();
     expect(await built.hub.buildPrompt(agent.id, dm.id, null, typed.id)).not.toContain("was stopped");
   });

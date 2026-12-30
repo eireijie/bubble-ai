@@ -131,12 +131,13 @@ export class LiveActivities {
   }
 
   private state(workspaceId: string, s: Session): AgentJobState {
-    const state = s.state === "queued" ? "working" : s.state;
+    // the phone's activity knows no "paused": it ends it, and the line says why
+    const state = s.state === "queued" ? "working" : s.state === "paused" ? "stopped" : s.state;
     const said =
       state === "waiting" ? (s.note ?? "Needs your OK")
       : state === "done" ? "Done"
       : state === "failed" ? (s.note ?? "Couldn't finish")
-      : state === "stopped" ? "Stopped"
+      : state === "stopped" ? (s.state === "paused" ? "Paused" : "Stopped")
       : s.state === "queued" ? "Waiting for its turn"
       : (s.step && !VAGUE.has(s.step) ? s.step : null) || s.asked || "Working";
     return {

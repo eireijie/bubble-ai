@@ -21,11 +21,13 @@ describe("workspace kind", () => {
   });
 
   it("createOrg sends the kind, and stays compatible without one", async () => {
+    vi.stubGlobal("window", new EventTarget());
     await createOrg("Home", "simple", "personal");
     expect(api).toHaveBeenLastCalledWith("POST", "/api/orgs", { name: "Home", features: "simple", kind: "personal" });
     await createOrg("Acme");
     expect(api).toHaveBeenLastCalledWith("POST", "/api/orgs", { name: "Acme" });
     expect(setToken).toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 
   it("the new workspace form has Personal / Business, Business first picked", () => {

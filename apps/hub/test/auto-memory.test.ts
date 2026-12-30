@@ -292,18 +292,6 @@ describe("the daily tidy", () => {
     expect(prompts[0]).toMatch(/may say the same thing: agents\/[^ ]+\/standup-time\.md and agents\/[^ ]+\/standup\.md/);
   });
 
-  it("hands over no pair that isn't open to the same people and agents by then, also one kept from before a restart", async () => {
-    const p = (name: string) => `agents/${agentId}/${name}.md`;
-    for (const name of ["rota", "rota-new", "pay", "pay-new", "trip", "trip-new"]) await vault().write(p(name), `# ${name}\n\nWho does what.\n`, { name: "@ghosty", email: "ghosty@agents.wisp" });
-    // one is closed to the agent, another to people who may open the note it would be merged with
-    await owner.request("PUT", "/api/access", { path: p("pay"), subject: { kind: "agent", id: agentId }, level: "none" });
-    await owner.request("PUT", "/api/access", { path: p("trip"), subject: { kind: "members" }, level: "none" });
-    const pairs = ["rota", "pay", "trip"].map((name) => [p(name), p(`${name}-new`)]);
-    hub.store.db.prepare("INSERT OR REPLACE INTO auto_memory_state (key, value_json) VALUES ('state', ?)").run(JSON.stringify({ merges: [[agentId, pairs]] }));
-    const prompt = new AutoMemory(hub).prompt({ id: "run_restored", agentId });
-    expect(prompt).toContain(`may say the same thing: ${p("rota")} and ${p("rota-new")}. If`);
-  });
-
   it("leaves a note alone that somebody is writing in", async () => {
     const who = { name: "@ghosty", email: "ghosty@agents.wisp" };
     await vault().write("shared/kettle.md", "# Kettle\n\nThe kettle needs descaling monthly.\n", who);
@@ -316,6 +304,18 @@ describe("the daily tidy", () => {
     await hub.autoMemory.tidy(wsId);
     spy.mockRestore();
     expect((await vault().read("shared/teapot.md")).content).toContain("A new paragraph.");
+  });
+
+  it("hands over no pair that isn't open to the same people and agents by then, also one kept from before a restart", async () => {
+    const p = (name: string) => `agents/${agentId}/${name}.md`;
+    for (const name of ["rota", "rota-new", "pay", "pay-new", "trip", "trip-new"]) await vault().write(p(name), `# ${name}\n\nWho does what.\n`, { name: "@ghosty", email: "ghosty@agents.wisp" });
+    // one is closed to the agent, another to people who may open the note it would be merged with
+    await owner.request("PUT", "/api/access", { path: p("pay"), subject: { kind: "agent", id: agentId }, level: "none" });
+    await owner.request("PUT", "/api/access", { path: p("trip"), subject: { kind: "members" }, level: "none" });
+    const pairs = ["rota", "pay", "trip"].map((name) => [p(name), p(`${name}-new`)]);
+    hub.store.db.prepare("INSERT OR REPLACE INTO auto_memory_state (key, value_json) VALUES ('state', ?)").run(JSON.stringify({ merges: [[agentId, pairs]] }));
+    const prompt = new AutoMemory(hub).prompt({ id: "run_restored", agentId });
+    expect(prompt).toContain(`may say the same thing: ${p("rota")} and ${p("rota-new")}. If`);
   });
 });
 
@@ -364,5 +364,26 @@ describe("durable memory work", () => {
       await idle();
       expect(prompts.at(-1)).toContain("indigo folders");
     } finally { prompt.mockRestore(); }
+  });
+});
+
+describe("a look at their screen", () => {
+  it("isn't work, and a step in an app there is", async () => {
+    // an agent of its own: passes are counted a day, per agent
+    const looker = (await owner.request("POST", "/api/agents", { handle: "looker", name: "Looker", harness: "custom", nodeId: hub.store.agent(agentId)!.nodeId, greet: "later" })).id as string;
+    const theirs = () => hub.store.db.prepare("SELECT id FROM runs WHERE agent_id = ? AND kind = 'memory'").all(looker).length;
+    const tell = async (text: string) => {
+      await owner.send(hub.store.dmChannel(wsId, me, looker).id, text);
+      await idle();
+      await later();
+    };
+    calls = ["mcp__wisp__screen_see", "wisp.screen_see", "mcp__wisp__screen_show", "mcp__wisp__mac_look", "wisp.mac_look"];
+    onChat = async () => "That line is the monthly fee.";
+    await tell("what does this line mean?");
+    expect(theirs()).toBe(0);
+    calls = ["mcp__wisp__mac_do", "wisp.mac_do", "mcp__wisp__mac_do"];
+    onChat = async () => "Filled in the three totals.";
+    await tell("fill in the totals");
+    expect(theirs()).toBe(1);
   });
 });

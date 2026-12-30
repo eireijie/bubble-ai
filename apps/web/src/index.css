@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./components/kit.css" layer(components);
 @import "./tokens.css";
 
 /* `dark:` follows the chosen mode, not just the OS */
@@ -51,7 +52,15 @@
   /* the same violet, deep enough for icons and words on white; and a faint wash of it */
   --wisp-strong: oklch(0.528 0.170 290);
   --wisp-soft: oklch(0.528 0.170 290 / 0.12);
-  --switch-on: oklch(0.528 0.170 290);
+  --switch-on: #2f9e5b;
+  --kit-card: var(--raised);
+  --kit-hover: rgb(0 0 0 / 0.035);
+  --kit-well: oklch(0.925 0.009 72);
+  --kit-thumb: var(--panel);
+  --kit-off: rgb(0 0 0 / 0.18);
+  --kit-glass: rgb(0 0 0 / 0.045);
+  --kit-glass-on: rgb(0 0 0 / 0.1);
+  --kit-glass-line: rgb(0 0 0 / 0.1);
   /* unread counts: ink, like the canvas sidebar */
   --badge: var(--ink);
   --badge-ink: var(--panel);
@@ -112,7 +121,15 @@
   --wisp-ink: oklch(0.200 0.050 290);
   --wisp-strong: oklch(0.764 0.150 290);
   --wisp-soft: oklch(0.764 0.150 290 / 0.16);
-  --switch-on: oklch(0.764 0.150 290);
+  --switch-on: #5ddc8c;
+  --kit-card: #1b1b1b;
+  --kit-hover: rgb(255 255 255 / 0.04);
+  --kit-well: #0e0e0e;
+  --kit-thumb: #343434;
+  --kit-off: #3a3a3a;
+  --kit-glass: rgb(255 255 255 / 0.1);
+  --kit-glass-on: rgb(255 255 255 / 0.2);
+  --kit-glass-line: rgb(255 255 255 / 0.16);
   --app: #121212;
   --panel: #121212;
   --raised: #1f1f1f;
@@ -1147,8 +1164,18 @@ body.side-resizing iframe { pointer-events: none; }
 /* the glass over a background (the name at the top, the composer) is as solid as the agent's bubbles, so it never fades into a bright photo */
 :root[data-chat-wall] .chat-walled { --lg-bg: rgb(255 255 255 / 0.88); --lg-bg-strong: rgb(255 255 255 / 0.94); }
 :root[data-mode="dark"][data-chat-wall] .chat-walled { --lg-bg: rgb(26 26 26 / 0.86); --lg-bg-strong: rgb(38 38 38 / 0.9); }
-/* the small time and "new chat" lines sit on a solid pill over a background; the hairlines go */
-:root[data-chat-wall] .chat-walled .wall-pill { background: var(--lg-bg-strong); border-radius: 9999px; padding: 2px 8px; }
+/* The small lines that sit straight on a background (the times, "new chat", names in a team, "Did 3
+   things") have no pill: white letters with one light shadow, the same on every picture. Only on a pale
+   colour in light mode do they stay the usual grey, as with no background: white would vanish there
+   (deepColor in chatBackground.ts sets data-chat-wall-deep). The hairlines go. */
+:root[data-mode="dark"][data-chat-wall] .chat-walled .wall-label,
+:root[data-chat-wall="photo"] .chat-walled .wall-label,
+:root[data-chat-wall-deep] .chat-walled .wall-label { color: #fff; font-weight: 600; text-shadow: 0 1px 2px rgb(0 0 0 / 0.6), 0 0 4px rgb(0 0 0 / 0.4), 0 0 9px rgb(0 0 0 / 0.22); }
+:root[data-mode="dark"][data-chat-wall] .chat-walled .wall-label svg,
+:root[data-chat-wall="photo"] .chat-walled .wall-label svg,
+:root[data-chat-wall-deep] .chat-walled .wall-label svg { color: #fff; filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.6)); }
+/* a cut-off line clips at its own box, which would square off the shadow: give it room */
+:root[data-chat-wall] .chat-walled .wall-label .truncate { margin: -4px -8px; padding: 4px 8px; }
 :root[data-chat-wall] .chat-walled .wall-rule { visibility: hidden; }
 .chat-walled .bubble.them pre, .chat-walled .bubble.them :not(pre) > code { background: rgb(0 0 0 / 0.06); }
 :root[data-mode="dark"] .chat-walled .bubble.them pre, :root[data-mode="dark"] .chat-walled .bubble.them :not(pre) > code { background: rgb(255 255 255 / 0.08); }
@@ -1283,10 +1310,13 @@ body.side-resizing iframe { pointer-events: none; }
 @media (max-width: 1099px) {
   .profile-side { position: absolute; right: 0; top: 0; bottom: 0; z-index: 45; animation-name: profile-slide-in; }
   .profile-side[data-closing] { animation-name: profile-slide-out; }
-  /* over the chat it needs to be nearly solid, or the chat reads through it */
-  .profile-side, :root[data-chat-wall="photo"] .profile-side, :root[data-mode="dark"][data-chat-wall="photo"] .profile-side { background: color-mix(in srgb, var(--panel) 97%, transparent); box-shadow: 0 18px 60px rgb(0 0 0 / 0.18); }
+  /* over the chat it is solid, or the chat reads through it */
+  .profile-side, :root[data-chat-wall="photo"] .profile-side, :root[data-mode="dark"][data-chat-wall="photo"] .profile-side { background: var(--panel); box-shadow: 0 18px 60px rgb(0 0 0 / 0.18); }
   .profile-side::before { display: none; }
 }
+/* a page with columns of its own (the Vault) keeps its width: the panel lies over it at any window size */
+.profile-side[data-over], :root[data-chat-wall="photo"] .profile-side[data-over], :root[data-mode="dark"][data-chat-wall="photo"] .profile-side[data-over] { position: absolute; right: 0; top: 0; bottom: 0; z-index: 45; background: var(--panel); box-shadow: 0 18px 60px rgb(0 0 0 / 0.18); }
+.profile-side[data-over]::before { display: none; }
 @keyframes profile-slide-in { from { transform: translateX(24px); opacity: 0; } }
 @keyframes profile-slide-out { to { transform: translateX(24px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {

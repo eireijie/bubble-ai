@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse, type AuthenticationResponseJSON, type RegistrationResponseJSON } from "@simplewebauthn/server";
 import type { Caller } from "./api.ts";
-import { bearer, issueSignIn, lastWorkspace, now, provedAt, verifyPassword } from "./auth.ts";
+import { issueSignIn, lastWorkspace, now } from "./auth.ts";
 import type { Db } from "./db.ts";
 import { deviceLabel } from "./api-settings.ts";
 import type { Hub } from "./hub.ts";
@@ -55,8 +55,6 @@ interface Helpers {
 }
 
 export const CHALLENGE_TTL_MS = 5 * 60_000;
-/** Right after signing in, adding a passkey needs no password again. */
-export const FRESH_SIGN_IN_MS = 10 * 60_000;
 const MAX_PASSKEYS = 20;
 
 /** The site a page was opened on, when passkeys can work there. */
@@ -199,7 +197,9 @@ export function registerPasskeyApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     db.prepare("UPDATE passkeys SET counter = ?, synced = ?, last_used = ? WHERE id = ?").run(result.authenticationInfo.newCounter, result.authenticationInfo.credentialBackedUp ? 1 : 0, now(), row.id);
     const ws = lastWorkspace(db, row.user_id);
     if (!ws) return reply.code(403).send({ error: "not a member of any workspace" });
-    return { token: issueSignIn(db, row.user_id, ws, deviceLabel(req.headers["user-agent"])) };
+    const token = issueSignIn(db, row.user_id, ws, deviceLabel(req.headers["user-agent"]));
+    hub.proof.passkeyUsed(token, row.user_id);
+    return { token };
   });
 
   // --- your passkeys ------------------------------------------------------------------------------
@@ -214,8 +214,7 @@ export function registerPasskeyApi(app: FastifyInstance, hub: Hub, h: Helpers) {
   });
 
   // Someone who borrows an unlocked computer (or steals a sign-in) shouldn't be able to leave a key behind that
-  // outlives it, so adding one needs a sign-in from the last few minutes or the password again.
-  const tries = new Map<string, number[]>();
+  // outlives it, so adding one takes the password again (or another passkey), however fresh the sign-in is.
   app.post("/api/me/passkeys/options", async (req, reply) => {
     const c = need(req, reply, { user: true });
     if (!c) return;
@@ -225,18 +224,7 @@ export function registerPasskeyApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     if (!site.ok) return reply.code(400).send({ error: site.reason });
     const user = store.user(c.actor.id);
     if (!user) return reply.code(404).send({ error: "no such person" });
-    const proved = provedAt(db, bearer(req.headers.authorization));
-    if (!proved || Date.now() - proved > FRESH_SIGN_IN_MS) {
-      const recent = (tries.get(user.id) ?? []).filter((t) => Date.now() - t < 15 * 60_000);
-      if (recent.length >= 10) return reply.code(429).send({ error: "too many attempts, try again in a few minutes" });
-      const hash = store.passwordHash(user.id);
-      if (!body.password) return reply.code(403).send({ error: "Enter your password to add a passkey.", needsPassword: true });
-      if (!hash || !verifyPassword(body.password, hash)) {
-        tries.set(user.id, [...recent, Date.now()]);
-        return reply.code(403).send({ error: "That password isn't right.", needsPassword: true });
-      }
-      tries.delete(user.id);
-    }
+    if (!hub.proof.byPasskey(req) && !hub.proof.byPassword(reply, user.id, body.password, "Enter your password to add a passkey.")) return;
     const have = mine(user.id);
     if (have.length >= MAX_PASSKEYS) return reply.code(409).send({ error: "You have a lot of passkeys. Remove one first." });
     const options = await generateRegistrationOptions({

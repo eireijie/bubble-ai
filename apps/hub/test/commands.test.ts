@@ -124,11 +124,11 @@ describe("/ commands", () => {
   it("changes a Codex agent's model from the chat with /model, without waking it", async () => {
     const notes = () => hub.store.messages(general.id, { limit: 50 }).flatMap((m) => m.parts.flatMap((p) => (p.type === "status" ? [p.text] : [])));
     await post("@codexer /model");
-    expect(notes().at(-1)).toContain("gpt-6-astra (the default)");
+    expect(notes().at(-1)).toContain("is on GPT-6 Astra (the default). It offers GPT-6.1 Sol, GPT-6 Astra.");
     // plain "gpt-6.1" or "sol 6.1" finds the one model it fits
     await post("@codexer /model sol 6.1");
     expect(hub.store.agent(codexer.id)?.model).toBe("gpt-6.1-sol");
-    expect(notes().at(-1)).toContain("will use gpt-6.1-sol");
+    expect(notes().at(-1)).toContain("will use GPT-6.1 Sol");
     expect(hub.store.agent(codexer.id)?.settings.effort).toBe("max");
     await post("@codexer /model gpt-6-astra");
     expect(hub.store.agent(codexer.id)).toMatchObject({ model: "gpt-6-astra", settings: { effort: null } });
@@ -158,7 +158,7 @@ describe("/ commands", () => {
     expect(hub.store.agent(codexer.id)?.model).toBe("gpt-6-astra");
     expect(notes().at(-1)).toMatch(/Guests can't change/);
     await say("@codexer /model");
-    expect(notes().at(-1)).toContain("gpt-6-astra");
+    expect(notes().at(-1)).toContain("is on GPT-6 Astra.");
     // a member still can
     await post("@codexer /model sol 6.1");
     expect(hub.store.agent(codexer.id)?.model).toBe("gpt-6.1-sol");
@@ -220,5 +220,28 @@ describe("/ commands", () => {
     expect(hub.store.run(run!.id)?.status).toBe("cancelled");
     const notes = hub.store.messages(general.id, { limit: 10 }).flatMap((m) => m.parts.flatMap((p) => (p.type === "status" ? [p.text] : [])));
     expect(notes.at(-1)).toContain("Stopped");
+  });
+
+  it("takes a Hermes model by the short name it shows, however long its own is", async () => {
+    // in a chat of its own: one only takes so many messages in a row
+    await room({ name: "model-names" });
+    const chat = (await api<any[]>("GET", "/api/channels")).data.find((c) => c.name === "model-names");
+    const post = (body: string) => api("POST", `/api/channels/${chat.id}/messages`, { body });
+    const notes = () => hub.store.messages(chat.id, { limit: 50 }).flatMap((m) => m.parts.flatMap((p) => (p.type === "status" ? [p.text] : [])));
+    const catalog = hub.store.nodeCatalog(atlas.nodeId);
+    const models = [["anthropic", "Anthropic", "claude-opus-5"], ["anthropic", "Anthropic", "claude-opus-5-5"], ["openai-codex", "ChatGPT or Codex Subscription", "gpt-6.3-astra"], ["openai-codex", "ChatGPT or Codex Subscription", "gpt-6.3-astra-900k"]].map(([from, name, m]) => ({ id: `${from}:${m}`, label: `${name} · ${m}` }));
+    hub.store.setNodeCatalog(atlas.nodeId, catalog.map((h) => ({ ...h, models })));
+    await post("@atlas /model Opus 5.5");
+    expect(hub.store.agent(atlas.id)?.model).toBe("anthropic:claude-opus-5-5");
+    expect(notes().at(-1)).toContain("will use Opus 5.5");
+    // each of these is also part of a longer name
+    await post("@atlas /model gpt-6.3 astra");
+    expect(hub.store.agent(atlas.id)?.model).toBe("openai-codex:gpt-6.3-astra");
+    await post("@atlas /model Opus 5");
+    expect(hub.store.agent(atlas.id)?.model).toBe("anthropic:claude-opus-5");
+    await post("@atlas /model");
+    expect(notes().at(-1)).toContain("is on Opus 5. It offers Opus 5, Opus 5.5, GPT-6.3 Astra, GPT-6.3 Astra 900K.");
+    await post("@atlas /model default");
+    hub.store.setNodeCatalog(atlas.nodeId, catalog);
   });
 });

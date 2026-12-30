@@ -285,6 +285,6 @@ describe("mod_propose", () => {
     const said = hub.store.messages(channel, { limit: 50 }).find((m) => m.parts.some((p) => p.type === "approval"))!;
     const parts = await hub.buildRunParts(scout.id, channel, null, said.id);
     expect(parts.system).toContain("bubble_guide");
-    expect(hub.historyLine(said)).not.toContain("=>");
+    expect(hub.historyLine(said, hub.store.agent(scout.id)!, {})).not.toContain("=>");
   });
 });

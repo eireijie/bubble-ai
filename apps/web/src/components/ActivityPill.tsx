@@ -29,6 +29,21 @@ export function stopRuns(runs: LiveRun[]) {
 }
 
 /**
+ * A small window's one line above its message box (board SmallChat): who's working at the top of
+ * this chat and on what. The big window says that with a bubble under your message instead.
+ */
+export function ChatActivity({ channelId, onDetails }: { channelId: string; onDetails: (agentId: string) => void }) {
+  const live = useStore((s) => s.live);
+  const runs = Object.values(live).filter((r) => r.channelId === channelId && !r.threadId);
+  if (!runs.length) return null;
+  return (
+    <div className="compact-activity">
+      <ActivityPill runs={runs} onDetails={onDetails} />
+    </div>
+  );
+}
+
+/**
  * Above the composer while agents work here: their ghosts and one line of what is happening now,
  * "Atlas is editing files". A ghost (or the line) opens that agent's panel, which has its Stop;
  * the composer's round button stops everyone working here.

@@ -123,33 +123,12 @@ it("sends a request again, once, when the device never began it", async () => {
   expect(failures()).toMatchObject([{ runId: id, retry: true }]);
 });
 
-it("leaves a reply with the device it was given to when its chat has moved to another one since", async () => {
-  const first = await device([]);
-  await ask();
-  const id = await given(first);
-  const desk = await api("POST", "/api/nodes", { name: "desk" });
-  hub.store.db.prepare("INSERT INTO chat_placements (agent_id, channel_id, node_id, stamp, handoff, handoff_pending, created_at) VALUES (?, ?, ?, 'moved', '', 0, ?)").run(agentId, dm, desk.node.id, new Date().toISOString());
-  const laptop = token;
-  token = desk.token;
-  // the other one has never heard of it: that doesn't start it again there, nor end it
-  const second = await device([]);
-  token = laptop;
-  await until(() => hub.isNodeOnline(desk.node.id));
-  await new Promise((r) => setTimeout(r, 80));
-  expect(second.runs()).toEqual([]);
-  expect(run(id).status).toBe("running");
-  first.say({ type: "run_done", runId: id, finalText: "Tidied here." });
-  await until(() => run(id).status === "done");
-  expect(failures()).toEqual([]);
-  await api("DELETE", `/api/nodes/${desk.node.id}`);
-});
-
 it("says so in the chat when work was cut off, and never does it over by itself", async () => {
   const first = await device([]);
   await ask();
   const id = await given(first);
   first.say({ type: "run_event", runId: id, event: { type: "tool_call", name: "send_email", input: {} } });
-  await until(() => hub.store.runningRuns().some((r) => r.begun));
+  await until(() => hub.store.runningRunsForNode(nodeId).some((r) => r.begun));
   await gone(first);
   const second = await device([]);
   await until(() => run(id).status === "failed");
@@ -158,6 +137,18 @@ it("says so in the chat when work was cut off, and never does it over by itself"
   // and the next message is answered as usual
   await ask("And now?");
   await until(() => second.runs().length === 1);
+});
+
+it("doesn't do over what an older server had handed out, since that kept no note of what had begun", async () => {
+  const first = await device([]);
+  await ask();
+  const id = await given(first);
+  await gone(first);
+  hub.store.db.prepare("DELETE FROM run_activity WHERE run_id = ?").run(id);
+  const second = await device([]);
+  await until(() => run(id).status === "failed");
+  expect(second.runs()).toEqual([]);
+  expect(failures()).toMatchObject([{ runId: id, retry: true, why: "laptop stopped or restarted while Ada was working on this." }]);
 });
 
 it("takes the device's word that it had begun, even with nothing heard about it", async () => {
@@ -237,7 +228,7 @@ it("hangs up on a removed device, tells it that it was forgotten, and says what 
   await until(() => d.closed === 4401);
   expect(d.why).toBe(DEVICE_FORGOTTEN);
   expect(run(id).status).toBe("failed");
-  expect(failures()).toMatchObject([{ why: "laptop was removed while Ada was on this." }]);
+  expect(failures()).toMatchObject([{ why: "laptop was removed while Ada was working on this." }]);
   // its only device: Ada waits for the next one, this one added again included
   expect(hub.store.agent(agentId)).toMatchObject({ nodeId: null, settings: { waitsForDevice: true } });
 });

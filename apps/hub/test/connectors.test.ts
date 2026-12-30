@@ -56,7 +56,7 @@ describe("connectors", () => {
     const { node } = (await api("POST", "/api/nodes", { name: "Laptop" })).data;
     hub.store.setNodeCapabilities(node.id, { platform: "linux", arch: "x64", screen: { ok: false, detail: "" }, vm: { ok: false, detail: "" }, commands: { uvx: false } });
     const agent = (await api("POST", "/api/agents", { handle: "local", name: "Local", harness: "custom", nodeId: node.id })).data;
-    const conn = (await api("POST", "/api/connectors", { kind: "mcp-stdio", name: "Local tools", command: "uvx", agentIds: [agent.id] })).data;
+    const conn = (await api("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: "Local tools", command: "uvx", agentIds: [agent.id] })).data;
     expect(conn.warnings).toHaveLength(1);
     const list = (await api<any[]>("GET", "/api/connectors")).data;
     expect(list.find((c) => c.id === conn.id)?.warnings).toEqual(conn.warnings);
@@ -81,7 +81,7 @@ describe("connectors", () => {
     expect(gh.data.agentIds).toEqual([atlas.id]);
     expect(JSON.stringify((await api("GET", "/api/connectors")).data)).not.toContain("supersecret");
 
-    const pg = (await api("POST", "/api/connectors", { kind: "mcp-stdio", name: "Postgres", command: "npx", args: ["-y", "@modelcontextprotocol/server-postgres", "{{DATABASE_URL}}"], env: { DATABASE_URL: "postgres://u:p@h/db" } })).data;
+    const pg = (await api("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: "Postgres", command: "npx", args: ["-y", "@modelcontextprotocol/server-postgres", "{{DATABASE_URL}}"], env: { DATABASE_URL: "postgres://u:p@h/db" } })).data;
     await api("PUT", `/api/connectors/${pg.id}/agents/${atlas.id}`);
     expect((await api("POST", "/api/connectors", { kind: "secret", name: "github", env: { X: "1" } })).status).toBe(409);
 

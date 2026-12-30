@@ -2,13 +2,16 @@
 // with test values, then does what a person does on each setup page up to the agent's chat (no model
 // key on CI, so its AI is left for later). On the page with the AI apps it installs Claude Code with
 // one tap and checks that it says Windows needs an API key. Last, it checks that this computer joined
-// the hub as a device. Screenshot at every step. Used by windows-smoke.yml.
+// the hub as a device, and that an agent there answers (answer.mjs). Screenshot at every step. Used by windows-smoke.yml.
 //   node drive.mjs <path to Bubble AI.exe> <screenshot folder>
 import { chromium } from "playwright-core";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
+import { promisify } from "node:util";
+import { agentAnswers } from "./answer.mjs";
 
 const [exe, shots] = process.argv.slice(2);
 fs.mkdirSync(shots, { recursive: true });
@@ -217,6 +220,19 @@ if (joined) {
   console.log(`devices: ${JSON.stringify(joined)}`);
   proven.push("this Windows computer joined its hub as a device (online)");
 } else failures.push("no device came online on the hub");
+
+// 4. an agent there answers. No AI is needed: agent.mjs stands in for one
+if (joined) {
+  const token = await page.evaluate(() => localStorage.getItem("wisp.token"));
+  // the app's own command, as somebody at this computer would type it
+  const command = path.join(os.homedir(), ".local", "bin", "bubble-ai.cmd");
+  const allow = async (handle) => console.log((await promisify(execFile)("cmd.exe", ["/d", "/c", command, "node", "allow", `@${handle}`], { timeout: 60_000 })).stdout.trim());
+  await agentAnswers({ url: new URL(page.url()).origin, token, config: path.join(os.homedir(), ".bubble-ai", "node.json"), allow }).then(
+    (what) => proven.push(...what),
+    (err) => failures.push(`no agent answered: ${err.message}`),
+  );
+  await shot(page, "after-answers");
+}
 
 console.log(`\nPROVEN:\n- ${proven.join("\n- ")}`);
 if (failures.length) console.log(`FAILED:\n- ${failures.join("\n- ")}`);

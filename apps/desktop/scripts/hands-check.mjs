@@ -10,27 +10,28 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { sources } from "./build-hands.mjs";
 
 const native = fileURLToPath(new URL("../native/hands", import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hands-check-"));
-const swift = (src, out) => execFileSync("xcrun", ["swiftc", "-O", "-swift-version", "5", path.join(native, src), "-o", out], { stdio: ["ignore", "ignore", "inherit"] });
+const swift = (files, out) => execFileSync("xcrun", ["swiftc", "-O", "-swift-version", "5", ...files, "-o", out], { stdio: ["ignore", "ignore", "inherit"] });
 const at = process.argv.indexOf("--bin");
 const bin = at > 0 ? process.argv[at + 1] : path.join(dir, "bubble-hands");
 const BUNDLE = "test.bubble.hands-check";
 const contents = path.join(dir, "Check.app/Contents");
 fs.mkdirSync(path.join(contents, "MacOS"), { recursive: true });
 fs.writeFileSync(path.join(contents, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${BUNDLE}</string><key>CFBundleExecutable</key><string>Check</string><key>CFBundleName</key><string>Bubble check</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>`);
-swift("check-app.swift", path.join(contents, "MacOS/Check"));
-if (at < 0) swift("main.swift", bin);
+swift([path.join(native, "check-app.swift")], path.join(contents, "MacOS/Check"));
+if (at < 0) swift(sources("hands"), bin);
 
 const log = path.join(dir, "log.txt");
 const read = () => { try { return fs.readFileSync(log, "utf8").trim().split("\n"); } catch { return []; } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hands = spawn(bin, [], { stdio: ["pipe", "pipe", "inherit"] });
-let id = 0, buffer = "";
+let id = 0, buffer = "", all = "";
 const waiting = new Map();
 hands.stdout.setEncoding("utf8").on("data", (d) => {
-  buffer += d;
+  buffer += d; all += d;
   for (let i; (i = buffer.indexOf("\n")) >= 0; buffer = buffer.slice(i + 1)) { const m = JSON.parse(buffer.slice(0, i)); waiting.get(m.id)?.(m); }
 });
 const ask = (op, more = {}) => new Promise((resolve) => { waiting.set(++id, resolve); hands.stdin.write(`${JSON.stringify({ id, op, app: BUNDLE, allowed: [BUNDLE], ...more })}\n`); });
@@ -70,6 +71,17 @@ try {
   check("  says it's one", pw?.role === "password box" && card?.role === "password box", { pw, card });
   check("  and whether it's filled in, no more", card?.filled === true && !("value" in pw) && !("value" in card), { pw, card });
   check("  and won't fill one", (await ask("fill", { look: seen.look, n: pw.n, text: "x" })).code === "secret" && (await ask("type", { look: seen.look, n: card.n, text: "x" })).code === "secret");
+  // not password boxes, and private all the same: by their name, by the name the page's maker gave them, or by a card's number in them
+  const code = find("Verification code"), cardNumber = find("Card number"), reference = find("Reference"), web2 = seen.elements.filter((e) => e.role === "password box");
+  check("a code, a card and a card's number anywhere are private too", [code, cardNumber, reference].every((e) => e?.role === "password box" && !("value" in e) && !e.edit) && web2.length === 7, seen.elements.filter((e) => /box/.test(e.role)));
+  for (const [what, e] of [["a code box", code], ["a card box", cardNumber], ["a box with a card's number in it", reference]]) {
+    const at = { look: seen.look, n: e?.n }, about = await ask("about", at);
+    check(`  ${what}: says nothing of what's in it, and won't be filled or typed in`, about.role === "password box" && !("value" in about) && !("at" in about) && (await ask("fill", { ...at, text: "x" })).code === "secret" && (await ask("type", { ...at, text: "x" })).code === "secret", about);
+  }
+  const hiddenWords = find("Door words"); await ask("press", on("Show it")); await sleep(300); await look();
+  const shownWords = find("Door words"), aboutShown = await ask("about", { look: seen.look, n: shownWords?.n });
+  check("a password someone chose to show is still one", hiddenWords?.role === "password box" && read().includes("shown") && shownWords?.role === "password box" && !("value" in shownWords) && aboutShown.role === "password box" && !("value" in aboutShown), { hiddenWords, shownWords, aboutShown });
+  check("  and won't be filled or typed in", (await ask("fill", { look: seen.look, n: shownWords?.n, text: "x" })).code === "secret" && (await ask("type", { look: seen.look, n: shownWords?.n, text: "x" })).code === "secret");
   check("says what's greyed out", find("Not yet")?.off === true && (await ask("press", on("Not yet"))).code === "refused");
   check("won't act on an old look", (await ask("press", { look: seen.look - 1, n: 1 })).code === "stale");
   check("won't touch an app nobody allowed", (await ask("look", { allowed: [] })).code === "not-allowed");
@@ -79,6 +91,11 @@ try {
   check("works in that very process, not another with its name", (await ask("look", { pid })).ok && (await ask("look", { pid: process.pid })).code === "not-open");
   await look();
   const button = await ask("about", { look: seen.look, n: find("Add row").n });
+  const pressed = await ask("press", on("Add row"));
+  check("says where it is before it's pressed, as it does after", button.at?.width > 0 && ["x", "y", "width", "height"].every((k) => button.at[k] === pressed.at?.[k]), { button, pressed });
+  check("  but not for a password box", !("at" in await ask("about", { look: seen.look, n: find("Password").n })));
+  check("takes no pictures", !("image" in await ask("look", { picture: true })));
+  await look();
   check("says what a button really is before it's pressed", button.role === "button" && button.name === "Add row" && button.dialog === false, button);
   check("  and won't press it once it says something else", (await ask("press", { ...on("Add row"), expect: "Add a row" })).code === "stale");
   check("keeps off the app's own menu", !(await ask("menu", { path: ["Check", "Settings"] })).ok && !read().includes("menu Settings"));
@@ -105,12 +122,23 @@ try {
   const down = await ask("key", { keys: "Down" }), escape = await ask("key", { keys: "Escape" });
   check("  nor type in it, but Escape closes it", down.code === "file-picker" && escape.ok, { down, escape });
   for (let i = 0; i < 15 && !read().includes("picker closed"); i++) await sleep(100);
+  await ask("menu", { path: ["File", "Other desktop"] }); await sleep(200);
+  const away = await ask("look", { browser: true }), awayKey = await ask("key", { keys: "Down", browser: true }), other = await ask("look");
+  check("a browser whose window isn't on the desktop in front isn't read or worked in; another app is as before", read().includes("elsewhere true") && away.code === "no-window" && !away.elements && awayKey.code === "no-window" && other.ok, [away, awayKey, other.code]);
+  await ask("menu", { path: ["File", "Other desktop"] }); await sleep(200);
+  check("  and is once it's back", (await ask("look", { browser: true })).ok);
+  await ask("menu", { path: ["File", "Being shared"] }); await sleep(300);
+  await look(); const inIt = await ask("press", on("Add row"));
+  check("macOS's little sign on a shared window isn't taken for the window", read().includes("shared true") && seen.window?.title === "Check sheet" && inIt.ok, [seen.window, seen.elements?.length, inIt]);
+  await ask("menu", { path: ["File", "Being shared"] }); await sleep(200);
   await ask("menu", { path: ["File", "Go to Bubble AI"] }); await sleep(600);
   const own = await ask("look", { picture: false });
   check("won't read Bubble AI open in a browser", own.code === "blocked" && !own.elements, own);
   await ask("menu", { path: ["File", "Go to its address"] }); await sleep(600);
   await look(); const page = await ask("about"); check("a page with no box in use isn't something to type in", !page.editable && (await ask("type", { text: "#" })).code === "bad", page);
   check("  or at its address, whatever the page is called", (await ask("look", { picture: false, avoid: ["bubble.test:4747"] })).code === "blocked" && (await ask("look", { picture: false })).ok);
+  const secrets = ["hunter2", "4242", "918273", "5555 5555", "open-sesame-fake", "555777"];
+  check("nothing private in anything it ever said", !secrets.some((x) => all.includes(x)), secrets.filter((x) => all.includes(x)));
   check("stayed behind the whole time", !read().some((l) => l.startsWith("CAME TO THE FRONT")), read());
 } finally {
   hands.stdin.end();

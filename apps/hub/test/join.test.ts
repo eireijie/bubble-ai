@@ -22,7 +22,7 @@ const makeInvite = async () => (await call("POST", "/api/join/invites", undefine
 beforeAll(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "wisp-join-"));
   built = await buildHub({ dataDir: dir, setupCode: false });
-  const setup = (await call("POST", "/api/setup", { email: "owner@example.com", name: "Yug", password: "password123", workspaceName: "Yug's Bubble AI" })).json();
+  const setup = (await call("POST", "/api/setup", { email: "owner@example.com", name: "Mia", password: "password123", workspaceName: "Mia's Bubble AI" })).json();
   owner = setup.token; workspaceId = setup.workspace.id;
 });
 afterEach(() => vi.restoreAllMocks());
@@ -56,7 +56,7 @@ describe("asking to join", () => {
     expect(results.map((v) => v.statusCode).sort()).toEqual([200, 409]);
     expect(built.hub.store.nodes(workspaceId)).toHaveLength(before + 1);
     const done = (await poll(r)).json();
-    expect(done).toMatchObject({ status: "approved", nodeId: expect.any(String), nodeToken: expect.stringMatching(/^wr_node_/), hubUrl: "http://wisp.example:4747", workspaceName: "Yug's Bubble AI", hubId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    expect(done).toMatchObject({ status: "approved", nodeId: expect.any(String), nodeToken: expect.stringMatching(/^wr_node_/), hubUrl: "http://wisp.example:4747", workspaceName: "Mia's Bubble AI", hubId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
     expect(resolveToken(built.hub.store.db, done.nodeToken)).toMatchObject({ kind: "node", subjectId: done.nodeId, workspaceId });
     expect(built.hub.store.node(done.nodeId)).toMatchObject({ name: device.name, ownerId: resolveToken(built.hub.store.db, owner)!.subjectId });
     expect((await poll(r)).json()).toEqual({ status: "approved" });
@@ -67,6 +67,30 @@ describe("asking to join", () => {
     expect(proof.macs).toContain(crypto.createHmac("sha256", key).update(`wisp-relocate:${nonce}`).digest("hex"));
     expect(JSON.stringify(proof)).not.toContain(key);
     expect((await call("POST", "/api/join/prove", { nodeId: "node_nope", nonce }, "")).json()).toEqual({ macs: [] });
+  });
+  it("proves an earlier computer beside a new one only in the workspace that approved it, and drops the new one while it's unused", async () => {
+    const { store } = built.hub;
+    const made = async () => { const r = (await ask()).json(); await approve(r); return (await poll(r)).json(); };
+    const prove = async (nodeId: string, beside: string) => (await call("POST", "/api/join/prove", { nodeId, nonce: "n".repeat(24), beside }, "")).json();
+    const unused = (token: string) => call("POST", "/api/join/unused", undefined, token);
+    const earlier = await made(), again = await made();
+    expect(await prove(earlier.nodeId, again.nodeId)).toEqual({ macs: [expect.any(String)], beside: again.nodeId });
+    const shop = store.createWorkspace("Shop");
+    const elsewhere = store.createNode(shop.id, "My laptop", resolveToken(store.db, owner)!.subjectId);
+    expect(await prove(earlier.nodeId, elsewhere.id)).toEqual({ macs: [], beside: elsewhere.id });
+    expect(await prove(earlier.nodeId, "node_nope")).toEqual({ macs: [], beside: "node_nope" });
+    // only with its own credential, and never one that has been here or has an agent
+    expect((await unused("")).statusCode).toBe(401);
+    expect((await unused(owner)).statusCode).toBe(401);
+    const agent = store.createAgent({ workspaceId, handle: "bolt", name: "Bolt", harness: "codex", nodeId: again.nodeId });
+    expect((await unused(again.nodeToken)).statusCode).toBe(409);
+    store.db.prepare("DELETE FROM agents WHERE id = ?").run(agent.id);
+    expect((await unused(again.nodeToken)).json()).toEqual({ ok: true });
+    expect(store.node(again.nodeId)).toBeUndefined();
+    expect(resolveToken(store.db, again.nodeToken)).toBeNull();
+    store.touchNode(earlier.nodeId);
+    expect((await unused(earlier.nodeToken)).statusCode).toBe(409);
+    expect(store.node(earlier.nodeId)).toBeTruthy();
   });
   it("rejects invalid inputs, defaults the device name, and denies without creating a computer", async () => {
     expect((await ask({ ...device, name: " ", kind: "phone" })).statusCode).toBe(400);

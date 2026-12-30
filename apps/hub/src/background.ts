@@ -1,4 +1,4 @@
-import { CONNECTOR_CATALOG, runFailureReason, zonedParts, type Allowance, type BackgroundSource, type BackgroundUsage, type BackgroundWork, type Followup } from "@bubble-ai/core";
+import { CONNECTOR_CATALOG, SAME_MODEL_AS_AGENT, runFailureReason, zonedParts, type Allowance, type BackgroundSource, type BackgroundUsage, type BackgroundWork, type Followup } from "@bubble-ai/core";
 import { featureOn } from "./features.ts";
 import type { Hub } from "./hub.ts";
 import { watcherFor } from "./watchers/index.ts";
@@ -70,7 +70,7 @@ export const WARN_FROM_SHARE = 0.4;
 export const PACE_WINDOW_HOURS = 3;
 /** No pace from less than this much of the day: a few minutes after midnight says nothing about the rest of it. */
 export const MIN_PACE_HOURS = 2;
-/** Where a person changes the daily limit: Settings → Agents → Usage and daily limit (apps/web settings map). */
+/** Where a person changes the daily limit: Explore → Usage (apps/web settings map). */
 export const USAGE_LINK = { label: "Usage and daily limit", href: "#/settings/usage" };
 /** Quiet hours for a person who never set any (the database's own defaults). */
 const DEFAULT_QUIET_START = "22:00";
@@ -861,6 +861,7 @@ export class Background {
     const fmt = (iso: string) => new Date(iso).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: tz });
     const latestRun = store.db.prepare("SELECT status FROM runs WHERE trigger_message_id = ? OR thread_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1");
     const stopped = (messageId: string | null) => !!messageId && (latestRun.get(messageId, messageId) as { status: string } | undefined)?.status === "cancelled";
+    // a check with no model picked runs on the smallest one there is, found only when it's sent
     const dm = store.messages(run.channelId, { limit: 20 }).filter((m) => m.author.id !== "system" && !stopped(m.id) && !stopped(m.threadId));
     const tasks = store.tasks(agent.workspaceId, { agentId: agent.id }).filter((t) => (t.status === "open" || t.status === "in_progress") && !stopped(t.threadId)).slice(0, 15);
     const later = store.pendingFollowups(agent.id).filter((f) => f.kind === "followup" && (!f.userId || f.userId === user?.id));
@@ -907,7 +908,7 @@ export class Background {
       tasks.length ? `\nYour open tasks:\n${tasks.map((t) => `- ${t.title} (${t.status.replace("_", " ")})`).join("\n")}` : "",
       approvals.length ? `\nStill waiting for an OK on:\n${approvals.map((a) => `- ${a.summary} (asked ${fmt(a.createdAt)})`).join("\n")}` : "",
       later.length ? `\nFollow-ups you've set:\n${later.map((f) => `- ${f.id} ${fmt(f.dueAt)}: ${f.label ? `${f.label} (${f.note})` : f.note}`).join("\n")}` : "",
-      dm.length ? `\nYour recent conversation with ${name} (your DM):\n${dm.map((m) => `${this.hub.displayName(m.author)}: ${this.hub.historyLine(m)}`).join("\n")}` : `\nYou haven't talked with ${name} in your DM yet.`,
+      dm.length ? `\nYour recent conversation with ${name} (your DM):\n${dm.map((m) => `${this.hub.displayName(m.author)}: ${this.hub.historyLine(m, agent, { model: b?.model === SAME_MODEL_AS_AGENT ? undefined : (b?.model ?? null) })}`).join("\n")}` : `\nYou haven't talked with ${name} in your DM yet.`,
     ]
       .filter(Boolean)
       .join("\n");

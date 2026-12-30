@@ -6,6 +6,7 @@ import { deviceLabel } from "./api-settings.ts";
 import { issueToken } from "./auth.ts";
 import type { Hub } from "./hub.ts";
 import { pairingAddresses } from "./pairing.ts";
+import { NEEDS_PASSKEY, OWN_RESET_MS, createReset } from "./password-reset.ts";
 
 /**
  * Signing in on a new screen with a phone (or any browser) that's already signed in: the other way
@@ -20,6 +21,10 @@ import { pairingAddresses } from "./pairing.ts";
  * Two secrets, on purpose. The QR code only holds `scan`, which lets a signed-in person say yes. The
  * sign-in itself goes to whoever holds `secret`, which never leaves the new screen: a photo of the QR
  * code is worth nothing. Both screens show the same six digits, so a yes goes to the screen in front of you.
+ *
+ * With { for: "reset" } the new screen has a forgotten password to change. That outlives any sign-in, so a
+ * phone that's only signed in isn't enough: it has to use its passkey first. Without one its yes can still
+ * sign the new screen in ({ signIn: true }), like any other.
  */
 
 export const DEVICE_SIGNIN_TTL_MS = 5 * 60_000;
@@ -37,8 +42,10 @@ interface Waiting {
   address: string;
   state: State;
   expiresAt: number;
-  /** who said yes; the sign-in is only made when the new screen collects it */
-  by?: { userId: string; workspaceId: string };
+  /** the new screen wants to choose a new password (password-reset.ts), not only to sign in */
+  reset: boolean;
+  /** who said yes, and to what; the sign-in or the code is only made when the new screen collects it */
+  by?: { userId: string; workspaceId: string; at: number; reset: boolean };
 }
 
 interface Helpers {
@@ -88,6 +95,8 @@ export function registerDeviceSignInApi(app: FastifyInstance, hub: Hub, h: Helpe
   };
 
   app.post("/api/auth/device", async (req, reply) => {
+    const body = parse(z.object({ for: z.enum(["signin", "reset"]).default("signin") }).default({}), req.body ?? {}, reply);
+    if (!body) return;
     for (const id of [...waiting.keys()]) get(id);
     const own = [...waiting.values()].filter((w) => w.address === req.ip);
     // asking again from one address only drops that address's oldest
@@ -101,6 +110,7 @@ export function registerDeviceSignInApi(app: FastifyInstance, hub: Hub, h: Helpe
       device: deviceLabel(req.headers["user-agent"]),
       address: req.ip,
       state: "waiting",
+      reset: body.for === "reset",
       expiresAt: Date.now() + DEVICE_SIGNIN_TTL_MS,
     };
     waiting.set(w.id, w);
@@ -120,6 +130,9 @@ export function registerDeviceSignInApi(app: FastifyInstance, hub: Hub, h: Helpe
       finish(w, "used");
       // removed from the organization in the meantime: their yes no longer counts
       if (!hub.store.role(w.by.workspaceId, w.by.userId)) return { state: "denied" };
+      // their sign-ins were ended in the meantime (a new password, "Sign out others"): so was this yes
+      if ((hub.signInsEndedAt.get(w.by.userId) ?? 0) >= w.by.at) return { state: "denied" };
+      if (w.by.reset) return { state: "approved", reset: createReset(hub, w.by.userId, OWN_RESET_MS).code };
       return { state: "approved", token: issueToken(db, "session", w.by.userId, w.by.workspaceId, w.device) };
     }
     if (w.state === "denied") finish(w, "denied");
@@ -146,14 +159,16 @@ export function registerDeviceSignInApi(app: FastifyInstance, hub: Hub, h: Helpe
   app.post("/api/auth/device/:id/look", async (req, reply) => {
     const s = scanned(req, reply);
     if (!s) return;
-    return { device: s.w.device, address: s.w.address, code: s.w.code, expiresAt: new Date(s.w.expiresAt).toISOString() };
+    return { device: s.w.device, address: s.w.address, code: s.w.code, reset: s.w.reset, expiresAt: new Date(s.w.expiresAt).toISOString() };
   });
 
   app.post("/api/auth/device/:id/approve", async (req, reply) => {
     const s = scanned(req, reply);
     if (!s) return;
+    const reset = s.w.reset && (req.body as { signIn?: unknown }).signIn !== true;
+    if (reset && !hub.proof.byPasskey(req)) return reply.code(403).send({ error: NEEDS_PASSKEY, needsProof: true });
     s.w.state = "approved";
-    s.w.by = { userId: s.c.actor.id, workspaceId: s.c.workspaceId };
+    s.w.by = { userId: s.c.actor.id, workspaceId: s.c.workspaceId, at: Date.now(), reset };
     return { ok: true };
   });
 

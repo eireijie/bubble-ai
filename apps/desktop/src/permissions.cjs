@@ -10,7 +10,12 @@ const IDS = ["accessibility", "microphone", "notifications"];
 const PANE = {
   accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
   microphone: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
-  notifications: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=ai.bubbleai.desktop",
+  // for pointing at your own screen (Point and Chat); not one the page can ask for, so it isn't in IDS
+  screen: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+  // for "Hey Bubble" (wake.cjs) and shared sound (sound.cjs): the older speech engine's permission, and where an English for dictation is added
+  speech: "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition",
+  keyboard: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension",
+  notifications: `x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=${require("./identity.cjs").identity.bundleId}`,
 };
 
 /**
@@ -35,6 +40,20 @@ function permissionStatus({ platform, systemPreferences, notificationsAsked }) {
     microphone: media("microphone"),
     notifications: notificationsAsked ? "granted" : "not-determined",
   };
+}
+
+/**
+ * Before System Settings opens on "screen" or "accessibility": macOS is asked first, by looking (one dot of the
+ * screen) or by its own question. That's what puts Bubble AI in the list those panes show; without it, someone
+ * is sent to a list it isn't in.
+ */
+async function askFirst(kind, { systemPreferences, desktopCapturer }) {
+  try {
+    if (kind === "screen") await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } });
+    else if (kind === "accessibility") systemPreferences.isTrustedAccessibilityClient(true);
+  } catch {
+    // a no is an error here; the pane still opens
+  }
 }
 
 /** Compatibility helpers: legacy permission/consent grants never enable personal control. */
@@ -96,4 +115,4 @@ async function requestPermission(id, { platform, systemPreferences, shell, deskt
   return "opened";
 }
 
-module.exports = { IDS, PANE, permissionStatus, screenShouldTurnOn, consentNeeded, fullAccessPrompt, ownCommandsPrompt, requestPermission };
+module.exports = { IDS, PANE, askFirst, permissionStatus, screenShouldTurnOn, consentNeeded, fullAccessPrompt, ownCommandsPrompt, requestPermission };

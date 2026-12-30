@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
 import type { ClientEvent } from "@bubble-ai/core";
-import { goToMac, leaveMac, startMacWork, type MacBridge } from "../src/voice/macWork.ts";
+import { actOn, goToMac, leaveMac, startMacWork, type MacBridge } from "../src/voice/macWork.ts";
 import { useLive } from "../src/voice/live.ts";
 
 function setup(o: { start?: { id: number } | { declined: true } | null; access?: boolean } = {}) {
@@ -36,7 +36,7 @@ describe("working on this Mac", () => {
     f.hear({ type: "mac_request", workId: "w1", requestId: "r1", request: { op: "look" } });
     f.hear({ type: "mac_request", workId: "w1", requestId: "r2", request: { op: "boom" } });
     await vi.waitFor(() => expect(f.api.mock.calls.filter((c) => c[1].includes("/answers/"))).toHaveLength(2));
-    expect(f.bridge.act.mock.calls).toEqual([[7, { op: "look" }], [7, { op: "boom" }]]);
+    expect(f.bridge.act.mock.calls).toEqual([[7, { op: "look" }, "r1"], [7, { op: "boom" }, "r2"]]);
     expect(f.api).toHaveBeenCalledWith("POST", "/api/work/mac/w1/answers/r1", { ok: true, value: "look" });
     expect(f.api).toHaveBeenCalledWith("POST", "/api/work/mac/w1/answers/r2", expect.objectContaining({ ok: false }));
     (w as { stop(): void }).stop();
@@ -79,6 +79,70 @@ describe("working on this Mac", () => {
     f.hear({ type: "mac_request", workId: "w2", requestId: "r1", request: { op: "look" } });
     await vi.advanceTimersByTimeAsync(0);
     expect(f.api).toHaveBeenCalledWith("POST", "/api/work/mac/w2/answers/r1", { ok: true, value: "look" });
+  });
+});
+
+describe("marks this Mac's app may not know", () => {
+  const box = { kind: "box" as const, at: { pick: "p1" } }, differ = { kind: "differ" as const, at: { pick: "p1" }, and: { pick: "p2" } };
+  const app = (marks?: string[]) => ({ act: vi.fn(async () => ({ ok: true })), marks }) as unknown as MacBridge & { act: ReturnType<typeof vi.fn> };
+
+  it("an older app gets the ones it can draw, and the agent hears about the rest", async () => {
+    const old = app();
+    expect(await actOn(old, 7, { op: "mark", marks: [box, differ] }, "r1")).toEqual({ ok: true, skipped: 1 });
+    expect(old.act).toHaveBeenCalledExactlyOnceWith(7, { op: "mark", marks: [box] }, "r1");
+    expect(await actOn(old, 7, { op: "mark", marks: [differ] }, "r2")).toMatchObject({ ok: false, error: expect.stringContaining("in words") });
+    expect(old.act).toHaveBeenCalledOnce();
+  });
+
+  it("one that knows them all gets them all", async () => {
+    const now = app(["box", "differ"]);
+    expect(await actOn(now, 7, { op: "mark", marks: [box, differ] }, "r1")).toEqual({ ok: true });
+    expect(now.act).toHaveBeenCalledExactlyOnceWith(7, { op: "mark", marks: [box, differ] }, "r1");
+  });
+});
+
+describe("an older Mac app, with the hub's key", () => {
+  const keyed = { headers: { "x-bubble-work": "w1.k1-secret000" } };
+  const keyedSetup = () => {
+    const f = setup();
+    f.api.mockImplementation(async (_m: string, p: string): Promise<any> => (p === "/api/work/mac" ? { id: "w1", key: "k1-secret000" } : { ok: true }));
+    let again!: () => void;
+    const more = { say: vi.fn(), carry: vi.fn(), connected: vi.fn((fn: () => void) => { again = fn; return () => {}; }) };
+    return { ...f, more, deps: { ...f.deps, ...more }, reconnect: () => again() };
+  };
+
+  it("says it on every request about the work, carries it on what's sent, and names it on the connection", async () => {
+    const f = keyedSetup();
+    const w = (await startMacWork({ ...who, onOver: vi.fn() }, f.bridge, f.deps)) as { stop(): void };
+    expect(f.more.carry).toHaveBeenLastCalledWith("w1.k1-secret000");
+    expect(f.more.say).toHaveBeenCalledExactlyOnceWith({ type: "mac_work", work: "w1.k1-secret000" });
+    f.hear({ type: "mac_request", workId: "w1", requestId: "r1", request: { op: "look" } });
+    await vi.waitFor(() => expect(f.api).toHaveBeenCalledWith("POST", "/api/work/mac/w1/answers/r1", { ok: true, value: "look" }, keyed));
+    f.reconnect();
+    expect(f.more.say).toHaveBeenCalledTimes(2);
+    w.stop();
+    await vi.waitFor(() => expect(f.api).toHaveBeenCalledWith("POST", "/api/work/mac/w1/end", { apps: ["Numbers"] }, keyed));
+    expect(f.more.carry).toHaveBeenLastCalledWith(null);
+  });
+
+  it("ends when the hub says it may not go on", async () => {
+    const f = keyedSetup(), onOver = vi.fn();
+    await startMacWork({ ...who, onOver }, f.bridge, f.deps);
+    f.hear({ type: "mac_work", workId: "w9", state: "ended", why: "no" });
+    expect(f.bridge.stop).not.toHaveBeenCalled();
+    f.hear({ type: "mac_work", workId: "w1", state: "ended", why: "Sam moved Scout." });
+    await vi.waitFor(() => expect(onOver).toHaveBeenCalledExactlyOnceWith("Sam moved Scout."));
+    expect(f.bridge.stop).toHaveBeenCalledWith(7);
+  });
+
+  it("ends what a reload left behind, with its key, before anything new", async () => {
+    const f = keyedSetup();
+    const kept = new Map([["wisp.macWork", "w0.k0-secret000"]]);
+    const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) };
+    await startMacWork({ ...who, onOver: vi.fn() }, f.bridge, { ...f.deps, storage });
+    expect(f.api.mock.calls.map((c) => c[1])).toEqual(["/api/work/mac/w0/end", "/api/work/mac"]);
+    expect(f.api.mock.calls[0][3]).toEqual({ headers: { "x-bubble-work": "w0.k0-secret000" } });
+    expect(kept.get("wisp.macWork")).toBe("w1.k1-secret000");
   });
 });
 

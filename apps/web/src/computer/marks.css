@@ -1,0 +1,24 @@
+/* What an agent draws on its own computer's screen, over the live picture: drawn as the Mac app draws its marks
+   on a person's own screen (apps/desktop/src/work-marks.html). Nothing here takes the pointer. */
+.cm { position: absolute; inset: 0; z-index: 4; overflow: hidden; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.cm-ring, .cm-line { position: absolute; box-shadow: 0 0 16px 3px color-mix(in srgb, var(--c) 25%, transparent); filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.4)); }
+.cm-ring { border: 2.5px solid var(--c); border-radius: 9px; }
+.cm-ring.is-circle { border-radius: 50%; }
+.cm-line { border-radius: 2px; background: var(--c); }
+.cm-paths { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke: var(--c); stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 5px color-mix(in srgb, var(--c) 40%, transparent)) drop-shadow(0 0 1px rgb(0 0 0 / 0.45)); }
+.cm-arrow { stroke-width: 2.5; }
+.cm-join { stroke-width: 1.5; }
+.cm-tag { position: absolute; display: flex; align-items: center; box-sizing: border-box; height: 30px; padding: 0 12px; border-radius: 99px; background: rgb(20 20 22 / 0.92); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1), 0 6px 20px rgb(0 0 0 / 0.35); color: #fff; white-space: nowrap; }
+.cm-tag b { min-width: 0; max-width: 320px; overflow: hidden; font-size: 13px; line-height: 18px; font-weight: 600; text-overflow: ellipsis; }
+/* the agent's own pointer, its bubble riding beside the arrow; the tip is at (0, 0) */
+.cm-ptr { position: absolute; left: 0; top: 0; width: 0; height: 0; transition-property: transform; transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1); }
+.cm-ptr > svg { position: absolute; left: -2px; top: -2px; overflow: visible; filter: drop-shadow(0 2px 4px rgb(0 0 0 / 0.45)); }
+.cm-ptr > svg path { fill: color-mix(in srgb, var(--c) 72%, #000); stroke: #fff; stroke-width: 2; stroke-linejoin: round; }
+.cm-ptr-bub { position: absolute; left: 18px; top: 20px; width: 30px; height: 30px; filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.4)); }
+.cm-ptr-bub .bub { --bub-core: 92%; --bub-mid: 94%; --bub-edge: 96%; }
+.cm-ptr[data-side^="t"] .cm-ptr-bub { top: -32px; }
+.cm-ptr[data-side$="l"] .cm-ptr-bub { left: -34px; }
+/* moving from thing to thing; only the pointer does, for as long as MarksLayer says */
+@media (prefers-reduced-motion: reduce) {
+  .cm-ptr { transition: none; }
+}

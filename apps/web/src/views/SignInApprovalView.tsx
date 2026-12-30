@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { Check, Monitor, X } from "lucide-react";
 import { api, ApiError } from "../api.ts";
-import { Choice, SignInPage } from "./signin/parts.tsx";
+import { Choice, QuietLink, SignInPage } from "./signin/parts.tsx";
 import { spacedCode } from "./signin/logic.ts";
+import { approveReset } from "./signin/reset.ts";
+import { canSignInWithPasskey, passkeyProblem } from "../passkeys.ts";
 
 /**
  * On the phone that's already signed in, after scanning the code on another screen: who is asking,
@@ -14,9 +16,11 @@ export interface Asking {
   device: string;
   address: string;
   code: string;
+  /** it wants to choose a new password: only with this phone's passkey. "signin" when there's none here to use */
+  reset?: "passkey" | "signin";
 }
 
-export type ApprovalState = { step: "loading" } | { step: "asking"; asking: Asking; busy: boolean; error: string | null } | { step: "allowed" } | { step: "refused" } | { step: "over"; message: string; retry: boolean };
+export type ApprovalState = { step: "loading" } | { step: "asking"; asking: Asking; busy: boolean; error: string | null } | { step: "allowed"; reset?: boolean } | { step: "refused"; reset?: boolean } | { step: "over"; message: string; retry: boolean };
 
 /** Where the other screen is, from the address the hub saw. */
 export function placeOf(address: string): string {
@@ -27,12 +31,13 @@ export function placeOf(address: string): string {
 export const failure = (err: unknown): Extract<ApprovalState, { step: "over" }> =>
   err instanceof ApiError && err.status < 500 ? { step: "over", message: err.message, retry: false } : { step: "over", message: "Can't reach your Bubble AI.", retry: true };
 
-export function Approval({ state, onAllow, onRefuse, onRetry, onDone }: { state: ApprovalState; onAllow: () => void; onRefuse: () => void; onRetry: () => void; onDone: () => void }) {
+export function Approval({ state, onAllow, onSignIn, onRefuse, onRetry, onDone }: { state: ApprovalState; onAllow: () => void; onSignIn: () => void; onRefuse: () => void; onRetry: () => void; onDone: () => void }) {
   if (state.step === "loading") return <SignInPage title="Sign in this computer?" />;
   if (state.step === "asking") {
     const { asking, busy, error } = state;
+    const reset = asking.reset === "passkey";
     return (
-      <SignInPage title="Sign in this computer?">
+      <SignInPage title={reset ? "Reset your password?" : "Sign in this computer?"}>
         <div className="flex items-center gap-3 rounded-[12px] bg-card px-4 py-3.5">
           <Monitor size={20} strokeWidth={1.75} className="shrink-0 text-muted" aria-hidden />
           <span className="min-w-0">
@@ -43,22 +48,25 @@ export function Approval({ state, onAllow, onRefuse, onRetry, onDone }: { state:
         <p className="mt-4 text-center text-[28px] font-semibold tabular-nums tracking-[0.08em]" aria-label={`Code ${asking.code.split("").join(" ")}`}>
           {spacedCode(asking.code)}
         </p>
-        <p className="mb-2 mt-1 text-center text-[13px] text-muted">Allow only if that screen shows this code.</p>
+        <p className="mb-2 mt-1 text-center text-[13px] text-muted">{reset ? "Only if that screen shows this code." : "Allow only if that screen shows this code."}</p>
         <Choice primary disabled={busy} onClick={onAllow}>
-          <Check size={18} strokeWidth={1.75} aria-hidden /> Allow
+          <Check size={18} strokeWidth={1.75} aria-hidden /> {reset ? "Reset password" : "Allow"}
         </Choice>
         <Choice disabled={busy} onClick={onRefuse}>
-          <X size={18} strokeWidth={1.75} aria-hidden /> Don't allow
+          <X size={18} strokeWidth={1.75} aria-hidden /> {asking.reset ? "That's not me" : "Don't allow"}
         </Choice>
+        {asking.reset === "signin" && <p className="mt-3.5 text-balance text-center text-[13px] text-muted">There's no passkey on this phone, so this only signs it in. To change the password, use the computer Bubble runs on.</p>}
         {error && (
           <p role="alert" className="mt-3 text-center text-sm text-bad">
             {error}
           </p>
         )}
+        {/* the passkey is on another device: its yes can still sign that screen in */}
+        {reset && error && <QuietLink onClick={onSignIn}>Only sign it in</QuietLink>}
       </SignInPage>
     );
   }
-  const line = state.step === "allowed" ? "That computer is signing in." : state.step === "refused" ? "Nothing was signed in." : state.message;
+  const line = state.step === "allowed" ? (state.reset ? "Choose a new password on that computer." : "That computer is signing in.") : state.step === "refused" ? (state.reset ? "Your password is the same." : "Nothing was signed in.") : state.message;
   return (
     <SignInPage title={state.step === "allowed" ? "Allowed" : state.step === "refused" ? "Not allowed" : "Can't sign it in"}>
       <p role="status" className="mb-2 text-center text-muted">
@@ -83,8 +91,11 @@ export function SignInApprovalView({ id, scan }: { id: string; scan: string }) {
   useEffect(() => {
     let gone = false;
     setState({ step: "loading" });
-    api<Asking>("POST", `${path}/look`, { scan: code.scan }).then(
-      (asking) => !gone && setState({ step: "asking", asking, busy: false, error: null }),
+    api<Omit<Asking, "reset"> & { reset?: boolean }>("POST", `${path}/look`, { scan: code.scan }).then(
+      async ({ reset, ...asking }) => {
+        const how = reset ? { reset: (await canSignInWithPasskey()) ? ("passkey" as const) : ("signin" as const) } : {};
+        if (!gone) setState({ step: "asking", asking: { ...asking, ...how }, busy: false, error: null });
+      },
       (err) => !gone && setState(failure(err)),
     );
     return () => {
@@ -92,18 +103,20 @@ export function SignInApprovalView({ id, scan }: { id: string; scan: string }) {
     };
   }, [path, code.scan, attempt]);
 
-  const answer = async (yes: boolean) => {
+  const answer = async (yes: boolean, how = state.step === "asking" ? state.asking.reset : undefined) => {
     if (state.step !== "asking" || state.busy) return;
     setState({ ...state, busy: true, error: null });
     try {
-      await api("POST", `${path}/${yes ? "approve" : "deny"}`, { scan: code.scan });
+      const reset = yes && how === "passkey";
+      if (reset) await approveReset(path, code.scan);
+      else await api("POST", `${path}/${yes ? "approve" : "deny"}`, { scan: code.scan, ...(yes && how ? { signIn: true } : {}) });
       history.replaceState(history.state, "", "#/signin");
-      setState({ step: yes ? "allowed" : "refused" });
+      setState(yes ? { step: "allowed", reset } : { step: "refused", reset: !!state.asking.reset });
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) return setState(failure(err));
-      setState({ ...state, busy: false, error: "That didn't reach your Bubble AI. Try again." });
+      setState({ ...state, busy: false, error: yes && how === "passkey" ? passkeyProblem(err) : "That didn't reach your Bubble AI. Try again." });
     }
   };
 
-  return <Approval state={state} onAllow={() => void answer(true)} onRefuse={() => void answer(false)} onRetry={() => setAttempt((n) => n + 1)} onDone={() => (location.hash = "#/")} />;
+  return <Approval state={state} onAllow={() => void answer(true)} onSignIn={() => void answer(true, "signin")} onRefuse={() => void answer(false)} onRetry={() => setAttempt((n) => n + 1)} onDone={() => (location.hash = "#/")} />;
 }

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { DriveEntry, DriveTrashEntry } from "@bubble-ai/core/src/drive.ts";
 import { ConfirmDialog } from "../../components/InboxParts.tsx";
-import { Button } from "../../components/ui.tsx";
+import { PillButton } from "../../components/kit.tsx";
 import { useStore, usePrefs } from "../../store.ts";
 import { ChangedBy } from "./FolderView.tsx";
 import { NameDialog } from "./dialogs.tsx";
@@ -10,7 +10,7 @@ import { drive } from "./driveApi.ts";
 import type { Loaded } from "./hooks.ts";
 import { fail, notify } from "./notice.tsx";
 import { crumbs, displayName, freeName, parentOf, sizeLabel, whenLabel, type Who } from "./paths.ts";
-import { Bar, Blank, FileIcon, Quiet } from "./parts.tsx";
+import { Bar, Blank, FileIcon, FolderGlyph, Quiet } from "./parts.tsx";
 
 /** The list of what emptying takes, short enough to read. */
 export function goingList(entries: DriveTrashEntry[], max = 6): string {
@@ -64,9 +64,7 @@ export function TrashView({ who, list, onBack, changed }: { who: Who; list: Load
     <section aria-label="Trash" className="flex flex-1 flex-col min-w-0 min-h-0">
       <Bar crumbs={[{ name: "Trash", path: null }]} onBack={onBack}>
         {owner && !!entries?.length && (
-          <Button variant="ghost" onClick={() => setEmptying(true)} className="max-md:h-11">
-            Empty
-          </Button>
+          <PillButton onClick={() => setEmptying(true)}>Empty</PillButton>
         )}
       </Bar>
       <div className="min-h-0 flex-1 overflow-y-auto safe-bottom">
@@ -75,13 +73,13 @@ export function TrashView({ who, list, onBack, changed }: { who: Who; list: Load
         {entries && !entries.length && <Blank text="Trash is empty." />}
         <ul>
           {entries?.map((e) => (
-            <li key={e.id} className="flex items-center gap-3 min-h-14 pl-6 max-md:pl-4 pr-4 py-2 border-b border-line2">
-              <FileIcon entry={e} />
+            <li key={e.id} className="mx-2 flex min-h-[54px] items-center gap-[13px] rounded-[10px] px-3.5 py-1.5 max-md:mx-0">
+              <span className="flex w-6 shrink-0 justify-center">{e.kind === "folder" ? <FolderGlyph size={24} /> : <FileIcon entry={e} />}</span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium" title={e.name}>
-                  {displayName(e.name)}
+                <span className="block truncate text-[14px]" title={e.name}>
+                  {e.name}
                 </span>
-                <span className="flex items-center gap-1.5 text-xs text-muted min-w-0">
+                <span className="flex items-center gap-1.5 text-[12.5px] text-faint min-w-0">
                   <span className="truncate">
                     {crumbs(parentOf(e.path), who)
                       .map((c) => c.name)
@@ -93,9 +91,9 @@ export function TrashView({ who, list, onBack, changed }: { who: Who; list: Load
                   {e.kind === "file" && <span className="shrink-0 max-md:hidden">· {sizeLabel(e.size)}</span>}
                 </span>
               </span>
-              <Button variant="ghost" disabled={busy !== null} onClick={() => void restore(e)} className="max-md:h-11 shrink-0" aria-label={`Restore ${e.name}`}>
+              <PillButton disabled={busy !== null} onClick={() => void restore(e)} aria-label={`Restore ${e.name}`}>
                 Restore
-              </Button>
+              </PillButton>
             </li>
           ))}
         </ul>

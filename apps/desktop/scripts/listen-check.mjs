@@ -51,11 +51,14 @@ function speechEnds(pcm) {
   return ends;
 }
 
-/** Run the helper over `pcm` at the speed a microphone would give it. */
-function run(pcm, { tail = 2.5, closeAt } = {}) {
+/**
+ * Run the helper over `pcm` at the speed a microphone would give it. `sentAt`: as a call does, it's told that
+ * everything so far was sent, at the event this picks.
+ */
+function run(pcm, { tail = 2.5, closeAt, sentAt } = {}) {
   return new Promise((resolve, reject) => {
     const born = Date.now();
-    const child = spawn(bin, ["--language", "en-US", "--no-prompt"], { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(bin, ["--language", "en-US", "--no-prompt", ...(sentAt ? ["--pause-ms", "200", "--control"] : [])], { stdio: ["pipe", "pipe", "pipe", ...(sentAt ? ["pipe"] : [])] });
     const events = [];
     const stats = { load: 0, rssMb: 0, cpu: "", closedAt: 0, exitAt: 0 };
     const audio = closeAt ? pcm.subarray(0, Math.floor(closeAt * BYTES_PER_SECOND) & ~1) : Buffer.concat([pcm, Buffer.alloc(tail * BYTES_PER_SECOND)]);
@@ -82,6 +85,7 @@ function run(pcm, { tail = 2.5, closeAt } = {}) {
         const e = JSON.parse(buf.slice(0, i));
         buf = buf.slice(i + 1);
         events.push({ ...e, t: t0 ? (Date.now() - t0) / 1000 : 0 });
+        if (sentAt?.(e, events)) child.stdio[3].write("\n");
         if (e.type === "ready") { stats.load = Date.now() - born; t0 = Date.now(); tick(); }
       }
     });
@@ -142,6 +146,22 @@ console.log("\ntwo sentences with a pause");
   });
   const partial = r.events.find((e) => e.type === "partial");
   console.log(`  first partial ${partial ? partial.t.toFixed(2) : "never"} s after the speech started`);
+}
+
+console.log("\nas on a call: what wasn't sent yet, heard as one");
+{
+  const pieces = speak("pieces", "I am looking for things like [[slnc 1500]] books about gardening.");
+  const count = (events) => events.filter((e) => e.type === "final").length;
+  const [never, during, after] = await Promise.all([
+    run(pieces, { sentAt: () => false }),
+    run(pieces, { sentAt: (e, all) => e.type === "pause" && count(all) === 1 }),
+    run(pieces, { sentAt: (e) => e.type === "final" }),
+  ]);
+  const [last, late, fresh] = [never, during, after].map((r) => finals(r).at(-1) ?? {});
+  console.log(`  heard: ${last.whole}`);
+  check(last.parts === 1 && /looking.*gardening/i.test(last.whole ?? ""), "both pieces are in it, and it says so");
+  check(!(late.parts === 0 && /looking/i.test(late.whole ?? "")), "sent in the middle of a pause: what was sent isn't passed off as new");
+  check(fresh.parts === 0 && !/looking/i.test(fresh.whole ?? ""), "sent before it began: only what's new is in it");
 }
 
 console.log("\na long minute, silence only, and stdin closing mid-word (all at once)");

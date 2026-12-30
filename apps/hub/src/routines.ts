@@ -1,7 +1,7 @@
-import { BUBBLE_COMMANDS, agentSkillPath, cronMatches, describeCron, parseCron, skillFile, skillSlug, zonedParts, type Actor, type RecordedStep, type Routine } from "@bubble-ai/core";
-import { MAX_LEARNED } from "./connectors.ts";
+import { BUBBLE_COMMANDS, agentSkillPath, cronMatches, describeCron, parseCron, skillFile, skillSlug, zonedParts, type Actor, type Routine } from "@bubble-ai/core";
 import { featureOn } from "./features.ts";
 import { agentPolicy } from "./policy.ts";
+import { repeat } from "./repeat.ts";
 import type { Hub } from "./hub.ts";
 
 const WISP = { name: "Bubble AI", email: "wisp@localhost" };
@@ -16,47 +16,22 @@ export function routineSlug(name: string): string {
   );
 }
 
-const clock = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor((ms % 60_000) / 1000)).padStart(2, "0")}`;
-
-/** One line per recorded step, the way the agent reads it. Exported for tests. */
-export function stepLine(s: RecordedStep, i: number): string {
-  const where = s.x !== undefined && s.y !== undefined ? ` at (${Math.round(s.x)}, ${Math.round(s.y)})` : "";
-  const what =
-    s.kind === "type"
-      ? `typed "${s.text ?? ""}"`
-      : s.kind === "key"
-        ? `pressed ${s.keys}`
-        : s.kind === "scroll"
-          ? `scrolled ${s.direction ?? "down"}${where}`
-          : s.kind === "drag"
-            ? `dragged from (${Math.round(s.x ?? 0)}, ${Math.round(s.y ?? 0)}) to (${Math.round(s.toX ?? 0)}, ${Math.round(s.toY ?? 0)})`
-            : s.kind === "note"
-              ? `said: "${s.text ?? ""}"`
-              : `${{ click: "clicked", double_click: "double-clicked", right_click: "right-clicked" }[s.kind]}${where}`;
-  const on = s.element ? ` on the ${s.element.role}${s.element.name ? ` "${s.element.name}"` : ""}${s.element.selector ? ` (${s.element.selector})` : ""} at ${s.element.url}` : "";
-  return `${i + 1}. [${clock(s.at)}] ${what}${on}${s.imageFileId ? ` (screen before: file ${s.imageFileId})` : ""}`;
-}
-
-/** Teach a task can't start: why, in words for the person. */
-export class TeachRefused extends Error {}
-
 /**
  * Routines: things an agent does again, often on a schedule. People write the steps, or ask the
  * agent to make one that follows a skill. Teaching a task (doing it once while the agent watches)
- * lives here too, but it ends in a skill, not a routine.
+ * is in taught.ts; a routine that does such a task runs only a version a person looked over.
  */
 export class Routines {
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private halt: (() => void) | null = null;
 
   constructor(private hub: Hub) {}
 
   start() {
-    this.timer = setInterval(() => void this.tick(), 20_000);
-    this.timer.unref();
+    this.halt = repeat(20_000, () => this.tick());
   }
 
   stop() {
-    if (this.timer) clearInterval(this.timer);
+    this.halt?.();
   }
 
   /** Run every scheduled routine whose time has come (once per matching minute). */
@@ -71,6 +46,10 @@ export class Routines {
         continue;
       }
       if (r.lastRunAt && new Date(r.lastRunAt).getTime() >= minute.getTime()) continue;
+      // one that does a taught task runs only a version a person looked over (checking takes a moment)
+      if (!(await this.hub.taught.schedules.mayTick(r))) continue;
+      const still = this.hub.store.routine(r.id);
+      if (!still?.enabled || (still.lastRunAt && new Date(still.lastRunAt).getTime() >= minute.getTime())) continue;
       // its agent's plan limit is reached: the run would only fail. This time is skipped (not retried), and said once.
       const agent = this.hub.store.agent(r.agentId);
       const reached = agent && this.hub.limits.reached(agent, at);
@@ -140,47 +119,6 @@ export class Routines {
   }
 
   /**
-   * A person showed the agent how to do something (Teach a task). The recording becomes a note,
-   * and the agent is asked in their chat to save the steps as a skill (skill_save). A skill has no
-   * schedule: if the person wants it done regularly, the agent offers a routine that follows it.
-   * Refused while agents can't save skills (Settings → Skills) or this one has saved all it can.
-   */
-  async teach(o: { workspaceId: string; agentId: string; userId: string; name: string; computerId: string | null; steps: RecordedStep[]; durationMs: number; narration?: string }) {
-    if (!agentPolicy(this.hub, o.workspaceId).learnSkills) throw new TeachRefused("Saving skills is off in Settings → Skills. Turn it on to teach a task.");
-    const agent = this.hub.store.agent(o.agentId)!;
-    const known = this.hub.skills.learnedBy(o.workspaceId, agent.id);
-    const again = known.some((k) => k.name.toLowerCase() === o.name.trim().toLowerCase() || k.slug === skillSlug(o.name));
-    if (!again && known.length >= MAX_LEARNED) throw new TeachRefused(`${agent.name} has saved as many skills as it can. Forget some in Settings → Skills.`);
-    const user = this.hub.store.user(o.userId);
-    const vault = this.hub.vault(o.workspaceId);
-    const slug = routineSlug(o.name);
-    let recordingPath = `agents/${agent.id}/lessons/${slug}.md`;
-    for (let i = 2; vault.list((p) => p.toLowerCase() === recordingPath.toLowerCase()).length; i++) recordingPath = `agents/${agent.id}/lessons/${slug}-${i}.md`;
-    const computer = o.computerId ? this.hub.store.computer(o.computerId) : undefined;
-    const recording = [
-      `# Recording: ${o.name}`,
-      "",
-      `${user?.name ?? "Someone"} did this once on ${computer ? `the computer "${computer.name}"` : "a computer"} so @${agent.handle} could learn it (${clock(o.durationMs)} long, ${o.steps.length} steps).`,
-      o.narration?.trim() ? `\n## What they said\n${o.narration.trim()}` : "",
-      "",
-      "## Steps",
-      ...o.steps.map(stepLine),
-      "",
-    ].join("\n");
-    await vault.write(recordingPath, recording, WISP, `Recording of "${o.name}" for @${agent.handle}`);
-    const channelId = this.hub.store.dmChannel(o.workspaceId, o.userId, agent.id).id;
-    // the agent opens the screenshots while it learns
-    for (const s of o.steps) if (s.imageFileId) this.hub.store.sendFile(s.imageFileId, channelId, { kind: "user", id: o.userId });
-    const msg = this.hub.postMessage({
-      channelId,
-      author: { kind: "user", id: o.userId },
-      body: `@${agent.handle} I just showed you how to **${o.name}**. Save it as a skill so you can do it on your own next time.`,
-      parts: [{ type: "lesson", name: o.name, recordingPath }],
-    });
-    return { name: o.name, recordingPath, channelId, messageId: msg.id };
-  }
-
-  /**
    * Older hubs turned Teach a task into a routine that stayed "learning" until the agent saved
    * steps. Each one still learning becomes a skill made from its recording (no model run). One
    * with a schedule stays a routine whose steps follow that skill; the rest go away. The
@@ -226,8 +164,8 @@ export class Routines {
     }
   }
 
-  /** What an agent should know about its routines, for its prompt. */
-  async promptSection(agentId: string, trigger: { parts: { type: string; routineId?: string }[] }): Promise<string> {
+  /** What an agent should know about its routines and taught tasks, for its prompt. */
+  async promptSection(agentId: string, trigger: { id?: string; parts: { type: string; routineId?: string }[]; author?: { kind: string; id: string } }): Promise<string> {
     const agent = this.hub.store.agent(agentId);
     if (!agent) return "";
     const mine = this.hub.store.routines(agent.workspaceId, agentId);
@@ -245,14 +183,18 @@ export class Routines {
         rec,
       );
     }
+    const taught = await this.hub.taught.promptSection(agentId, trigger);
+    if (taught) out.push(taught);
     const part = trigger.parts.find((p) => p.type === "routine");
     const r = part?.routineId ? this.hub.store.routine(part.routineId) : undefined;
-    if (r && r.agentId === agentId && r.status === "ready") {
+    if (r && r.agentId === agentId && r.status === "ready" && r.taughtId) out.push(this.hub.taught.routineSection(r, trigger));
+    else if (r && r.agentId === agentId && r.status === "ready") {
       const note = await this.hub.vault(agent.workspaceId).read(r.notePath).then((n) => n.content, () => "");
       out.push(`## Routine to run now: ${r.name}`, `Follow these steps (from ${r.notePath}). If a step doesn't match what you see, adapt; if you get stuck, say what blocked you.`, "", note);
     }
     const others = mine.filter((x) => x.id !== r?.id && x.status === "ready");
-    if (others.length) out.push(`\nRoutines you know (steps in your memory, run one when asked): ${others.map((x) => `"${x.name}"${x.schedule ? ` (${describeCron(x.schedule).toLowerCase()})` : ""}`).join(", ")}.`);
+    const off = (x: Routine) => (x.taughtId && x.schedule && x.taughtVersion == null ? ", off until a person looks it over" : "");
+    if (others.length) out.push(`\nRoutines you know (steps in your memory, run one when asked): ${others.map((x) => `"${x.name}"${x.schedule ? ` (${describeCron(x.schedule).toLowerCase()}${off(x)})` : ""}`).join(", ")}.`);
     return out.join("\n");
   }
 }

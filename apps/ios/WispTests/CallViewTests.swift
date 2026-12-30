@@ -116,6 +116,10 @@ final class CallViewTests: XCTestCase {
     try await shot("call-small-large-text", CallScreen(call: call), store: store, size: small, type: .accessibility3)
     try await shot("call-typing", CallScreen(call: call, typing: true), store: store)
     try await shot("call-typing-small-phone", CallScreen(call: call, typing: true), store: store, size: CGSize(width: 375, height: 420))
+    try await shot("call-voices", CallScreen(call: call, picking: true), store: store)
+    try await shot("call-voices-light", CallScreen(call: call, picking: true), store: store, dark: false)
+    try await shot("call-voices-small-phone", CallScreen(call: call, picking: true), store: store, size: small)
+    try await shot("call-voices-large-text", CallScreen(call: call, picking: true), store: store, type: .accessibility3)
     await session.mute(true)
     try await shot("call-muted", CallScreen(call: call), store: store)
     session.stop()
@@ -136,6 +140,54 @@ final class CallViewTests: XCTestCase {
     try await shot("call-no-microphone-small", CallScreen(call: call), store: store, size: small, dark: false)
     session.stop()
     listener.failure = nil
+  }
+
+  func testAQuestionAndBubblesVoices() async throws {
+    let (store, call, session) = try await busy()
+    call.adopt(session, speaks: "bubble", store: store)
+    let (now, offered) = call.offeredVoices()
+    XCTAssertEqual(offered.map(\.label), ["Hadley", "Trevor", "Juniper", "Hugh"])
+    XCTAssertTrue(offered.contains { $0.id == now })
+    call.voice.bubble = "easton"
+    XCTAssertEqual(call.offeredVoices().list.map(\.label), ["Easton", "Hadley", "Trevor", "Juniper"], "the one it speaks with is always there")
+    try await shot("call-bubble-voices", CallScreen(call: call, picking: true), store: store)
+
+    func approval(_ summary: String, _ more: String = "") throws -> Approval {
+      try Wire.decoder.decode(Approval.self, from: Data(#"{"id":"q\#(summary.count)","agentId":"a1","channelId":"c1","threadId":null,"summary":"\#(summary)","details":"","status":"pending","decidedBy":null,"note":"","createdAt":"\#(Date().ISO8601Format())","decidedAt":null\#(more)}"#.utf8))
+    }
+    store.approvals = [try approval("Send the email to Sam?")]
+    XCTAssertEqual(call.question(store)?.summary, "Send the email to Sam?")
+    try await shot("call-question", CallScreen(call: call), store: store)
+    // the picture's window is gone, so its card is too
+    call.ask = CallAsk()
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first), window = UIWindow(windowScene: scene)
+    window.rootViewController = UIHostingController(rootView: CallScreen(call: call).environment(store).appearance())
+    window.isHidden = false
+    await settle()
+    XCTAssertTrue(call.ask.isSpoken(call.state), "a yes counts while it's on screen")
+    call.settingsOpen = true
+    await settle()
+    XCTAssertFalse(call.ask.isSpoken(call.state), "not with something over it")
+    call.settingsOpen = false
+    window.isHidden = true; window.rootViewController = nil
+    await settle()
+    try await shot("call-question-light", CallScreen(call: call), store: store, dark: false)
+    try await shot("call-question-small-phone", CallScreen(call: call), store: store, size: small)
+    try await shot("call-question-voices-small-phone", CallScreen(call: call, picking: true), store: store, size: small)
+    try await shot("call-question-large-text", CallScreen(call: call), store: store, type: .accessibility3)
+    call.ask.problem = .init(id: "q0", text: "Not this one")
+    call.ask.problem = .init(id: store.approvals[0].id, text: "Couldn't reach Bubble AI.")
+    try await shot("call-question-error", CallScreen(call: call), store: store)
+    call.ask = CallAsk()
+    store.approvals = [try approval("Add 3 photos to Dropbox in the folder Shared with the whole family, and replace the ones from last year?", #","storage":{"connectionName":"Mine","service":"dropbox","action":"upload","path":"/a","size":3}"#)]
+    try await shot("call-question-open", CallScreen(call: call), store: store)
+    store.approvals = [try approval("Send the email to Sam?")]
+    store.approvals[0].threadId = "m9"
+    XCTAssertNil(call.question(store), "the call doesn't hear what comes of one in a thread")
+    var mine = try approval("Send the email to Sam?"); mine.status = "approved"
+    store.approvals = [mine]
+    XCTAssertNil(call.question(store))
+    session.stop()
   }
 
   func testTheBar() async throws {

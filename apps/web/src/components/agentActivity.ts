@@ -5,12 +5,15 @@
  */
 
 /** A kind of work, with how to say it while it happens and once it's done. */
-export type WorkKind = "memory-read" | "memory-write" | "computer" | "help" | "edit" | "read" | "find" | "command" | "web-search" | "browse" | "approval" | "routine" | "tasks" | "plan" | "post" | "delegate" | "discuss" | "other";
+export type WorkKind = "memory-read" | "memory-write" | "computer" | "mac" | "screen" | "help" | "edit" | "read" | "find" | "command" | "web-search" | "browse" | "approval" | "routine" | "tasks" | "plan" | "post" | "delegate" | "discuss" | "other";
 
 const WORDS: Record<WorkKind, { now: string; done: string; count?: (n: number) => string }> = {
   "memory-read": { now: "searching memory", done: "checked memory" },
   "memory-write": { now: "updating memory", done: "saved to memory" },
   computer: { now: "using its computer", done: "used its computer" },
+  // yours, not the agent's: the words say which computer
+  mac: { now: "working in an app on your Mac", done: "worked in an app on your Mac", count: (n) => (n === 1 ? "worked in an app on your Mac" : `took ${n} steps on your Mac`) },
+  screen: { now: "looking at your screen", done: "looked at your screen", count: (n) => (n === 1 ? "looked at your screen" : `looked at your screen ${n} times`) },
   help: { now: "waiting for your help on its computer", done: "asked for help on its computer" },
   edit: { now: "editing files", done: "edited files", count: (n) => `edited ${n} ${n === 1 ? "file" : "files"}` },
   read: { now: "reading files", done: "read files", count: (n) => `read ${n} ${n === 1 ? "file" : "files"}` },
@@ -50,8 +53,16 @@ export function workKind(name: string): WorkKind {
   const t = toolKey(name);
   if (t === "computer_ask_human") return "help";
   if (t.startsWith("computer_") || t === "computer") return "computer";
+  // only Bubble AI's own tools reach your Mac: another server's "screen_…" says nothing about it
+  const own = !/^mcp__(?!(?:wisp|warren)__)/.test(name);
+  if (own && t.startsWith("mac_")) return "mac";
+  if (own && t.startsWith("screen_")) return "screen";
   if (t === "memory_remember" || t === "memory_write" || t === "memory_append") return "memory-write";
-  if (t.startsWith("memory_") || t.startsWith("vault_")) return "memory-read";
+  if (t.startsWith("memory_")) return "memory-read";
+  // the vault is the saved passwords and keys: running or fetching something with one, or looking one up
+  if (t === "vault_run") return "command";
+  if (t === "vault_fetch") return "browse";
+  if (t.startsWith("vault_")) return "other";
   if (t === "approval_request") return "approval";
   if (t === "routine_save" || t.startsWith("routine_")) return "routine";
   if (t === "task_delegate" || t === "team_run") return "delegate";
