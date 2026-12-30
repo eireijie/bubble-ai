@@ -23,6 +23,9 @@ const tier = (v: VoiceInfo) => (isNovelty(v) ? 0 : ELOQUENCE.has(bareVoiceName(v
 const grade = (v: VoiceInfo) => (/premium|enhanced|siri|natural|neural/i.test(`${v.name} ${v.voiceURI}`) ? 1 : /\(compact\)/i.test(v.name) ? -1 : 0);
 const familiar = (v: VoiceInfo) => { const i = FAMILIAR.indexOf(bareVoiceName(v.name)); return i < 0 ? 0 : FAMILIAR.length - i; };
 
+/** Whether a voice speaks this language, in any region. */
+export const speaksLanguage = (voice: Pick<VoiceInfo, "lang">, language: string) => baseOf(voice.lang) === baseOf(language || "en");
+
 /** The voices for a person's language, best first, each name once. Joke voices are left out unless there is nothing else. */
 export function rankVoices<T extends VoiceInfo>(voices: T[], language: string): T[] {
   const tag = normTag(language || "en"), base = baseOf(tag);
@@ -54,13 +57,15 @@ export function findVoice<T extends VoiceInfo>(voices: T[], saved: string | unde
 }
 
 /**
- * The voice an agent speaks with here: the picked one, else one of the best three of the language,
- * chosen by the agent's handle so it keeps it and others tend to differ. Never a worse kind than the best.
+ * The voice an agent speaks with here: the picked one when it speaks the language, else one of the best
+ * three of the language, chosen by the agent's handle so it keeps it and others tend to differ. Never a
+ * worse kind than the best. Null when the device has no voice for the language: a voice of another one
+ * would read it as nonsense.
  */
 export function pickDeviceVoice<T extends VoiceInfo>(voices: T[], o: { language: string; seed: string; saved?: string }): T | null {
   const picked = findVoice(voices, o.saved);
-  if (picked) return picked;
-  const ranked = rankVoices(voices, o.language);
+  if (picked && speaksLanguage(picked, o.language)) return picked;
+  const ranked = rankVoices(voices.filter((v) => speaksLanguage(v, o.language)), o.language);
   const best = ranked.filter((v) => tier(v) === tier(ranked[0]) && grade(v) >= grade(ranked[0])).slice(0, 3);
   return best[voiceIndex(o.seed, best.length)] ?? null;
 }

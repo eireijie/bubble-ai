@@ -26,6 +26,10 @@ struct OnboardingFlow: View {
   @State private var loaded = false
   @State private var look = OnboardingLook.agent(color: OnboardingText.colors[0], shape: "classic")
   @State private var busy = false
+  /** its chat is opening: nothing to go back to */
+  @State private var ending = false
+  /** the AI apps installed during this first run, by computer: the page that installs them can be left and opened again */
+  @State private var installed: Set<HarnessInstallKey> = []
   @State private var agentId: String?
   @State private var path = SetupPath.advanced
   @State private var place = WorkPlace.shared
@@ -50,13 +54,15 @@ struct OnboardingFlow: View {
   /** the shared desktop can be picked: it goes on the Bubble server, and waits there while the server can't run it yet */
   private var sharedAvailable: Bool { store.nodes.contains { $0.home == true || $0.capabilities?.vm?.ok == true } }
   private var progress: Double { Double((steps.firstIndex(of: step) ?? 0) + 1) / Double(steps.count + 1) }
-  private var backTo: Step? {
-    guard !busy else { return nil }
+  private var backTo: Step? { Self.back(from: step, busy: busy, ending: ending, owner: store.isOwner, answered: answered) }
+  static func back(from step: Step, busy: Bool, ending: Bool, owner: Bool, answered: Bool) -> Step? {
+    // an install or a first answer takes minutes: there's a way back from the AI page while it waits for them
+    guard !ending, !busy || step == .ai else { return nil }
     switch step {
     case .agent: return nil
     case .start: return .agent
     case .whereTo: return .start
-    case .ai: return store.isOwner ? .whereTo : .start
+    case .ai: return owner ? .whereTo : .start
     // once its AI has answered, its chat is open: there's no going back to choose again
     case .yours: return answered ? nil : .ai
     // the first message has gone: nothing before this to change
@@ -114,7 +120,9 @@ struct OnboardingFlow: View {
       }
     case .ai:
       if let agentId {
-        OnboardingAIStep(workspaceId: workspaceId, agentId: agentId, onBusy: { busy = $0 }) { ok in
+        OnboardingAIStep(workspaceId: workspaceId, agentId: agentId, installed: $installed, onBusy: { if step == .ai || !$0 { busy = $0 } }) { ok in
+          // a page left stays up while it slides away: nothing it finishes moves the person on from where they went
+          guard step == .ai else { return }
           answered = ok
           if path == .advanced { go(.yours) } else { Task { await afterLastPage() } }
         }
@@ -142,7 +150,7 @@ struct OnboardingFlow: View {
       .accessibilityLabel("Step \((steps.firstIndex(of: step) ?? 0) + 1) of \(steps.count)")
       ZStack(alignment: .leading) {
         if let backTo {
-          CircleButton(symbol: "chevron.left", label: "Back", size: 36, id: "ob-back") { go(backTo) }.transition(.opacity)
+          CircleButton(symbol: "chevron.left", label: "Back", size: 36, id: "ob-back") { busy = false; go(backTo) }.transition(.opacity)
         } else if step == .agent, agentId == nil, !busy {
           CircleButton(symbol: "xmark", label: "Close", size: 36, id: "ob-close") { Task { await finish() } }.transition(.opacity)
         }
@@ -230,7 +238,7 @@ struct OnboardingFlow: View {
 
   /** The end: its chat opens (Show me around follows there). Closed before an agent exists: nothing opens. */
   private func finish() async {
-    busy = true
+    busy = true; ending = true
     var channelId: String?
     if let agentId {
       for _ in 0..<8 {

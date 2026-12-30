@@ -1020,3 +1020,31 @@ describe("where an agent's pointer is", () => {
     expect(pointOf({ action: "type", text: "hi" })).toBeNull();
   });
 });
+
+describe("a computer whose device is offline", () => {
+  it("tells the agent which one and since when, and its owner once", async () => {
+    const vm = (await owner.request<any[]>("GET", "/api/computers")).find((c) => c.kind === "vm")!;
+    await owner.request("PATCH", `/api/agents/${agentId}`, { computerId: vm.id });
+    const alerts: string[] = [];
+    const sendTo = hub.apns.sendTo.bind(hub.apns);
+    hub.apns.sendTo = async (ws, user, payload) => (alerts.push(`${payload.aps.alert.title}: ${payload.aps.alert.body}`), sendTo(ws, user, payload));
+    Object.assign(hub.absences, { awayMs: 60_000, backMs: 100 });
+    // it breaks off: a device that's quit says so, and nobody needs to hear of that
+    (daemon as any).ws.terminate();
+    Object.assign(daemon, { stopped: true });
+    await waitFor(() => !hub.isNodeOnline(nodeId));
+    await expect(agentApi.computer({ action: "screenshot" })).rejects.toThrow(`${vm.name} is offline: box, the computer it runs on, went offline just now. Don't keep trying. Say so, and go on once it's back.`);
+    expect(alerts).toEqual([]);
+    // it has been away for a while
+    hub.store.db.prepare("UPDATE device_absences SET since = ? WHERE node_id = ?").run(new Date(Date.now() - 35 * 60_000).toISOString(), nodeId);
+    (hub.absences as any).timers.delete(nodeId);
+    await expect(agentApi.computer({ action: "screenshot" })).rejects.toThrow(/went offline 35 min ago\. Me has been told\. Don't keep trying/);
+    await expect(agentApi.computer({ action: "click", x: 1, y: 1 })).rejects.toThrow(/35 min ago/);
+    expect(alerts).toEqual(["box is offline: Nova needs it. It went offline 35 min ago."]);
+    daemon.start();
+    await waitFor(() => hub.isNodeOnline(nodeId));
+    await waitFor(() => alerts.length === 2);
+    expect(alerts[1]).toBe("box is back online: It's connected again.");
+    hub.apns.sendTo = sendTo;
+  });
+});

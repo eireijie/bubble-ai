@@ -1,4 +1,4 @@
-import { BUILTIN_SKILLS, BUILTIN_SKILL_SLUGS, catalogConnector, connectorDoes, connectorSlug, fillTemplate, isMasked, maskSecret, type Connector, type ConnectorKind, type ConnectorSpec, type LinkedApps, type Skill, type SkillSource } from "@bubble-ai/core";
+import { BUILTIN_SKILLS, BUILTIN_SKILL_SLUGS, webAppKind, type WebAppKind, catalogConnector, connectorDoes, connectorSlug, fillTemplate, isMasked, maskSecret, type Connector, type ConnectorKind, type ConnectorSpec, type LinkedApps, type Skill, type SkillSource } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
 import type { Db } from "./db.ts";
 import { ConnectorAuth } from "./connector-auth.ts";
@@ -80,6 +80,8 @@ export class ConnectorStore {
    */
   runsOn: (agentId: string, nodeId: string) => boolean = (agentId, nodeId) =>
     (this.db.prepare("SELECT node_id FROM agents WHERE id = ?").get(agentId) as { node_id: string | null } | undefined)?.node_id === nodeId;
+  /** Whether this agent's AI app takes apps at a web address of this kind; one it doesn't take isn't its tool. The hub sets this. */
+  takesWeb: (agentId: string, kind: WebAppKind) => boolean = () => true;
   /** Whether this agent has a VM for vault_run (its own, or the shared one). The hub sets this. */
   hasVm: (agentId: string) => boolean = () => false;
 
@@ -428,7 +430,8 @@ export class ConnectorStore {
 
   /**
    * The agent's enabled connectors that run where it does, resolved for its device: `{{KEY}}`s
-   * filled, secrets in the clear. A command living on another device isn't among them (see deviceRows).
+   * filled, secrets in the clear. A command living on another device isn't among them (see deviceRows),
+   * nor an app at a web address that its AI app doesn't take, so that app's token stays here.
    */
   specsFor(agentId: string): ConnectorSpec[] {
     const slugs = this.slugs(agentId);
@@ -439,7 +442,11 @@ export class ConnectorStore {
   }
 
   private localRows(agentId: string): ConnectorRow[] {
-    return this.forAgentRows(agentId).filter((r) => r.enabled && (r.kind !== "mcp-stdio" || !r.node_id || this.runsOn(agentId, r.node_id)));
+    return this.forAgentRows(agentId).filter((r) => r.enabled && this.reaches(agentId, r) && (r.kind !== "mcp-stdio" || !r.node_id || this.runsOn(agentId, r.node_id)));
+  }
+
+  private reaches(agentId: string, r: ConnectorRow): boolean {
+    return r.kind !== "mcp-http" || this.takesWeb(agentId, webAppKind(fillTemplate(r.url ?? "", this.envOf(r))));
   }
 
   /** The agent's MCP name for each of its connectors ("github", "notes-2"), the same in every list. */
@@ -544,7 +551,7 @@ export class ConnectorStore {
     const told = new Set((this.db.prepare("SELECT connector_id FROM connector_told WHERE agent_id = ?").all(agentId) as { connector_id: string }[]).map((r) => r.connector_id));
     const born = Date.parse(agent.created_at);
     const fresh = this.forAgentRows(agentId).filter((r) => {
-      if (!r.enabled || told.has(r.id)) return false;
+      if (!r.enabled || told.has(r.id) || !this.reaches(agentId, r)) return false;
       const since = [given.get(r.id), r.all_agents ? r.all_agents_at : null].filter((x): x is string => !!x).map(Date.parse);
       const t = since.length ? Math.min(...since) : NaN;
       return t > born && at - t < RECENT_CONNECT_MS;

@@ -90,7 +90,7 @@ export class ClaudeLiveSession {
   lastUsed = noteUsed();
   private exited = false;
   private stderr = "";
-  private current: { turn: ClaudeTurn; done: (err: Error | null) => void; wait?: NodeJS.Timeout } | null = null;
+  private current: { turn: ClaudeTurn; done: (err: Error | null) => void; heard?: RunInput["heard"]; wait?: NodeJS.Timeout } | null = null;
   private seq = 0;
   private closing: Promise<void> | null = null;
   private exitWaiters: (() => void)[] = [];
@@ -109,6 +109,7 @@ export class ClaudeLiveSession {
     let buf = "";
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
+      this.current?.heard?.();
       buf += chunk;
       let i: number;
       while ((i = buf.indexOf("\n")) >= 0) {
@@ -125,7 +126,10 @@ export class ClaudeLiveSession {
       }
     });
     child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (c: string) => (this.stderr = (this.stderr + c).slice(-8000)));
+    child.stderr.on("data", (c: string) => {
+      this.current?.heard?.();
+      this.stderr = (this.stderr + c).slice(-8000);
+    });
     // a write after it died would otherwise throw from the stream
     child.stdin.on("error", () => {});
     const gone = (why: string) => {
@@ -199,7 +203,7 @@ export class ClaudeLiveSession {
     const turn = new ClaudeTurn({ ...input, sessionId: this.sessionId }, onEvent);
     let finished!: (err: Error | null) => void;
     const ended = new Promise<Error | null>((r) => (finished = r));
-    this.current = { turn, done: (err) => finished(err) };
+    this.current = { turn, done: (err) => finished(err), heard: input.heard };
     const skipped = claudeSkipsProject(input);
     if (skipped.length) onEvent({ type: "status", text: skippedProject(skipped) });
     this.lastUsed = noteUsed();

@@ -38,8 +38,8 @@ describe("guest computer UI", () => {
     // your settings hold no places at all: they're in Explore, where Computers isn't a guest's
     const settings = renderToStaticMarkup(createElement(ProfileHome, { search: "" }));
     for (const place of ["computers", "marketplace", "vault", "help"]) expect(settings).not.toContain(`href="#/${place}"`);
-    const explore = exploreGroups({ guest: viewer === "guest", needs: 1, working: 1, openTasks: 1, agents: 1, teams: 1, computersOn: 1, setup: 0 }).flat().map((r) => r.label);
-    for (const own of ["Needs you", "Computers", "Terminals", "Usage"]) expect(explore.includes(own), own).toBe(viewer !== "guest");
+    const explore = Object.values(exploreGroups({ guest: viewer === "guest", needs: 1 })).flat().map((r) => r.label);
+    for (const own of ["Activity", "Computers", "Usage"]) expect(explore.includes(own), own).toBe(viewer !== "guest");
     expect(explore).toContain("Vault");
   });
 

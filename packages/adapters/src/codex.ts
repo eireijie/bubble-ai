@@ -524,7 +524,9 @@ async function runExec(binary: string, input: RunInput, personal: string[], skil
     let tokens = null as ReturnType<typeof codexTokens>;
 
     const l = await launched(input, binary, args, codexEnv(input));
-    const proc = await runJsonl(l.command, l.args, { cwd: l.cwd, env: l.env, stdin: input.prompt, signal: input.signal }, (m) => {
+    const going = new Set<string>();
+    const proc = await runJsonl(l.command, l.args, { cwd: l.cwd, env: l.env, stdin: input.prompt, signal: input.signal, heard: () => input.heard?.() }, (m) => {
+      input.heard?.(codexGoing(m, going));
       const t = codexTokens(m);
       // a run can take several turns: add them up
       if (t) tokens = { inputTokens: (tokens?.inputTokens ?? 0) + t.inputTokens, outputTokens: (tokens?.outputTokens ?? 0) + t.outputTokens, cachedInputTokens: (tokens?.cachedInputTokens ?? 0) + t.cachedInputTokens };
@@ -586,9 +588,28 @@ export interface ServerRunState {
   tokens: ReturnType<typeof codexTokens>;
   error: string | null;
   done: boolean;
+  /** what's at work (codexGoing) */
+  going: Set<string>;
 }
 
-export const newServerRunState = (sessionId: string | null = null): ServerRunState => ({ sessionId, finalText: "", wrote: false, streamed: new Set(), tokens: null, error: null, done: false });
+export const newServerRunState = (sessionId: string | null = null): ServerRunState => ({ sessionId, finalText: "", wrote: false, streamed: new Set(), tokens: null, error: null, done: false, going: new Set() });
+
+/** What the model does by itself, and the list it keeps of its steps: no tool is at work for these, so a silence in one counts. */
+const NOT_TOOLS = /^(?:reasoning|agent_?message|user_?message|plan|todo_?list|context_?compaction|error|sub_?agent_?activity)$/i;
+
+/** Keeps `going` in step with one line of Codex's (the app server's, or `exec --json`'s): the tools and sub-agents at work. Returns how many. */
+export function codexGoing(m: any, going: Set<string>): number {
+  const it = m?.params?.item ?? m?.item;
+  const step = /^item[./](started|completed)$/.exec(m?.method ?? m?.type ?? "")?.[1];
+  if (it && step) {
+    if (step === "completed") going.delete(it.id);
+    else if (it.id && !NOT_TOOLS.test(it.type ?? "")) going.add(it.id);
+    for (const a of codexSubAgentItem(it)) a.state === "working" ? going.add(a.id) : a.state && going.delete(a.id);
+  }
+  // a sub-agent's own thread, done
+  if (m?.method === "turn/completed" && m.params?.threadId) going.delete(m.params.threadId);
+  return going.size;
+}
 
 /**
  * One `codex app-server` notification as Bubble AI events: reply text as it streams (each message
@@ -730,6 +751,7 @@ async function runAppServer(binary: string, input: RunInput, personal: string[],
       cwd: l.cwd,
       env: l.env,
       signal: input.signal,
+      heard: () => input.heard?.(),
       talk: (x) => {
         io = x;
         ran = (async () => {
@@ -780,6 +802,7 @@ async function runAppServer(binary: string, input: RunInput, personal: string[],
       // its questions to us (approvals, sign-in prompts): declined, since nobody is there to answer
       if (m.id !== undefined && m.method) return io?.send({ jsonrpc: "2.0", id: m.id, result: codexServerAnswer(m.method) });
       for (const e of codexServerEvent(m, st)) onEvent(e);
+      input.heard?.(codexGoing(m, st.going));
       if (st.done && !ended) {
         ended = true;
         finish();

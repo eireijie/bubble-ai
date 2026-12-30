@@ -113,6 +113,7 @@ export const HarnessCatalogSchema = z.object({
     )
     .max(100)
     .optional(),
+  webApps: z.array(z.enum(["http", "sse"])).max(2).optional(),
 });
 
 /** Where a coding run works: its own checkout of a team repo, on the task's branch. */
@@ -353,6 +354,10 @@ export type NodeToHub = z.infer<typeof NodeToHub>;
 
 /** Why the hub closed a device's connection (with 4401) when someone forgot it in Bubble AI: it stays out until it's added again. */
 export const DEVICE_FORGOTTEN = "device forgotten";
+/** Why a device closed its own connection: Bubble AI was quit there, so nobody needs to hear that it's gone. */
+export const DEVICE_QUIT = "quit";
+/** In a run's error when its device ended it because its AI app got stuck: it may have done its work, or half of it. */
+export const STOPPED_RESPONDING = "stopped responding, so this was ended";
 
 /** hub -> node */
 export const HubToNode = z.discriminatedUnion("type", [

@@ -78,6 +78,8 @@ struct OnboardingAIStep: View {
   @Environment(HostStage.self) private var stage
   var workspaceId: String
   var agentId: String
+  /** the ones installed here, kept by the flow */
+  @Binding var installed: Set<HarnessInstallKey>
   var onBusy: (Bool) -> Void
   /** it answered (true), or Set up later (false) */
   var onDone: (_ answered: Bool) -> Void
@@ -106,9 +108,10 @@ struct OnboardingAIStep: View {
   @State private var support: [CredentialSupport] = []
   @State private var sheet: Sheet?
   @State private var path: [String] = []
-  @State private var justInstalled: Set<String> = []
   @State private var leaving = false
-  @State private var run = 0
+  /** One look at this page. What it left running when the person went back does nothing to the page they're on. */
+  @MainActor private final class Visit { var left = false; var run = 0 }
+  @State private var visit = Visit()
   @State private var loaded = false
   @ReduceMotion private var reduceMotion
 
@@ -118,8 +121,8 @@ struct OnboardingAIStep: View {
   private var device: AgentNode? { store.nodes.first { $0.id == agent?.nodeId } ?? OnboardingAI.device(store.nodes) }
   private var working: Bool { if case .working = phase { true } else { false } }
   private func signedIn(_ h: String) -> Bool { OnboardingAI.found(on: device, connections: connections, support: support, only: h) != nil }
-  private func installed(_ h: String) -> Bool { justInstalled.contains(h) || device?.harnesses?.contains { $0.id == h } == true }
-  private var next: OnboardingAI.Next { OnboardingAI.next(sel, signedIn: sel.map(signedIn) ?? false, installed: sel.map(installed) ?? false, hasDevice: device != nil) }
+  private func isInstalled(_ h: String) -> Bool { device.map { d in installed.contains(HarnessInstallKey(node: d.id, harness: h)) || d.harnesses?.contains { $0.id == h } == true } ?? false }
+  private var next: OnboardingAI.Next { OnboardingAI.next(sel, signedIn: sel.map(signedIn) ?? false, installed: sel.map(isInstalled) ?? false, hasDevice: device != nil) }
 
   private var cta: String {
     let label = sel.map(HarnessChoice.label) ?? ""
@@ -167,7 +170,7 @@ struct OnboardingAIStep: View {
         }
         ObLabel(text: "More apps")
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-          ForEach(OnboardingAI.offered(installed: installed)) { h in
+          ForEach(OnboardingAI.offered(installed: isInstalled)) { h in
             Button { pick(h.id) } label: {
               HStack(spacing: 8) {
                 BrandLogo(id: h.id, size: 22)
@@ -221,18 +224,21 @@ struct OnboardingAIStep: View {
         .environment(store)
       }
     }
+    .onAppear { if visit.left { visit = Visit() } }
     .task {
       guard !loaded else { return }
+      // back on this page while an app still installs: it's picked, and waited for again
+      if let device, let h = store.installing(on: device.id) { sel = h; Task { await install(h) } }
       async let nodes: Void? = try? store.refreshNodes()
       async let computers: Void = store.refreshComputers()
       await reload()
       _ = await (nodes, computers)
       // what's already signed in on the computer is picked for you
-      sel = OnboardingAI.found(on: device, connections: connections, support: support)?.harness ?? "claude-code"
+      sel = sel ?? OnboardingAI.found(on: device, connections: connections, support: support)?.harness ?? "claude-code"
       loaded = true
     }
     .onChange(of: working) { _, w in onBusy(w) }
-    .onDisappear { run += 1; onBusy(false) }
+    .onDisappear { visit.left = true; visit.run += 1; onBusy(false) }
   }
 
   /** What's happening under the apps: a spinner with what it's doing, or what went wrong and one fix. */
@@ -276,7 +282,7 @@ struct OnboardingAIStep: View {
 
   private func pick(_ h: String) {
     guard !working else { return }
-    run += 1
+    visit.run += 1
     sel = h
     phase = .idle
     problem = nil
@@ -293,7 +299,7 @@ struct OnboardingAIStep: View {
   private func primary(force: Bool = false) {
     guard let sel else { if device == nil { Task { await later() } }; return }
     guard device != nil else { Task { await later() }; return }
-    let n = force ? (sel == "hermes" ? .model : installed(sel) ? .signIn : .install) : next
+    let n = force ? (sel == "hermes" ? .model : isInstalled(sel) ? .signIn : .install) : next
     switch n {
     case .none: return
     case .use: Task { await use(sel) }
@@ -309,40 +315,44 @@ struct OnboardingAIStep: View {
   private func use(_ h: String) async {
     guard let found = OnboardingAI.found(on: device, connections: connections, support: support, only: h), let device else { return }
     guard found.share else { return await tryIt(found.harness, found.connectionId) }
+    let visit = visit
     phase = .working("Signing in to \(HarnessChoice.label(h))")
     let body: Fields = ["provider": AnyEncodable("openai"), "nodeId": AnyEncodable(device.id)]
     let shared: ModelConnection? = try? await store.fetch { try await $0.post("/api/model-connections/import", body) }
     await reload()
-    await tryIt(found.harness, shared?.id)
+    if !visit.left { await tryIt(found.harness, shared?.id) }
   }
 
   /** Install it on the computer and stay here: its sign-in comes next. */
   private func install(_ h: String) async {
     guard let device else { return fail("Waiting for a computer to connect.") }
+    let visit = visit
     retry = { Task { await install(h) } }
     phase = .working("Installing \(HarnessChoice.label(h)) on \(device.name)")
     do {
       _ = try await store.installHarness(h, node: device.id)
-      justInstalled.insert(h)
+      installed.insert(HarnessInstallKey(node: device.id, harness: h))
+      guard !visit.left else { return }
       phase = .idle
       stage.react(.grab)
     } catch {
-      fail(error.localizedDescription)
+      if !visit.left { fail(error.localizedDescription) }
     }
   }
 
   /** A harness that keeps its sign-in on the computer: its own sign-in, right here. */
   private func harnessSignIn(_ h: String) async {
     guard let device else { return fail("Waiting for a computer to connect.") }
+    let visit = visit
     retry = { Task { await harnessSignIn(h) } }
     do {
       let r = try await store.harnessSettings(device: device.id, harness: h, account: "default")
       guard let s = r.harnesses.first(where: { $0.harness == h }), let acct = s.accounts.first(where: \.isDefault) ?? s.accounts.first else {
         throw API.Failure(status: 0, message: "\(HarnessChoice.label(h)) isn't on \(device.name) yet.")
       }
-      sheet = .harness(AgentSignInButton.Target(device: r.device, settings: s, account: acct))
+      if !visit.left { sheet = .harness(AgentSignInButton.Target(device: r.device, settings: s, account: acct)) }
     } catch {
-      fail(error.localizedDescription)
+      if !visit.left { fail(error.localizedDescription) }
     }
   }
 
@@ -364,17 +374,19 @@ struct OnboardingAIStep: View {
 
   /** Point the agent at this AI, then wait until it has really answered (its hello). */
   private func tryIt(_ h: String, _ connectionId: String?) async {
+    let visit = visit
+    guard !visit.left else { return }
     guard let device else { return fail("Waiting for a computer to connect.") }
-    run += 1
-    let n = run
-    func live() -> Bool { run == n && !Task.isCancelled }
+    visit.run += 1
+    let n = visit.run
+    func live() -> Bool { visit.run == n && !visit.left && !Task.isCancelled }
     retry = { Task { await tryIt(h, connectionId) } }
     resign = nil; problem = nil
     let label = HarnessChoice.label(h)
     phase = .working("Signing in to \(label)")
     let needsSignIn = NeedsSignIn(harness: h, errorDescription: "\(label) on \(device.name) needs signing in again.")
     do {
-      try await point(h, connectionId: connectionId, on: device)
+      guard try await point(h, connectionId: connectionId, on: device, live: live) else { return }
       await store.refreshComputers()
       let deadline = Date().addingTimeInterval(3 * 60)
       while live(), Date() < deadline {
@@ -416,16 +428,18 @@ struct OnboardingAIStep: View {
   /**
    * The agent made on "Your agent" now runs on this AI: on the model connection Bubble AI keeps
    * when there is one, else on the harness's own sign-in where it runs. An AI that only runs
-   * inside a computer gets one of its own; one missing on the computer is installed first.
+   * inside a computer gets one of its own; one missing on the computer is installed first. False: the
+   * person left meanwhile.
    */
-  private func point(_ h: String, connectionId: String?, on device: AgentNode) async throws {
-    let installed = installed(h)
+  private func point(_ h: String, connectionId: String?, on device: AgentNode, live: () -> Bool) async throws -> Bool {
+    let here = isInstalled(h)
     let canVm = device.role != "headless" && device.role != "screen" && device.capabilities?.vm?.ok == true
-    let inVm = !installed && Readiness.runsInVm(h) && canVm
-    if !installed && !inVm {
+    let inVm = !here && Readiness.runsInVm(h) && canVm
+    if !here && !inVm {
       phase = .working("Installing \(HarnessChoice.label(h)) on \(device.name)")
       _ = try await store.installHarness(h, node: device.id)
-      justInstalled.insert(h)
+      installed.insert(HarnessInstallKey(node: device.id, harness: h))
+      guard live() else { return false }
       phase = .working("Signing in to \(HarnessChoice.label(h))")
     }
     var fields: Fields = ["harness": AnyEncodable(h), "nodeId": AnyEncodable(device.id)]
@@ -446,6 +460,7 @@ struct OnboardingAIStep: View {
     try? await store.refreshConnectors()
     if let agent { await AddAgent.giveAppsAndSkills(to: agent, apps: Set(OnboardingAnswers.load(workspaceId).apps), skills: [], store: store) }
     try? await store.refreshAgents()
+    return live()
   }
 
   /**
@@ -454,7 +469,8 @@ struct OnboardingAIStep: View {
    * needs, and the first run carries on.
    */
   private func later() async {
-    run += 1
+    let visit = visit
+    visit.run += 1
     leaving = true
     phase = .idle
     if let device, let agent {
@@ -468,7 +484,10 @@ struct OnboardingAIStep: View {
       if !patch.isEmpty { _ = try? await store.updateAgent(agent.id, patch) }
       try? await store.refreshAgents()
     }
+    // gone back meanwhile: it isn't later, so no hello yet and no jump to its chat
+    guard !visit.left else { return }
     _ = await store.greet(agentId)
+    guard !visit.left else { return }
     leaving = false
     onDone(false)
   }

@@ -53,7 +53,11 @@ export async function agentAnswers({ url, token, config, allow }) {
     });
     return { count: Number(said[1]), pid: said[2] };
   };
-  if (lock) await allow(made.handle);
+  if (lock) {
+    await allow(made.handle);
+    // from here on it works that way: coming between the two messages, that would start its app again
+    await until("full access arriving", 60, async () => (await api("GET", "/api/agents")).find((a) => a.id === made.id)?.settings?.access === "full");
+  }
   await say("check-word-one");
   if (!lock) {
     await until("the agent asking for full access", 60, async () => (await api("GET", "/api/approvals?status=pending")).find((a) => a.agentId === made.id && a.channelId === chat.id && a.fullAccess?.nodeId === node.id));

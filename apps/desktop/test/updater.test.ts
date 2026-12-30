@@ -208,7 +208,7 @@ describe("installing an update on Windows", () => {
   });
 });
 
-async function fixture(platform = "win32") {
+async function fixture(platform = "darwin", byHand?: ReturnType<typeof vi.fn>) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "wisp-installer-"));
   const children: (EventEmitter & { unref: ReturnType<typeof vi.fn>; kill: ReturnType<typeof vi.fn> })[] = [];
   const spawn = vi.fn((_cmd: string, _args: string[], _options: object) => {
@@ -242,7 +242,7 @@ async function fixture(platform = "win32") {
     setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout: (timer: NodeJS.Timeout) => clearTimeout(timer),
     require: (name: string) => name === "node:child_process" ? { spawn } : name === "node:os" ? { tmpdir: () => root } : require(name),
   });
-  const u = module.exports.createUpdater({ app, refresh: vi.fn(), log, notify, stayed });
+  const u = module.exports.createUpdater({ app, refresh: vi.fn(), log, notify, stayed, byHand });
   try {
     await u.check();
     expect(u.status().state).toBe("ready");
@@ -251,25 +251,40 @@ async function fixture(platform = "win32") {
     throw e;
   }
   const file = path.join(root, "updates", name);
-  return { u, app, log, notify, stayed, children, spawn, file, fetch, publish, root, name, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+  /** What starts the installer is on its way: a script on Windows, which says so itself; elsewhere its shell. */
+  const under = async (n = 0) => {
+    if (platform === "win32") {
+      const go = path.join(root, `wisp-update-${process.pid}.ps1.go`);
+      await vi.waitFor(() => expect(children.length).toBeGreaterThan(n));
+      fs.renameSync(go, go.replace(/go$/, "runs"));
+    } else children[n].emit("spawn");
+  };
+  return { under, byHand, u, app, log, notify, stayed, children, spawn, file, fetch, publish, root, name, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 
 describe("starting the update installer", () => {
 
-  it.each(["win32", "darwin", "linux"])("waits for spawn before quitting on %s", async (platform) => {
+  it.each(["win32", "darwin", "linux"])("waits until it's under way before quitting on %s", async (platform) => {
     const f = await fixture(platform);
     try {
       const restart = f.u.restart();
-      expect(f.spawn.mock.calls[0][2]).toMatchObject({ detached: true, stdio: "ignore" });
+      // on Windows a detached PowerShell never runs a line (win-script.cjs)
+      expect(!!(f.spawn.mock.calls[0][2] as any).detached).toBe(platform !== "win32");
       expect(f.app.quit).not.toHaveBeenCalled();
-      expect(f.children[0].unref).not.toHaveBeenCalled();
       // Repeated restart/quit requests must not launch another installer or quit early.
       await f.u.restart();
       const event = { preventDefault: vi.fn() };
       expect(f.u.installOnQuit(event)).toBe(true);
       expect(event.preventDefault).toHaveBeenCalledOnce();
       expect(f.spawn).toHaveBeenCalledOnce();
-      f.children[0].emit("spawn");
+      if (platform === "win32") {
+        // that its starter started says nothing yet
+        f.children[0].emit("spawn");
+        f.children[0].emit("exit", 0);
+        await new Promise((r) => setTimeout(r, 250));
+        expect(f.app.quit).not.toHaveBeenCalled();
+      }
+      await f.under();
       await restart;
       expect(f.children[0].unref).toHaveBeenCalledOnce();
       expect(f.app.quit).toHaveBeenCalledOnce();
@@ -282,12 +297,14 @@ describe("starting the update installer", () => {
     try {
       const restart = f.u.restart();
       const [cmd, args, options] = f.spawn.mock.calls[0];
-      expect(cmd).toBe("powershell.exe");
-      expect(args.slice(0, -1)).toEqual(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"]);
-      expect(options).toEqual({ detached: true, stdio: "ignore", windowsHide: true });
-      const s = fs.readFileSync(args.at(-1), "utf8");
+      expect(cmd).toMatch(/\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/);
+      expect(options).toEqual({ stdio: "ignore", windowsHide: true });
+      const ps1 = path.join(f.root, `wisp-update-${process.pid}.ps1`);
+      expect(args.at(-1)).toContain("-WindowStyle Hidden -ArgumentList '");
+      expect(args.at(-1)).toContain(`-File "${ps1}"'`);
+      const s = fs.readFileSync(ps1, "utf8");
       expect(s).toContain(`Start-Process -FilePath '${f.file}' -ArgumentList '--updated','/S' -Wait -PassThru`);
-      f.children[0].emit("spawn");
+      await f.under();
       await restart;
       expect(f.app.quit).toHaveBeenCalledOnce();
     } finally { f.cleanup(); }
@@ -360,6 +377,27 @@ describe("starting the update installer", () => {
   });
 });
 
+
+describe("an update Windows doesn't start", () => {
+  it("doesn't quit: it says to install it by hand, with the page to get it from, and can be tried again", async () => {
+    const byHand = vi.fn();
+    const f = await fixture("win32", byHand);
+    try {
+      const restart = f.u.restart();
+      f.children[0].emit("exit", 1);
+      await restart;
+      expect(f.app.quit).not.toHaveBeenCalled();
+      expect(byHand).toHaveBeenCalledWith({ version: "0.0.2", page: expect.stringMatching(/^https:/) });
+      expect(f.stayed).toHaveBeenCalledOnce();
+      expect(f.u.status()).toMatchObject({ state: "error", detail: expect.stringMatching(/Download it from https:.* and open it\.$/) });
+      expect(fs.existsSync(f.file)).toBe(true);
+      const retry = f.u.restart();
+      await f.under(1);
+      await retry;
+      expect(f.app.quit).toHaveBeenCalledOnce();
+    } finally { f.cleanup(); }
+  });
+});
 
 describe("a newer release while an update waits for a restart", () => {
   /** The build a restart or a quit would put in, from the script it starts. */

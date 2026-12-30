@@ -727,6 +727,45 @@ describe("desktop device status", () => {
     expect(f.windows[1].show).toHaveBeenCalled();
   });
 
+  it("says on the setup page what went wrong while opening the server, instead of leaving no window", async () => {
+    const here = fixture(false, { mode: "local", device: false });
+    here.engine.hubUp.mockResolvedValue(false);
+    here.engine.runtime = () => { throw new Error("its files couldn't be read"); };
+    await here.ready();
+    await vi.waitFor(() => expect(here.windows[0].show).toHaveBeenCalled());
+    expect(here.loadFile).toHaveBeenLastCalledWith(expect.anything(), { query: { state: JSON.stringify({ step: "create", problem: "its files couldn't be read" }) } });
+
+    const there = fixture(false, { mode: "remote", hubUrl: "https://hub", device: false });
+    there.buddy.connect.mockImplementationOnce(() => { throw new Error("no bubble"); });
+    await there.ready();
+    await vi.waitFor(() => expect(there.windows[0].show).toHaveBeenCalled());
+    expect(there.loadFile).toHaveBeenLastCalledWith(expect.anything(), { query: { state: JSON.stringify({ step: "unreachable", hubUrl: "https://hub", error: "no bubble" }) } });
+  });
+
+  it("shows its window after ten seconds when the page never gets that far, and not over one that was closed", async () => {
+    const f = fixture(false, { mode: "remote", hubUrl: "https://hub", device: false });
+    await f.ready();
+    await vi.waitFor(() => expect(f.windows[0].loadURL).toHaveBeenCalled());
+    const late = f.setTimeout.mock.calls.find(([, ms]) => ms === 10_000)![0];
+    expect(f.windows[0].show).not.toHaveBeenCalled();
+    late();
+    expect(f.windows[0].show).toHaveBeenCalledOnce();
+    // seen once, it's the person's to close
+    f.windows[0].emit("show");
+    late();
+    expect(f.windows[0].show).toHaveBeenCalledOnce();
+  });
+
+  it("opens where it was, and in the middle when that screen is gone", () => {
+    const at = (bounds: object) => { const f = fixture(false, { bounds }); f.main.realWindow(); return f.windows[0].options; };
+    const size = { width: 1000, height: 700 };
+    expect(at({ x: 40, y: 30, ...size })).toMatchObject({ x: 40, y: 30, ...size });
+    // half off the side, as a person may leave it
+    expect(at({ x: -600, y: 30, ...size })).toMatchObject({ x: -600, y: 30 });
+    for (const gone of [{ x: 2600, y: 30 }, { x: -1900, y: 30 }, { x: 40, y: -900 }, { x: 40, y: 1500 }])
+      expect(at({ ...gone, ...size })).toMatchObject({ x: undefined, y: undefined, ...size });
+  });
+
   it("adds the bubble-ai command a little after an installed app starts, and never for one run from source", async () => {
     const source = fixture(false, { mode: "remote", hubUrl: "https://hub", device: false });
     await source.ready();

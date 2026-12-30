@@ -8,6 +8,8 @@ import { go, href } from "../router.ts";
 import { useDevices } from "../devices.ts";
 import { useFeatures } from "../features.ts";
 import { AgentAvatar, Menu, Modal, cx, timeAgo } from "../components/ui.tsx";
+import { RoundButton } from "../components/kit.tsx";
+import { PlaceTop } from "../components/Places.tsx";
 import { CardButton, ConfirmDialog, GroupCard, Rule, SectionHead, StateChip, runSummary } from "../components/InboxParts.tsx";
 import { PulseDots, shortTime } from "../components/ChatList.tsx";
 import { ReviewPanel, branchesOf, type ReviewTab } from "../code/ReviewPanel.tsx";
@@ -50,7 +52,9 @@ const isCancelled = (t: TaskRow) => t.status === "failed" && !!t.result?.startsW
 const isClosed = (t: TaskRow) => t.status === "done" || t.status === "failed";
 const cancellable = (s: State) => s === "todo" || s === "blocked" || s === "working";
 
-/** The page's column: a list as wide as the board draws it, wider when a task shows its review. */
+/** The list, under Activity's tabs. */
+const LIST = "mx-auto w-full max-w-[632px] px-3 pb-[max(2rem,env(safe-area-inset-bottom))] md:px-4";
+/** A task's page: a column, wider when it shows its review. */
 const column = (wide?: boolean) => cx("mx-auto w-full px-3 md:px-4 pt-[max(0.75rem,env(safe-area-inset-top))] md:pt-9 pb-[max(2rem,env(safe-area-inset-bottom))]", wide ? "max-w-[780px]" : "max-w-[632px]");
 
 /**
@@ -68,12 +72,12 @@ export function TasksView({ onBack }: { onBack?: () => void }) {
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       {agents.length === 0 ? (
-        <div className="flex-1 min-h-0 overflow-y-auto">
-          <div className={column()}>
-            <Head onBack={onBack} />
+        <>
+          <Head onBack={onBack} />
+          <div className={LIST}>
             <NoAgents />
           </div>
-        </div>
+        </>
       ) : (
         <Board leadId={status?.lead ?? null} onBack={onBack} />
       )}
@@ -81,24 +85,12 @@ export function TasksView({ onBack }: { onBack?: () => void }) {
   );
 }
 
-/** The page's one row of chrome: its name and the plus. */
+/** Activity's name and tabs, with the plus. */
 function Head({ onBack, onNew }: { onBack?: () => void; onNew?: () => void }) {
   return (
-    <header className="flex items-center gap-3 px-1.5">
-      {onBack && (
-        <button className="md:hidden! circle" onClick={onBack} aria-label="Back">
-          <ChevronLeft size={22} strokeWidth={2} />
-        </button>
-      )}
-      <h1 className="t-title flex-1 truncate max-md:text-center">Tasks</h1>
-      {onNew ? (
-        <button onClick={onNew} aria-label="New task" title="New task" className="m-press size-11 md:size-[34px] shrink-0 rounded-[8px] grid place-items-center bg-chip text-ink hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <Plus size={18} strokeWidth={2} />
-        </button>
-      ) : (
-        onBack && <span className="md:hidden w-11" />
-      )}
-    </header>
+    <PlaceTop place="activity" on="tasks" onBack={onBack}>
+      {onNew && <RoundButton icon={<Plus size={16} strokeWidth={1.8} aria-hidden />} label="New task" onClick={onNew} />}
+    </PlaceTop>
   );
 }
 
@@ -233,7 +225,13 @@ function Board({ leadId, onBack }: { leadId: string | null; onBack?: () => void 
   const selected = selectedId ? (byId.get(selectedId) ?? null) : null;
   const canNew = me.role !== "guest";
 
-  if (!tasks) return <div className="flex-1 grid place-items-center text-sm text-muted">Loading…</div>;
+  if (!tasks)
+    return (
+      <>
+        <Head onBack={onBack} />
+        <div className="flex-1 grid place-items-center text-sm text-muted">Loading…</div>
+      </>
+    );
 
   if (selected)
     return (
@@ -248,29 +246,31 @@ function Board({ leadId, onBack }: { leadId: string | null; onBack?: () => void 
     );
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className={column()}>
-        <Head onBack={onBack} onNew={canNew ? () => useStore.setState({ newTaskOpen: true }) : undefined} />
-        {roots.length > 0 && (
-          <label className="mt-4 mx-1.5 flex items-center gap-2 h-9 rounded-[8px] bg-chip px-3 text-muted focus-within:text-ink">
-            <Search size={15} strokeWidth={2} aria-hidden />
-            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search tasks" placeholder="Search tasks" className="flex-1 min-w-0 bg-transparent outline-none text-body text-ink placeholder:text-muted" />
-          </label>
-        )}
-        {roots.length === 0 ? <p className="px-1.5 pt-6 text-sm text-muted">No tasks yet</p> : shown.length === 0 && <p className="px-1.5 pt-6 text-sm text-muted">Nothing matches</p>}
-        {TASK_GROUPS.map(
-          (g) =>
-            lists[g.id].length > 0 && (
-              <section key={g.id} aria-label={g.title} className="flex flex-col">
-                <h2 className="px-1.5 pt-5 pb-1 text-xs text-muted">{g.title}</h2>
-                {lists[g.id].map((t) => (
-                  <TaskRowItem key={t.id} task={t} ctx={ctx} onOpen={() => setStack([t.id])} />
-                ))}
-              </section>
-            ),
-        )}
+    <>
+      <Head onBack={onBack} onNew={canNew ? () => useStore.setState({ newTaskOpen: true }) : undefined} />
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className={LIST}>
+          {roots.length > 0 && (
+            <label className="mt-4 mx-1.5 flex items-center gap-2 h-9 rounded-[8px] bg-chip px-3 text-muted focus-within:text-ink">
+              <Search size={15} strokeWidth={2} aria-hidden />
+              <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search tasks" placeholder="Search tasks" className="flex-1 min-w-0 bg-transparent outline-none text-body text-ink placeholder:text-muted" />
+            </label>
+          )}
+          {roots.length === 0 ? <p className="px-1.5 pt-6 text-sm text-muted">No tasks yet</p> : shown.length === 0 && <p className="px-1.5 pt-6 text-sm text-muted">Nothing matches</p>}
+          {TASK_GROUPS.map(
+            (g) =>
+              lists[g.id].length > 0 && (
+                <section key={g.id} aria-label={g.title} className="flex flex-col">
+                  <h2 className="px-1.5 pt-5 pb-1 text-xs text-muted">{g.title}</h2>
+                  {lists[g.id].map((t) => (
+                    <TaskRowItem key={t.id} task={t} ctx={ctx} onOpen={() => setStack([t.id])} />
+                  ))}
+                </section>
+              ),
+          )}
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 

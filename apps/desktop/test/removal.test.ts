@@ -100,7 +100,7 @@ function computer(platform: "darwin" | "linux" | "win32" = win ? "win32" : proce
 const tilde = (...rel: string[]) => rel.map((r) => path.join("~", r)).join(", ");
 const allIds = ["data", "vms", "services", "image", "app", "commands", "state", "install"];
 const finishNow = (r: ReturnType<typeof computer>, removal: any) => {
-  const file = removal.finish();
+  const { file } = removal.finish();
   if (r.platform === "win32") {
     // its message box waits for a person: what it says goes to the log, as with the Mac's stand-in for osascript
     const script = fs.readFileSync(file, "utf8"), box = "[void][System.Windows.Forms.MessageBox]::Show($message, 'Bubble AI')";

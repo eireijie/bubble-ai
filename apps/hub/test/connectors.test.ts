@@ -118,6 +118,51 @@ describe("connectors", () => {
     expect(listed).toEqual(names.map((n) => `Tie ${n}`));
   });
 
+  it("lists and hands over apps at a web address only where the agent's AI app takes them", async () => {
+    const { node } = (await api("POST", "/api/nodes", { name: "Studio" })).data;
+    const hermes = (await api("POST", "/api/agents", { handle: "hermes-one", name: "Hermes One", harness: "hermes", nodeId: node.id, greet: "later" })).data;
+    const other = (await api("POST", "/api/agents", { handle: "hermes-two", name: "Hermes Two", harness: "hermes", nodeId: node.id, greet: "later" })).data;
+    const notion = (await api("POST", "/api/connectors", { kind: "mcp-http", name: "Notion", url: "https://mcp.notion.com/mcp", headers: { Authorization: "Bearer synthetic-t0ken-4" }, agentIds: [hermes.id] })).data;
+    const legacy = (await api("POST", "/api/connectors", { kind: "mcp-http", name: "Legacy", url: "https://example.com/sse", agentIds: [hermes.id] })).data;
+    const says = (webApps?: ("http" | "sse")[]) => hub.store.setNodeCatalog(node.id, [{ harness: "hermes", version: "1", models: [], efforts: [], ...(webApps ? { webApps } : {}) }]);
+    const names = (id = hermes.id) => hub.connectors.specsFor(id).map((s) => s.name);
+    const shown = async () => (await api<any[]>("GET", "/api/agents")).data.find((a) => a.id === hermes.id).webApps;
+
+    // a device that doesn't say, as those from before it was asked: it never got them, so it isn't told it has them
+    says();
+    expect(names()).toEqual([]);
+    expect(await promptFor(hermes.id)).not.toMatch(/Notion|Legacy/);
+    expect(hub.connectors.recentlyConnected(hermes.id).line).toBe("");
+    expect(await shown()).toBeUndefined();
+
+    says(["http"]);
+    expect(names()).toEqual(["notion"]);
+    says(["http", "sse"]);
+    expect(await shown()).toEqual(["http", "sse"]);
+    expect(names()).toEqual(["notion", "legacy"]);
+    expect(hub.connectors.specsFor(hermes.id)[0].headers).toEqual({ Authorization: "Bearer synthetic-t0ken-4" });
+    // it hears of them now, as something new
+    expect(hub.connectors.recentlyConnected(hermes.id).line).toContain("Notion");
+    const prompt = await promptFor(hermes.id);
+    expect(prompt).toContain("mcp__notion__");
+    expect(prompt).not.toContain("synthetic-t0ken-4");
+    // and nobody gets one they weren't given
+    expect(names(other.id)).toEqual([]);
+    for (const c of [notion, legacy]) await api("DELETE", `/api/connectors/${c.id}`);
+  });
+
+  it("keeps one person's connection off other people's devices, also when it's on for every agent", async () => {
+    const { code } = (await api("POST", "/api/invites", { role: "member" })).data;
+    const member = (await api("POST", "/api/invites/accept", { code, email: "m@example.com", name: "Mem", password: "password123" }, "")).data.token;
+    const { node } = (await api("POST", "/api/nodes", { name: "Mem's PC" }, member)).data;
+    const theirs = (await api("POST", "/api/agents", { handle: "mems-hermes", name: "Mem's Hermes", harness: "hermes", nodeId: node.id, greet: "later" }, member)).data;
+    hub.store.setNodeCatalog(node.id, [{ harness: "hermes", version: "1", models: [], efforts: [], webApps: ["http", "sse"] }]);
+    const mine = (await api("POST", "/api/connectors", { kind: "mcp-http", name: "My Notion", url: "https://mcp.notion.com/mcp", headers: { Authorization: "Bearer synthetic-t0ken-5" }, allAgents: true })).data;
+    expect(hub.connectors.specsFor(theirs.id)).toEqual([]);
+    expect(hub.connectors.promptSection(theirs.id)).not.toContain("My Notion");
+    await api("DELETE", `/api/connectors/${mine.id}`);
+  });
+
   it("lets guests look but not change", async () => {
     const { code } = (await api("POST", "/api/invites", { role: "guest" })).data;
     const guest = (await api("POST", "/api/invites/accept", { code, email: "g@example.com", name: "Guest", password: "password123" }, "")).data.token;

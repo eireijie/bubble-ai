@@ -62,6 +62,12 @@ export function MessageMenu({ actions, at, source, preview, mine, onClose }: {
   const [box, setBox] = useState<{ left: number; top: number; origin: string; shift: number } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const rect = useMemo(() => source?.getBoundingClientRect() ?? null, [source]);
+  // the lifted copy is drawn outside the chat, so it brings your bubble's colors along
+  const colors = useMemo(() => {
+    if (!lift || !source) return {};
+    const of = getComputedStyle(source);
+    return Object.fromEntries(["--bubble-me", "--bubble-me-ink"].map((k) => [k, of.getPropertyValue(k)]).filter(([, v]) => v));
+  }, [lift, source]);
   const opened = useRef(Date.now());
   /** `keepFocus`: an action that moves focus itself (Reply focuses the message box) */
   const close = (keepFocus = false) => {
@@ -170,7 +176,7 @@ export function MessageMenu({ actions, at, source, preview, mine, onClose }: {
       style={box ? { left: box.left, top: box.top, transformOrigin: box.origin, ["--shift" as string]: `${-box.shift}px` } : { left: 0, top: 0 }}
     >
       {lift && preview && (
-        <div className="pointer-events-none max-h-[40vh] overflow-hidden rounded-2xl shadow-[0_14px_40px_rgb(0_0_0/0.35)]" style={rect ? { width: rect.width, alignSelf: mine ? "flex-end" : "flex-start" } : undefined}>
+        <div className="pointer-events-none max-h-[40vh] overflow-hidden rounded-2xl shadow-[0_14px_40px_rgb(0_0_0/0.35)]" style={rect ? { ...colors, width: rect.width, alignSelf: mine ? "flex-end" : "flex-start" } : colors}>
           {preview}
         </div>
       )}

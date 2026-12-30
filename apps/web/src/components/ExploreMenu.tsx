@@ -1,17 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Activity, Bell, ChartNoAxesColumn, FileText, Flag, Folder, LifeBuoy, ListChecks, MessageSquare, Monitor, Package, Puzzle, Search, SquareTerminal, Users, Vault, type LucideIcon } from "lucide-react";
+import { Activity, ChartNoAxesColumn, FileText, Folder, LayoutGrid, LifeBuoy, MessageSquare, Monitor, Package, Search, SquareTerminal, Users, Vault, type LucideIcon } from "lucide-react";
 import type { Agent, DriveEntry, Message } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { useInboxCount, useStore, type ChannelInfo } from "../store.ts";
 import { go, type Route } from "../router.ts";
 import { openDm } from "../openDm.ts";
 import { useFeatures } from "../features.ts";
-import { useReadyChecklist } from "../onboarding.ts";
-import { tightestPlan, usePlans } from "../plans.ts";
-import { splitSessions, useWorking } from "../working.ts";
 import { drive } from "../views/files/driveApi.ts";
-import { findByWords, placesFor } from "./searchIndex.ts";
+import { findByWords, placesFor, type Place } from "./searchIndex.ts";
 import { cleanPreview } from "./CommandPalette.tsx";
 import { ChatAvatar } from "./ChatList.tsx";
 import { BubbleIcon } from "./icons.tsx";
@@ -21,8 +18,8 @@ import "./explore.css";
 
 /**
  * Explore (December 2026 boards): one card under the sidebar's buttons with search at the top and
- * every page in a few rows (2026-12-24: your picture opens settings and nothing else, so everything
- * that isn't a setting is here). Typing puts what's found in the same card; ⌘K still opens the full
+ * five places under it (2026-12-30; before that every page had a row). Your picture opens settings,
+ * so everything that isn't a setting is here). Typing puts what's found in the same card; ⌘K still opens the full
  * search, which also has the actions. Phones have it as a page (views/ExplorePage.tsx).
  */
 export interface ExploreRow {
@@ -40,84 +37,34 @@ export interface ExploreRow {
 
 const icon = (Icon: LucideIcon) => <Icon size={18} strokeWidth={1.8} aria-hidden />;
 
-export interface ExploreNumbers {
-  guest: boolean;
-  /** waiting on you */
-  needs: number;
-  working: number;
-  openTasks: number;
-  agents: number;
-  teams: number;
-  computersOn: number;
-  /** what's left of the plan closest to running out ("Claude 26% left") */
-  plan?: string;
-  /** setup was started and isn't finished */
-  setup: number;
-}
-
-const some = (n: number, words = (x: string) => x) => (n > 0 ? words(n > 99 ? "99+" : String(n)) : undefined);
-
 /** "Explore", and how many things wait on you there. */
 export const exploreLabel = (needs: number): string => (needs > 0 ? `Explore, ${needs} ${needs === 1 ? "needs" : "need"} you` : "Explore");
 
-/** The menu's groups. Guests get only what they may open; a count of nothing is left out. */
-export function exploreGroups(o: ExploreNumbers): ExploreRow[][] {
-  const row = (key: string, label: string, Icon: LucideIcon, to: Route, hint?: string): ExploreRow => ({ key, label, icon: icon(Icon), hint, run: () => go(to) });
-  const member = !o.guest;
-  return [
-    member
-      ? [
-          { ...row("needs", "Needs you", Bell, { view: "dashboard" }, some(o.needs)), waiting: o.needs > 0 },
-          row("working", "Working now", Activity, { view: "working" }, some(o.working)),
-          row("tasks", "Tasks", ListChecks, { view: "tasks" }, some(o.openTasks, (n) => `${n} open`)),
-          ...(o.setup > 0 ? [row("setup", "Finish setup", Flag, { view: "settings", page: "learn" }, `${o.setup} left`)] : []),
-        ]
-      : [],
-    [
-      { ...row("agents", "Agents", Bell, { view: "agents", agentId: null }, some(o.agents)), icon: <BubbleIcon size={18} strokeWidth={1.8} /> },
-      { key: "teams", label: "Teams", icon: icon(Users), hint: some(o.teams), run: () => useStore.setState({ channelBrowser: { sectionId: null } }) },
+/**
+ * Explore's five places, then the two small ones at its foot. The rest are tabs inside them
+ * (Places.tsx). Guests get only what they may open. `needs`: how many things wait on you.
+ */
+export function exploreGroups({ guest, needs }: { guest: boolean; needs: number }): { places: ExploreRow[]; foot: ExploreRow[] } {
+  const row = (key: string, label: string, Icon: LucideIcon, to: Route): ExploreRow => ({ key, label, icon: icon(Icon), run: () => go(to) });
+  const member = !guest;
+  return {
+    places: [
+      ...(member ? [{ ...row("activity", "Activity", Activity, { view: "activity" }), ...(needs > 0 ? { hint: needs > 99 ? "99+" : String(needs), waiting: true } : {}) }] : []),
+      { ...row("agents", "Agents", Users, { view: "agents", agentId: null }), icon: <BubbleIcon size={18} strokeWidth={1.8} /> },
+      row("vault", "Vault", Vault, { view: "vault", path: null }),
+      ...(member ? [row("computers", "Computers", Monitor, { view: "computers", computerId: null })] : []),
+      row("apps", "Apps", LayoutGrid, { view: "marketplace", section: null }),
     ],
-    [
-      row("vault", "Vault", Vault, { view: "vault", path: null }, o.guest ? "Notes, files" : "Notes, files, passwords"),
-      ...(member ? [row("computers", "Computers", Monitor, { view: "computers", computerId: null }, some(o.computersOn, (n) => `${n} on`))] : []),
-    ],
-    [
-      row("skills", "Skills and apps", Puzzle, { view: "marketplace", section: null }),
-      ...(member ? [row("mods", "Community mods", Package, { view: "marketplace", section: "mods" }), row("code", "Terminals", SquareTerminal, { view: "code" })] : []),
-    ],
-    [...(member ? [row("usage", "Usage", ChartNoAxesColumn, { view: "settings", page: "usage" }, o.plan)] : []), row("help", "Help", LifeBuoy, { view: "help" })],
-  ].filter((g) => g.length > 0);
+    foot: [...(member ? [row("usage", "Usage", ChartNoAxesColumn, { view: "settings", page: "usage" })] : []), row("help", "Help", LifeBuoy, { view: "help" })],
+  };
 }
 
-/** Tasks still open (not done or failed), while Tasks board is added. */
-function useOpenTasks(on: boolean): number {
-  const [n, setN] = useState(0);
-  useEffect(() => {
-    if (!on) return setN(0);
-    let live = true;
-    api<{ status: string }[]>("GET", "/api/tasks").then((all) => live && setN(all.filter((t) => t.status !== "done" && t.status !== "failed").length), () => {});
-    return () => {
-      live = false;
-    };
-  }, [on]);
-  return n;
-}
-
-/** What each row says beside its name, asked while Explore is open. */
-export function useExploreNumbers(guest: boolean, computersOn: number): ExploreNumbers {
-  const features = useFeatures();
-  const needs = useInboxCount();
-  const agents = useStore((s) => s.agents.length);
-  const teams = useStore((s) => s.channels.reduce((n, c) => n + (c.kind === "channel" && c.joined && !c.archivedAt ? 1 : 0), 0));
-  const sessions = useWorking((w) => w.sessions);
-  const openTasks = useOpenTasks(!guest && features.tasks);
-  const plan = tightestPlan(usePlans(!guest, "today"));
-  const ready = useReadyChecklist();
-  useEffect(() => {
-    if (!guest) void useWorking.getState().load();
-  }, [guest]);
-  return { guest, needs: guest ? 0 : needs, working: sessions ? splitSessions(sessions).now.length : 0, openTasks, agents, teams, computersOn, plan, setup: !guest && ready.started ? ready.left : 0 };
-}
+/** Pages that are a tab in a place, or were a row here: typing their name still finds them. */
+const TAB_PLACES: Place[] = [
+  { key: "teams", label: "Teams", words: "browse find join team archived channels", icon: Users, to: { view: "teams" } },
+  { key: "mods", label: "Community mods", words: "tools community mods extras people made", icon: Package, to: { view: "marketplace", section: "mods" }, noGuests: true },
+  { key: "terminals", label: "Terminals", words: "shell code terminal", icon: SquareTerminal, to: { view: "code" }, noGuests: true },
+];
 
 export interface Found {
   messages: (Message & { channelName: string })[];
@@ -137,7 +84,7 @@ export function exploreResults(typed: string, o: { agents: Agent[]; channels: Ch
     .map((c): ExploreRow => ({ key: `c:${c.id}`, group: "Chats", label: c.name, hint: c.archivedAt ? "Archived" : c.joined ? undefined : "Not joined", icon: <ChatAvatar chat={{ kind: "team", agent: null, channel: c }} size={22} />, run: () => go({ view: "chat", channelId: c.id, threadId: null }) }));
   out.push(...[...agents, ...teams].sort((x, y) => Number(!x.label.toLowerCase().startsWith(needle)) - Number(!y.label.toLowerCase().startsWith(needle))).slice(0, 8));
   if (!o.guest) for (const c of o.computers.filter((c) => has(c.name)).slice(0, 4)) out.push({ key: `pc:${c.id}`, group: "Computers", label: c.name, icon: icon(Monitor), run: () => go({ view: "computers", computerId: c.id }) });
-  for (const p of findByWords(typed, placesFor(o.guest, o.features)).slice(0, 8)) out.push({ key: `p:${p.key}`, group: "Places", label: p.label, hint: p.where, icon: icon(p.icon), run: () => go(p.to) });
+  for (const p of findByWords(typed, [...placesFor(o.guest, o.features).filter((p) => p.key !== "code"), ...TAB_PLACES.filter((p) => !o.guest || !p.noGuests)]).slice(0, 8)) out.push({ key: `p:${p.key}`, group: "Places", label: p.label, hint: p.where, icon: icon(p.icon), run: () => go(p.to) });
   for (const f of (o.found?.files ?? []).slice(0, 5)) out.push({ key: `f:${f.path}`, group: "Files", label: f.name, icon: icon(f.kind === "folder" ? Folder : FileText), run: () => go({ view: "files", path: f.path }) });
   for (const m of (o.found?.messages ?? []).slice(0, 5)) out.push({ key: `m:${m.id}`, group: "Messages", label: cleanPreview(m.body, 80) || "Sent something", icon: icon(MessageSquare), run: () => go({ view: "chat", channelId: m.channelId, threadId: m.threadId, messageId: m.id }) });
   for (const n of (o.found?.notes ?? []).slice(0, 5)) out.push({ key: `n:${n.path}`, group: "Notes", label: cleanPreview(n.title, 60) || n.path.split("/").pop()!.replace(/\.md$/i, ""), icon: icon(FileText), run: () => go({ view: "vault", path: n.path }) });
@@ -167,12 +114,12 @@ function useFound(q: string): Found | null {
 }
 
 /** The card itself: a search box and, under it, the places or what was found. Arrows pick, Enter opens, Escape clears then closes. */
-export function ExploreCard({ guest, computersOn, onClose }: { guest: boolean; computersOn: number; /** `back`: put the focus back on the button */ onClose: (back?: boolean) => void }) {
+export function ExploreCard({ guest, onClose }: { guest: boolean; /** `back`: put the focus back on the button */ onClose: (back?: boolean) => void }) {
   const agents = useStore((s) => s.agents);
   const channels = useStore((s) => s.channels);
   const computers = useStore((s) => s.computers);
   const features = useFeatures();
-  const numbers = useExploreNumbers(guest, computersOn);
+  const needs = useInboxCount();
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(-1);
   const listRef = useRef<HTMLDivElement>(null);
@@ -181,9 +128,9 @@ export function ExploreCard({ guest, computersOn, onClose }: { guest: boolean; c
   useEffect(() => input.current?.focus({ preventScroll: true }), []);
   const found = useFound(q);
   const typing = !!q.trim();
-  const groups = exploreGroups(numbers);
+  const { places, foot } = exploreGroups({ guest, needs });
   const results = useMemo(() => exploreResults(q, { agents, channels, computers: computers ?? [], guest, features, found }), [q, agents, channels, computers, guest, features, found]);
-  const rows = typing ? results : groups.flat();
+  const rows = typing ? results : [...places, ...foot];
   // nothing is picked until an arrow is pressed; a search picks its first result
   useEffect(() => setSel(q.trim() ? 0 : -1), [q]);
   useEffect(() => {
@@ -216,7 +163,6 @@ export function ExploreCard({ guest, computersOn, onClose }: { guest: boolean; c
       {r.hint && <span className={r.waiting ? "explore-count" : "explore-hint"}>{r.hint}</span>}
     </button>
   );
-  let n = 0;
   let last: string | undefined;
   return (
     <>
@@ -236,12 +182,19 @@ export function ExploreCard({ guest, computersOn, onClose }: { guest: boolean; c
                 </div>
               );
             })
-          : groups.map((g, i) => (
-              <div key={i} role="group">
-                {i > 0 && <div role="presentation" className="explore-line" />}
-                {g.map((r) => option(r, n++))}
-              </div>
-            ))}
+          : places.map((r, i) => option(r, i))}
+        {!typing && (
+          <div role="group" className="explore-foot">
+            {foot.map((r, i) => {
+              const at = places.length + i;
+              return (
+                <button key={r.key} id={`explore-opt-${at}`} type="button" role="option" aria-selected={at === sel} tabIndex={-1} data-index={at} onMouseMove={() => setSel(at)} onClick={() => choose(r)} className={cx(at === sel && "is-sel")}>
+                  {r.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
         {typing && results.length === 0 && found && <p className="explore-none">No results</p>}
       </div>
     </>
@@ -251,7 +204,7 @@ export function ExploreCard({ guest, computersOn, onClose }: { guest: boolean; c
 const WIDTH = 372;
 
 /** The card, floating by the button that opened it: under the buttons, or beside the narrow strip. */
-export function ExploreMenu({ anchor, beside, guest, computersOn, onClose }: { anchor: RefObject<HTMLElement | null>; beside: boolean; guest: boolean; computersOn: number; onClose: (back?: boolean) => void }) {
+export function ExploreMenu({ anchor, beside, guest, onClose }: { anchor: RefObject<HTMLElement | null>; beside: boolean; guest: boolean; onClose: (back?: boolean) => void }) {
   const card = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<CSSProperties>({ left: 8, top: 8 });
   const close = useRef(onClose);
@@ -289,7 +242,7 @@ export function ExploreMenu({ anchor, beside, guest, computersOn, onClose }: { a
   return createPortal(
     // tabbing out of it closes it too
     <div ref={card} role="dialog" aria-label="Explore" style={{ ...at, position: "fixed" }} className={cx("explore-card", LAYER.menu)} onBlur={(e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node) && onClose()}>
-      <ExploreCard guest={guest} computersOn={computersOn} onClose={onClose} />
+      <ExploreCard guest={guest} onClose={onClose} />
     </div>,
     document.body,
   );

@@ -74,7 +74,7 @@ struct ConnectorEditor: View {
                         isOn: { agent in Binding(get: { agents.contains(agent.id) }, set: { on in if on { agents.insert(agent.id) } else { agents.remove(agent.id) } }) },
                         subtitle: { supported($0) ? "@\($0.handle)" : "@\($0.handle) · not wired yet for this kind" },
                         agentDisabled: { !supported($0) && !agents.contains($0.id) })
-      Text(kind == "mcp-http" ? "Works with Claude Code and Codex. Not wired yet for ACP agents (Gemini, OpenCode, Hermes…)." : "Runs on the agent's device or inside its VM.").font(.system(size: 13)).foregroundStyle(Palette.faint).padding(.horizontal, 4)
+      Text(kind == "mcp-http" ? "Works with Claude Code, Codex and Hermes, and with other agents whose AI app takes web addresses." : "Runs on the agent's device or inside its VM.").font(.system(size: 13)).foregroundStyle(Palette.faint).padding(.horizontal, 4)
 
       if let summary {
         MarketLabel("Before you connect")

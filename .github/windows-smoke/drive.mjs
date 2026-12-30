@@ -48,12 +48,51 @@ let n = 0;
 const failures = [];
 const proven = [];
 
+/** The pages the app says it has, asked past Playwright. */
+const listed = () =>
+  fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(5000) }).then((r) => r.json()).then(
+    (all) => JSON.stringify(all.map((t) => `${t.type} ${t.url}`)).slice(0, 600),
+    (err) => `nothing (${err.message})`,
+  );
+
+/** What somebody at this computer sees when no page comes: every open window with its words (an error box too), and a picture of the screen. */
+async function lookAround() {
+  const script = `
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+$all = [System.Windows.Automation.Condition]::TrueCondition
+foreach ($w in [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $all)) {
+  $words = @($w.FindAll('Descendants', $all) | Select-Object -First 12 | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join ' / '
+  "window: $($w.Current.Name) [$($w.Current.ClassName)] of process $($w.Current.ProcessId): $words"
+}
+Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '*Bubble AI*' -or $_.Name -eq 'powershell.exe' } | ForEach-Object { "process: $($_.ProcessId) from $($_.ParentProcessId) since $($_.CreationDate.ToString('HH:mm:ss')): $($_.CommandLine)" }
+$b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+$p = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+[System.Drawing.Graphics]::FromImage($p).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+$p.Save('${path.join(path.resolve(shots), "no-window.png")}')
+`;
+  await promisify(execFile)("powershell.exe", ["-NoProfile", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { timeout: 60_000 }).then(
+    (r) => console.log(`${r.stdout}${r.stderr}`.slice(0, 8000)),
+    (err) => console.log(`couldn't look around: ${err.message.slice(0, 500)}`),
+  );
+}
+
 // 1. the desktop app's own setup window, up to the hub's web app
 async function hubPage() {
   const until = Date.now() + 5 * 60_000;
+  let seen = false;
+  let looked = false;
+  let look = Date.now() + 30_000;
   while (Date.now() < until) {
     if (exited !== null) throw new Error(`Bubble AI.exe quit during setup (exit ${exited})`);
     const pages = browser.contexts().flatMap((c) => c.pages()).filter((p) => !p.url().startsWith("devtools:"));
+    seen ||= pages.length > 0;
+    // Playwright can attach just as the window is made and never hear of it: ask the app itself, and attach again
+    if (!seen && Date.now() > look) {
+      look = Date.now() + 30_000;
+      console.log(`${new Date().toISOString()} no page seen yet; the app itself lists ${await listed()}`);
+      if (!looked) (looked = true), await lookAround();
+      browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`).catch(() => browser);
+    }
     for (const page of pages) {
       const url = page.url();
       try {
@@ -79,7 +118,9 @@ async function hubPage() {
     }
     await sleep(1500);
   }
-  throw new Error('Timed out before the first account page');
+  await lookAround();
+  // with no page listed either, it's the app that never opened its window, not this script that missed it
+  throw new Error(`Timed out before the first account page. The app lists ${await listed()}`);
 }
 
 const page = await hubPage();

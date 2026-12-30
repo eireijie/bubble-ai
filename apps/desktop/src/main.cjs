@@ -192,6 +192,10 @@ const updater = require("./updater.cjs").createUpdater({
   log: (line) => fs.appendFile(path.join(logDir, "updates.log"), `${new Date().toISOString()} ${line}\n`, () => {}),
   enabled: () => config.autoUpdate !== false,
   stayed: () => stayedOpen(),
+  byHand: ({ version, page }) => {
+    const ask = { type: "warning", message: `${identity.name} couldn't install ${version} by itself`, detail: "Windows didn't start its installer. Download it, then open it: it goes over this one, and nothing you have here is lost.", buttons: ["Open the Download Page", "Not Now"], defaultId: 0, cancelId: 1 };
+    void (mainWin() ? dialog.showMessageBox(win, ask) : dialog.showMessageBox(ask)).then(({ response }) => { if (response === 0 && /^https:\/\//.test(page)) void shell.openExternal(page); });
+  },
 });
 const hub = new engine.Child("hub", logDir, () => refresh());
 const device = new engine.Child("device", logDir, () => {
@@ -256,8 +260,19 @@ const listen = createListenBridge({
   log: (line) => fs.appendFile(path.join(logDir, "listen.log"), `${new Date().toISOString()} ${line}\n`, () => {}),
 });
 
-function createWindow() {
+/** Where the window was, unless that's on a screen that's gone: then its size alone, and it opens in the middle. */
+function savedBounds() {
   const b = config.bounds;
+  if (!b || ![b.x, b.y, b.width, b.height].every(Number.isFinite)) return b && { width: b.width, height: b.height };
+  const area = screen.getDisplayMatching(b).workArea;
+  // enough of its top edge to see it and take hold of it
+  const across = Math.min(b.x + b.width, area.x + area.width) - Math.max(b.x, area.x);
+  const reachable = across >= 100 && b.y >= area.y - 20 && b.y <= area.y + area.height - 40;
+  return reachable ? b : { width: b.width, height: b.height };
+}
+
+function createWindow() {
+  const b = savedBounds();
   const w = (win = new BrowserWindow({
     width: b?.width ?? 1280,
     height: b?.height ?? 820,
@@ -275,6 +290,10 @@ function createWindow() {
   work.watch(win);
   mainTouched = watchTouches(w.webContents);
   win.once("ready-to-show", () => win?.show());
+  // a page that never gets there (a server that takes the call and says nothing) still leaves a window to see
+  let shown = false;
+  w.once("show", () => { shown = true; });
+  setTimeout(() => { if (!shown && win === w && !w.isDestroyed() && !quitting && !removing) w.show(); }, 10_000);
   // a new page (a reload, another server) starts over; in-page and hash changes don't
   w.webContents.on("did-navigate", () => { if (win === w) { workspaceState = null; olderServer = false; } });
   const remember = () => {
@@ -574,23 +593,36 @@ async function startLocalHub(onStarting = () => {}) {
   return { problem, log: hub.tail() };
 }
 
-/** Find or start the hub for the saved choice, then show it. */
+/** Find or start the hub for the saved choice, then show it. Whatever goes wrong before that is said on the setup page. */
 async function connect(restartDevice = false) {
+  let opened;
+  try {
+    opened = await openSaved();
+  } catch (err) {
+    desktopLog(`couldn't open the server: ${err.stack ?? err}`);
+    return showSetup(config.mode === "remote" ? { step: "unreachable", hubUrl: config.hubUrl, error: err.message } : { step: "create", problem: err.message });
+  }
+  if (opened === "remote") return restartDevice ? startDevice({ confirmed: true }) : startDeviceIfWanted();
+  if (opened === "local") startDeviceIfWanted();
+}
+
+/** Which kind of hub it opened; nothing when the setup page is up instead. */
+async function openSaved() {
   if (config.mode === "remote" && config.hubUrl) {
     hubBy = "remote";
-    if (!(await engine.hubUp(config.hubUrl))) return showSetup({ step: "unreachable", hubUrl: config.hubUrl });
+    if (!(await engine.hubUp(config.hubUrl))) return void showSetup({ step: "unreachable", hubUrl: config.hubUrl });
     openHub(config.hubUrl);
-    return restartDevice ? startDevice({ confirmed: true }) : startDeviceIfWanted();
+    return "remote";
   }
-  if (config.mode !== "local") return showSetup();
+  if (config.mode !== "local") return void showSetup();
 
   const started = await startLocalHub(() => showSetup({ step: "starting" }));
-  if (started.problem) return showSetup({ step: "create", ...started });
+  if (started.problem) return void showSetup({ step: "create", ...started });
   // a new Bubble AI here: its setup link, so making the first account doesn't ask for the code
   const setupCode = engine.localSetupCode(config.wispDir);
   openHub(LOCAL_HUB, setupCode ? `#/setup/${setupCode}` : openOnboarding ? "#/welcome/intro" : "");
   openOnboarding = false;
-  startDeviceIfWanted();
+  return "local";
 }
 
 /** How to run Bubble AI here: the app's own copy, or from source a Bubble AI folder and Node 22+. */
@@ -1141,9 +1173,11 @@ function finishRemoval() {
   const result = removalResult;
   removalResult = null;
   if (result.app) {
-    removalEngine().finish();
-    app.quit();
-    setTimeout(() => app.exit(0), 8000).unref();
+    const quit = () => { app.quit(); setTimeout(() => app.exit(0), 8000).unref(); };
+    // the rest is gone by now: what's left is the app itself
+    removalEngine().finish().running
+      .catch(() => dialog.showMessageBox({ type: "warning", message: `${identity.name} couldn't remove its own app`, detail: "Windows didn't start what does that. Uninstall it in Settings > Apps." }))
+      .then(quit, quit);
     return;
   }
   removing = false;

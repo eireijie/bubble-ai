@@ -1,1 +1,1 @@
-{"name":"@bubble-ai/adapters","version":"0.0.1","type":"module","license":"Apache-2.0","main":"src/index.ts","types":"src/index.ts","dependencies":{"@bubble-ai/core":"*","js-yaml":"^4.1.0"}}
+{"name":"@bubble-ai/adapters","version":"0.0.1","type":"module","license":"Apache-2.0","main":"src/index.ts","types":"src/index.ts","dependencies":{"@bubble-ai/core":"*","@modelcontextprotocol/sdk":"^1.20.0","js-yaml":"^4.1.0"}}

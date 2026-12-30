@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONNECTOR_CATALOG, CONNECTOR_HELP, connectorUnsupportedReason, everydayFirst, harnessSupportsConnectors, signInReturnsTo, type ConnectorKind } from "../src/connectors.ts";
+import { CONNECTOR_CATALOG, CONNECTOR_HELP, connectorUnsupportedReason, everydayFirst, harnessSupportsConnectors, signInReturnsTo, webAppKind, type ConnectorKind } from "../src/connectors.ts";
 
 const kinds: ConnectorKind[] = ["mcp-http", "mcp-stdio", "secret"];
 
@@ -14,6 +14,15 @@ describe("harnessSupportsConnectors", () => {
       expect(harnessSupportsConnectors(id, "mcp-stdio")).toBe(true);
       expect(harnessSupportsConnectors(id, "secret")).toBe(true);
     }
+  });
+  it("acp harnesses get remote servers where they say they take them", () => {
+    expect(harnessSupportsConnectors("hermes", "mcp-http", ["http", "sse"])).toBe(true);
+    expect(connectorUnsupportedReason("hermes", "mcp-http", ["http"])).toBeNull();
+    expect(harnessSupportsConnectors("hermes", "mcp-http", [])).toBe(false);
+    // one that connects through bubble-ai-mcp has no say in it
+    expect(harnessSupportsConnectors("grok", "mcp-http", ["http"])).toBe(false);
+    expect(webAppKind("https://example.com/sse/")).toBe("sse");
+    expect(webAppKind("https://example.com/mcp")).toBe("http");
   });
   it("mcp harnesses get nothing", () => {
     for (const k of kinds) expect(harnessSupportsConnectors("grok", k)).toBe(false);
