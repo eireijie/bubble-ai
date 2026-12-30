@@ -425,6 +425,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   /** To ask right before something is saved: whether the caller may still edit the note at `p`, which can be a closed one by now. */
   const stillEdits = (c: Caller, p: string) => () => {
     const check = memory(c);
+    // a visiting agent's grant may have been taken back meanwhile
+    if (c.visit && store.agentGrantAccess(c.actor.id, c.workspaceId) !== "edit") throw new VaultError("This agent can't change anything in that workspace any more.", 403);
     if (![p, vaultOf(c).onDisk(p)].every((q) => atLeast(check(q).level, "edit"))) throw new VaultError(`no edit access to ${p}`, 403);
   };
 
