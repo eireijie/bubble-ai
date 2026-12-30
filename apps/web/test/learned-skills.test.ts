@@ -7,7 +7,7 @@ const storeListeners = vi.hoisted(() => [] as ((s: any, prev: any) => void)[]);
 vi.mock("../src/api.ts", () => ({ api: vi.fn() }));
 vi.mock("../src/theme.ts", () => ({ motionReduced: () => false, useMotionReduced: () => true, THEMES: [], useAppearance: () => ({}) }));
 vi.mock("../src/store.ts", () => ({
-  useStore: Object.assign((select: (s: unknown) => unknown) => select({ agents: [], me: null }), { getState: () => ({}), subscribe: (fn: (s: any, prev: any) => void) => (storeListeners.push(fn), () => {}) }),
+  useStore: Object.assign((select: (s: unknown) => unknown) => select({ agents: [], me: null, approvals: {}, computers: [], live: {} }), { getState: () => ({}), subscribe: (fn: (s: any, prev: any) => void) => (storeListeners.push(fn), () => {}) }),
   conversationKey: (c: string) => c,
   useNames: () => ({ agent: () => undefined }),
 }));

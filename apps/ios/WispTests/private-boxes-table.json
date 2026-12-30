@@ -1,0 +1,15 @@
+{
+  "private": [
+    "Password", "password", "Current password", "newPassword", "user_password", "login-passwd", "pwd", "userPwd", "Passcode", "Pass phrase", "Enter your passphrase",
+    "PIN", "Pin", "userPin", "Enter PIN", "Card PIN", "pin_code", "4-digit PIN", "6 digit code",
+    "OTP", "otp", "totp_code", "One-time code", "onetimecode", "One time password", "2FA", "2fa code", "2FA Code", "MFA", "Verification code", "verificationCode", "Security code", "Recovery code", "Backup code", "Authenticator code", "Confirmation code", "SMS code",
+    "Card number", "cardNumber", "card_number", "ccnum", "cc-number", "Credit card number", "Credit card", "Debit card", "CVC", "CVV", "cvv2", "CVC2", "CSC", "Card security code", "IBAN", "Account number", "Routing number", "Social Security number", "SSN",
+    "API key", "apiKey", "api_key", "Secret key", "Private key", "Access token", "GitHub token", "token", "client_secret", "clientSecret", "Webhook secret", "Seed phrase", "Recovery phrase", "License key",
+    "Passwort", "Kennwort", "Sicherheitscode", "Kartennummer", "Wachtwoord", "Mot de passe", "Code de sécurité", "Numéro de carte", "Contraseña", "contrasena", "Código de seguridad", "Número de tarjeta", "Senha", "Hasło", "Пароль", "密码", "验证码", "パスワード", "暗証番号", "비밀번호", "كلمة المرور"
+  ],
+  "ordinary": [
+    "Name", "Email", "Email address", "Search", "Message", "Subject", "Title", "Address", "Shipping", "Shipping address", "Opinion", "Spinning", "Pinned", "Pin title", "Pin description", "Pin to top", "Pin this message", "Passenger", "Passport country", "Compass", "Bypass",
+    "Max tokens", "Token limit", "Tokens per minute", "Discount code", "Promo code", "Coupon code", "Postcode", "Zip code", "Country code", "Source code", "QR code", "Business card", "Gift card message", "Scorecard", "Card title", "Key", "Keyword", "Keywords", "Monkey", "Secretary", "Secret Santa list", "Quantity", "Date", "Month", "Total", "Order number", "Invoice number", "Phone number", "Part number", "Notes", "Description", "Author", "Authority",
+    "Suche", "Adresse", "Nombre", "Prénom", "名前", "이름", "Тема"
+  ]
+}

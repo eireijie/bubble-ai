@@ -30,6 +30,10 @@ describe("making the first account", () => {
     expect(code).toMatch(/^[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}$/);
     if (process.platform !== "win32") expect(fs.statSync(path.join(dir, "setup-code")).mode & 0o777).toBe(0o600);
     expect((await b.app.inject({ method: "GET", url: "/api/setup" })).json()).toEqual({ needsSetup: true, needsCode: true });
+    // the sign-in pages name the command to type, and Bubble Beta's has its own name
+    vi.stubEnv("BUBBLE_CHANNEL", "beta");
+    expect((await b.app.inject({ method: "GET", url: "/api/setup" })).json()).toEqual({ needsSetup: true, needsCode: true, command: "bubble-beta" });
+    vi.unstubAllEnvs();
 
     expect((await setup(b, owner)).statusCode).toBe(403);
     expect((await setup(b, { ...owner, setupCode: newSetupCode() })).statusCode).toBe(403);

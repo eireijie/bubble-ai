@@ -202,9 +202,9 @@ type CallError = Error & { status?: number };
 /**
  * Rename a folder on the server (`call` is the page's api). Who can see it goes to the new name first, so no note ever
  * sits in a folder more people can see. Returns the notes that didn't move; throws when none did.
- * `again`: a first try stopped halfway.
+ * `again`: a first try stopped halfway. `ready`: what has to be done before each note moves (noteSaver.saveOpenNotes).
  */
-export async function renameFolder(call: Call, from: string, to: string, again = false): Promise<string[]> {
+export async function renameFolder(call: Call, from: string, to: string, again = false, ready: () => Promise<unknown> = async () => {}): Promise<string[]> {
   const list = () => call<{ path: string }[]>("GET", "/api/vault/notes");
   // as it is now: somebody may have closed the folder, or added to it, since the page was opened
   const [notes, rules] = await Promise.all([list(), call<AccessRule[]>("GET", "/api/access/rules")]);
@@ -248,6 +248,7 @@ export async function renameFolder(call: Call, from: string, to: string, again =
   let why = "";
   for (const move of plan.moves) {
     try {
+      await ready();
       await call("POST", "/api/vault/move", { ...move, folder: true });
     } catch (e) {
       stuck.push(move.from);

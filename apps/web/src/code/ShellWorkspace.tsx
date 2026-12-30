@@ -403,7 +403,7 @@ function Shells({ lead, note, store }: { lead?: ReactNode; note?: string | null;
                 <p className="text-[12.5px] text-[#8e8e96]">{error ?? "Loading…"}</p>
               ) : targets.length === 0 ? (
                 <>
-                  <p className="text-[13px] text-[#a1a1aa]">No computers of yours to open a terminal on.</p>
+                  <p className="text-[13px] text-[#a1a1aa]">Terminals run on your private agent desktops. Add a desktop to start advanced work.</p>
                   <a href={href({ view: "computers", computerId: null })} className="text-[12.5px] text-[#6aa2ff] hover:text-[#9cc2ff]">
                     Computers
                   </a>

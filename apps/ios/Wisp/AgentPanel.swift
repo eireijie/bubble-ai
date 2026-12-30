@@ -118,6 +118,23 @@ struct AgentPanel: View {
   }
 }
 
+/** Whether a sideways pull starts on something that can still scroll that way (a wide table, a long line of code): it moves that, not the screen. */
+@MainActor enum SidewaysScroll {
+  static func takes(_ pan: UIPanGestureRecognizer, left: Bool) -> Bool {
+    var view = pan.view?.hitTest(pan.location(in: pan.view), with: nil)
+    while let here = view, here !== pan.view {
+      if let scroll = here as? UIScrollView, scroll.isScrollEnabled {
+        let inset = scroll.adjustedContentInset
+        let most = scroll.contentSize.width + inset.left + inset.right - scroll.bounds.width
+        let at = scroll.contentOffset.x + inset.left
+        if most > 1 && (left ? at < most - 1 : at > 1) { return true }
+      }
+      view = here.superview
+    }
+    return false
+  }
+}
+
 /**
  * The panel's pan, in UIKit so it can decline at its start: it only begins on a sideways pull to the
  * left (or either way while the panel is open), so a pull to the right is left to the system's Back,
@@ -135,7 +152,7 @@ struct PanelPan: UIGestureRecognizerRepresentable {
       guard let pan = g as? UIPanGestureRecognizer else { return false }
       let v = pan.velocity(in: pan.view)
       guard abs(v.x) > abs(v.y) * 1.4 else { return false }
-      return open || v.x < 0
+      return open || (v.x < 0 && !SidewaysScroll.takes(pan, left: true))
     }
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
   }

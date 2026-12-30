@@ -127,9 +127,10 @@ it("voice previews never open the mic and cancellation settles playback", async 
 
 it("records cloud turns with leading audio, discards silence, and aborts transcription on mute", async () => {
   const { track } = browser();
-  let frame: (() => void) | undefined, loud = false, clock = 0;
+  let loud = false, clock = 0;
   vi.spyOn(performance, "now").mockImplementation(() => clock);
-  vi.stubGlobal("requestAnimationFrame", (fn: () => void) => { frame = fn; return 1; });
+  // the levels are read from a timer, about once a frame
+  const frame = () => vi.advanceTimersByTime(16);
   vi.stubGlobal("AudioContext", class {
     resume = async () => {};
     close = async () => {};
@@ -158,9 +159,9 @@ it("records cloud turns with leading audio, discards silence, and aborts transcr
   expect(recordings).toHaveLength(1); // record before speech, so the opening syllable survives VAD
   await vi.advanceTimersByTimeAsync(1500);
   expect(fetcher).not.toHaveBeenCalled();
-  loud = true; clock = 10; frame?.(); clock = 140; frame?.();
+  loud = true; clock = 10; frame(); clock = 140; frame();
   expect(cb.activity).toHaveBeenCalledWith(true);
-  loud = false; clock = 900; frame?.();
+  loud = false; clock = 900; frame();
   await vi.advanceTimersByTimeAsync(0);
   expect(fetcher).toHaveBeenCalledOnce();
   expect(JSON.parse(fetcher.mock.calls[0][1].body as string)).toMatchObject({ kind: "listen", mime: "audio/mp4" });
@@ -171,6 +172,42 @@ it("records cloud turns with leading audio, discards silence, and aborts transcr
   expect(cb.final).not.toHaveBeenCalled();
   expect(cb.error).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
+  vi.restoreAllMocks();
+});
+
+it("says when words from OpenAI were begun, though they come seconds later and someone is talking again", async () => {
+  browser();
+  let loud = false;
+  vi.spyOn(performance, "now").mockImplementation(() => Date.now());
+  vi.stubGlobal("AudioContext", class {
+    resume = async () => {};
+    close = async () => {};
+    createAnalyser = () => ({ fftSize: 1024, getFloatTimeDomainData: (data: Float32Array) => data.fill(loud ? 0.08 : 0) });
+    createMediaStreamSource = () => ({ connect() {} });
+  });
+  vi.stubGlobal("MediaRecorder", class {
+    static isTypeSupported = () => true;
+    state = "inactive";
+    ondataavailable?: (e: { data: Blob }) => void;
+    onstop?: () => void;
+    start() { this.state = "recording"; }
+    stop() { this.state = "inactive"; this.ondataavailable?.({ data: new Blob(["audio"]) }); this.onstop?.(); }
+  });
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => setTimeout(() => resolve(new Response(JSON.stringify({ text: "Yes." }))), 2000))));
+  const cb = callbacks(), listener = createListener({ listen: "openai", openaiKey: "sk-test" }, cb);
+  await listener.start();
+  await vi.advanceTimersByTimeAsync(3000);
+  loud = true;
+  const began = Date.now();
+  await vi.advanceTimersByTimeAsync(400);
+  loud = false;
+  await vi.advanceTimersByTimeAsync(1200);
+  loud = true;
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(cb.final).toHaveBeenCalledExactlyOnceWith("Yes.", undefined, undefined, expect.any(Number));
+  // a sound counts once it has gone on for a tenth of a second
+  expect(vi.mocked(cb.final).mock.calls[0][3]! - began).toBeLessThan(150);
+  listener.stop();
   vi.restoreAllMocks();
 });
 

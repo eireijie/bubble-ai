@@ -20,10 +20,11 @@ export class RunFiles {
   private dir: string | null = null;
   readonly list: LaunchFile[] = [];
 
-  constructor(private prefix: string) {}
+  /** `at`: the folder to make it in, for an app that doesn't see the shared temp folder (LockedTo.temp) */
+  constructor(private prefix: string, private at = os.tmpdir()) {}
 
   async add(name: string, content: string): Promise<LaunchFile> {
-    this.dir ??= await fsp.mkdtemp(path.join(os.tmpdir(), this.prefix));
+    this.dir ??= await fsp.mkdtemp(path.join(this.at, this.prefix));
     const file = { path: path.join(this.dir, name), content };
     await fsp.writeFile(file.path, content, { mode: 0o600 });
     this.list.push(file);
@@ -33,6 +34,20 @@ export class RunFiles {
   async cleanup() {
     if (this.dir) await fsp.rm(this.dir, { recursive: true, force: true }).catch(() => undefined);
     this.dir = null;
+  }
+}
+
+/** Write in a file of a run that's there already. An app may change the folder it's in, so not through a link put in its place. */
+export async function rewriteRunFile(file: string, content: string): Promise<void> {
+  // Windows has no O_NOFOLLOW, so look first there
+  if (!fs.constants.O_NOFOLLOW && (await fsp.lstat(file)).isSymbolicLink()) throw new Error(`${path.basename(file)} is a link`);
+  // emptied once it's open: Windows won't open a file to empty it (EINVAL) unless it may also make it
+  const f = await fsp.open(file, fs.constants.O_WRONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  try {
+    await f.truncate(0);
+    await f.writeFile(content);
+  } finally {
+    await f.close();
   }
 }
 

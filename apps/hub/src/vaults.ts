@@ -16,10 +16,11 @@ interface Opened {
  */
 const DRAIN_MS = 5_000;
 
-/** Let what's being saved in these vaults finish. */
-async function drained(vaults: Vault[]) {
+/** Let what's being saved in these vaults finish, and in the ones still being opened. */
+async function drained(vaults: Vault[], opening: Promise<Vault>[] = []) {
   let timer: NodeJS.Timeout | undefined;
-  await Promise.race([Promise.all(vaults.map((v) => v.drain())), new Promise((r) => (timer = setTimeout(r, DRAIN_MS)))]);
+  const all = [...vaults.map((v) => v.drain()), ...opening.map((o) => o.then((v) => v.drain(), () => {}))];
+  await Promise.race([Promise.all(all), new Promise((r) => (timer = setTimeout(r, DRAIN_MS)))]);
   clearTimeout(timer);
 }
 
@@ -124,10 +125,14 @@ export class Vaults {
 
   /** Stop watching, let notes being saved finish, then close the indexes. */
   async close() {
+    for (const o of this.others.values()) o.stopWatching();
+    await drained([this.primary, ...[...this.others.values()].map((o) => o.vault)], [...this.opening.values()]);
+    // with the ones that were still being opened
     const others = [...this.others.values()];
     this.others.clear();
-    for (const o of others) o.stopWatching();
-    await drained([this.primary, ...others.map((o) => o.vault)]);
-    for (const o of others) o.db.close();
+    for (const o of others) {
+      o.stopWatching();
+      o.db.close();
+    }
   }
 }

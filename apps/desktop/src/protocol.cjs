@@ -5,8 +5,8 @@ function isPairingLink(input) {
     return ["wisp:", "warren:"].includes(url.protocol) && url.hostname === "pair" && (!url.pathname || url.pathname === "/");
   } catch { return false; }
 }
-function registerProtocols(app, { defaultApp = process.defaultApp, executable = process.execPath, entry = process.argv[1] } = {}) {
-  for (const scheme of ["wisp", "warren"]) {
+function registerProtocols(app, { defaultApp = process.defaultApp, executable = process.execPath, entry = process.argv[1], schemes = ["wisp", "warren"] } = {}) {
+  for (const scheme of schemes) {
     if (defaultApp && entry) app.setAsDefaultProtocolClient(scheme, executable, [require("node:path").resolve(entry)]);
     else app.setAsDefaultProtocolClient(scheme);
   }

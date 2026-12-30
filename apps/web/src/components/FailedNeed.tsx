@@ -89,6 +89,11 @@ export function FailedNeed({ failure, onDone }: { failure: StandingFailure; onDo
     <NeedRow avatar={<AgentAvatar agent={agent} size={48} live />} text={failedNeedText(agent?.name ?? "An agent", part)} to={chat} meta={[agent?.name, timeAgo(failure.at)]}>
       <div className="flex flex-wrap items-center gap-2">
         {button}
+        {action === "signin" && part.retry && (
+          <CardButton disabled={busy} onClick={() => void run(retry)}>
+            Try again
+          </CardButton>
+        )}
         {error && <span className="text-xs text-bad">{error}</span>}
       </div>
     </NeedRow>

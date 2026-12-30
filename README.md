@@ -42,6 +42,8 @@ The desktop app runs Bubble AI on your computer and lets your agents use it. Ope
 | **Windows** (10 and 11, x64) | [Bubble-AI-win-x64.exe](https://github.com/eireijie/bubble-ai/releases/latest/download/Bubble-AI-win-x64.exe) |
 | **Linux** (x64) | [AppImage](https://github.com/eireijie/bubble-ai/releases/latest/download/Bubble-AI-linux-x86_64.AppImage) · [.deb](https://github.com/eireijie/bubble-ai/releases/latest/download/Bubble-AI-linux-amd64.deb) |
 
+The app also adds a `bubble-ai` command for your terminal, in `~/.local/bin` (open a new terminal after the first start; `bubble-beta` for the beta, and none for the AppImage).
+
 The app updates itself. Every build is on the [Releases](https://github.com/eireijie/bubble-ai/releases) page.
 
 <details>
@@ -55,18 +57,18 @@ The app updates itself. Every build is on the [Releases](https://github.com/eire
 
 ### iPhone
 
-Bubble AI for iPhone and iPad is in testing on TestFlight; the public link is coming soon <!-- TESTFLIGHT_LINK: replace with the public TestFlight invite -->. You can also build it from [`apps/ios`](apps/ios/README.md) with Xcode.
+Bubble AI for iPhone and iPad is in testing on TestFlight. You can also build it from [`apps/ios`](apps/ios/README.md) with Xcode.
 
 ### Android
 
 Download **[Bubble-AI-android.apk](https://github.com/eireijie/bubble-ai/releases/latest/download/Bubble-AI-android.apk)** on your phone and open it. Android asks once to allow installs from your browser. It's a preview, not on Google Play yet.
 
-Pair either phone in **Settings → Computers → Phone** by scanning the QR code. Any phone can also open Bubble AI in the browser and add it to the home screen.
+Pair either phone in **Settings → Devices → Phone** by scanning the QR code. Any phone can also open Bubble AI in the browser and add it to the home screen.
 
 ## What it does
 
 - **Agents from any AI tool.** Claude Code, Codex, Hermes, Gemini CLI, OpenCode, Goose, Kimi CLI and other ACP agents, side by side. [Adding a harness](docs/adapters.md)
-- **A computer for them.** Agents share a Linux computer you can watch and take over, or borrow yours when you allow it. [Computers](docs/computers.md)
+- **A computer for them.** Agents share a Linux computer you can watch and take over, or use files on yours when you allow it. [Computers](docs/computers.md)
 - **They work on their own.** Turn on Background and an agent checks your apps and messages you first when something needs you.
 - **Asks before it acts.** Sending, spending, deleting or posting waits for your OK in an approval card.
 - **Teach it once.** Do a task while an agent watches, and it saves the steps as a skill it can run again. [Teaching a task](docs/computers.md#teaching-a-task)
@@ -108,7 +110,7 @@ Having an AI agent install it for you? Point it at [INSTALL.md](INSTALL.md). For
 <details>
 <summary>Remove Bubble AI</summary>
 
-In the desktop app: **Settings → Data → Remove Bubble AI…**. It lists what's on this computer and lets you keep anything. Without the app:
+In the desktop app: **Settings → About → Remove Bubble AI…**. It lists what's on this computer and lets you keep anything. Without the app:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/eireijie/bubble-ai/main/uninstall.sh | bash

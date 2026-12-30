@@ -191,9 +191,9 @@ struct BackgroundView: View {
       let chosen = models.first { $0.id == (work?.model ?? agent.model) }
       let efforts = chosen?.efforts ?? catalog?.efforts ?? []
       CardGroup {
-        menuRow("Model for checks", value: work?.model.flatMap { id in models.first { $0.id == id }?.label ?? id } ?? "\(agent.name)'s own") {
+        menuRow("Model for checks", value: work?.model.flatMap { id in AgentModelList.short(models.first { $0.id == id }?.label ?? id) } ?? "\(agent.name)'s own") {
           Button("\(agent.name)'s own") { save(["model": .null, "effort": .null]) }
-          ForEach(models) { m in Button(m.label) { save(["model": AnyEncodable(m.id), "effort": .null]) } }
+          ForEach(models) { m in Button(AgentModelList.name(of: m)) { save(["model": AnyEncodable(m.id), "effort": .null]) } }
         }
         if !efforts.isEmpty || work?.effort != nil {
           menuRow("Effort", value: AgentLine.effort(work?.effort ?? "")) {

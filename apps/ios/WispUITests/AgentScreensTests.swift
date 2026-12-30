@@ -1,7 +1,7 @@
 import XCTest
 
 /**
- * Walks the agent screens against `hub.py --agents`: the profile and every page under it, Edit, Look,
+ * Walks the agent screens against `hub.py --agents`: an agent's profile and every page under it, Edit, Look,
  * New agent and Bring an agent in. Set BUBBLE_HUB, BUBBLE_TOKEN, and BUBBLE_SHOTS for screenshots.
  */
 @MainActor
@@ -18,51 +18,58 @@ final class AgentScreensTests: XCTestCase {
     app.launchEnvironment["BUBBLE_HUB"] = hub
     app.launchEnvironment["BUBBLE_TOKEN"] = token
     app.launch()
-    XCTAssertTrue(app.buttons["home-initials"].waitForExistence(timeout: 30))
-    app.buttons["home-initials"].tap(); app.buttons["profile-agents"].tap(); settle()
+    XCTAssertTrue(app.buttons["home-explore"].waitForExistence(timeout: 30))
+    app.buttons["home-explore"].tap()
+    XCTAssertTrue(app.buttons["profile-agents"].waitForExistence(timeout: 8))
+    app.buttons["profile-agents"].tap(); settle()
     shot("agents-list")
     app.descendants(matching: .any).matching(identifier: "agent-tile").firstMatch.tap()
-    XCTAssertTrue(app.buttons["agent-library"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["agent-sessions"].waitForExistence(timeout: 10))
     settle(); shot("profile")
 
-    for (id, name) in [("agent-library", "library"), ("agent-computer", "computer"), ("agent-routines", "routines"), ("agent-memory", "memory"), ("agent-apps", "apps")] {
-      open(id); shot(name)
-      if id == "agent-model", app.buttons["model-more"].exists { app.buttons["model-more"].tap(); settle(); shot("model-more"); back() }
-      if id == "agent-computer", app.buttons["computer-none"].exists {
-        app.buttons["computer-none"].tap(); settle(); shot("headless")
-        app.buttons["Cancel"].firstMatch.tap(); settle()
-      }
-      if id == "agent-routines" {
-        if app.buttons["routine-new"].exists { app.buttons["routine-new"].tap(); settle(); shot("routine-new"); app.buttons["agent-close"].firstMatch.tap(); settle() }
-      }
-      back()
-    }
-    // the rest is under the profile's ⋯ (round 11)
-    for (id, name) in [("agent-who", "who"), ("agent-background", "background"), ("agent-permissions", "permissions"), ("agent-connect", "connect"), ("agent-activity", "activity")] {
-      scrollTo("agent-more", up: true)
-      app.buttons["agent-more"].tap(); settle()
-      guard app.buttons[id].waitForExistence(timeout: 3) else { app.tap(); continue }
-      open(id); shot(name)
-      if id == "agent-activity", let run = app.descendants(matching: .any).matching(identifier: "activity-run").firstMatch as XCUIElement?, run.exists {
-        run.tap(); settle(); shot("run"); back()
-      }
-      back()
-    }
-    // edit sheet, look, remove
-    scrollTo("agent-edit", up: true)
-    if app.buttons["agent-edit"].exists {
-      app.buttons["agent-edit"].tap(); settle(); shot("edit")
-      if app.buttons["edit-personality"].exists { app.buttons["edit-personality"].tap(); settle(); shot("personality")
-        if app.buttons["personality-history"].exists { app.buttons["personality-history"].tap(); settle(); shot("personality-history"); back() }
-        back() }
-      if app.buttons["edit-instructions"].exists { app.buttons["edit-instructions"].tap(); settle(); shot("instructions"); back() }
-      if app.buttons["edit-voice"].exists { app.buttons["edit-voice"].tap(); settle(); shot("voice"); app.buttons["agent-close"].firstMatch.tap(); settle() }
-      if app.buttons["edit-look"].exists { app.buttons["edit-look"].tap(); settle(); shot("look"); app.buttons["agent-close"].firstMatch.tap(); settle() }
-      app.buttons["agent-close"].firstMatch.tap(); settle()
-    }
-    app.buttons["agent-more"].tap(); settle()
-    if app.buttons["agent-remove"].waitForExistence(timeout: 3) { app.buttons["agent-remove"].tap(); settle(); shot("remove"); app.buttons["Cancel"].firstMatch.tap(); settle() }
+    open("agent-sessions"); shot("sessions"); back()
+    // Setup: the model changes right there, and each row opens its page
+    pick("setup"); shot("tab-setup")
+    XCTAssertTrue(app.buttons["agent-effort"].exists)
+    XCTAssertFalse(app.descendants(matching: .any)["model-effort"].exists, "the slider is only over the message box")
+    app.buttons["agent-model"].tap(); settle(); shot("models")
+    if app.buttons["model-more"].exists { app.buttons["model-more"].tap(); settle(); shot("models-all") }
     back()
+    for id in ["agent-harness", "setup-computer", "setup-permissions", "setup-apps", "setup-routines", "setup-memory"] {
+      open(id); shot(id)
+      if id == "setup-routines" {
+        if app.buttons["routine-new"].exists { app.buttons["routine-new"].tap(); settle(); shot("routine-new"); app.buttons["agent-close"].firstMatch.tap(); settle() }
+        for inner in ["agent-watching", "agent-background"] where app.buttons[inner].exists { app.buttons[inner].tap(); settle(); shot(inner); back() }
+      }
+      back()
+      XCTAssertTrue(app.buttons["agent-tab-setup"].isSelected, "\(id) goes back to Setup")
+    }
+    pick("activity"); shot("tab-activity")
+    let run = app.descendants(matching: .any).matching(identifier: "activity-run").firstMatch
+    if run.exists { run.tap(); settle(); shot("run"); back() }
+    open("activity-more"); shot("activity-all")
+    open("agent-files"); shot("agent-files"); back()
+    pick("info"); shot("tab-info")
+    for id in ["agent-instructions", "agent-soul", "agent-look", "agent-who", "agent-connect"] where app.buttons[id].exists {
+      open(id); shot(id)
+      if id == "agent-look", app.buttons["agent-voice"].exists { app.buttons["agent-voice"].tap(); settle(); shot("voice"); app.buttons["agent-close"].firstMatch.tap(); settle() }
+      back()
+    }
+    // swiping goes to the next tab
+    app.swipeLeft(); settle()
+    XCTAssertTrue(app.buttons["agent-tab-setup"].isSelected, "a swipe moves the tab")
+    pick("info")
+    app.swipeUp(); settle()
+    if app.buttons["agent-remove"].exists { app.buttons["agent-remove"].tap(); settle(); shot("remove"); app.buttons["Cancel"].firstMatch.tap(); settle() }
+    back()
+
+    // Hermes has many models, each under a long name of its own: they show short, the newest first
+    app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'agent-tile' AND label CONTAINS 'Harry'")).firstMatch.tap()
+    pick("setup"); shot("hermes-setup")
+    open("agent-model"); shot("hermes-models")
+    XCTAssertTrue(app.staticTexts["Opus 5.5"].exists)
+    XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'anthropic'")).firstMatch.exists)
+    open("model-more"); shot("hermes-models-all"); back(); back()
 
     // new agent
     app.buttons["agents-add"].tap(); settle(); shot("create")
@@ -83,6 +90,14 @@ final class AgentScreensTests: XCTestCase {
     while !visible() && tries < 6 { if up { app.swipeDown() } else { app.swipeUp() }; tries += 1 }
   }
 
+  /** Presses one of the profile's tabs. */
+  private func pick(_ tab: String) {
+    let button = app.buttons["agent-tab-\(tab)"]
+    XCTAssertTrue(button.waitForExistence(timeout: 8), tab)
+    button.tap(); settle()
+    XCTAssertTrue(button.isSelected, tab)
+  }
+
   private func open(_ id: String) {
     scrollTo(id)
     let button = app.buttons[id].firstMatch
@@ -91,8 +106,11 @@ final class AgentScreensTests: XCTestCase {
   }
 
   private func back() {
-    let b = app.buttons["agent-back"].firstMatch
-    if b.waitForExistence(timeout: 4) { b.tap() }
+    // the redrawn pages' Back, else the older ones'
+    for id in ["page-back", "agent-back", "agent-close", "Back", "Close"] {
+      let b = app.buttons[id].firstMatch
+      if b.waitForExistence(timeout: 2), b.isHittable { b.tap(); break }
+    }
     settle()
   }
 

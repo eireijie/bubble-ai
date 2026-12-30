@@ -62,7 +62,7 @@ the person gets **one** status line in the agent's chat.
 |---|---|---|
 | Checks a day, per agent and person | 24 | `background.daily_cap` |
 | Tokens a day for one agent's unattended work | 500,000 | `background.daily_tokens` (null = default) |
-| Tokens a day for all of a person's agents | 1,000,000 | the allowance in Settings → Usage |
+| Tokens a day for all of a person's agents | 1,000,000 | the allowance in Explore → Usage |
 | Follow-ups (promises) run past the first two, but stop at | 2 × the agent's token limit | `FOLLOWUP_HARD_STOP` |
 | The plan the agent runs on | stops at 90% of a window; stops completely when the harness says the limit is reached | `limits.ts` |
 
@@ -111,6 +111,14 @@ its reply. For Codex, Bubble AI's own tool server is now `required` and every to
 minutes to start (`startup_timeout_sec`): the run waits for Bubble AI's tools and fails loudly if they
 can't start. A browser or connector that can't start doesn't fail the run. Claude Code only gets the
 longer wait (`MCP_TIMEOUT`); it has no "required" setting, and this wasn't run with Claude Code.
+
+## Work on its own, beside the chat
+
+In any chat, `work_on_my_own({task})` lets an agent take a task into a session of its own (the person's direct chat with it, on its own computer and memory) while it goes on talking. It's for "do that on your computer instead", or work long enough that the person would be left waiting. It costs what a new session costs: its own instructions and turns, counted like any reply the person asked for.
+
+- Only from a request a person made: not from a check, a discussion, a task handed to it, or a session opened this way. At most three at once per agent, and the same task isn't opened twice from one request.
+- The task goes in the agent's words, with the files and things pointed at in the person's message. The person never typed it, so it can't reach their Mac.
+- When that session's work is over (nothing queued there, no yes or sign-in it's waiting for, nothing it handed out), one message goes back to the chat it was asked in: "Finished on its own" or "Couldn't finish on its own", then the result in short and where the rest is. It wakes nobody, happens once, survives a restart, and is skipped if that chat is gone or they stopped it.
 
 ## Proving it with a real model
 

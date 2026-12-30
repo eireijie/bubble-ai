@@ -6,7 +6,7 @@ import type { HarnessAdapter, RunInput } from "@bubble-ai/adapters";
 import { WispClient } from "@bubble-ai/sdk";
 import { NodeDaemon } from "../../node/src/daemon.ts";
 import { buildHub } from "../src/app.ts";
-import { PASSES_PER_DAY } from "../src/auto-memory.ts";
+import { AutoMemory, PASSES_PER_DAY } from "../src/auto-memory.ts";
 import type { Hub } from "../src/hub.ts";
 import { runClockFrom, todayAt } from "./clock.ts";
 
@@ -305,6 +305,18 @@ describe("the daily tidy", () => {
     spy.mockRestore();
     expect((await vault().read("shared/teapot.md")).content).toContain("A new paragraph.");
   });
+
+  it("hands over no pair that isn't open to the same people and agents by then, also one kept from before a restart", async () => {
+    const p = (name: string) => `agents/${agentId}/${name}.md`;
+    for (const name of ["rota", "rota-new", "pay", "pay-new", "trip", "trip-new"]) await vault().write(p(name), `# ${name}\n\nWho does what.\n`, { name: "@ghosty", email: "ghosty@agents.wisp" });
+    // one is closed to the agent, another to people who may open the note it would be merged with
+    await owner.request("PUT", "/api/access", { path: p("pay"), subject: { kind: "agent", id: agentId }, level: "none" });
+    await owner.request("PUT", "/api/access", { path: p("trip"), subject: { kind: "members" }, level: "none" });
+    const pairs = ["rota", "pay", "trip"].map((name) => [p(name), p(`${name}-new`)]);
+    hub.store.db.prepare("INSERT OR REPLACE INTO auto_memory_state (key, value_json) VALUES ('state', ?)").run(JSON.stringify({ merges: [[agentId, pairs]] }));
+    const prompt = new AutoMemory(hub).prompt({ id: "run_restored", agentId });
+    expect(prompt).toContain(`may say the same thing: ${p("rota")} and ${p("rota-new")}. If`);
+  });
 });
 
 describe("memory passes and chats that split after a quiet break", () => {
@@ -330,5 +342,48 @@ describe("memory passes and chats that split after a quiet break", () => {
     onChat = async () => "ok";
     await say("thanks");
     expect(hub.store.messages(dm().id).find((m) => m.body === "thanks")!.conversationId).toBe(asked.id);
+  });
+});
+
+
+describe("durable memory work", () => {
+  it("restores pending conversation excerpts after restart and retains budget-deferred work", async () => {
+    hub.store.db.prepare("UPDATE runs SET created_at = ? WHERE kind = 'memory'").run(new Date(Date.now() - 2 * 86_400_000).toISOString());
+    await say("I prefer indigo folders for all project work");
+    const restored = new AutoMemory(hub);
+    const budget = vi.spyOn(hub.background, "allowanceShare").mockReturnValue(0.9);
+    await restored.tick(new Date(Date.now() + 4 * 60_000));
+    const persisted = JSON.parse((hub.store.db.prepare("SELECT value_json FROM auto_memory_state WHERE key = 'state'").get() as { value_json: string }).value_json);
+    expect(persisted.pending.flatMap(([, p]: any) => p.items).some((i: any) => i.asked.includes("indigo folders"))).toBe(true);
+    budget.mockRestore();
+    const resumed = new AutoMemory(hub);
+    // Use its persisted prompt context too, as a newly constructed hub would.
+    const prompt = vi.spyOn(hub.autoMemory, "prompt").mockImplementation((run) => resumed.prompt(run));
+    try {
+      await resumed.tick(new Date(Date.now() + 2 * 60 * 60_000));
+      await idle();
+      expect(prompts.at(-1)).toContain("indigo folders");
+    } finally { prompt.mockRestore(); }
+  });
+});
+
+describe("a look at their screen", () => {
+  it("isn't work, and a step in an app there is", async () => {
+    // an agent of its own: passes are counted a day, per agent
+    const looker = (await owner.request("POST", "/api/agents", { handle: "looker", name: "Looker", harness: "custom", nodeId: hub.store.agent(agentId)!.nodeId, greet: "later" })).id as string;
+    const theirs = () => hub.store.db.prepare("SELECT id FROM runs WHERE agent_id = ? AND kind = 'memory'").all(looker).length;
+    const tell = async (text: string) => {
+      await owner.send(hub.store.dmChannel(wsId, me, looker).id, text);
+      await idle();
+      await later();
+    };
+    calls = ["mcp__wisp__screen_see", "wisp.screen_see", "mcp__wisp__screen_show", "mcp__wisp__mac_look", "wisp.mac_look"];
+    onChat = async () => "That line is the monthly fee.";
+    await tell("what does this line mean?");
+    expect(theirs()).toBe(0);
+    calls = ["mcp__wisp__mac_do", "wisp.mac_do", "mcp__wisp__mac_do"];
+    onChat = async () => "Filled in the three totals.";
+    await tell("fill in the totals");
+    expect(theirs()).toBe(1);
   });
 });

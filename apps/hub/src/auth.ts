@@ -42,6 +42,23 @@ export function issueToken(db: Db, kind: TokenKind, subjectId: string, workspace
   return token;
 }
 
+/** A sign-in with a password, a passkey or their own invite. */
+export function issueSignIn(db: Db, userId: string, workspaceId: string, label = ""): string {
+  return issueToken(db, "session", userId, workspaceId, label);
+}
+
+/** The organization someone lands in when they sign in: the one they used last, else the first they joined. */
+export function lastWorkspace(db: Db, userId: string): string | null {
+  const row = (db
+    .prepare(
+      `SELECT t.workspace_id FROM tokens t JOIN memberships m ON m.workspace_id = t.workspace_id AND m.user_id = t.subject_id
+       WHERE t.kind = 'session' AND t.subject_id = ? ORDER BY COALESCE(t.last_used, t.created_at) DESC LIMIT 1`,
+    )
+    .get(userId) ??
+    db.prepare("SELECT m.workspace_id FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ? ORDER BY w.created_at LIMIT 1").get(userId)) as { workspace_id: string } | undefined;
+  return row?.workspace_id ?? null;
+}
+
 export function resolveToken(db: Db, token: string | undefined): Principal | null {
   if (!token) return null;
   const row = db.prepare("SELECT kind, subject_id, workspace_id, created_by, expires_at FROM tokens WHERE hash = ?").get(sha(token)) as
@@ -89,4 +106,9 @@ export function sweepHarnessTokens(db: Db, workspaceId: string, busy: (agentId: 
 export function bearer(header: string | undefined): string | undefined {
   const m = header?.match(/^Bearer\s+(\S+)$/i);
   return m?.[1];
+}
+
+/** Check a stored session hash without extending its activity. */
+export function sessionActive(db: Db, hash: string, userId: string, workspaceId: string): boolean {
+  return !!db.prepare("SELECT 1 FROM tokens WHERE hash = ? AND kind = 'session' AND subject_id = ? AND workspace_id = ? AND (expires_at IS NULL OR expires_at > ?)").get(hash, userId, workspaceId, now());
 }

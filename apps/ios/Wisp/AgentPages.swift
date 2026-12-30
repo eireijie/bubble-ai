@@ -156,6 +156,8 @@ struct AgentAppsPage: View {
 struct AgentMemoryPage: View {
   @Environment(Store.self) private var store
   var agent: Agent
+  /** opened from its profile, which has its instructions and character on Info and who can edit them under Permissions */
+  var onProfile = false
 
   private var current: Agent { store.agent(agent.id) ?? agent }
   private var folder: String { "agents/\(current.id)" }
@@ -183,17 +185,19 @@ struct AgentMemoryPage: View {
           }
         }
       }
-      CardCaption("Always remind it")
-      CardGroup {
-        NavigationLink { AgentPersonalityPage(agent: current) } label: { RowLabel(title: "Personality") }.buttonStyle(.plain)
-        NavigationLink { AgentInstructionsPage(agent: current) } label: { RowLabel(title: "Instructions") }.buttonStyle(.plain)
+      if !onProfile {
+        CardCaption("Always remind it")
+        CardGroup {
+          NavigationLink { AgentPersonalityPage(agent: current) } label: { RowLabel(title: "Personality") }.buttonStyle(.plain)
+          NavigationLink { AgentInstructionsPage(agent: current) } label: { RowLabel(title: "Instructions") }.buttonStyle(.plain)
+        }
+        CardGroup {
+          NavigationLink { AgentPermissions(agent: current) } label: {
+            RowLabel(title: "Who can edit its notes", value: current.settings?.soulLocked == true ? "Only people" : "People and \(current.name)")
+          }.buttonStyle(.plain)
+        }
       }
-      CardGroup {
-        NavigationLink { AgentPermissions(agent: current) } label: {
-          RowLabel(title: "Who can edit its notes", value: current.settings?.soulLocked == true ? "Only people" : "People and \(current.name)")
-        }.buttonStyle(.plain)
-      }
-      NavigationLink { MemoryFolderView(folder: folder) } label: { PillLabel(title: "Open in Memory", kind: .secondary) }
+      NavigationLink { MemoryFolderView(folder: folder) } label: { PillLabel(title: "Open in Vault", kind: .secondary) }
         .buttonStyle(.plain).accessibilityIdentifier("memory-open")
     }
     .task { try? await store.refreshNotes() }
@@ -207,34 +211,79 @@ struct AgentMemoryPage: View {
 
 // MARK: activity
 
-/** Activity (agent-Activity.dc.html): the agent's recent runs; tap one for what happened. */
-struct AgentActivityPage: View {
+/**
+ * Activity: its recent work (tap one for what happened), its newest files, then how much room your chat
+ * with it has left and what's left of its plan.
+ */
+struct AgentActivityTab: View {
   @Environment(Store.self) private var store
   var agent: Agent
   @State private var runs: [AgentRun]?
   @State private var error: String?
+  /** every run, not only the newest few */
+  @State private var all = false
+  @State private var files: [AgentLibraryPage.LibraryFile]?
+  @State private var used: AgentContextInfo?
+  @State private var preview: URL?
+  @State private var action = FormAction()
+
+  /** how many runs show before the rest is asked for */
+  static let few = 5
 
   var body: some View {
-    AgentFrame(title: "Activity", subtitle: agent.name) {
-      if let runs {
-        if runs.isEmpty {
-          AgentCard { Text("Nothing yet. Message \(agent.name) and its work shows up here.").font(.system(size: 15)).foregroundStyle(Palette.muted) }
-        } else {
-          CardGroup {
-            ForEach(runs) { run in
-              NavigationLink { AgentRunPage(agent: agent, run: run) } label: { runRow(run) }
-                .buttonStyle(.plain).accessibilityIdentifier("activity-run")
-            }
-          }
-        }
-      } else if error == nil {
-        ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+    AgentTabScroll(spacing: 20) {
+      VStack(spacing: 0) {
+        KitCaption("Recent work")
+        if let runs { work(runs) } else if error == nil { ProgressView().frame(maxWidth: .infinity).padding(.top, 20) }
+        AgentError(text: error)
+        if error != nil { PillButton(title: "Try again", kind: .secondary) { Task { await load() } } }
       }
-      AgentError(text: error)
-      if error != nil { PillButton(title: "Try again", kind: .secondary) { Task { await load() } } }
+      made
+      use
     }
+    .quickLookPreview($preview)
     .task(id: agent.status) { await load() }
     .bubbleRefresh { await load() }
+  }
+
+  private func work(_ runs: [AgentRun]) -> some View {
+    KitCard(inset: 16) {
+      if runs.isEmpty { KitRow("Nothing yet", leading: { EmptyView() }) { EmptyView() } }
+      ForEach(all ? runs : Array(runs.prefix(Self.few))) { run in
+        NavigationLink { AgentRunPage(agent: agent, run: run) } label: { runRow(run) }
+          .buttonStyle(.plain).accessibilityIdentifier("activity-run")
+      }
+      if !all, runs.count > Self.few {
+        Button { all = true } label: { KitRow("Show more", leading: { EmptyView() }) { EmptyView() } }
+          .buttonStyle(.plain).accessibilityIdentifier("activity-more")
+      }
+    }
+  }
+
+  private var made: some View {
+    VStack(spacing: 0) {
+      KitCaption("Files")
+      KitCard(inset: 16) {
+        ForEach((files ?? []).prefix(3)) { f in
+          Button { action.run { preview = try await store.localFile(f.id, name: f.name) } } label: {
+            KitRow(f.name, leading: { EmptyView() }) { KitValue(f.createdAt.flatMap(Wire.date).map { $0.formatted(.relative(presentation: .named)) } ?? "") }
+          }
+          .buttonStyle(.plain)
+        }
+        NavigationLink { AgentLibraryPage(agent: agent) } label: { KitRow("All its files", leading: { EmptyView() }) { KitValue(files.map { $0.isEmpty ? "None yet" : "\($0.count)" } ?? "") } }
+          .buttonStyle(.plain).accessibilityIdentifier("agent-files")
+      }
+      AgentError(text: action.error)
+    }
+  }
+
+  @ViewBuilder private var use: some View {
+    if used?.fraction != nil || used?.plan != nil {
+      KitCard {
+        if let f = used?.fraction { KitRow("chart.pie", "Room left in this chat", value: "\(100 - Int((f * 100).rounded()))%", end: .none) }
+        if let plan = used?.plan { KitRow("hourglass", "Plan", value: ModelWords.planLine(plan), end: .none) }
+      }
+    }
   }
 
   private func runRow(_ run: AgentRun) -> some View {
@@ -255,7 +304,7 @@ struct AgentActivityPage: View {
       }
       Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.faint)
     }
-    .padding(.horizontal, 18).padding(.vertical, 10).frame(minHeight: 68).contentShape(Rectangle())
+    .padding(.horizontal, 16).padding(.vertical, 10).frame(minHeight: 68).contentShape(Rectangle())
   }
 
   private func when(_ run: AgentRun) -> String {
@@ -274,6 +323,8 @@ struct AgentActivityPage: View {
   private func load() async {
     do { runs = try await store.agentRuns(agent.id); error = nil }
     catch { self.error = error.localizedDescription }
+    if let fresh = try? await store.agentFiles(agent.id) { files = fresh }
+    if let dm = AgentNotify.chat(store, agent.id), let fresh = try? await store.agentContext(agent.id, channel: dm.id, thread: nil) { used = fresh }
   }
 }
 

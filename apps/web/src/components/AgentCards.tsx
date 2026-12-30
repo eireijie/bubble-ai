@@ -1,42 +1,30 @@
 import { toolKey } from "./agentActivity.ts";
 import { useEffect, useState } from "react";
-import { CalendarClock, Check, ListChecks, LockKeyhole, Monitor, Pencil, RotateCcw, X } from "lucide-react";
+import { CalendarClock, Check, ListChecks, LockKeyhole, Pencil, RotateCcw, X } from "lucide-react";
 import { describeCron, type Agent, type Approval, type Routine } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { usePrefs, useStore } from "../store.ts";
 import { undoChange, useChanges } from "../changes.ts";
 import { href } from "../router.ts";
 import { ComputerMini } from "../views/ComputerMini.tsx";
-import { watchHref } from "../views/computerState.ts";
 import { StorageLogo } from "../views/settings/StorageLogo.tsx";
 import { AppleApprovalCard } from "./AppleParts.tsx";
+import { FullAccessCard } from "./FullAccessCard.tsx";
 import { cx, clockTime } from "./ui.tsx";
 
 /**
- * An agent's request on its computer ("Sign in to Zendesk…"): a card that takes you there; with no
- * request, the screen live. `agentId`: the agent's own screen, on the shared computer.
+ * An agent's computer in the chat: its screen live, with a request ("Sign in to Zendesk…") when it
+ * asked for a hand. `agentId`: the agent's own screen, on the shared computer.
  */
 export function ComputerPart({ computerId, request, agentName, agentId }: { computerId: string; request?: string; agentName?: string; agentId?: string }) {
-  const computer = useStore((s) => s.computers.find((c) => c.id === computerId));
+  // the card stays on the computer it was made for: a reply still coming says where its agent is now
+  const [shown] = useState(computerId);
+  const computer = useStore((s) => s.computers.find((c) => c.id === shown));
+  const agent = useStore((s) => s.agents.find((a) => a.id === agentId));
   if (!computer) return request ? <p className="mt-1 text-sm text-muted">(asked for help on a computer that's gone)</p> : null;
-  if (!request)
-    return (
-      <div className="mt-1.5">
-        <ComputerMini computer={computer} quiet agentId={agentId} />
-      </div>
-    );
-  const waiting = !!computer.help;
-  return (
-    <ChatCard icon={<Monitor size={13} />} label={waiting ? "Needs you on a computer" : "Helped on a computer"} tone={waiting ? "warn" : "muted"}>
-      <div className="mt-2 text-body font-medium leading-snug">
-        {agentName ?? "It"} asked for help on {computer.name}
-      </div>
-      <p className="mt-1 text-sm text-muted">{request}</p>
-      <a href={agentId && computer.screens ? watchHref(computer.id, agentId) : href({ view: "computers", computerId: computer.id })} className="mt-2.5 h-10 w-full rounded-[8px] bg-accent px-5 text-body font-medium text-accent-ink inline-flex items-center justify-center gap-2">
-        <Monitor size={16} /> Open {computer.name}
-      </a>
-    </ChatCard>
-  );
+  // its screen on the shared computer went with it, and the shared one is another screen: none is shown
+  if (computer.screens && agentId && !agent) return <p className="mt-1 text-sm text-muted">({agentName ?? "That agent"}'s screen is gone)</p>;
+  return <ComputerMini computer={computer} request={request} agentId={agentId} />;
 }
 
 /** A chat card: a small label with an icon, then the card's own content. Shared by every card an agent posts. */
@@ -88,6 +76,7 @@ export function ApprovalCard({ id }: { id: string }) {
   if (approval.login) return <LoginApprovalCard approval={approval} />;
   if (approval.storage) return <StorageApprovalCard approval={approval} />;
   if (approval.apple) return <AppleApprovalCard approval={approval} />;
+  if (approval.fullAccess) return <FullAccessCard approval={approval} />;
   const decide = async (approve: boolean) => {
     setBusy(true);
     setError(null);
@@ -104,12 +93,15 @@ export function ApprovalCard({ id }: { id: string }) {
   return (
     <section aria-label="Approval request" className="mt-1 flex w-full flex-col items-start gap-1.5">
       {/* the agent's own message, just above, already asks the question: don't say it twice */}
-      {approval.details && (
+      {/* what a taught task would do by itself is what the yes is for: said at once */}
+      {/* so is all of a problem report: with it comes what to look over first */}
+      {approval.taught && <p className="max-w-[420px] whitespace-pre-line px-1 text-[13px] leading-5 text-muted">{approval.details}</p>}
+      {approval.details && !approval.taught && !(approval.report && pending) && (
         <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="px-1 text-[13px] text-muted hover:text-ink">
           {open ? "Hide details" : "Details"}
         </button>
       )}
-      {open && approval.details && <pre className="max-h-40 w-full max-w-[420px] overflow-y-auto whitespace-pre-wrap break-all rounded-xl bg-code px-3 py-2 font-mono text-[13px]">{approval.details}</pre>}
+      {(open || (approval.report && pending)) && approval.details && <pre className="max-h-40 w-full max-w-[420px] overflow-y-auto whitespace-pre-wrap break-all rounded-xl bg-code px-3 py-2 font-mono text-[13px]">{approval.details}</pre>}
       {pending ? (
         me?.role !== "guest" && (
           <div className="flex gap-2">

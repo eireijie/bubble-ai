@@ -5,14 +5,17 @@ import Foundation
 
 /** The voice an agent speaks with, per speech engine ("" or nil = picked for it automatically). */
 struct AgentVoice: Codable, Hashable {
+  /** one of Bubble's own voices; "" is Automatic (the hub keeps the one picked elsewhere when this isn't sent) */
+  var bubble: String? = nil
   var device: String?
   var openai: String?
   var elevenlabs: String?
 
   subscript(engine: String) -> String? {
-    get { engine == "openai" ? openai : engine == "elevenlabs" ? elevenlabs : device }
+    get { engine == "bubble" ? bubble : engine == "openai" ? openai : engine == "elevenlabs" ? elevenlabs : device }
     set {
       switch engine {
+      case "bubble": bubble = newValue
       case "openai": openai = newValue
       case "elevenlabs": elevenlabs = newValue
       default: device = newValue
@@ -260,11 +263,6 @@ enum SoulText {
 // MARK: voice
 
 /** `GET /api/voice/settings`: how the person's calls speak (keys come back masked). */
-struct VoiceSettings: Decodable {
-  var listen: String
-  var speak: String
-}
-
 /** A voice an engine offers: the id saved on the agent, and how to show it. */
 struct VoiceChoice: Identifiable, Hashable {
   var id: String
@@ -283,11 +281,34 @@ struct DeviceVoice: Hashable {
 }
 
 enum AgentVoices {
+  /** What this app can speak with. A newer hub can name something it doesn't know: then it's the phone's own voice. */
+  static func known(_ engine: String) -> String { ["bubble", "openai", "elevenlabs"].contains(engine) ? engine : "device" }
+
+  /** Bubble's own voices (BUBBLE_VOICES in packages/core/src/bubble-voices.ts); Automatic gives an agent one of the first four. */
+  static let bubble: [(id: String, name: String, about: String)] = [("hadley", "Hadley", "Warm"), ("trevor", "Trevor", "Upbeat"), ("juniper", "Juniper", "Cheerful"), ("hugh", "Hugh", "Soft, British"), ("delia", "Delia", "Calm"), ("miles", "Miles", "Deep"), ("bryony", "Bryony", "Relaxed, British"), ("easton", "Easton", "Crisp")]
+  /** The one an agent speaks with: the picked one, else its own by its handle. */
+  static func bubbleVoice(_ voice: AgentVoice?, handle: String) -> String {
+    bubble.first { $0.id == voice?.bubble }?.id ?? bubble[index(handle, count: 4)].id
+  }
+  /** What an agent sounds like, in a word or two, when `engine` speaks. */
+  static func name(_ voice: AgentVoice?, engine: String, handle: String, installed: [DeviceVoice]) -> String {
+    let saved = voice?[engine] ?? ""
+    switch engine {
+    case "bubble": let id = bubbleVoice(voice, handle: handle); return bubble.first { $0.id == id }?.name ?? ""
+    case _ where saved.isEmpty: return "Automatic"
+    case "openai": return saved.prefix(1).uppercased() + saved.dropFirst()
+    case "elevenlabs": return elevenlabs.first { $0.id == saved }?.name ?? "Saved voice"
+    default: return find(installed, saved: saved)?.name ?? "Saved voice"
+    }
+  }
+
   static let openai = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"]
   static let elevenlabs: [(id: String, name: String)] = [("JBFqnCBsd6RMkjVDRZzb", "George"), ("EXAVITQu4vr4xnSDxMaL", "Sarah"), ("21m00Tcm4TlvDq8ikWAM", "Rachel")]
 
-  /** The macOS novelty voices: fun, but nobody wants one as a helper's everyday voice. */
-  private static let novelty: Set<String> = ["albert", "bad news", "bahh", "boing", "bubbles", "cellos", "good news", "jester", "organ", "superstar", "trinoids", "whisper", "wobble", "zarvox", "fred", "junior", "ralph", "kathy"]
+  /** The macOS joke and 1980s voices: fun, but nobody wants one as a helper's everyday voice. */
+  private static let novelty: Set<String> = ["albert", "bad news", "bahh", "bells", "boing", "bubbles", "cellos", "deranged", "good news", "hysterical", "jester", "organ", "pipe organ", "superstar", "trinoids", "whisper", "wobble", "zarvox", "fred", "junior", "ralph", "kathy", "princess", "agnes", "bruce", "vicki"]
+  /** The clear everyday voices that come with a phone or Mac, best first. */
+  private static let familiar = ["samantha", "daniel", "karen", "moira", "tessa", "rishi"]
 
   private static func tag(_ lang: String) -> String { lang.replacingOccurrences(of: "_", with: "-").lowercased() }
   private static func base(_ lang: String) -> String { tag(lang).split(separator: "-").first.map(String.init) ?? "" }
@@ -295,21 +316,58 @@ enum AgentVoices {
     name.replacingOccurrences(of: "\\s*\\(.*$", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces).lowercased()
   }
 
-  static func isNovelty(_ voice: DeviceVoice) -> Bool { novelty.contains(bare(voice.name)) }
+  static func isNovelty(_ voice: DeviceVoice) -> Bool {
+    voice.id.hasPrefix("com.apple.speech.synthesis.voice.") || novelty.contains(bare(voice.name))
+  }
 
-  /** A short, friendly list for a person's language: same region first, then good-sounding voices. */
-  static func recommend(_ voices: [DeviceVoice], language: String, count: Int = 4) -> [DeviceVoice] {
+  /** 0 joke, 1 the old robotic Eloquence voices, 2 normal. */
+  private static func tier(_ v: DeviceVoice) -> Int { isNovelty(v) ? 0 : v.id.hasPrefix("com.apple.eloquence.") ? 1 : 2 }
+
+  /** The voices for a person's language, best first, each name once. Joke voices are left out unless there is nothing else. */
+  static func ranked(_ voices: [DeviceVoice], language: String) -> [DeviceVoice] {
     let wanted = tag(language.isEmpty ? "en" : language)
     let usable = voices.filter { !isNovelty($0) }
     let sameBase = usable.filter { base($0.lang) == base(wanted) }
-    let pool = sameBase.isEmpty ? usable : sameBase
-    func score(_ v: DeviceVoice) -> Int { (tag(v.lang) == wanted ? 8 : 0) + (v.isDefault ? 2 : 0) + v.quality }
+    let pool = sameBase.isEmpty ? (usable.isEmpty ? voices : usable) : sameBase
+    func key(_ v: DeviceVoice) -> [Int] {
+      let known = familiar.firstIndex(of: bare(v.name)).map { familiar.count - $0 } ?? 0
+      return [tier(v), tag(v.lang) == wanted ? 1 : 0, v.quality, known, v.isDefault ? 1 : 0]
+    }
     var seen = Set<String>()
     let ordered = pool.enumerated().sorted { a, b in
-      let (x, y) = (score(a.element), score(b.element))
-      return x != y ? x > y : a.offset < b.offset
+      let (x, y) = (key(a.element), key(b.element))
+      return x != y ? y.lexicographicallyPrecedes(x) : a.offset < b.offset
     }.map(\.element)
-    return Array(ordered.filter { seen.insert(bare($0.name)).inserted }.prefix(count))
+    return ordered.filter { seen.insert(bare($0.name)).inserted }
+  }
+
+  /** A short, friendly list, in the order "Automatic" chooses from. */
+  static func recommend(_ voices: [DeviceVoice], language: String, count: Int = 4) -> [DeviceVoice] {
+    Array(ranked(voices, language: language).filter { !isNovelty($0) }.prefix(count))
+  }
+
+  /**
+   * The saved voice. Every device shares the setting but names voices differently (the desktop app
+   * says "Samantha", a phone "com.apple.voice.compact.en-US.Samantha"), so one picked elsewhere is
+   * found by its name.
+   */
+  static func find(_ voices: [DeviceVoice], saved: String) -> DeviceVoice? {
+    if saved.isEmpty { return nil }
+    if let exact = voices.first(where: { $0.id == saved }) { return exact }
+    let name = bare(saved.hasPrefix("com.apple.") ? String(saved.split(separator: ".").last ?? "") : saved)
+    return voices.first { bare($0.name) == name }
+  }
+
+  /**
+   * The picked voice, else one of the best three of the language, chosen by the agent's handle so it
+   * keeps it and others tend to differ. Never a worse kind than the best.
+   */
+  static func pick(_ voices: [DeviceVoice], language: String, seed: String, saved: String = "") -> DeviceVoice? {
+    if let chosen = find(voices, saved: saved) { return chosen }
+    let order = ranked(voices, language: language)
+    guard let top = order.first else { return nil }
+    let best = Array(order.filter { tier($0) == tier(top) && $0.quality >= top.quality }.prefix(3))
+    return best[index(seed, count: best.count)]
   }
 
   /** Search by name and narrow to one language; an empty `lang` means every language. */
@@ -337,6 +395,7 @@ enum AgentVoices {
     var result = [VoiceChoice(id: "", label: "Automatic for \(agent.name)", detail: "A voice picked for this agent")]
     func device(_ v: DeviceVoice) -> VoiceChoice { VoiceChoice(id: v.id, label: v.name, detail: language(v.lang)) }
     switch engine {
+    case "bubble": result += bubble.map { VoiceChoice(id: $0.id, label: $0.name, detail: $0.about) }
     case "openai": result += openai.map { VoiceChoice(id: $0, label: $0.prefix(1).uppercased() + $0.dropFirst()) }
     case "elevenlabs": result += elevenlabs.map { VoiceChoice(id: $0.id, label: $0.name) }
     default:

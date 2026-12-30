@@ -4,16 +4,16 @@ import { api } from "../api.ts";
 import { useStore } from "../store.ts";
 import { liveShape } from "../liveShape.ts";
 import { href, type AgentTab } from "../router.ts";
-import { AgentDetail, type NodeInfo } from "./AgentSettings.tsx";
+import { AgentAppPop, AgentDetail, type NodeInfo } from "./AgentSettings.tsx";
+import { useInPopup } from "../components/SettingsDialog.tsx";
 import { agentReadiness, useDevices, type DeviceInfo } from "../devices.ts";
 import { workingLine } from "../components/agentActivity.ts";
 import { AgentAvatar, StatusDot, harnessLabel, cx } from "../components/ui.tsx";
-import { prettyModel } from "../components/EffortSlider.tsx";
+import { prettyModel } from "../models.ts";
 import { openDm } from "../openDm.ts";
 
 import { CreateAgent } from "./CreateAgent.tsx";
 import { NewAgentSheet } from "./NewAgentSheet.tsx";
-import type { GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 export { freeHandle, importFound } from "./CreateAgent.tsx";
 
 type ListAgent = ReturnType<typeof useStore.getState>["agents"][number];
@@ -38,8 +38,6 @@ export function AgentsView({ agentId, tab }: { agentId: string | null; tab: Agen
   const live = useStore(liveShape);
   const me = useStore((s) => s.me);
   const [creating, setCreating] = useState(false);
-  // "More options" on the sheet: the full New agent dialog, with the sheet's name and look in it
-  const [full, setFull] = useState<{ name: string; look: GhostAppearance } | null>(null);
   const [bringing, setBringing] = useState(false);
   // "New agent" from the + menu or ⌘K opens it here
   const newAgentOpen = useStore((s) => s.newAgentOpen);
@@ -55,27 +53,20 @@ export function AgentsView({ agentId, tab }: { agentId: string | null; tab: Agen
     api<NodeInfo[]>("GET", "/api/nodes").then(setNodes);
   }, [agents]);
   const selected = agents.find((a) => a.id === agentId);
+  // desktops: one agent is the panel beside the chat; only the app it runs on is a pop-up
+  const popup = !!useInPopup();
   const canEdit = me?.role !== "guest";
 
   const newSheets = (
     <>
-      {creating && (
-        <NewAgentSheet
-          onClose={() => setCreating(false)}
-          onMore={(picked) => {
-            setCreating(false);
-            setFull(picked);
-          }}
-        />
-      )}
-      {full && <CreateAgent nodes={nodes} initialName={full.name} initialLook={full.look} onClose={() => setFull(null)} />}
+      {creating && <NewAgentSheet onClose={() => setCreating(false)} />}
     </>
   );
 
   if (selected)
     return (
       <>
-        <AgentDetail key={selected.id} agent={selected} nodes={nodes} tab={tab} />
+        {popup ? <AgentAppPop agent={selected} nodes={nodes} /> : <AgentDetail key={selected.id} agent={selected} nodes={nodes} tab={tab} />}
         {newSheets}
       </>
     );

@@ -58,6 +58,20 @@ final class ManagementTests: XCTestCase {
     XCTAssertEqual(store.unreadTotal, 0)
   }
 
+  /** A yes said at the computer while the app is open: its Permissions page stops saying full access is off. */
+  func testFullAccessGivenAtAComputerShowsAtOnce() async throws {
+    let store = try makeStore()
+    func mac(_ given: String) -> String { #"[{"id":"n1","name":"My Mac","mine":true,"ownerId":"u1","online":true,"capabilities":{"platform":"darwin","fullAccess":false,"fullAccessAgents":[\#(given)]}}]"# }
+    func why() -> String? { AccessReach.block(.full, agent: store.agents[0], device: "My Mac", can: store.nodes.first?.capabilities) }
+    reply("GET", "/api/nodes", mac(""))
+    try await store.refreshNodes()
+    XCTAssertEqual(why(), "Full access is off on My Mac")
+    reply("GET", "/api/nodes", mac(#"{"agentId":"a1","until":"off","at":"2026-12-26T09:00:00.000Z"}"#))
+    store.handle(Data(#"{"type":"agents_changed"}"#.utf8))
+    for _ in 0..<200 where why() != nil { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertNil(why())
+  }
+
   func testPartialAgentPatchNeverSendsOtherSettings() async throws {
     let store = try makeStore()
     reply("PATCH", "/api/agents/a1", agentJSON)
@@ -176,6 +190,15 @@ final class ManagementTests: XCTestCase {
     let note = try body(of: request)
     XCTAssertEqual(note["path"] as? String, "agents/a1/SOUL.md")
     XCTAssertEqual(note["content"] as? String, "Be kind.")
+    // saved over the text it was read as, and nothing newer
+    reply("GET", "/api/vault/note", #"{"content":"Be kind.","version":7}"#)
+    let read = try await store.personality("a1")
+    XCTAssertEqual(read.content, "Be kind.")
+    try await store.savePersonality(store.agents[0], content: "Be brief.", version: read.version)
+    XCTAssertEqual(try body(of: XCTUnwrap(ManagementHTTPStub.requests.withLock { $0.last }))["version"] as? Int, 7)
+    reply("GET", "/api/vault/note", #"{"error":"note not found"}"#, status: 404)
+    let none = try await store.personality("a1")
+    XCTAssertEqual(none.version, 0)
     reply("GET", "/api/agents/a1/models", #"{"device":null,"catalog":{"harness":"codex","version":null,"defaultModel":"model-1","efforts":["low","high"],"models":[{"id":"model-1","label":"Model One","efforts":["high"],"fast":{"description":"More usage"}}]}}"#)
     let models = try await store.agentModels("a1")
     XCTAssertEqual(models.catalog?.models[0].efforts, ["high"])

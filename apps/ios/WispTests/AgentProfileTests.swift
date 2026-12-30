@@ -27,14 +27,60 @@ final class AgentProfileTests: XCTestCase {
   }
 
   func testModelRow() throws {
-    XCTAssertEqual(AgentLine.model(agent: try agent(), catalog: catalog), "Harness default")
-    XCTAssertEqual(AgentLine.model(agent: try agent(model: "sol-6.1", settings: ##"{"effort":"high"}"##), catalog: catalog), "sol 6.1 · High")
-    XCTAssertEqual(AgentLine.model(agent: try agent(model: "sol-6.1", settings: ##"{"effort":"xhigh","fast":true}"##), catalog: catalog), "sol 6.1 · Extra · Fast")
-    // a model the catalog doesn't list shows as its id
-    XCTAssertEqual(AgentLine.model(agent: try agent(model: "my-own"), catalog: catalog), "my-own")
-    XCTAssertEqual(AgentLine.model(agent: try agent(model: "my-own"), catalog: nil), "my-own")
-    // an effort alone still says something
-    XCTAssertEqual(AgentLine.model(agent: try agent(settings: ##"{"effort":"low"}"##), catalog: nil), "Low")
+    let info = AgentModels(catalog: catalog)
+    XCTAssertEqual(AgentModelList.value(try agent(), nil), "Automatic")
+    XCTAssertEqual(AgentModelList.value(try agent(), info), "sol 6.1", "the app's default, when it says which")
+    XCTAssertEqual(AgentModelList.summary(try agent(model: "sol-6.1", settings: ##"{"effort":"xhigh"}"##), info), "sol 6.1, Extra High")
+    XCTAssertEqual(AgentModelList.summary(try agent(model: "sol-6.1"), info), "sol 6.1, Medium", "the usual effort")
+    // a model the list doesn't have shows as itself
+    XCTAssertEqual(AgentModelList.value(try agent(model: "my-own"), info), "My Own")
+  }
+
+  func testUnderTheName() throws {
+    XCTAssertEqual(AgentLine.app(try agent()), "Codex")
+    XCTAssertEqual(AgentLine.app(try agent(status: "offline")), "Codex · Asleep")
+  }
+
+  func testWhereItWorksRow() throws {
+    let window = try decode(Computer.self, ##"{"id":"c1","name":"w","kind":"window","nodeId":"n1","status":"ready","statusText":"Ready"}"##)
+    XCTAssertEqual(AgentLine.window(agent: try agent(), computer: window, sharedId: nil).label, "Ghosty's window")
+    XCTAssertEqual(AgentLine.window(agent: try agent(), computer: window, sharedId: nil).value, "Open")
+    XCTAssertEqual(AgentLine.window(agent: try agent(), computer: window, sharedId: "c1").label, "Shared computer")
+    XCTAssertEqual(AgentLine.window(agent: try agent(), computer: nil, sharedId: nil).value, "None")
+    XCTAssertEqual(AgentLine.watching(nil), "")
+  }
+
+  func testOwnNotesLeaveOutWhoItIs() {
+    XCTAssertTrue(AgentLine.ownNote("a1", "agents/a1/Orders.md"))
+    XCTAssertFalse(AgentLine.ownNote("a1", "agents/a1/SOUL.md"))
+    XCTAssertFalse(AgentLine.ownNote("a1", "agents/a2/Orders.md"))
+  }
+
+  func testAccessReach() throws {
+    let me = try agent()
+    func can(_ json: String) throws -> DeviceCapabilities { try decode(DeviceCapabilities.self, json) }
+    let off = "Full access is off on Mac"
+    XCTAssertEqual(AccessReach.block(.full, agent: me, device: "Mac", can: try can(#"{"fullAccess":false}"#)), off)
+    XCTAssertNil(AccessReach.block(.full, agent: me, device: "Mac", can: try can(#"{"fullAccess":true}"#)))
+    XCTAssertNil(AccessReach.block(.edit, agent: me, device: "Mac", can: try can(#"{"fullAccess":false}"#)))
+    // given to it alone, until it's turned off; one job's worth, or another agent's, isn't that
+    let at = "2026-12-26T09:00:00.000Z"
+    XCTAssertNil(AccessReach.block(.full, agent: me, device: "Mac", can: try can(##"{"fullAccess":false,"fullAccessAgents":[{"agentId":"\##(me.id)","until":"off","at":"\##(at)"}]}"##)))
+    XCTAssertEqual(AccessReach.block(.full, agent: me, device: "Mac", can: try can(##"{"fullAccess":false,"fullAccessAgents":[{"agentId":"\##(me.id)","until":"job","at":"\##(at)"}]}"##)), off)
+    XCTAssertEqual(AccessReach.block(.full, agent: me, device: "Mac", can: try can(##"{"fullAccess":false,"fullAccessAgents":[{"agentId":"someone-else","until":"off","at":"\##(at)"}]}"##)), off)
+    // set to it isn't having it: until the yes, its files are its own folder's
+    XCTAssertEqual(AccessReach.runs(.full, agent: me, device: "Mac", can: try can(#"{"fullAccess":false}"#)), .edit)
+    XCTAssertEqual(AccessReach.runs(.full, agent: me, device: "Mac", can: try can(#"{"fullAccess":true}"#)), .full)
+    XCTAssertEqual(AccessReach.runs(.readOnly, agent: me, device: "Mac", can: try can(#"{"fullAccess":false}"#)), .readOnly)
+    // how to turn it on: a yes at the computer, for this agent alone
+    let mac = AccessReach.turnOn(agent: me, device: "Mac", can: try can(#"{"platform":"darwin","fullAccess":false,"fullAccessAgents":[]}"#))
+    XCTAssertEqual(mac.words, "Say yes at your Mac")
+    XCTAssertNil(mac.command)
+    XCTAssertEqual(AccessReach.turnOn(agent: me, device: "Box", can: try can(#"{"platform":"linux","fullAccess":false,"fullAccessAgents":[]}"#)).command, "bubble-ai node allow @ghosty")
+    XCTAssertEqual(AccessReach.turnOn(agent: me, device: "Old Mac", can: try can(#"{"platform":"darwin","fullAccess":false}"#)).command, "bubble-ai node start --allow-full-access")
+    XCTAssertEqual(AccessReach.files(.edit, device: "Mac", computer: "shared", handle: "ghosty").path, "~/files/ghosty on the shared computer")
+    XCTAssertEqual(AccessReach.files(.full, device: "Mac", computer: nil, handle: "ghosty").value, "Any file on Mac")
+    XCTAssertEqual(AccessReach.files(.edit, device: nil, computer: nil, handle: "ghosty").value, "None yet")
   }
 
   func testComputerRow() throws {
@@ -63,14 +109,32 @@ final class AgentProfileTests: XCTestCase {
     XCTAssertEqual(AgentLine.place(agent: me, computer: own), .own)
     XCTAssertEqual(AgentLine.place(agent: me, computer: shared), .other)
     XCTAssertEqual(AgentLine.place(agent: me, computer: nil), .none)
+    // the Computer row on Setup
+    XCTAssertEqual([screen, own, shared].map { AgentLine.worksOn(me, computer: $0, sharedId: "c3", device: nil) }, ["Mac", "Its own computer", "Shared computer"])
+    XCTAssertEqual(AgentLine.worksOn(me, computer: nil, sharedId: nil, device: nil), "None yet")
+    XCTAssertEqual(AgentLine.worksOn(try agent(settings: ##"{"waitsForShared":true}"##), computer: nil, sharedId: nil, device: nil), "Shared computer")
+  }
+
+  func testItsLookPageShowsTheBubbleEveryoneSees() throws {
+    let me = try agent()
+    let look = BubbleLookPage.shown(me)
+    XCTAssertEqual(BubbleColors.color(look, seed: me.handle), BubbleColors.color(nil, seed: me.handle))
+    XCTAssertEqual(BubbleForm(look), BubbleForm(nil))
+    let blue = try agent(settings: ##"{"appearance":{"color":"#66c0ff"}}"##)
+    XCTAssertEqual(BubbleLookPage.shown(blue).color, "#66c0ff")
   }
 
   func testRoutinesAndCounts() throws {
     let on = try decode(Routine.self, ##"{"id":"r1","agentId":"a1","name":"A","notePath":"x.md","enabled":true}"##)
     let paused = try decode(Routine.self, ##"{"id":"r2","agentId":"a1","name":"B","notePath":"y.md","enabled":false}"##)
-    XCTAssertEqual(AgentLine.routines([on, on, paused]), "2 on")
-    XCTAssertEqual(AgentLine.routines([paused]), "All off")
-    XCTAssertEqual(AgentLine.routines([]), "None")
+    var weekdays = on
+    weekdays.schedule = "0 8 * * 1-5"
+    XCTAssertEqual(AgentLine.byItself([on, on, paused], checks: true), "2 on")
+    XCTAssertEqual(AgentLine.byItself([on, paused], checks: false), "When asked")
+    XCTAssertEqual(AgentLine.byItself([weekdays], checks: false), describeCron("0 8 * * 1-5"))
+    XCTAssertEqual(AgentLine.byItself([paused], checks: false), "Paused")
+    XCTAssertEqual(AgentLine.byItself([], checks: true), "Checks in by itself")
+    XCTAssertEqual(AgentLine.byItself([], checks: false), "None")
     XCTAssertEqual(AgentLine.count(0), "None")
     XCTAssertEqual(AgentLine.count(4), "4")
   }

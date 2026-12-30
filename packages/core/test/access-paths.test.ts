@@ -1,6 +1,36 @@
 import { describe, expect, it } from "vitest";
 import { accessChecker, builtinRules, covers, pathKey, reaches, type AccessRule, type Viewer } from "../src/index.ts";
 
+/** Lead made Helper, Helper made Sub, Sub made Tip. */
+describe("an agent made by an agent", () => {
+  const agent = (id: string, more: Partial<Viewer> = {}): Viewer => ({ actor: { kind: "agent", id }, ...more });
+  const pay = "shared/payroll/pay.md";
+  const all: AccessRule = { path: "shared", subject: { kind: "all_agents" }, level: "edit", builtin: true };
+  const by = (subject: AccessRule["subject"], level: AccessRule["level"]): AccessRule => ({ path: "shared/payroll", subject, level });
+  const finance = { teamRoles: [{ team: "web", role: "finance" }] };
+  const levels = (rules: AccessRule[], helper: Partial<Viewer> = {}, sub: Partial<Viewer> = {}) => {
+    const lead = agent("lead", { teamRoles: [{ team: "web", role: "reviewer" }] });
+    const made = agent("helper", { ...helper, maker: lead });
+    const below = agent("sub", { ...sub, maker: made });
+    return [lead, made, below, agent("tip", { maker: below })].map((v) => accessChecker(v, [all, ...rules])(pay).level);
+  };
+
+  it("is kept out where a maker further up is, whatever role the one between has", () => {
+    expect(levels([by({ kind: "agent", id: "lead" }, "none"), by({ kind: "role", team: "web", role: "finance" }, "edit")], finance)).toEqual(["none", "none", "none", "none"]);
+    // its own team's folder too
+    expect(levels([by({ kind: "agent", id: "lead" }, "none"), by({ kind: "role", team: "web", role: "finance" }, "edit"), by({ kind: "team", name: "crew" }, "edit")], finance, { teams: ["crew"] })).toEqual(["none", "none", "none", "none"]);
+  });
+
+  it("gets what a person opened for its maker, by name or by role", () => {
+    expect(levels([by({ kind: "agent", id: "lead" }, "none"), by({ kind: "agent", id: "helper" }, "edit")])).toEqual(["none", "edit", "edit", "edit"]);
+    expect(levels([by({ kind: "role", team: "web", role: "reviewer" }, "none"), by({ kind: "role", team: "web", role: "finance" }, "edit")], finance)).toEqual(["none", "edit", "edit", "edit"]);
+  });
+
+  it("goes no further than its maker gets by its teams", () => {
+    expect(levels([by({ kind: "team", name: "crew" }, "read")], { teams: ["crew"] })).toEqual(["edit", "read", "read", "read"]);
+  });
+});
+
 /** One file answers to several spellings on a Mac or Windows disk; a rule covers the file, so all of them. */
 describe("a path spelled another way", () => {
   const ana = "usr_a1ffK";

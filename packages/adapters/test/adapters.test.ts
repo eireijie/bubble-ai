@@ -37,7 +37,7 @@ describe("codex exec --json", () => {
   });
 });
 
-import { claudeArgs, claudeEnv, codexArgs, parseCodexCatalog } from "../src/index.ts";
+import { CLAUDE_UNUSED_TOOLS, claudeArgs, claudeEnv, codexArgs, parseCodexCatalog, wantsWorkflow } from "../src/index.ts";
 
 describe("model, effort and access flags", () => {
   it("claude", () => {
@@ -49,8 +49,29 @@ describe("model, effort and access flags", () => {
     expect(d[d.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
     expect(claudeArgs({ prompt: "", cwd: "/", access: "full" })).toContain("bypassPermissions");
     const fast = claudeArgs({ prompt: "", cwd: "/", fast: true, access: "full" });
-    expect(JSON.parse(fast[fast.indexOf("--settings") + 1])).toEqual({ fastMode: true });
-    expect(claudeArgs({ prompt: "", cwd: "/", access: "full" })).not.toContain("--settings");
+    expect(JSON.parse(fast[fast.indexOf("--settings") + 1])).toMatchObject({ fastMode: true });
+    const slow = claudeArgs({ prompt: "", cwd: "/", access: "full" });
+    expect(Object.keys(JSON.parse(slow[slow.indexOf("--settings") + 1]))).toEqual(["skillOverrides"]);
+  });
+
+  it("claude starts without the tools that do nothing in a run, and its own skills listed by name", () => {
+    const off = (a: string[]) => a[a.indexOf("--disallowedTools") + 1].split(",");
+    const a = claudeArgs({ prompt: "What's 2+2?", cwd: "/" });
+    expect(off(a)).toEqual([...CLAUDE_UNUSED_TOOLS, "Workflow"]);
+    // what agents work with stays
+    for (const t of ["Bash", "Read", "Edit", "Write", "Task", "Agent", "Skill", "ToolSearch", "WebSearch", "WebFetch", "SendMessage", "Monitor", "TaskStop", "EnterWorktree"]) expect(off(a)).not.toContain(t);
+    // name-only, never "off": the agent and "/" can still run them
+    expect(new Set(Object.values(JSON.parse(a[a.indexOf("--settings") + 1]).skillOverrides))).toEqual(new Set(["name-only"]));
+    // with the person's own setup let in, their skill settings stand
+    const own = claudeArgs({ prompt: "", cwd: "/", access: "full", ownPlugins: true });
+    expect(own).not.toContain("--settings");
+  });
+
+  it("claude has its workflow tool when the message asks for one", () => {
+    for (const p of ["Use a workflow to check every page", "ultracode: fix the tests", "fan out over these files", "have sub-agents read each one", "/deep-research tide pools", "/code-review high", "/my-own-command"]) expect(wantsWorkflow(p), p).toBe(true);
+    for (const p of ["What's 2+2?", "/compact", "/init", "/security-review", "Write the report"]) expect(wantsWorkflow(p), p).toBe(false);
+    const a = claudeArgs({ prompt: "Use a workflow for this", cwd: "/" });
+    expect(a[a.indexOf("--disallowedTools") + 1]).not.toContain("Workflow");
   });
 
   it("codex, including resume (which has no -s flag)", () => {

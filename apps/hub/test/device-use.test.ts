@@ -65,7 +65,7 @@ const asOwnersWork = async <T>(fn: () => Promise<T>) => {
 
 describe("Use my computers", () => {
   it("is off until a device's owner allows it, and only they can", async () => {
-    await expect(asOwnersWork(() => agentApi.computer({ action: "screenshot" }, { device: "MacBook Air" }))).rejects.toThrow(/can't use MacBook Air/);
+    await expect(asOwnersWork(() => agentApi.computer({ action: "fs_read", path: "notes/example.txt" }, { device: "MacBook Air" }))).rejects.toThrow(/can't use MacBook Air/);
     // a member can't let an agent onto the owner's Mac, nor the owner onto the member's PC
     await expect(member.request("PATCH", `/api/agents/${agentId}`, { settings: { useDevices: { [mac]: "tell" } } })).rejects.toThrow();
     await expect(owner.request("PATCH", `/api/agents/${agentId}`, { settings: { useDevices: { [memberPc]: "tell" } } })).rejects.toThrow(/Only Mem decides/);
@@ -76,15 +76,16 @@ describe("Use my computers", () => {
 
   it("asks first for each task, then goes ahead after a yes", async () => {
     // a device that's asleep is said so at once, with nobody asked
-    await expect(asOwnersWork(() => agentApi.computer({ action: "screenshot" }, { device: "macbook", why: "Your bank is only signed in there." }))).rejects.toThrow(/MacBook Air is asleep or offline/);
+    await expect(asOwnersWork(() => agentApi.computer({ action: "fs_read", path: "notes/example.txt" }, { device: "macbook", why: "Your bank is only signed in there." }))).rejects.toThrow(/MacBook Air is asleep or offline/);
     expect(hub.store.approvals(ws, "pending").filter((a) => a.device)).toHaveLength(0);
+    hub.store.setNodeCapabilities(mac,{platform:"darwin",arch:"arm64",screen:{ok:false,off:true,detail:"removed"},vm:{ok:false,detail:"none"},files:true});
     // the Mac is on: its owner is asked
     const realOnline = hub.isNodeOnline.bind(hub);
     hub.isNodeOnline = ((id: string | null) => id === mac || realOnline(id)) as typeof hub.isNodeOnline;
     try {
-      await expect(asOwnersWork(() => agentApi.computer({ action: "screenshot" }, { device: "macbook", why: "Your bank is only signed in there." }))).rejects.toThrow(/Asked Me whether you can use MacBook Air/);
+      await expect(asOwnersWork(() => agentApi.computer({ action: "fs_read", path: "notes/example.txt" }, { device: "macbook", why: "Your bank is only signed in there." }))).rejects.toThrow(/Asked Me whether you can use MacBook Air/);
       // asking again doesn't post a second card
-      await expect(asOwnersWork(() => agentApi.computer({ action: "screenshot" }, { device: "MacBook Air" }))).rejects.toThrow(/Asked/);
+      await expect(asOwnersWork(() => agentApi.computer({ action: "fs_read", path: "notes/example.txt" }, { device: "MacBook Air" }))).rejects.toThrow(/Asked/);
     } finally {
       hub.isNodeOnline = realOnline;
     }
@@ -101,14 +102,14 @@ describe("Use my computers", () => {
     const woke = hub.store.run(hub.store.activeRuns(agentId).find((r) => r.triggerMessageId === card.id)!.id)!;
     expect(await hub.buildPrompt(agentId, woke.channelId, woke.threadId, woke.triggerMessageId, { id: woke.id, discussionId: null, phase: null })).toContain("New message from Me:\nGo ahead: you can use MacBook Air from now on, without asking again.");
     // allowed now: it gets past Bubble AI's checks to the device (offline in this test)
-    await expect(asOwnersWork(() => agentApi.computer({ action: "screenshot" }, { device: "MacBook Air" }))).rejects.toThrow(/offline/);
+    await expect(asOwnersWork(() => agentApi.computer({ action: "fs_read", path: "notes/example.txt" }, { device: "MacBook Air" }))).rejects.toThrow(/offline/);
   });
 
   it("only for the device owner's own requests", async () => {
     const real = hub.currentRun.bind(hub);
     hub.currentRun = ((id: string) => (id === agentId ? ({ id: "r2", requestedBy: "someone-else" } as never) : real(id))) as typeof hub.currentRun;
     try {
-      await expect(agentApi.computer({ action: "screenshot" }, { device: "MacBook Air" })).rejects.toThrow(/only use it for things Me asked for/);
+      await expect(agentApi.computer({ action: "fs_read", path: "notes/example.txt" }, { device: "MacBook Air" })).rejects.toThrow(/only use it for things Me asked for/);
     } finally {
       hub.currentRun = real;
     }
@@ -116,7 +117,7 @@ describe("Use my computers", () => {
 
   it("on 'tell me after', goes ahead and says so once the work is done", async () => {
     await owner.request("PATCH", `/api/agents/${agentId}`, { settings: { useDevices: { [mac]: "tell" } } });
-    await expect(asOwnersWork(() => agentApi.computer({ action: "click", x: 1, y: 1 }, { device: "MacBook Air" }))).rejects.toThrow(/offline/);
+    await expect(asOwnersWork(() => agentApi.computer({ action: "fs_read", path: "notes/example.txt" }, { device: "MacBook Air" }))).rejects.toThrow(/offline/);
     const general = (await owner.channels()).find((c) => c.name === "general")!;
     hub.deviceUse.noteUse("r3", mac);
     hub.deviceUse.runEnded({ id: "r3", agentId, channelId: general.id, threadId: null });
@@ -124,11 +125,9 @@ describe("Use my computers", () => {
     expect(msgs.some((m) => m.parts?.some((p) => p.type === "notice" && p.text === "@scout used your MacBook Air for 1 min"))).toBe(true);
   });
 
-  it("keeps agents already on a person's own screen there, as allowed", async () => {
-    const screen = hub.store.createComputer({ workspaceId: ws, name: "MacBook Air", kind: "device", nodeId: mac, config: {}, status: "ready" });
-    const onScreen = await owner.request("POST", "/api/agents", { handle: "desk", name: "Desk", harness: "custom", nodeId: mac, computerId: screen.id });
-    expect(keepDeviceScreens(hub, ws)).toEqual([onScreen.id]);
-    expect(hub.store.agent(onScreen.id)!.settings.useDevices).toEqual({ [mac]: "tell" });
-    expect(keepDeviceScreens(hub, ws)).toEqual([]);
-  });
+  it("does not turn a legacy screen assignment into a new device grant", async () => {
+ const screen=hub.store.createComputer({workspaceId:ws,name:"MacBook Air",kind:"device",nodeId:mac,config:{},status:"ready"});
+ await expect(owner.request("POST","/api/agents",{handle:"desk",name:"Desk",harness:"custom",nodeId:mac,computerId:screen.id})).rejects.toThrow(/no longer controls/);
+ expect(keepDeviceScreens(hub,ws)).toEqual([]);
+});
 });

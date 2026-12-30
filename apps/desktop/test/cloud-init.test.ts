@@ -47,6 +47,19 @@ describe("a Cloud server's first boot", () => {
       fs.rmSync(s.dir, { recursive: true });
     }
   });
+  itRunsStart("sends a command about this server as a device to the device's container, the rest to the hub's", () => {
+    const s = runStart("a-key");
+    fs.writeFileSync(path.join(s.dir, "bubble-ai"), file("/usr/local/bin/bubble-ai").replace("cd /opt/wisp", `cd "${s.dir}"`));
+    const said = (...args: string[]) => {
+      fs.writeFileSync(path.join(s.dir, "docker.log"), "");
+      execFileSync("sh", [path.join(s.dir, "bubble-ai"), ...args], { env: { PATH: `${path.join(s.dir, "bin")}:/usr/bin:/bin` } });
+      return s.read("docker.log").trim();
+    };
+    expect(said("reset-password")).toBe("compose exec wisp bubble-ai reset-password");
+    expect(said("node", "full-access", "off")).toBe("compose exec device bubble-ai node full-access off");
+    expect(said()).toBe("compose exec wisp bubble-ai");
+    fs.rmSync(s.dir, { recursive: true });
+  });
   it("runs a device beside the hub, so agents live on the server", () => {
     const d = compose.services.device;
     expect(d.command).toEqual(["node", "bin/bubble-ai.mjs", "node", "start", "--local"]);

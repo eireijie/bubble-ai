@@ -142,6 +142,8 @@ struct MarketplaceView: View {
 
   /** the chip that's on: all, apps, skills, devices, installed (Connected), or a topic */
   @State private var chip = "all"
+  /** Community is a page of its own, under More as on the desktop */
+  @State private var community = false
   @State private var connecting = AppConnecting()
   @State private var itemAction = FormAction()
   @Environment(\.dismiss) private var dismiss
@@ -238,6 +240,7 @@ struct MarketplaceView: View {
     }
     .connectFlow($editor, chat: $chat)
     .navigationDestination(item: $chat) { ChannelView(channel: $0.channel, draft: $0.draft) }
+    .navigationDestination(isPresented: $community) { CommunityView() }
     .navigationDestination(item: $settingUp) { target in
       ConnectorCatalogDetail(entry: ShelfLogic.connector(target.nodeId, target.item), summary: ShelfLogic.summary(target.item), presetEnv: target.item.env ?? [:])
     }
@@ -289,6 +292,11 @@ struct MarketplaceView: View {
           chipButton(label, on: chip == key, count: key == "devices" ? pending.count : 0) { pick(key) }
         }
         Menu {
+          // the hub keeps Community from guests
+          if store.role != "guest" {
+            Button { community = true } label: { Label("Community", systemImage: "puzzlepiece") }
+            Divider()
+          }
           ForEach(AppTopic.more, id: \.self) { t in
             Button(t.label) { pick(t.rawValue) }
           }

@@ -1,0 +1,47 @@
+/* An agent's computer floating above other apps (board ComputerFloating): the page in computer-windows.cjs's
+   window. On a Mac that window is see-through, so only what's drawn here shows: the picture, and its bar under
+   it. Nothing here moves. App.tsx brings this in with the app, for the frame it shows while it loads. */
+:root[data-floating="clear"], :root[data-floating="clear"] body, :root[data-floating="clear"] #root { background: transparent; }
+/* a dark page paints its own dark ground behind everything see-through, so the ground is a light page's and what's on it is dark */
+:root[data-floating="clear"] { color-scheme: only light !important; }
+:root[data-floating="clear"][data-mode="dark"] body > * { color-scheme: dark; }
+:root[data-floating="solid"] body { background: var(--float); }
+
+.fc { position: relative; display: flex; flex-direction: column; height: 100%; overflow: hidden; border-radius: 12px; color: var(--ink); user-select: none; }
+.fc.is-shown { background: var(--float); }
+:root[data-mode="dark"] .fc { --cv-well: #2c2c2c; }
+.fc-screen { position: relative; flex: none; height: calc(100% - 46px); overflow: hidden; }
+.fc:not(.is-shown) .fc-screen { border-radius: 12px; }
+.fc-screen > .cv-area { width: 100%; height: 100%; }
+/* the window's edge: around it all, or around the picture alone */
+.fc.is-shown::after, .fc:not(.is-shown) .fc-screen::after { content: ""; position: absolute; inset: 0; z-index: 20; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--line2); pointer-events: none; }
+:root[data-mode="dark"] .fc.is-shown::after, :root[data-mode="dark"] .fc:not(.is-shown) .fc-screen::after { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16); }
+/* the frame while you have control, round where the window is */
+.fc .cv-frame { border-radius: 12px 12px 0 0; }
+/* out of sight, the bar and the corner's buttons can still be reached by keyboard, which brings them back */
+.fc:not(.is-shown) .cv-bar, .fc:not(.is-shown) .fc-corner { opacity: 0; pointer-events: none; }
+
+.fc-corner { position: absolute; top: 6px; right: 6px; z-index: 30; display: flex; gap: 4px; }
+.fc-round { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: rgb(18 18 18 / 0.68); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16); color: #f2f2f2; cursor: pointer; outline: none; }
+.fc-round svg { width: 14px; height: 14px; stroke-width: 1.8; }
+.fc-round:hover, .fc-round.is-open { background: rgb(48 48 48 / 0.9); }
+.fc-round:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
+
+/* the window is narrow like a phone, but it's worked with a pointer: the desktop's sizes */
+.fc .cv-words { cursor: grab; }
+.fc .cv-words:active { cursor: grabbing; }
+/* 8px between the bar's groups, so its words have room at 400 wide */
+.fc .cv-pair, .fc .cv-acts > .cv-pill { margin-left: 4px; }
+.fc .cv-off .cv-pill, .fc-words .cv-pill { height: 32px; font-size: 13px; }
+/* a line about what was just done, over the picture's foot */
+.fc .cv-note { position: absolute; right: 8px; bottom: 52px; left: 8px; z-index: 30; padding: 6px 10px; border-radius: 8px; background: var(--float); box-shadow: 0 0 0 1px var(--line2); }
+
+/* nothing to watch, and the frame while it loads */
+.fc-words { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; height: 100%; padding: 24px; border-radius: 12px; background: var(--float); box-shadow: inset 0 0 0 1px var(--line2); color: var(--ink); text-align: center; -webkit-app-region: drag; }
+.fc-words p { margin: 0; max-width: 34ch; font-size: 14px; line-height: 20px; }
+.fc-words button { -webkit-app-region: no-drag; }
+:root[data-mode="dark"] .fc-words { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16); }
+.fc-frame { overflow: hidden; border-radius: 12px; }
+
+/* on Windows and Linux the window isn't see-through, and the system draws its corners */
+:root[data-floating="solid"] .fc, :root[data-floating="solid"] .fc-screen, :root[data-floating="solid"] .fc .cv-frame, :root[data-floating="solid"] .fc-words, :root[data-floating="solid"] .fc-frame { border-radius: 0; }

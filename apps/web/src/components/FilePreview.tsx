@@ -120,7 +120,8 @@ export function FilePreview({ id, name, onClose }: { id: string; name: string; o
           file.kind === "image" ? <img src={file.url} alt={name} className="block mx-auto max-h-[65vh] max-w-full object-contain" /> : <iframe src={file.url} title={name} className="block w-full h-[65vh] bg-white" />
         ) : /\.(md|markdown)$/i.test(name) ? (
           <div className="max-h-[65vh] overflow-auto p-4">
-            <div className="prose-w text-[14.5px]" dangerouslySetInnerHTML={{ __html: renderMarkdown(file.text, { stripFrontmatter: true }) }} />
+            {/* its links to files and notes stay in the app too: in a chat the message they came with opens them (useFileLinks.tsx) */}
+            <div className="prose-w text-[14.5px]" dangerouslySetInnerHTML={{ __html: renderMarkdown(file.text, { stripFrontmatter: true, files: {} }) }} />
             {file.cut && <p className="pt-3 text-sm text-muted">Showing the start. Download it for the rest.</p>}
           </div>
         ) : (

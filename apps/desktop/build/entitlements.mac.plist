@@ -12,7 +12,7 @@
 	<!-- voice calls -->
 	<key>com.apple.security.device.audio-input</key>
 	<true/>
-	<!-- lending this Mac's screen: apps/node/src/computers/macos.ts -->
+	<!-- texts sent through Messages: apps/node/src/apple/messages.ts -->
 	<key>com.apple.security.automation.apple-events</key>
 	<true/>
 	<!-- the Apple mod: apps/node/src/apple (Contacts, Calendar and Reminders through their frameworks) -->

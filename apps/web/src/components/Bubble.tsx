@@ -4,7 +4,7 @@ import { useMotionReduced } from "../theme.ts";
 import { familyColor } from "../ghostFamily.ts";
 import { BIG_AT } from "./bubbleMath.ts";
 import { REST_POSE, SMALL_AT, softRim } from "./bubbleFace.ts";
-import { eyePath, type EyeMode } from "./bubbleEyes.ts";
+import { eyePath, type EyeMode, type Pose } from "./bubbleEyes.ts";
 import { clipPolygon, placedEyes } from "./bubbleRim.ts";
 import { hopBubble, mountBubble, type BubbleOpts } from "./bubbleLoop.ts";
 import { dotPx } from "./bubbleFx.ts";
@@ -12,9 +12,12 @@ import type { Face } from "./bubbleExpr.ts";
 import { workState, type BubbleState } from "./bubbleWork.ts";
 import "./bubble.css";
 import { LookPhoto, lookPhotoId } from "./lookPhoto.tsx";
+import { BubbleSigns, type Dot, type MicCorner, type Ring } from "./BubbleSigns.tsx";
 
 /** How the bubble feels right now; follows the agent's status where it matters. */
-export type BubbleMood = "awake" | "listening" | "thinking" | "asleep" | "working" | "done" | "waiting" | "error";
+export type BubbleMood = "awake" | "listening" | "thinking" | "asleep" | "working" | "done" | "waiting" | "error"
+  /** can't be reached (its computer is off, or it can't run): grey, sad, completely still */
+  | "away";
 
 export { BUBBLE_DEFS, type ShapeDef } from "./bubbleDefs.ts";
 import { BUBBLE_DEFS } from "./bubbleDefs.ts";
@@ -44,7 +47,7 @@ function stateFor(mood: BubbleMood, activity: string | null | undefined, writing
 }
 
 /** the face a mood holds when it is not working: listening is calm, asleep sleepy, an agent that cannot go on confused */
-const FACE_FOR_MOOD: Partial<Record<BubbleMood, Face>> = { listening: "calm", asleep: "sleepy", error: "confused" };
+const FACE_FOR_MOOD: Partial<Record<BubbleMood, Face>> = { listening: "calm", asleep: "sleepy", error: "confused", away: "sad" };
 
 const MOOD_CLASS: Record<BubbleMood, string> = {
   awake: "bub-idle",
@@ -55,7 +58,11 @@ const MOOD_CLASS: Record<BubbleMood, string> = {
   error: "bub-error",
   asleep: "bub-sleep",
   done: "bub-done",
+  away: "bub-away",
 };
+
+/** the grey a bubble turns when its agent can't be reached */
+const AWAY_GREY = "#8a8a8a";
 
 /** the soft rim's fade for a part this wide (% of the bubble) in a bubble this big (px) */
 function rimStyle(partW: number, size: number): CSSProperties {
@@ -83,16 +90,19 @@ export function BubbleBody({ shape, color, size }: { shape: BubbleShape; color: 
  * An agent as a bubble. Clear with a rainbow rim, tinted with its colour, two eyes on a face that
  * turns like a sphere (bubbleMath.ts). Small bubbles sit still in the rest pose and turn toward the
  * pointer while it's over them or their row; big ones (96px and up, or `hero`) follow it anywhere,
- * idle and blink. A click spins, bounces or nods. With `seq` it plays its agent's reactions in a chat
- * (bubbleDirector.ts): working shrinks it into three tiny bubbles. One shared loop moves them all
- * (bubbleLoop.ts). `animate={false}` paints it once, at rest; reduced motion faces you, still.
+ * idle and blink (a `hero` that isn't chasing rests while nobody is there). A click spins, bounces
+ * or nods. With `seq` it plays its agent's reactions in a chat (bubbleDirector.ts): working shrinks
+ * it into three tiny bubbles. One shared loop moves them all (bubbleLoop.ts). `animate={false}`
+ * paints it once, at rest; reduced motion faces you, still.
  */
 /** An agent's face: its photo in a circle when the look has one (round 11), else the drawn bubble. */
 export function Bubble(props: BubbleProps) {
   const id = lookPhotoId(props.look?.photo);
   // shown as it is, whatever the mood: on the web a sleeping bubble keeps its colour too
-  if (id) return <PhotoBubble {...props} photo={id} />;
-  return <DrawnBubble {...props} />;
+  // can't be reached: it holds still, whatever the caller asked for; a photo goes grey too
+  const p = props.mood === "away" ? { ...props, animate: false, interactive: false, follow: false, chase: false, hero: false, seq: null, hop: false, pop: false, talking: false, speakingLevel: undefined } : props;
+  if (id) return <PhotoBubble {...p} photo={id} />;
+  return <DrawnBubble {...p} />;
 }
 
 type BubbleProps = {
@@ -114,7 +124,7 @@ type BubbleProps = {
   follow?: boolean;
   /** turns toward the pointer anywhere on the page, not only while it's over it (the onboarding bubble) */
   chase?: boolean;
-  /** big: follows the pointer anywhere and idles, whatever its size (the empty chat, a profile) */
+  /** big: follows the pointer anywhere and idles, whatever its size, but rests while nobody is there (the empty chat, a profile) */
   hero?: boolean;
   /** its agent's reactions in a chat: `seqKey(agentId, channelId)` */
   seq?: string | null;
@@ -126,6 +136,15 @@ type BubbleProps = {
   face?: Face;
   /** the active avatar under your message: it pops in when it appears */
   pop?: boolean;
+  /** a sign round it, and a dot on it (the floating bubble: BubbleSigns.tsx) */
+  ring?: Ring | null;
+  dot?: Dot | null;
+  /** the microphone sign, and where */
+  mic?: MicCorner | null;
+  /** how loud whoever talks is, 0 to 1: the voice rings swell with it */
+  level?: number;
+  /** the pose it rests in instead of the usual one; it turns there on its own, then holds still */
+  pose?: Pose;
   className?: string;
   style?: CSSProperties;
 };
@@ -160,22 +179,19 @@ function useBubbleLoop(opts: BubbleOpts, hop: boolean) {
 }
 
 /**
- * The parts of the working looks: five small glass bubbles (dots, a shooting dot, the ones that circle), the plain dot a shaped
- * body turns into, and an svg over the bubble for rings, a pencil and its ink. Laid out at the middle; the loop moves each to its place.
+ * The parts of the working looks: two small glass bubbles (the side dots), the plain dot a shaped
+ * body turns into, and an svg over the bubble for a pencil and its ink. Laid out at the middle; the loop moves each to its place.
  */
 function WorkDots({ size, color }: { size: number; color: string }) {
   const d = dotPx(size);
   return (
     <>
       <span className="bub-dots" aria-hidden>
-        {[0, 1, 2, 3, 4, 5].map((i) => (
+        {[0, 1, 2].map((i) => (
           <span key={i} className="bub-dot" style={{ width: d, height: d, margin: `${-d / 2}px 0 0 ${-d / 2}px`, ["--bub-c" as string]: color }} />
         ))}
       </span>
       <svg className="bub-fx" aria-hidden width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ ["--bub-c" as string]: color }}>
-        {[0, 1, 2].map((i) => (
-          <circle key={i} className="bub-ring-p" cx={size / 2} cy={size / 2} r="0" opacity="0" />
-        ))}
         <path className="bub-ink" d="" opacity="0" />
         <g className="bub-pencil" opacity="0">
           <rect />
@@ -203,38 +219,43 @@ export function StillDots({ color, size = 22 }: { color: string; size?: number }
   );
 }
 
-function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = true, label, interactive = false, follow = true, chase = false, hero = false, seq = null, hop = false, pop = false, activity, writing = false, face, className, style }: BubbleProps & { photo: string }) {
+function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = true, label, interactive = false, follow = true, chase = false, hero = false, seq = null, hop = false, pop = false, activity, writing = false, face, ring, dot, mic, level, className, style }: BubbleProps & { photo: string }) {
   const reduced = useMotionReduced();
   const color = bubbleColor(look, seed);
   const moving = animate && !reduced && size >= 12;
   const big = hero || size >= BIG_AT;
   const working = mood === "working" || mood === "thinking";
-  const el = useBubbleLoop({ size, big, photo: true, bodyRoll: false, shape: "round", eyes: "open", moving, follow, chase, interactive, seq: seq ?? null, working, work: working ? stateFor(mood, activity, writing) : "idle", face: null, talking: false, pop }, hop);
+  const el = useBubbleLoop({ size, big, photo: true, bodyRoll: false, shape: "round", eyes: "open", moving, follow, chase, interactive, seq: seq ?? null, working, who: seed ?? seq?.split("|")[0] ?? "", work: working ? stateFor(mood, activity, writing) : "idle", face: null, talking: false, pop }, hop);
   return (
     <span ref={el} className={["bub bub-photo", moving && "bub-move", className].filter(Boolean).join(" ")} style={{ width: size, height: size, ...style }}>
       <span className="bub-w">
-        <LookPhoto id={photo} size={size} label={label} />
+        <LookPhoto id={photo} size={size} label={label} dim={mood === "away"} />
       </span>
       <WorkDots size={size} color={color} />
+      {(ring || dot || mic) && <BubbleSigns size={size} color={color} ring={ring} dot={dot} mic={mic} level={level} />}
     </span>
   );
 }
 
-function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, tile = false, label, interactive = false, talking = false, speakingLevel, hop = false, follow = true, chase = false, hero = false, seq = null, pop = false, activity, writing = false, face, className, style }: BubbleProps) {
+function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, tile = false, label, interactive = false, talking = false, speakingLevel, hop = false, follow = true, chase = false, hero = false, seq = null, pop = false, activity, writing = false, face, ring, dot, mic, level, pose, className, style }: BubbleProps) {
   const reduced = useMotionReduced();
   const moving = animate && !reduced && size >= 12;
   const shape = bubbleShape(look);
-  const color = bubbleColor(look, seed);
+  const color = mood === "away" ? AWAY_GREY : bubbleColor(look, seed);
   const worn = bubbleParts(look);
-  const eyeMode: EyeMode = worn.eyes === "happy" ? "happy" : worn.eyes === "wink" ? "wink" : "open";
+  const eyeMode: EyeMode = mood === "away" ? "open" : worn.eyes === "happy" ? "happy" : worn.eyes === "wink" ? "wink" : "open";
   const speaking = talking || (speakingLevel !== undefined && speakingLevel > 0.05);
   const moodClass = speaking && mood !== "asleep" ? "bub-speak" : MOOD_CLASS[mood];
   const small = size <= SMALL_AT;
   const big = hero || size >= BIG_AT;
+  // the eyes are drawn once in the first pose; from then on the loop turns them
+  const firstPose = useRef(pose);
   const el = useBubbleLoop(
     {
       size,
       big,
+      // the empty chat's and a profile's: not the onboarding's, which leads you on
+      calm: hero && !chase,
       photo: false,
       // the glass never rolls; the eyes' roll is in the body's turn (bubbleEyes.ts)
       bodyRoll: false,
@@ -246,10 +267,13 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
       interactive,
       seq: seq ?? null,
       working: moodClass === "bub-work",
+      who: seed ?? seq?.split("|")[0] ?? "",
       work: moodClass === "bub-work" ? stateFor(mood, activity, writing) : "idle",
       face: face ?? FACE_FOR_MOOD[mood] ?? null,
+      away: mood === "away",
       talking: speaking && mood !== "asleep",
       pop,
+      ...(pose ? { pose } : null),
     },
     hop,
   );
@@ -269,17 +293,18 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
       <span className="bub-ring" />
       <span className="bub-w">
         <BubbleBody shape={shape} color={color} size={size} />
-        <BubbleEyes shape={shape} mode={eyeMode} size={size} />
+        <BubbleEyes shape={shape} mode={eyeMode} size={size} pose={firstPose.current} />
       </span>
       <WorkDots size={size} color={color} />
       <span className="bub-flag" />
+      {(ring || dot || mic) && <BubbleSigns size={size} color={color} ring={ring} dot={dot} mic={mic} level={level} />}
     </span>
   );
 }
 
-/** Two eyes, laid on this shape's surface in the rest pose (the loop redraws them as the body turns): bubbleEyes.ts. */
-export function BubbleEyes({ shape, mode, size }: { shape: BubbleShape; mode: EyeMode; size: number }) {
-  const out = placedEyes(shape, size, REST_POSE, 0, 0, mode);
+/** Two eyes, laid on this shape's surface in the rest pose or the one given (the loop redraws them as the body turns): bubbleEyes.ts. */
+export function BubbleEyes({ shape, mode, size, pose = REST_POSE }: { shape: BubbleShape; mode: EyeMode; size: number; pose?: Pose }) {
+  const out = placedEyes(shape, size, pose, 0, 0, mode);
   return (
     <svg className="bub-eyes" viewBox="0 0 100 100" aria-hidden style={{ clipPath: clipPolygon(shape, size) }}>
       <path className="bub-e bub-e1" d={eyePath(out[0])} />

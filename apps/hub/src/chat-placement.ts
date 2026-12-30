@@ -44,6 +44,16 @@ export class ChatPlacements {
     return nodeId === agent.nodeId ? agent : { ...agent, nodeId };
   }
 
+  /**
+   * The name of the computer a run goes to, when Bubble AI there is from before 0.1.24 (it doesn't say who has full access
+   * there): its agents don't have the tools that came with that. Null for one that hasn't said anything yet.
+   */
+  outdated(agent: Pick<Agent, "id" | "nodeId" | "workspaceId">, run: RunLike): string | null {
+    const nodeId = this.nodeFor(agent, run);
+    const caps = nodeId ? this.hub.store.nodeCapabilities(nodeId) : null;
+    return caps && !caps.fullAccessAgents ? this.hub.store.node(nodeId!)!.name : null;
+  }
+
   /** Agents with a chat moved onto this device, as that device should see them (running there). */
   agentsPlacedOn(nodeId: string): Agent[] {
     const ids = this.hub.store.db.prepare("SELECT DISTINCT agent_id FROM chat_placements WHERE node_id = ?").all(nodeId) as { agent_id: string }[];
@@ -68,6 +78,11 @@ export class ChatPlacements {
     return { ...out, handoff: `This chat just moved to ${to}${r.moved_from ? ` from ${r.moved_from}` : ""} (the person said yes), so this is a fresh session here. What happened in it so far:\n${r.handoff}` };
   }
 
+  /** Does this chat with it run somewhere other than its own device? */
+  moved(agentId: string, channelId: string): boolean {
+    return !!this.row(agentId, channelId);
+  }
+
   /** The agent asks to move the chat it's answering in to `device`: a card for the device's owner. */
   suggest(agent: Agent, device: string, handoff: string, why: string, run: { channelId: string; threadId: string | null; kind?: string | null } | undefined): { status: "asked"; message: string } {
     const { store } = this.hub;
@@ -80,6 +95,7 @@ export class ChatPlacements {
     if (!node) throw new ComputerError(`There's no device called "${device}" you could move to. Your choices: ${nodes.map((n) => n.name).join(", ") || "none"}.`, 404);
     const now = this.nodeFor(agent, { ...run, agentId: agent.id });
     if (node.id === now) throw new ComputerError(`This chat already runs on ${node.name}.`, 409);
+    if (node.kind === "thin") throw new ComputerError(`${node.name} is a thin device, so chats can't move there.`, 409);
     if (!node.ownerId) throw new ComputerError(`${node.name} has no owner to ask.`, 409);
     if (node.id !== agent.nodeId && !this.opens(node.id, run.channelId)) throw new ComputerError(`${store.user(node.ownerId)?.name ?? "Its owner"}, whose computer ${node.name} is, isn't in this chat, so it can't move there.`, 409);
     const catalog = store.nodeCatalog(node.id);
@@ -126,6 +142,8 @@ export class ChatPlacements {
   decide(a: Approval, approve: boolean): string {
     const m = a.move!;
     if (!approve) return `Don't move this chat to ${m.deviceName}; keep working where you are.`;
+    // it may have been made thin since the card was asked
+    if (this.hub.store.node(m.nodeId)?.kind === "thin") return `Don't move this chat: ${m.deviceName} is a thin device now. Keep working where you are.`;
     const agent = this.hub.store.agent(a.agentId);
     if (agent?.nodeId !== m.nodeId && !this.opens(m.nodeId, a.channelId)) return `Don't move this chat: whoever ${m.deviceName} belongs to can't open it any more. Keep working where you are.`;
     const fromId = agent ? this.nodeFor(agent, { agentId: a.agentId, channelId: a.channelId }) : null;

@@ -135,9 +135,10 @@ if [ "$n" -gt 0 ] && confirm "Delete $n agent VM(s) and everything on them?"; th
   for id in ${vms_docker[@]+"${vms_docker[@]}"}; do docker rm -f "$id" >/dev/null 2>&1 && done_ "deleted VM $id"; done
 fi
 images=""
-command -v container >/dev/null 2>&1 && container image list 2>/dev/null | grep -Eq '^([^[:space:]]*/)?(wisp|warren)-computer[[:space:]]' && images="container"
-command -v docker >/dev/null 2>&1 && docker images -q '*computer' 2>/dev/null | grep -q . && images="$images docker"
-command -v docker >/dev/null 2>&1 && docker images -q "ghcr.io/${GITHUB_REPO%/*}/wisp-computer" 2>/dev/null | grep -q . && images="$images docker"
+# not grep -q: it stops reading at the first match, the listing is cut off and, with pipefail, counts as failed
+command -v container >/dev/null 2>&1 && container image list 2>/dev/null | grep -E '^([^[:space:]]*/)?(wisp|warren)-computer[[:space:]]' >/dev/null && images="container"
+command -v docker >/dev/null 2>&1 && docker images -q '*computer' 2>/dev/null | grep . >/dev/null && images="$images docker"
+command -v docker >/dev/null 2>&1 && docker images -q "ghcr.io/${GITHUB_REPO%/*}/wisp-computer" 2>/dev/null | grep . >/dev/null && images="$images docker"
 if [ -n "$images" ] && confirm "Delete the VM image (wisp-computer, a few GB)?"; then
   if [[ "$images" == *container* ]]; then
     container image list 2>/dev/null | awk 'NR > 1 && $1 ~ /(^|\/)(wisp|warren)-computer$/ {print $1":"$2}' | while read -r ref; do container image rm "$ref" >/dev/null 2>&1; done
@@ -178,7 +179,11 @@ fi
 
 # 4. the commands
 links=()
-for c in bubble-ai bubble-ai-hub bubble-ai-mcp wisp wisp-hub wisp-mcp warren warren-hub warren-mcp; do [ -L "$HOME/.local/bin/$c" ] && links+=("$HOME/.local/bin/$c"); done
+for c in bubble-ai bubble-ai-hub bubble-ai-mcp wisp wisp-hub wisp-mcp warren warren-hub warren-mcp; do
+  # a link, or a wrapper that Bubble AI wrote: install.sh's, or the desktop app's (marked)
+  f="$HOME/.local/bin/$c"
+  if [ -L "$f" ] || grep -Eqs "bubble-ai-desktop-command|^exec .*/bin/(bubble-ai|wisp|warren)(-hub|-mcp)?\.mjs' \"\\\$@\"" "$f"; then links+=("$f"); fi
+done
 if [ ${#links[@]} -gt 0 ] && confirm "Remove the bubble-ai commands from ~/.local/bin?"; then
   rm -f "${links[@]}"
   done_ "removed the commands"

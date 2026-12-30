@@ -149,6 +149,16 @@ write_files:
       docker compose up -d
       echo "Bubble AI is starting at https://$ip"
 
+  - path: /usr/local/bin/bubble-ai
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      # Bubble AI's own commands: in the hub's container (bubble-ai reset-password), or, about this
+      # server as a device (bubble-ai node full-access off), in the device's
+      cd /opt/wisp || exit
+      [ "${1-}" = node ] && in=device || in=wisp
+      exec docker compose exec "$in" bubble-ai "$@"
+
   - path: /etc/cron.daily/wisp-update
     permissions: "0755"
     content: |

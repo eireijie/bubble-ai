@@ -66,7 +66,7 @@ final class MarketplaceTests: XCTestCase {
     XCTAssertTrue(codex.hasEffort); XCTAssertEqual(codex.effort, "high")
     let claude = try decode(HarnessSettings.self, ##"{"harness":"claude-code","configPath":"/c","model":null,"provider":null,"providers":null,"apps":[],"plugins":[],"skills":[]}"##)
     XCTAssertFalse(claude.hasEffort)
-    let logins = try decode(LoginsResponse.self, ##"{"source":{"kind":"1password","label":"1Password","vaultName":"Agents","connectedBy":"u1","connectedAt":"2026-10-25T00:00:00Z"},"logins":[{"id":"i1","title":"GitHub","site":"github.com","username":"yug","always":["a1"]}],"problem":null}"##)
+    let logins = try decode(LoginsResponse.self, ##"{"source":{"kind":"1password","label":"1Password","vaultName":"Agents","connectedBy":"u1","connectedAt":"2026-10-25T00:00:00Z"},"logins":[{"id":"i1","title":"GitHub","site":"github.com","username":"mia","always":["a1"]}],"problem":null}"##)
     XCTAssertEqual(logins.logins.first?.site, "github.com"); XCTAssertEqual(logins.source?.vaultName, "Agents")
   }
 

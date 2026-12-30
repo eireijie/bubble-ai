@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+<title>Bubble AI</title>
+<link rel="stylesheet" href="work-look.css" />
+<style>
+  html, body { height: 100%; }
+  /* the window is 18 px taller than the app's at the top and 7 px wider each side: a closed line 4 px outside it */
+  .frame { position: fixed; top: 11px; right: 0; bottom: 0; left: 0; border: 3px solid var(--acts); border-radius: 19px; }
+  .tag { position: fixed; top: 0; left: 50%; display: flex; align-items: center; gap: 5px; max-width: calc(100% - 24px); height: 24px; padding: 0 10px; border-radius: 99px; background: var(--acts); color: #fff; font-size: 12px; line-height: 16px; font-weight: 600; white-space: nowrap; transform: translateX(-50%); }
+  .tag span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+</style>
+</head>
+<body aria-hidden="true">
+<div class="frame"></div>
+<div class="tag" id="tag" hidden><span id="where"></span></div>
+<script src="work-look.js"></script>
+<script src="work-outline.js"></script>
+</body>
+</html>

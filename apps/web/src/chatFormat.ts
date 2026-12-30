@@ -46,10 +46,19 @@ export function isGrouped(prev: Message | undefined, m: Message) {
   return !!prev && prev.author.kind === m.author.kind && prev.author.id === m.author.id && new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime() < 5 * 60_000 && m.author.id !== "system" && prev.author.id !== "system";
 }
 
+/** A message that is only what was pointed at, as the hub says it: "Pointed at Export CSV and 2 more"; "" when nothing was. */
+export function pointedAt(parts: Message["parts"]): string {
+  const [first, ...more] = parts.flatMap((p) => (p.type === "screen" ? p.picks : []));
+  return first ? `Pointed at ${first.name}${more.length ? ` and ${more.length} more` : ""}` : "";
+}
+
 /** A few words of a message, for the quote in a reply and the "Replying to" bar. */
 export function snippetOf(m: Message): string {
   const text = m.body.replace(/\s+/g, " ").trim();
-  if (text) return text.length > 140 ? `${text.slice(0, 140)}…` : text;
+  const clip = (words: string) => (words.length > 140 ? `${words.slice(0, 140)}…` : words);
+  if (text) return clip(text);
+  const pointed = pointedAt(m.parts);
+  if (pointed) return clip(pointed);
   return m.parts.some((p) => p.type === "file") ? "Attachment" : "";
 }
 

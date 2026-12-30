@@ -429,7 +429,7 @@ describe("background work", () => {
   it("shows agents the draft behind an approval card, and the answer", async () => {
     const approval = hub.store.createApproval({ workspaceId: hub.store.agent(agentId)!.workspaceId, agentId, channelId: dm().id, threadId: null, summary: "Reply to Sam", details: "Hi Sam, Friday works." });
     const m = hub.postMessage({ channelId: dm().id, author: { kind: "agent", id: agentId }, body: "Can I go ahead? Reply to Sam", parts: [{ type: "approval", approvalId: approval.id }], route: false });
-    expect(hub.historyLine(m)).toBe("Can I go ahead? Reply to Sam\nHi Sam, Friday works.\n(not answered yet)");
+    expect(hub.historyLine(m, hub.store.agent(agentId)!, {})).toBe("Can I go ahead? Reply to Sam\nHi Sam, Friday works.\n(not answered yet)");
   });
 });
 

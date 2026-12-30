@@ -61,7 +61,7 @@ extension Store {
 
   // MARK: voice
 
-  func voiceSettings() async throws -> VoiceSettings {
+  func voiceSettings() async throws -> VoicePreferences {
     try await fetch { try await $0.get("/api/voice/settings") }
   }
 

@@ -111,6 +111,26 @@ describe("guests and computers", () => {
     } finally { for (const socket of sockets) socket.emit("close"); }
   });
 
+  it("shows guests what was said with a pick, and nothing read off the screen, live or later", async () => {
+    const pick = (n: number, on: object) => ({ id: `p${n}`, n, name: `Thing ${n}`, kind: "element", on, element: { role: "button", name: "Payroll", value: "secret-words", path: [], can: [] }, text: "secret-words", rect: { x: 0, y: 0, width: 1, height: 1 }, part: { x: 0, y: 0, width: 1, height: 1 }, sure: 1, at: new Date().toISOString() });
+    const picks = [pick(1, { kind: "mine" }), pick(2, { kind: "computer", computerId: computer.id })];
+    const received: ClientEvent[] = [];
+    const socket = Object.assign(new EventEmitter(), { readyState: 1, send: (data: string) => received.push(JSON.parse(data)), terminate: () => {} }) as unknown as WebSocket;
+    hub.addClient(socket, computer.workspaceId, users.guest, "test");
+    try {
+      const message = hub.postMessage({ channelId, author: { kind: "user", id: users.owner }, body: "Look at quarterly", parts: [{ type: "screen", picks } as MessagePart], route: false });
+      hub.store.pin(channelId, message.id, { kind: "user", id: users.owner });
+      expect(received.find((e) => e.type === "message")).toMatchObject({ message: { body: "Look at quarterly", parts: [] } });
+      for (const url of [`/api/channels/${channelId}/messages`, `/api/channels/${channelId}/pins`, "/api/search?q=quarterly"]) {
+        const seen = (await api("GET", url, guest)).body;
+        expect(seen, url).toContain("Look at quarterly");
+        expect(seen, url).not.toMatch(/secret-words|Payroll|"screen"/);
+        expect((await api("GET", url, member)).body, url).toContain("secret-words");
+      }
+      expect(JSON.stringify(received)).not.toContain("secret-words");
+    } finally { socket.emit("close"); }
+  });
+
   it("refuses frames to guests and stops sending when a viewer becomes a guest", async () => {
     const { node } = (await api("POST", "/api/nodes", owner, { name: "Frame host" })).json();
     const screen = hub.store.createComputer({ workspaceId: computer.workspaceId, kind: "vm", name: "Frames", nodeId: node.id, config: {} });

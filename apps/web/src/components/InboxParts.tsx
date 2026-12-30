@@ -6,6 +6,7 @@ import { usePrefs, useStore, type ComputerInfo, type LiveRun } from "../store.ts
 import { go, href } from "../router.ts";
 import { AgentAvatar, Menu, cx, timeAgo } from "./ui.tsx";
 import { AppleApprovalCard } from "./AppleParts.tsx";
+import { FullAccessCard } from "./FullAccessCard.tsx";
 import { PickTime, changeFollowup, reminderTimes, whenText } from "./Loops.tsx";
 import { LAYER } from "./layers.ts";
 
@@ -186,6 +187,8 @@ export function ApprovalNeed({ approval: a, text }: { approval: Approval; text: 
       {a.apple ? (
         // a text or an event (Apple): the same card as in the chat, with its own answers
         <AppleApprovalCard approval={a} className="!mt-0 max-w-none" />
+      ) : a.fullAccess ? (
+        <FullAccessCard approval={a} className="!mt-0 max-w-none" />
       ) : (
         <>
           {!pending ? (
@@ -205,14 +208,15 @@ export function ApprovalNeed({ approval: a, text }: { approval: Approval; text: 
                   Always allow
                 </CardButton>
               )}
-              {a.details && (
+              {a.details && !a.report && (
                 <CardButton tone="ghost" onClick={() => setOpen(!open)} aria-expanded={open}>
                   Details
                 </CardButton>
               )}
             </Answers>
           )}
-          {open && pending && a.details && <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-card p-3 text-xs">{a.details}</pre>}
+          {/* a problem report is there in full: with it comes what to look over first */}
+          {(open || a.report) && pending && a.details && <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-card p-3 text-xs">{a.details}</pre>}
           {error && <p className="text-xs text-bad">{error}</p>}
         </>
       )}
@@ -220,7 +224,7 @@ export function ApprovalNeed({ approval: a, text }: { approval: Approval; text: 
   );
 }
 
-/** An agent asked you to take over on its computer. "Not now" puts it under Later for this tab session; it stays in the chat and on Computers. */
+/** An agent asked you to take control of its computer. "Not now" puts it under Later for this tab session; it stays in the chat and on Computers. */
 export function HelpNeed({ computer: c, text, later }: { computer: ComputerInfo; text: string; later?: boolean }) {
   const agent = useStore((s) => s.agents.find((x) => x.id === c.help!.agentId));
   const help = c.help!;
@@ -228,7 +232,7 @@ export function HelpNeed({ computer: c, text, later }: { computer: ComputerInfo;
     <NeedRow avatar={<AgentAvatar agent={agent} size={40} live />} text={text} to={href({ view: "chat", channelId: help.channelId, threadId: help.threadId })} meta={[agent?.name ?? "An agent", c.name, timeAgo(help.at)]}>
       <Answers>
         <CardButton tone="primary" onClick={() => go({ view: "computers", computerId: c.id })}>
-          Take over
+          Take control
         </CardButton>
         {!later && <CardButton onClick={() => dismissHelp(c)}>Not now</CardButton>}
       </Answers>

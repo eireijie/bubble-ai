@@ -96,7 +96,7 @@ describe("connectors that run commands", () => {
   });
 
   it("a member can't change an owner's, or give it to an agent", async () => {
-    const conn = (await api("POST", "/api/connectors", { kind: "mcp-stdio", name: name(), command: "uvx", args: ["good"] }, owner)).data;
+    const conn = (await api("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: name(), command: "uvx", args: ["good"] }, owner)).data;
     expect((await api("PATCH", `/api/connectors/${conn.id}`, { command: "sh" })).status).toBe(403);
     expect((await api("PATCH", `/api/connectors/${conn.id}`, { env: { NODE_OPTIONS: "--require=/tmp/x" } })).status).toBe(403);
     expect((await api("PUT", `/api/connectors/${conn.id}/agents/${onMembersDevice.id}`)).status).toBe(403);
@@ -112,7 +112,7 @@ describe("connectors that run commands", () => {
   });
 
   it("an owner's on for all agents doesn't start on a member's device", async () => {
-    const conn = (await api("POST", "/api/connectors", { kind: "mcp-stdio", name: name(), command: "uvx", allAgents: true }, owner)).data;
+    const conn = (await api("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: name(), command: "uvx", allAgents: true }, owner)).data;
     expect(specNames(onMembersDevice.id)).toEqual([]);
     expect(specNames(onOwnersDevice.id)).toHaveLength(1);
     await api("DELETE", `/api/connectors/${conn.id}`, undefined, owner);
@@ -209,8 +209,8 @@ describe("the owner's saved secrets", () => {
   });
 
   it("changing a command clears them", async () => {
-    const conn = (await api("POST", "/api/connectors", { kind: "mcp-stdio", name: name(), command: "uvx", env: { KEY: "env-secret" } }, owner)).data;
-    await api("PATCH", `/api/connectors/${conn.id}`, { command: "other" }, owner);
+    const conn = (await api("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: name(), command: "uvx", env: { KEY: "env-secret" } }, owner)).data;
+    await api("PATCH", `/api/connectors/${conn.id}`, { command: "other", ownPassword: "password123" }, owner);
     expect(hub.connectors.get(conn.id)!.env).toEqual({});
     await api("DELETE", `/api/connectors/${conn.id}`, undefined, owner);
   });
@@ -358,7 +358,7 @@ describe("agents that only answer their creator", () => {
 
 describe("what guests see", () => {
   it("not how a connector is set up", async () => {
-    const stdio = (await api("POST", "/api/connectors", { kind: "mcp-stdio", name: name(), command: "uvx", args: ["--token", "in-args-secret"] }, owner)).data;
+    const stdio = (await api("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: name(), command: "uvx", args: ["--token", "in-args-secret"] }, owner)).data;
     const http = (await api("POST", "/api/connectors", { kind: "mcp-http", name: name(), url: "https://93.184.216.34/mcp?key=in-url-secret" }, owner)).data;
     for (const url of ["/api/connectors", `/api/connectors/${stdio.id}`, `/api/connectors/${http.id}`]) {
       const r = await api("GET", url, undefined, guest);
@@ -373,46 +373,6 @@ describe("what guests see", () => {
     await api("DELETE", `/api/connectors/${stdio.id}`, undefined, owner);
     await api("DELETE", `/api/connectors/${http.id}`, undefined, owner);
   });
-});
-
-describe("the log", () => {
-  it("doesn't hold invite codes or tokens", async () => {
-    const { code } = (await api("POST", "/api/invites", { role: "member" }, owner)).data;
-    await api("GET", `/api/invites/check?code=${code}`, undefined, "");
-    await fetch(`${base}/join/${code}`);
-    await fetch(`${base}/api/connectors/oauth/callback?state=s3cret-state&code=${code}`, { redirect: "manual" });
-    await fetch(`${base}/api/connectors?token=t0ken-value`);
-    const log = logged.join("");
-    expect(log).toContain("/api/invites/check");
-    expect(log).not.toContain(code);
-    expect(log).not.toContain("s3cret-state");
-    expect(log).not.toContain("t0ken-value");
-  });
-});
-
-const mode = (p: string) => fs.statSync(p).mode & 0o777;
-
-describe.skipIf(process.platform === "win32")("the data folder", () => {
-  it("is only readable by this account on a new install", () => {
-    expect(mode(dir)).toBe(0o700);
-    for (const f of ["wisp.db", "wisp.db-wal", "wisp.db-shm"]) if (fs.existsSync(path.join(dir, f))) expect(mode(path.join(dir, f))).toBe(0o600);
-    expect(mode(path.join(dir, "wisp.db"))).toBe(0o600);
-  });
-
-  it("gets tightened on an install from before", async () => {
-    const old = await fsp.mkdtemp(path.join(os.tmpdir(), "wisp-old-perms-"));
-    fs.chmodSync(old, 0o755);
-    openDb(path.join(old, "wisp.db")).close();
-    fs.chmodSync(path.join(old, "wisp.db"), 0o644);
-    fs.writeFileSync(path.join(old, "wisp.db-wal"), "");
-    fs.chmodSync(path.join(old, "wisp.db-wal"), 0o644);
-    const built = await buildHub({ dataDir: old, setupCode: false });
-    expect(mode(old)).toBe(0o700);
-    expect(mode(path.join(old, "wisp.db"))).toBe(0o600);
-    expect(mode(path.join(old, "wisp.db-wal"))).toBe(0o600);
-    await built.app.close();
-    await fsp.rm(old, { recursive: true, force: true });
-  }, 30_000);
 });
 
 describe("exporting conversations", () => {
@@ -454,4 +414,44 @@ describe("exporting conversations", () => {
     // an owner can open every team, but not other people's direct chats
     expect(await exported(owner)).toEqual(expected(["open", "open-old", "secret", "secret-old", "members-only", "guests-only"], "Owner"));
   });
+});
+
+describe("the log", () => {
+  it("doesn't hold invite codes or tokens", async () => {
+    const { code } = (await api("POST", "/api/invites", { role: "member" }, owner)).data;
+    await api("GET", `/api/invites/check?code=${code}`, undefined, "");
+    await fetch(`${base}/join/${code}`);
+    await fetch(`${base}/api/connectors/oauth/callback?state=s3cret-state&code=${code}`, { redirect: "manual" });
+    await fetch(`${base}/api/connectors?token=t0ken-value`);
+    const log = logged.join("");
+    expect(log).toContain("/api/invites/check");
+    expect(log).not.toContain(code);
+    expect(log).not.toContain("s3cret-state");
+    expect(log).not.toContain("t0ken-value");
+  });
+});
+
+const mode = (p: string) => fs.statSync(p).mode & 0o777;
+
+describe.skipIf(process.platform === "win32")("the data folder", () => {
+  it("is only readable by this account on a new install", () => {
+    expect(mode(dir)).toBe(0o700);
+    for (const f of ["wisp.db", "wisp.db-wal", "wisp.db-shm"]) if (fs.existsSync(path.join(dir, f))) expect(mode(path.join(dir, f))).toBe(0o600);
+    expect(mode(path.join(dir, "wisp.db"))).toBe(0o600);
+  });
+
+  it("gets tightened on an install from before", async () => {
+    const old = await fsp.mkdtemp(path.join(os.tmpdir(), "wisp-old-perms-"));
+    fs.chmodSync(old, 0o755);
+    openDb(path.join(old, "wisp.db")).close();
+    fs.chmodSync(path.join(old, "wisp.db"), 0o644);
+    fs.writeFileSync(path.join(old, "wisp.db-wal"), "");
+    fs.chmodSync(path.join(old, "wisp.db-wal"), 0o644);
+    const built = await buildHub({ dataDir: old, setupCode: false });
+    expect(mode(old)).toBe(0o700);
+    expect(mode(path.join(old, "wisp.db"))).toBe(0o600);
+    expect(mode(path.join(old, "wisp.db-wal"))).toBe(0o600);
+    await built.app.close();
+    await fsp.rm(old, { recursive: true, force: true });
+  }, 30_000);
 });

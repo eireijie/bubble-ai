@@ -32,7 +32,6 @@ Everything the user asked for, gathered from their notes and the commit history 
 ## Desktop app (Electron, apps/desktop)
 - ⬜ Create a server on this computer, or join one; this computer becomes a device; the Welcome page hands the claim to the app
 - ⬜ Menu bar status lines are honest (hub, this computer, service)
-- ⬜ "Let Me Use This Screen from Bubble AI" asks for a screen code; "Change Screen Code…"
 - ⬜ Desk buddy: the ghost floats on the desktop with bubbles when agents finish or need you; follows theme and motion settings; respects muted channels
 - ⬜ Cloud server setup in your own Hetzner account; a failed one can be resumed after restart
 - ⬜ Updater: finds `desktop-v*` releases, verifies the digest, swaps the app (needs a published release to test end to end)

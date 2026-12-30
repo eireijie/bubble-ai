@@ -11,7 +11,7 @@ const initial = useStore.getInitialState();
 const saved = { me: initial.me, channels: initial.channels, sections: initial.sections, agents: initial.agents, approvals: initial.approvals };
 afterEach(() => Object.assign(initial, saved));
 
-const me = { kind: "user", role: "owner", user: { id: "u1", name: "Yug Patel", email: "yug@example.com", createdAt: "now" }, workspace: { id: "w", name: "Meadows" }, prefs: { sendWith: "enter", clock: "auto", toolCalls: "collapsed", experience: "advanced", sidebar: { pins: [], sections: [] } } } as unknown as Me;
+const me = { kind: "user", role: "owner", user: { id: "u1", name: "Mia Lopez", email: "mia@example.com", createdAt: "now" }, workspace: { id: "w", name: "Meadows" }, prefs: { sendWith: "enter", clock: "auto", toolCalls: "collapsed", experience: "advanced", sidebar: { pins: [], sections: [] } } } as unknown as Me;
 const agent = (id: string, name: string) => ({ id, handle: name.toLowerCase(), name, harness: "codex", model: null, nodeId: "n1", computerId: null, settings: {}, status: "online", createdAt: "2026-01-01T00:00:00Z", workspaceId: "w" }) as never;
 const channel = (over: Partial<ChannelInfo>): ChannelInfo =>
   ({ id: "c", workspaceId: "w", name: "x", kind: "channel", topic: "", sectionId: null, private: false, archivedAt: null, settings: { defaultAgentId: null, replyInThread: true, instructions: "", team: null }, createdAt: "2026-01-01T00:00:00Z", joined: true, memberCount: 1, unread: 0, lastReadAt: null, notify: "default", starred: false, pinnedIds: [], last: null, ...over }) as ChannelInfo;
@@ -61,9 +61,11 @@ describe("chats list", () => {
     });
     const html = render("page");
     const at = (s: string) => html.indexOf(s);
-    // your initials (opening the account page) sit top left, the one + (New agent, team or chat) top right,
+    // your initials (your settings) sit top left; Explore and the one + (New agent, team or chat) top right,
     // and the search field waits just above the list, scrolled out of sight until you pull
     expect(at('href="#/you"')).toBeLessThan(at('aria-label="New agent, team or chat"'));
+    expect(at('href="#/you"')).toBeLessThan(at('href="#/explore"'));
+    expect(at('href="#/explore"')).toBeLessThan(at('aria-label="New agent, team or chat"'));
     expect(at('aria-label="New agent, team or chat"')).toBeLessThan(at('aria-label="Search chats"'));
     expect(at('aria-label="Search chats"')).toBeLessThan(at("release-crew"));
     expect(html).not.toContain(">Search<");
@@ -95,6 +97,8 @@ describe("chats list", () => {
     const html = render("page");
     expect(html).not.toContain('href="#/dashboard"');
     expect(html).toContain('aria-label="Ghosty, needs you"');
+    // and the compass says how many wait, where Needs you is
+    expect(html).toMatch(/aria-label="Explore, \d+ needs? you"/);
     // the dot is a tiny glass bubble in the agent's own colour (2026-11-30)
     expect(html).toContain("bub-gdot");
   });

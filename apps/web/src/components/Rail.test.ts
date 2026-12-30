@@ -1,18 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../theme.ts", () => ({ motionReduced: () => false, useMotionReduced: () => false }));
-const { shortcutTarget, youStatus, homeChat, rememberChat } = await import("./Rail.tsx");
+const { shortcutTarget, homeChat, rememberChat } = await import("./Rail.tsx");
 
-describe("the sidebar's foot and keys (2026-11-28 \"Profile holds everything\")", () => {
-  it("says what's on and what waits under your name, leaving out what's zero", () => {
-    expect(youStatus(2, 1)).toBe("2 computers on · 1 needs you");
-    expect(youStatus(1, 3)).toBe("1 computer on · 3 need you");
-    expect(youStatus(0, 2)).toBe("2 need you");
-    expect(youStatus(4, 0)).toBe("4 computers on");
-    expect(youStatus(0, 0)).toBe("");
-    expect(youStatus(0, 120)).toBe("99+ need you");
-  });
-
+describe("the sidebar's keys", () => {
   it("maps ⌘1 to ⌘5 to Computers, Memory, Marketplace, Tasks and Code, and to nothing that isn't there", () => {
     const flags = { guest: false, tasks: true, code: true };
     expect([1, 2, 3, 4, 5].map((n) => shortcutTarget(n, flags))).toEqual(["#/computers", "#/vault", "#/marketplace", "#/tasks", "#/code"]);

@@ -110,6 +110,7 @@ struct InboxView: View {
       ForEach(pending) { a in
         if let apple = a.apple { AppleNeedCard(approval: a, request: apple, openChat: { openApprovalChat(a) }) }
         else if a.login != nil { LoginNeedCard(approval: a) }
+        else if let full = a.fullAccess { FullAccessCard(approval: a, request: full, wide: true) }
         else { ApprovalNeedCard(approval: a, openChat: { openApprovalChat(a) }) }
       }
       ForEach(shownFailures) { f in
@@ -261,8 +262,10 @@ struct ApprovalNeedCard: View {
         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 10)
         .background(Palette.sheet, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
       if !approval.details.isEmpty {
-        Button(more ? "Hide details" : "Show details") { more.toggle() }.font(.system(size: 13)).foregroundStyle(Palette.muted).buttonStyle(.plain)
-        if more { MarkdownText(approval.details).font(.callout).padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Palette.sheet, in: RoundedRectangle(cornerRadius: 12, style: .continuous)) }
+        // a problem report is there in full: with it comes what to look over first
+        let report = approval.report != nil
+        if !report { Button(more ? "Hide details" : "Show details") { more.toggle() }.font(.system(size: 13)).foregroundStyle(Palette.muted).buttonStyle(.plain) }
+        if more || report { MarkdownText(approval.details).font(.callout).padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Palette.sheet, in: RoundedRectangle(cornerRadius: 12, style: .continuous)) }
       }
       CardField(placeholder: "Add a note (optional)", text: $note).disabled(busy)
       HStack(spacing: 10) {
@@ -331,7 +334,7 @@ struct LoginNeedCard: View {
   }
 }
 
-/** An agent asked you to take over on its computer. */
+/** An agent asked for a hand on its computer. */
 struct HelpNeedCard: View {
   @Environment(Store.self) private var store
   var computer: Computer

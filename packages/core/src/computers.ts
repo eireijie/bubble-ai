@@ -5,11 +5,13 @@ import { AppleMacStatus } from "./apple.ts";
  * Agents work on computers, like people do. A computer is one of:
  *   device  the screen of a device running `bubble-ai node` (a laptop, a desktop, a server with a display)
  *   vm      a virtual computer that a device runs for its agents (a Linux desktop in Docker)
+ *   window  a browser window of an agent's own on a device: no desktop, shell or files of the device,
+ *           never shown on its screen, public websites only. Light, and needs nothing but Chrome or Edge
  *   orgo    a cloud computer from orgo.ai
  * Several agents can share one computer (its files, browser and sign-ins), and people can watch
  * it live and take control.
  */
-export type ComputerKind = "device" | "vm" | "orgo";
+export type ComputerKind = "device" | "vm" | "window" | "orgo";
 
 export interface VmConfig {
   /** container image; default is the one Bubble AI builds from docker/computer */
@@ -47,6 +49,10 @@ export interface ComputerController {
   kind: "user";
   id: string;
   since: string;
+  /** on the shared computer, the agent whose own screen they took; absent: the whole computer, every screen on it */
+  screen?: string;
+  /** taken only to sign an agent's app in, on the shared screen: agents with screens of their own go on */
+  signin?: boolean;
 }
 
 export interface Computer {
@@ -79,7 +85,7 @@ export const DeviceCapabilities = z.object({
     off: z.boolean().optional(),
     /** Remote Desktop is set up at the device: live view goes through its own VNC server */
     remote: z.boolean().optional(),
-    /** opening the screen from Bubble AI needs the code picked at the device (a 6-digit PIN or a password) */
+    /** AI apps' setup screens there open with the code picked at the device (a 6-digit PIN or a password); an older device's own screen does too */
     code: z.enum(["pin", "password"]).optional(),
   }),
   /** can this device run VMs for its agents? `engine`: what runs them; `image`: whether the VM image is here yet */
@@ -89,28 +95,49 @@ export const DeviceCapabilities = z.object({
     engine: z.string().max(60).optional(),
     image: z.enum(["ready", "preparing", "missing", "failed"]).optional(),
   }),
+  /** can this device give agents a browser window of their own? `browser`: the one it would use. Unset: an older device, which can't */
+  window: z.object({ ok: z.boolean(), detail: z.string().max(500), browser: z.string().max(60).optional() }).optional(),
   /** RustDesk is set up for this device (`bubble-ai node rustdesk`): its ID, for its owner to connect with. Its password stays in RustDesk */
   rustdesk: z.object({ id: z.string().max(40) }).optional(),
   /** other remote desktop apps found here (installed, or a VNC or Remote Desktop server answering), to suggest on the device's page */
   remoteApps: z.array(z.string().max(40)).max(10).optional(),
   /** someone ran `bubble-ai node pause` on the device: no agent runs and no computer use until they resume */
   paused: z.boolean().optional(),
-  /** someone at the device allowed full access (`--allow-full-access`): agents may run commands on it */
+  /** someone at the device allowed full access: the agents set to it may run any command there */
   fullAccess: z.boolean().optional(),
-  /** someone at the device allowed commands started from Bubble AI there: terminals, their own command apps, checks */
+  /** someone at the device allowed commands started from Bubble AI there: AI apps' own setup screens, their own command apps, checks */
   ownCommands: z.boolean().optional(),
+  /**
+   * The agents someone at this device gave full access here, one by one: for the job they asked it for,
+   * or until it's turned off. Kept in the device's own settings, so only the device can add one. Unset:
+   * an older device, which only has the switch for every agent above.
+   */
+  fullAccessAgents: z.array(z.object({ agentId: z.string().max(100), until: z.enum(["job", "off"]), at: z.string().max(40) })).max(500).optional(),
+  /**
+   * This device can hold an AI app to its own folder when the app doesn't do that itself (write-lock.ts).
+   * Without it, such an app only runs here with full access. Unset: an older device, or a cloud server's container, which don't check.
+   */
+  writeLock: z.boolean().optional(),
   /**
    * Agents its owner allowed may use the files in its home folder (find, read, copy, change, delete),
    * with or without its screen on. On unless someone at the device turned it off (`bubble-ai node
    * files off`). Unset: an older device, where files open only with the screen.
    */
   files: z.boolean().optional(),
+  /** what its owner types there before a command of Bubble AI's, where that isn't just `bubble-ai`: a cloud server's device, in its container */
+  cli: z.string().max(200).optional(),
   /** which commands connectors need are on the device's PATH (npx, uvx, docker…), so a connector that can't start is caught before it's enabled */
   commands: z.record(z.string().max(100), z.boolean()).optional(),
   /** a Mac: what the Apple mod's bridge can reach (Messages, Contacts, Calendar, Reminders) */
   apple: AppleMacStatus.optional(),
   /** takes a run's `system` and `context` apart from its prompt (RunRequest); older devices get them joined into the prompt */
   runParts: z.boolean().optional(),
+  /** can bring an agent's app up ahead of a message (RunRequest.ready) */
+  getReady: z.boolean().optional(),
+  /** harnesses whose kept-open app can start on words that aren't certain yet, and undo it (RunRequest.early) */
+  startsEarly: z.array(z.string()).optional(),
+  /** Codex is here and can carry a live voice call (voice_start) */
+  liveVoice: z.boolean().optional(),
 });
 export type DeviceCapabilities = z.infer<typeof DeviceCapabilities>;
 
@@ -186,8 +213,15 @@ export const ComputerAction = z.discriminatedUnion("action", [
    * a login from the password manager, never an agent. → LoginFillResult
    */
   z.object({ action: z.literal("fill_login"), site: z.string().min(1).max(253), username: z.string().max(1000), password: z.string().max(1000), otp: z.string().max(20).optional() }),
-  /** the web page element at a point on the screen (VMs' browser), for recordings → { element: PageElement | null } */
-  z.object({ action: z.literal("inspect"), x: coord, y: coord, space: Space.optional() }),
+  /** the web page element at a point on the screen (a VM's browser, an agent's own window), for recordings and Point and Chat; `up` goes to what holds it → { element: PageElement | null } */
+  /**
+   * `any`: in its other apps too, and which window it's in. `rect`: everything in that place instead (x and y are
+   * its middle), with the private boxes there so a picture of it can leave them out. `window`: only that
+   * window, wherever it is now → Inspected
+   */
+  z.object({ action: z.literal("inspect"), x: coord, y: coord, space: Space.optional(), up: z.number().int().min(0).max(20).optional(), any: z.boolean().optional(), rect: z.object({ x: coord, y: coord, width: coord, height: coord }).optional(), window: z.number().int().min(0).optional() }),
+  /** which box typing goes to, for recording what a person does → { focused: FocusedBox | null } */
+  z.object({ action: z.literal("focused") }),
   // --- keeping a computer in step with yours: its clipboard and files ---
   /** the text on its clipboard → { text } */
   z.object({ action: z.literal("clipboard_get") }),
@@ -222,16 +256,13 @@ export const ComputerAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("fs_delete"), paths: z.array(z.string().min(1).max(4000)).min(1).max(DEVICE_DELETE_MAX) }),
 ]);
 
-/**
- * How someone at a device turns its screen on for Bubble AI: the app's own switch first (most
- * people never have the `bubble-ai` command), the command only for a device run without the app.
- */
-export const SCREEN_OFF_HOW = "Turn it on at that computer: click the Bubble AI icon in the menu bar (the system tray on Windows) and choose Let Me Use This Screen from Bubble AI. Without the app: bubble-ai node screen on";
+/** Why a person's own screen can't be used from here, and what to do instead. There is no switch for it. */
+export const SCREEN_OFF_HOW = "Agents can't use a person's own screen from somewhere else. Use a computer of your own, or, for apps on their Mac, ask them to start it with you there.";
 /** The same for pausing: the app's switch first. */
 export const PAUSED_HOW = "Resume it at that computer: click the Bubble AI icon in the menu bar (the system tray on Windows) and untick Pause Agents on This Computer. Without the app: bubble-ai node resume";
 /**
- * Commands someone starts from Bubble AI rather than an agent: a terminal, their own command app, a
- * project's checks. Said when they're off on a device; the web app looks for these words to offer the yes.
+ * Commands someone starts from Bubble AI rather than an agent: an AI app's own setup screen, their own
+ * command app, a project's checks. Said when they're off on a device; the web app looks for these words to offer the yes.
  */
 export const OWN_COMMANDS_OFF = "Commands from Bubble AI are off";
 /** How its owner turns them on: only at the device, since a stolen sign-in could ask for them too. */
@@ -247,7 +278,38 @@ export const DEVICE_FILE_ACTIONS: readonly string[] = [...DEVICE_READ_ACTIONS, .
 export function isFileAction(action: { action: string }): boolean {
   return DEVICE_FILE_ACTIONS.includes(action.action);
 }
+
+/** Personal OS control is never granted by enrollment or a Bubble login. */
+export const HOST_CONTROL_REMOVED = "Bubble AI no longer controls personal-device screens, input or shells. Use a dedicated agent desktop, or your own independently authenticated remote-desktop integration.";
 export type ComputerAction = z.infer<typeof ComputerAction>;
+
+interface Place { x: number; y: number; width: number; height: number }
+/** A window on an agent's computer. */
+export interface InspectedWindow {
+  /** the same for as long as it's open */
+  id: number;
+  title: string;
+  app: string;
+  rect: Place;
+  /** a browser's: the page in front */
+  url?: string;
+}
+/** What inspect answers. Older devices only say `element`, so everything else may be missing. Places are in the question's `space`. */
+export interface Inspected {
+  element: import("./types.ts").PageElement | null;
+  /** the window the point or place is in; null: none (the desktop). With `window` asked: that one now, null when it's gone */
+  window?: InspectedWindow | null;
+  /** `rect`: the things in it, front ones only, top to bottom */
+  things?: { role: string; name: string; value?: string; rect: Place }[];
+  /** `rect`: the words in it */
+  text?: string;
+  /** `rect`: the password, code and card boxes it knows of there, whichever window they're in. Missing: this computer can't look */
+  secrets?: Place[];
+  /** `rect`: a window there can't be looked into (its app says nothing of itself), so what's private in it isn't in `secrets`; asking again won't help */
+  blind?: boolean;
+  /** `rect`: something there didn't answer in time or in full, so a private box may be missing from `secrets`; asking again may find it */
+  unsure?: boolean;
+}
 
 /** What filling a login did: which boxes it filled and whether it pressed sign in. */
 export interface LoginFillResult {
@@ -261,6 +323,19 @@ export interface LoginFillResult {
   cleared?: boolean;
 }
 
+/** The box typing goes to on a computer (`focused`), as a recorder needs it: never what's in it. */
+export interface FocusedBox {
+  /** a password, a code, a card: never keep what's typed there */
+  secret: boolean;
+  /** textbox, combobox, button, link, document… */
+  role: string;
+  /** its label, when it has one */
+  name?: string;
+  /** the page's address, without its query or fragment */
+  url: string;
+  title?: string;
+}
+
 export interface Screenshot {
   /** base64 JPEG */
   image: string;
@@ -268,6 +343,32 @@ export interface Screenshot {
   /** size of the image */
   width: number;
   height: number;
+  /** an agent's own window: the page in front. Its title, and what it said, are the website's words */
+  page?: WindowPage;
+}
+
+/** The page in front in an agent's own window. */
+export const WindowPage = z.object({
+  url: z.string().max(4000),
+  title: z.string().max(500),
+  tabs: z.number().int(),
+  /** what a pop-up on the page said since the last look; pop-ups are answered for it and don't show in pictures */
+  notice: z.string().max(500).optional(),
+});
+export type WindowPage = z.infer<typeof WindowPage>;
+
+/**
+ * A page's address as people see it beside a picture of it: the site and the path. Never what comes
+ * after "?" or "#", nor a name and password in front, since those can hold sign-in codes and keys.
+ */
+export function pageAddress(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    return `${u.host}${u.pathname === "/" ? "" : u.pathname}`.slice(0, 300);
+  } catch {
+    return null;
+  }
 }
 
 /** Actions that move things between a person's device and a computer, not input on its screen. */
@@ -389,6 +490,7 @@ export interface RunOutput {
  * the app with it, never a password. `field`: what identifies the device in that app.
  */
 export const REMOTE_APPS = {
+  rustdesk: { label: "RustDesk", field: "id" },
   teamviewer: { label: "TeamViewer", field: "id" },
   anydesk: { label: "AnyDesk", field: "id" },
   chrome: { label: "Chrome Remote Desktop", field: "link" },
@@ -416,16 +518,25 @@ export const OwnRemoteDesktop = z
   });
 export type OwnRemoteDesktop = z.infer<typeof OwnRemoteDesktop>;
 
+/** One saved per app, so each app's row on a device's page has its own. */
+export const OwnRemoteDesktops = z
+  .array(OwnRemoteDesktop)
+  .max(REMOTE_APP_IDS.length)
+  .refine((list) => new Set(list.map((r) => r.app)).size === list.length, "Each app can be saved once.");
+
 /** A link that opens the app on this device, or null when the app has none (copy the ID instead). */
 export function remoteDesktopLink(r: OwnRemoteDesktop): string | null {
   const v = r.value;
   switch (r.app) {
+    case "rustdesk":
+      return `rustdesk://${v}`;
     case "anydesk":
       return `anydesk:${v}`;
     case "teamviewer":
       return /^\d+$/.test(v) ? `teamviewer10://control?device=${v}` : null;
     case "rdp":
-      return `rdp://full%20address=s:${v}`;
+      // Microsoft writes "s:host" with plain colons, which no browser takes for an address (the page went blank)
+      return `rdp://full%20address=s%3A${v.replace(":", "%3A")}`;
     case "screen-sharing":
     case "vnc":
       return `vnc://${v}`;

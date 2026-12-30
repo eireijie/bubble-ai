@@ -583,4 +583,20 @@ final class ChatWallDefaultTests: XCTestCase {
     XCTAssertEqual(ChatWall.pairs.first?.light, ChatWall.mist)
     XCTAssertEqual(ChatWall.pairs.first?.dark, ChatWall.slate)
   }
+
+  /// The times and names straight on a background: white where white can be read, the usual grey where it can't.
+  func testSmallLinesAreWhiteOnlyWhereTheyRead() {
+    for dark in [true, false] {
+      XCTAssertTrue(ChatWall.whiteLabels(.photo("/api/files/f"), dark: dark))
+      XCTAssertFalse(ChatWall.whiteLabels(.none, dark: dark), "the plain page has no picture to stand out from")
+    }
+    for p in ChatWall.pairs {
+      XCTAssertTrue(ChatWall.whiteLabels(.color(p.light), dark: true))
+      XCTAssertFalse(ChatWall.whiteLabels(.color(p.light), dark: false), "white would vanish on \(p.light)")
+      XCTAssertFalse(ChatWall.whiteLabels(.color(p.dark), dark: false), "\(p.dark) shows as \(p.light) in light mode")
+    }
+    XCTAssertTrue(ChatWall.whiteLabels(.color("#1c1c1c"), dark: false))
+    XCTAssertTrue(ChatWall.whiteLabels(.color("#7aa0f8"), dark: false))
+    XCTAssertFalse(ChatWall.whiteLabels(.color("#ffffff"), dark: false))
+  }
 }

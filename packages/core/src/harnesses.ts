@@ -115,13 +115,44 @@ export function aiToolMissing(error: string): boolean {
   return /\bspawn\s+\S+\s+ENOENT\b|command not found|is not recognized as an internal or external command|not found in PATH/i.test(error);
 }
 
+/** The words inside an error an AI's service sent as code ({"error":{"message":"…"}}), or the error as it was. */
+export function errorWords(error: string): string {
+  const at = error.indexOf("{");
+  if (at < 0) return error;
+  const words = (v: unknown, deep = 0): string | null => {
+    if (typeof v === "string") return deep < 3 && /^\s*\{/.test(v) ? (words(parsed(v), deep + 1) ?? v) : v;
+    if (!v || typeof v !== "object") return null;
+    const o = v as Record<string, unknown>;
+    return words(o.error, deep + 1) ?? words(o.message, deep + 1) ?? words(o.detail, deep + 1);
+  };
+  const parsed = (s: string): unknown => {
+    try {
+      return JSON.parse(s);
+    } catch {
+      return null;
+    }
+  };
+  const found = words(parsed(error.slice(at).trim())) ?? parsed(`"${/"message"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(error)?.[1] ?? ""}"`);
+  return typeof found === "string" && found.trim() ? found.trim() : error;
+}
+
+/** The run failed because this sign-in can't use the model it asked for: which one ("" when it isn't named), else null. */
+export function modelRefused(error: string): string | null {
+  const words = errorWords(error);
+  const says = /\bmodel\b[^\n]{0,90}?\b(?:(?:is|are) not (?:supported|available|found)|isn't (?:supported|available)|not found|does(?: not|n't) exist|(?:do|does)(?: not|n't) have access)|\b(?:do|does)(?: not|n't) have access to (?:the )?model\b/i;
+  if (!says.test(words) && !/"code"\s*:\s*"model_not_found"/.test(error)) return null;
+  return /['"`]([\w.:/@-]{2,80})['"`]/.exec(words)?.[1] ?? /\bmodel:?\s+([\w.:/@-]*\d[\w.:/@-]*)/i.exec(words)?.[1] ?? "";
+}
+
 /**
  * A run error fit to show a person: one line, no backticks, no file paths or system error codes.
  * The original stays on the run for the logs. With the agent's harness and device, a missing AI
  * tool is said as exactly that ("Codex isn't installed on Mac mini.").
  */
 export function plainFailure(error: string, harness?: string, device?: string): string {
-  const line = error.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+  const refused = modelRefused(error);
+  if (refused !== null) return `${harness ? harnessLabel(harness) : "Its AI"} can't use ${refused || "that model"} with this account. Choose another model.`;
+  const line = errorWords(error).split("\n").map((l) => l.trim()).find(Boolean) ?? "";
   if (aiToolMissing(error)) return `${harness ? harnessLabel(harness) : "Its AI tool"} isn't installed on ${device ?? "its device"}.`;
   if (/\bE(NOENT|ACCES|PERM|CONNREFUSED|CONNRESET|PIPE|TIMEDOUT)\b|^\s*at\s|Traceback|TypeError|ReferenceError/.test(line)) return "Something went wrong on its device. Try again.";
   const plain = line.replace(/`/g, "").replace(/(^|[\s("'=:])(~|\.{0,2})?\/(?:[\w.@+-]+\/)+[\w.@+-]*/g, "$1a file").replace(/\s+/g, " ").trim();

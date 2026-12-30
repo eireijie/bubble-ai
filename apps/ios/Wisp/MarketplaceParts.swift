@@ -238,7 +238,7 @@ struct SkillShareSheet: View {
     CardGroup {
       ForEach(store.agents) { agent in
         MarketToggleRow(title: agent.name, subtitle: "@\(agent.handle)", isOn: Binding(get: { picked.contains(agent.id) }, set: { if $0 { picked.insert(agent.id) } else { picked.remove(agent.id) } })) {
-          AgentAvatar(agent: agent, size: 30, showStatus: false)
+          AgentFace(agent: agent, size: 30)
         }
       }
     }

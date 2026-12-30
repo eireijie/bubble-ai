@@ -1,4 +1,4 @@
-import { accessChecker, atLeast, builtinRules, covers, pathKey, specificity, subjectKey, teamChain, type AccessRule, type Actor, type Agent, type Decision, type MemoryLevel, type Subject, type Team, type Viewer } from "@bubble-ai/core";
+import { accessChecker, atLeast, builtinRules, covers, pathKey, specificity, subjectKey, teamChain, VISITOR, type AccessRule, type Actor, type Agent, type Decision, type MemoryLevel, type Subject, type Team, type Viewer } from "@bubble-ai/core";
 import { VaultError, type NameBefore } from "@bubble-ai/vault";
 import type { Store } from "./store.ts";
 
@@ -35,21 +35,18 @@ export class MemoryAccess {
     return accessChecker(viewer, this.rules(workspaceId));
   }
 
-  /**
-   * Whether somebody may do that much at a path, by the rules there are whenever it's asked. What waits on the disk or
-   * on Git asks again afterwards: a note may have been moved, or closed, meanwhile. Without a wait they're looked up once.
-   */
-  may(workspaceId: string, viewer: Viewer, need: MemoryLevel): (path: string) => boolean {
+  /** The same for something that has to wait in between: it goes by the rules there are each time it's asked, not by those it started with. */
+  asNow(workspaceId: string, viewer: Viewer): (path: string) => Decision {
     let check: ((path: string) => Decision) | undefined;
-    return (path) => {
+    return (p) => {
       if (!check) queueMicrotask(() => (check = undefined));
-      check ??= this.checker(workspaceId, viewer);
-      return atLeast(check(path).level, need);
+      return (check ??= this.checker(workspaceId, viewer))(p);
     };
   }
 
   /** An agent as access rules see it: its teams and its role on each. */
   agentViewer(agent: Pick<Agent, "id" | "workspaceId" | "settings">, teams: Team[] = this.store.teams(agent.workspaceId)): Viewer {
+    const maker = agent.settings.parentAgentId ? this.store.agent(agent.settings.parentAgentId) : undefined;
     const mine = teams.filter((t) => t.members.some((m) => m.agentId === agent.id));
     return {
       actor: { kind: "agent", id: agent.id },
@@ -59,6 +56,7 @@ export class MemoryAccess {
         return role ? [{ team: t.name, role }] : [];
       }),
       soulLocked: !!agent.settings.soulLocked,
+      ...(maker ? { maker: this.agentViewer(maker, teams) } : {}),
     };
   }
 
@@ -124,8 +122,13 @@ export class MemoryAccess {
     // the folder lets anybody in whom the note is closed to.
     const closings = own.filter((r) => r.level === "none");
     const closedSince = closings.filter((c) => !left.some((l) => l.level === "none" && sameSubject(l.subject, c.subject)));
+    // an agent gets no further than the ones that made it, so what's closed to one of those can be closed to it as well
+    const byMaker = (c: AccessRule, v: Viewer) => {
+      for (let m = v.maker; m; m = m.maker) if (specificity(m, c.subject)) return true;
+      return false;
+    };
     // how much one of those is about somebody: what's closed to members isn't there for guests or agents either
-    const shuts = (c: AccessRule, v: Viewer) => specificity(v, c.subject) || Number(c.subject.kind === "members");
+    const shuts = (c: AccessRule, v: Viewer) => specificity(v, c.subject) || (byMaker(c, v) ? 0.5 : Number(c.subject.kind === "members"));
     // whether a rule would let in somebody one of them closes the note to (unless that one is more about them, and wins)
     const undoes = (r: AccessRule, by: AccessRule[]) => about(r.subject).some((v) => has(v, from, before) === "none" && by.some((c) => shuts(c, v) > 0 && shuts(c, v) <= specificity(v, r.subject)));
     const over = left.filter((r) => {
@@ -178,6 +181,16 @@ export class MemoryAccess {
         there = now();
       }
     }
+    // nor to an agent that couldn't open it because one that made it can't
+    for (const v of stayed ? [] : all) {
+      const c = !(host && sameSubject(v.actor, host)) && has(v, from, before) === "none" && (had.last === "itself" ? closedSince : closings).find((r) => !specificity(v, r.subject) && byMaker(r, v));
+      if (!c) continue;
+      const way = accessChecker(v, now())(to);
+      if (way.level === "none" || pathKey(way.rule!.path) === b) continue;
+      const createdBy = by(c);
+      if (!createdBy) throw new VaultError(CLOSED_NOTE, 403);
+      put({ ...c, subject: v.actor, createdBy });
+    }
     if (!renamed) {
       // What lets them do less with the note than they could without it does so there too. Whoever it's open to otherwise
       // still gets in, as far as this folder lets them: that takes nobody's word, unless the name itself is closed to them.
@@ -229,13 +242,13 @@ export class MemoryAccess {
 
   /**
    * Whether everyone who may open the note at `path` may open the one at `other` too, so that naming it there tells
-   * nobody anything. Counts everyone a rule is about, so also the people and agents still to come. It goes by the rules
-   * there are when it's first asked.
+   * nobody anything. Counts everyone a rule is about and agents let in from another workspace, so also those still to
+   * come. It goes by the rules there are when it's first asked.
    */
   sameReaders(workspaceId: string): (path: string, other: string) => boolean {
     const look = () => {
       const rules = this.rules(workspaceId);
-      return this.everyone(workspaceId, rules).map((v) => accessChecker(v, rules));
+      return [...this.everyone(workspaceId, rules), VISITOR].map((v) => accessChecker(v, rules));
     };
     let checks: ReturnType<typeof look> | undefined;
     const known = new Map<string, boolean[]>();

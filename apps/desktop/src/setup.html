@@ -6,6 +6,10 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:" />
 <title>Bubble AI</title>
 <link rel="stylesheet" href="mark.css" />
+<script>
+  // before the first paint, as the app does (desktop.ts applyTitleBar): a Mac puts its window buttons over the page
+  if (window.wispDesktop?.titleBar) document.documentElement.dataset.titlebar = window.wispDesktop.titleBar;
+</script>
 <style>
   /* Bubble AI's look: a dark ground with a panel, tight corners, plain left-aligned titles. Light follows the system. */
   :root {
@@ -17,7 +21,7 @@
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --ground: #121212; --panel: #191919; --card: #212121; --control: #2b2b2b; --control-line: rgb(255 255 255 / 0.1);
+      --ground: #121212; --panel: #121212; --card: #212121; --control: #2b2b2b; --control-line: rgb(255 255 255 / 0.1);
       --ink: #f2f2f2; --muted: #a1a1a1; --faint: #8e8e8e; --line: rgb(255 255 255 / 0.07);
       --accent: #f2f2f2; --accent-ink: #121212; --chip: #2b2b2b; --blue: #0a84ff; --link: #9ec5ff;
       --bad: #ff6b6b; --ok: #5bd68a; --tile: #2f2f2f; --off: #3c3c3c;
@@ -241,8 +245,10 @@
   .top { position: fixed; left: 0; right: 0; top: 0; height: 0; margin: 0; z-index: 10; }
   .track { position: fixed; left: 0; right: 0; top: 0; height: 2px; border-radius: 0; background: none; }
   #fill { height: 2px; border-radius: 0; background: var(--wisp); transition: width 700ms cubic-bezier(.65, 0, .25, 1); }
-  #back { position: fixed; left: 16px; top: 16px; width: 34px; height: 34px; border-radius: 8px; border: 0; background: none; box-shadow: none; color: var(--muted); }
-  #back:hover:not(:disabled) { transform: none; background: var(--card); color: var(--ink); }
+  #back { position: fixed; left: 16px; top: 16px; width: 34px; height: 34px; border-radius: 8px; border: 0; background: none; box-shadow: none; color: var(--ink); }
+  #back:hover:not(:disabled) { transform: none; background: var(--card); }
+  /* a Mac's window buttons are at x 11-71, y 32-44 (main.cjs TITLE_BAR): Back goes in their row, to their right */
+  :root[data-titlebar="inset"] #back { left: 84px; top: 21px; }
   header { margin-bottom: 26px; gap: 0; }
   h1, section > h2 { font-size: 28px; line-height: 34px; font-weight: 700; letter-spacing: -0.02em; text-align: center; margin: 0 0 6px; }
   header p, section > p { font-size: 15px; line-height: 20px; text-align: center; margin: 0 0 22px; }
@@ -369,7 +375,7 @@
       <div class="row"><button class="link" id="scan">Search again</button></div>
       <form id="join-form" style="margin-top:14px">
         <label class="field" for="url"><span>Somewhere else? Paste an invite link.</span></label>
-        <input id="url" placeholder="https://your-wisp.example/join/…" autocomplete="off" spellcheck="false" required />
+        <input id="url" placeholder="https://your-bubble.example/join/…" autocomplete="off" spellcheck="false" required />
         <div class="row" style="margin-top:14px"><button class="primary" type="submit" id="join-go">Join</button></div>
       </form>
       <p class="error" id="join-error" role="alert" hidden></p>
@@ -461,6 +467,7 @@
       <button class="primary" id="retry">Try again</button>
     </div>
     <div class="row"><button class="link" id="switch">Start or join another Bubble AI</button></div>
+    <div class="row"><button class="link" id="this-computer">This computer's settings</button></div>
   </section>
 </main>
 </div>
@@ -591,6 +598,7 @@
     stopJoin();
     $("title").textContent = "Join my Bubble AI";
     $("subtitle").textContent = "";
+    $("join-go").textContent = "Join";
     $("join-go").disabled = $("url").disabled = false;
     err("join-error", "");
     show("join");
@@ -709,6 +717,7 @@
   });
   $("retry").onclick = () => { show("starting"); setup.retry(); };
   $("switch").onclick = goWelcome;
+  $("this-computer").onclick = () => window.wispSetup.thisComputer?.();
   async function startWisp() {
     err("create-error", "");
     $("log").hidden = true;

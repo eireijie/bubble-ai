@@ -1,3 +1,6 @@
+import { registerModApi } from "./api-mods.ts";
+import { registerAgentShareApi } from "./api-agent-share.ts";
+import { channel, BUBBLE_VOICES, LIVE_VOICES, runsInVm, DEVICE_KINDS, HOST_CONTROL_REMOVED, effectiveDeviceKind, roleChangeDenial, type BubbleVoice, type DeviceKind, ClientSays } from "@bubble-ai/core";
 import crypto from "node:crypto";
 import { currentMode, settleHarnessChoices } from "./harness-choices.ts";
 import fs from "node:fs";
@@ -6,7 +9,6 @@ import path from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  DEVICE_FORGOTTEN,
   GHOST_EYES,
   GHOST_MOTIONS,
   GHOST_SHAPES,
@@ -30,6 +32,7 @@ import {
   teamChain,
   teamProblem,
   teamsBelow,
+  DEVICE_FORGOTTEN,
   teamShrinkProblem,
   teamSizeProblem,
   chartFromSteps,
@@ -51,6 +54,7 @@ import {
   type ChannelTeam,
   type Decision,
   OwnRemoteDesktop,
+  OwnRemoteDesktops,
   type DeviceCapabilities,
   type MemoryLevel,
   type Subject,
@@ -62,19 +66,22 @@ import {
   type AgentSettings,
   isStartKind,
   WATCH_SERVICES,
+  freshBubbleLook,
+  ScreenPicks,
+  pickFiles,
 } from "@bubble-ai/core";
 import { HOOK_MAX_BODY, newHookToken } from "./team-starts.ts";
 import { HOOK_PATH } from "./reach.ts";
-import { VaultError, mentions as namesIn, notePath, unlessChanged, type NoteMeta } from "@bubble-ai/vault";
+import { VaultError, mentions as namesIn, notePath, noteVersion, unlessTaken, type NoteMeta } from "@bubble-ai/vault";
 import { handedTo } from "./memory.ts";
 import { MEMORY_KINDS } from "./profile.ts";
 import { MAX_ROUNDS } from "./discussions.ts";
-import { bearer, hashPassword, issueToken, resolveToken, revokeHarnessTokens, revokeSubjectTokens, revokeToken, verifyPassword, type Principal } from "./auth.ts";
+import { bearer, hashPassword, issueSignIn, issueToken, lastWorkspace, resolveToken, revokeHarnessTokens, revokeSubjectTokens, revokeToken, verifyPassword, type Principal } from "./auth.ts";
 import type { Hub } from "./hub.ts";
-import type { FileRecord } from "./store.ts";
 import { HARNESS, registerComputerApi } from "./api-computers.ts";
 import { AGENT_TOKEN_TTL_MS } from "./db.ts";
 import { guestMessage } from "./guest-computers.ts";
+import { dropFiles, pickParts, picksOf, screenCheck } from "./picks.ts";
 import { registerUpdateApi } from "./updates.ts";
 import { deviceLabel, registerSettingsApi } from "./api-settings.ts";
 import { registerVoiceApi } from "./api-voice.ts";
@@ -86,25 +93,40 @@ import { connectionProblem, registerModelsApi } from "./api-models.ts";
 import { modelsForHarness } from "./model-connections.ts";
 import { registerBackgroundApi } from "./api-background.ts";
 import { registerWatchesApi } from "./api-watches.ts";
+import { registerSessionsApi } from "./api-sessions.ts";
+import { registerWidgetsApi } from "./api-widgets.ts";
+import type { FileRecord } from "./store.ts";
 import { registerLeadApi, workspaceLead } from "./lead.ts";
 import { registerJoinApi } from "./join.ts";
+import { registerDeviceSignInApi } from "./device-signin.ts";
 import { registerPairingApi } from "./pairing.ts";
+import { registerReportsApi } from "./reports.ts";
+import { registerPasskeyApi } from "./passkeys.ts";
+import { registerPasswordResetApi } from "./password-reset.ts";
 import { registerReachApi } from "./api-reach.ts";
 import { registerLoginsApi } from "./api-logins.ts";
 import { registerVaultItemsApi } from "./api-vault-items.ts";
 import { registerStorageApi } from "./api-storage.ts";
+import { registerDriveApi } from "./api-drive.ts";
+import { registerMacWorkApi, splitRunKey, WORK_KEY } from "./mac-work.ts";
+import { dropCopies, registerOwnWorkApi } from "./own-work.ts";
+import { registerScreenContentApi, screenFileKept, screenFilesKept, screenInFile, screenKept, showsScreenOf } from "./screen-content.ts";
 import { registerAppleApi } from "./api-apple.ts";
 import { registerDeviceAppsApi } from "./api-device-apps.ts";
 import { DRAFT_TITLE, registerTeamDraftApi } from "./team-drafts.ts";
+import { registerTaughtApi } from "./api-taught.ts";
+import { forgetAgent } from "./taught-save.ts";
+import { fileReader } from "./file-access.ts";
 import { reportTask } from "./task-report.ts";
 import { registerRemoteMcp } from "./remote-mcp.ts";
 import { agentPolicy } from "./policy.ts";
 import { FEATURE_PRESET, createOrganization, registerOrgApi } from "./api-orgs.ts";
 import { agentDefaults, newAgentComputer, savedAgentDefaults } from "./agent-defaults.ts";
-import { homeDevice, simplePlacement } from "./shared-computer.ts";
+import { HOME_KEY, homeDevice, sharedComputers, simplePlacement, thinBlockers, thinDeviceProblem } from "./shared-computer.ts";
 import { setAgentComputer } from "./agent-computer.ts";
 import { newAgentDeviceUse } from "./device-defaults.ts";
-import { spawnRight } from "./spawn.ts";
+import { NoteReads } from "./note-reads.ts";
+import { askedByMaker, lowerAccess, noteRaised, passOnMade, spawnRight } from "./spawn.ts";
 import { greetNewAgent, registerSetupApi } from "./greeting.ts";
 import { registerSetupPicksApi } from "./setup-picks.ts";
 import { registerOnboardingApi } from "./api-onboarding.ts";
@@ -121,12 +143,37 @@ export interface Caller {
   workspaceId: string;
   actor: Actor;
   viewer: Viewer;
+  /**
+   * An agent working in another workspace it was let into (`x-bubble-workspace`, checked against
+   * its grant on every request): `workspaceId` is that workspace, `home` the agent's own. Only
+   * VISITOR_ROUTES answer it. `refused`: it asked for a workspace it has no grant for.
+   */
+  visit?: { home: string; access: "read" | "edit" } | { refused: true };
   /** agents: the run their device says the call is from (x-wisp-run) */
   run?: unknown;
 }
 
 /** The files with these ids, or undefined once it has answered that the caller can't send one of them. */
 export type FilesNamed = (c: Caller, ids: string[], reply: FastifyReply) => FileRecord[] | undefined;
+
+/** The header an agent names another workspace with (one it has a grant for). */
+export const WORKSPACE_HEADER = "x-bubble-workspace";
+
+/**
+ * What a visiting agent may do in the workspace it was let into: read its channels and shared
+ * notes, and with an edit grant post in its channels and write shared notes. Everything else in
+ * that workspace (its agents, devices, computers, settings, people, tasks, teams) answers 403.
+ */
+export const VISITOR_ROUTES: Record<string, "read" | "edit"> = {
+  "GET /api/channels": "read",
+  "GET /api/channels/:id/messages": "read",
+  "GET /api/vault/notes": "read",
+  "GET /api/vault/note": "read",
+  "GET /api/vault/search": "read",
+  "POST /api/channels/:id/messages": "edit",
+  "PUT /api/vault/note": "edit",
+  "POST /api/vault/append": "edit",
+};
 
 const HANDLE = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/, "lowercase letters, digits and dashes; must start with a letter");
 /** A team's name as the person typed it ("Release crew"): one line, no ":" (chats with an agent use it), not starting with # or @. Older names are slugs, which still fit. */
@@ -177,8 +224,9 @@ const SETTINGS = z
     soulLocked: z.boolean(),
     fast: z.boolean(),
     ownPlugins: z.boolean(),
+    subAgents: z.boolean().nullable(),
     appearance: APPEARANCE,
-    voice: z.object({ device: z.string().max(300).optional(), openai: z.string().max(100).optional(), elevenlabs: z.string().max(100).optional() }).strict(),
+    voice: z.object({ device: z.string().max(300).optional(), openai: z.string().max(100).optional(), elevenlabs: z.string().max(100).optional(), live: z.enum(LIVE_VOICES).or(z.literal("")).optional(), bubble: z.enum(BUBBLE_VOICES.map((v) => v.id) as [BubbleVoice, ...BubbleVoice[]]).or(z.literal("")).optional() }).strict(),
     headless: z.boolean(),
     anyoneCanAsk: z.boolean(),
     runIn: z.enum(["computer", "device"]),
@@ -248,6 +296,8 @@ export interface RegisterOptions {
 }
 
 export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOptions) {
+  app.addHook("onRequest", async (req) => splitRunKey(req));
+  app.addHook("onRequest", (req, _reply, done) => hub.calling.run({ run: req.headers["x-wisp-run"], work: req.headers[WORK_KEY] }, done));
   const { store } = hub;
   /** The memory vault of the caller's organization. */
   const vaultOf = (c: Caller) => hub.vault(c.workspaceId);
@@ -276,7 +326,15 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!agentId) return { principal: p, workspaceId: p.workspaceId, actor: { kind: "agent", id: "" }, viewer: { actor: { kind: "agent", id: "" } } };
     const agent = store.agent(agentId);
     if (!agent) return null;
-    return { principal: p, workspaceId: p.workspaceId, actor: { kind: "agent", id: agent.id }, viewer: hub.access.agentViewer(agent), run: req.headers["x-wisp-run"] };
+    const actor = { kind: "agent" as const, id: agent.id };
+    // another workspace, named on this request: only through a grant, looked up now (not carried in the token)
+    const target = req.headers[WORKSPACE_HEADER];
+    if (typeof target === "string" && target && target !== agent.workspaceId) {
+      const access = store.agentGrantAccess(agent.id, target);
+      if (!access || !store.workspace(target)) return { principal: p, workspaceId: agent.workspaceId, actor, viewer: hub.access.agentViewer(agent), visit: { refused: true } };
+      return { principal: p, workspaceId: target, actor, viewer: { actor, visiting: access }, visit: { home: agent.workspaceId, access } };
+    }
+    return { principal: p, workspaceId: p.workspaceId, actor, viewer: hub.access.agentViewer(agent), run: req.headers["x-wisp-run"] };
   }
 
   /**
@@ -287,10 +345,37 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
    * because anyone can own a workspace of their own.
    */
   function need(req: FastifyRequest, reply: FastifyReply, opts: { owner?: boolean; user?: boolean; member?: boolean; notGuest?: boolean; hubOwner?: boolean } = {}): Caller | null {
-    const c = caller(req);
+    // a widget's own sign-in works here only to answer what its snapshot offers (widgets.ts)
+    const widget = hub.widgets.answering(req);
+    if (widget && "error" in widget) {
+      reply.code(widget.status).send({ error: widget.error });
+      return null;
+    }
+    const c = widget ? widget.caller : caller(req);
     if (!c || (c.actor.kind === "agent" && !c.actor.id)) {
       reply.code(401).send({ error: "unauthorized" });
       return null;
+    }
+    // people switch workspaces by signing in there; only an agent names another one on a request
+    if (c.actor.kind === "user" && req.headers[WORKSPACE_HEADER] && req.headers[WORKSPACE_HEADER] !== c.workspaceId) {
+      reply.code(403).send({ error: "switch workspaces to work there" });
+      return null;
+    }
+    if (c.visit && "refused" in c.visit) {
+      reply.code(403).send({ error: "This agent hasn't been let into that workspace." });
+      return null;
+    }
+    if (c.visit) {
+      const needs = VISITOR_ROUTES[`${req.method} ${req.routeOptions.url}`];
+      const name = store.workspace(c.workspaceId)?.name ?? "that workspace";
+      if (!needs) {
+        reply.code(403).send({ error: `In ${name}, an agent from another workspace can only read chats and shared notes, and post or write them when it may edit.` });
+        return null;
+      }
+      if (needs === "edit" && c.visit.access !== "edit") {
+        reply.code(403).send({ error: `This agent can read in ${name}, but not change anything there.` });
+        return null;
+      }
     }
     if ((opts.user || opts.owner || opts.member || opts.hubOwner) && c.actor.kind !== "user") {
       reply.code(403).send({ error: "users only" });
@@ -328,12 +413,19 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
 
   /** What this caller may do with each memory path. */
   const memory = (c: Caller) => hub.access.checker(c.workspaceId, c.viewer);
-  const readable = (c: Caller) => hub.access.may(c.workspaceId, c.viewer, "read");
-  const editable = (c: Caller) => hub.access.may(c.workspaceId, c.viewer, "edit");
-  /** For right before something is saved: throws when the caller may not edit the notes at these paths any more. */
-  const stillEdits = (c: Caller, ...paths: string[]) => () => {
-    const may = editable(c);
-    for (const p of paths) if (!may(p) || !may(vaultOf(c).onDisk(p))) throw new VaultError(`no edit access to ${p}`, 403);
+  /** The same for something that has to wait in between (Access.asNow). */
+  const memoryNow = (c: Caller) => hub.access.asNow(c.workspaceId, c.viewer);
+  const readable = (c: Caller) => {
+    const check = memoryNow(c);
+    return (p: string) => atLeast(check(p).level, "read");
+  };
+
+  const noteReads = new NoteReads();
+
+  /** To ask right before something is saved: whether the caller may still edit the note at `p`, which can be a closed one by now. */
+  const stillEdits = (c: Caller, p: string) => () => {
+    const check = memory(c);
+    if (![p, vaultOf(c).onDisk(p)].every((q) => atLeast(check(q).level, "edit"))) throw new VaultError(`no edit access to ${p}`, 403);
   };
 
   /** Notes with a format of their own (souls, skills, what's remembered about people): no front matter is added. */
@@ -368,6 +460,12 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       reply.code(403).send({ error: "That agent runs directly on someone's device; only they can change its notes" });
       return null;
     }
+    // a taught task's steps are what its person read and saved: no agent rewrites them (taught.ts)
+    const theirs = need !== "read" && c.actor.kind === "agent" ? (hub.taught.skillFileRefusal(c.workspaceId, there) ?? hub.taught.skillFileRefusal(c.workspaceId, p)) : null;
+    if (theirs) {
+      reply.code(409).send({ error: theirs });
+      return null;
+    }
     const check = memory(c);
     if (atLeast(check(there).level, need) && atLeast(check(p).level, need)) return p;
     const lockedSoul = c.actor.kind === "agent" && c.viewer.soulLocked && p.toLowerCase() === soulPath(c.actor.id).toLowerCase();
@@ -376,7 +474,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     return null;
   }
 
-  /** What `get` finds about a note the caller may read, which is asked again once it's found. */
+  /** What `get` finds about a note the caller may read. That's asked again once it's there: a closed note may have been given the name meanwhile. */
   async function readNote<T>(c: Caller, raw: string, reply: FastifyReply, get: (p: string) => Promise<T> | T): Promise<T | undefined> {
     const p = noteFor(c, raw, "read", reply);
     if (!p) return undefined;
@@ -418,7 +516,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   function commitAuthor(c: Caller) {
     if (c.actor.kind === "agent") {
       const a = store.agent(c.actor.id)!;
-      return { name: `@${a.handle}`, email: `${a.handle}@agents.wisp` };
+      return { name: `@${a.handle}`, email: `${a.handle}@agents.wisp`, ...(c.visit ? { visitor: true } : {}) };
     }
     const u = store.user(c.actor.id)!;
     return { name: u.name, email: u.email };
@@ -435,36 +533,14 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     return ch;
   }
 
-  /**
-   * Which files this caller may open, for one request. A file is for whoever sees a chat it's in. One in no chat (not
-   * sent yet, or its chat was deleted) is for whoever put it up and the owners, but for the pictures everybody is shown.
-   */
-  function filesFor(c: Caller): (f: FileRecord | undefined) => f is FileRecord {
-    const chats = new Map<string, boolean>();
-    const sees = (channelId: string) => {
-      let v = chats.get(channelId);
-      if (v === undefined) chats.set(channelId, (v = !!channelVisible(c, channelId)));
-      return v;
-    };
-    let pictures: Set<string> | undefined;
-    // what goes with a task is there for the agent that got it, as long as it's in that chat; what comes back is for the
-    // one that gave it, also from chats it hands work into without being there: the other agent's own with the person,
-    // and a team that reports to it
-    let below: Set<string> | undefined;
-    const handsInto = (channelId: string) => store.channel(channelId)?.kind === "dm" || (below ??= new Set(teamsBelow(c.actor.id, store.teams(c.workspaceId)).map((t) => t.channelId))).has(channelId);
-    let tasks: Set<string> | undefined;
-    const ofTasks = () => (tasks ??= new Set(store.filesOfTasks(c.actor.id).filter((t) => sees(t.channelId) || (t.back && handsInto(t.channelId))).map((t) => t.fileId)));
-    return (f): f is FileRecord => {
-      if (!f || f.workspaceId !== c.workspaceId) return false;
-      if (f.channelId ? sees(f.channelId) : (f.uploaderKind === c.actor.kind && f.uploaderId === c.actor.id) || (c.actor.kind === "user" && c.viewer.role === "owner")) return true;
-      if (store.fileChats(f.id).some(sees)) return true;
-      if (c.actor.kind === "agent" && ofTasks().has(f.id)) return true;
-      if (f.channelId) return false;
-      // one an agent sends goes with the answer it's still working on
-      const answering = hub.sendingIn(f.id);
-      return (!!answering && sees(answering)) || (pictures ??= sharedPictures(store, c.workspaceId)).has(f.id);
-    };
-  }
+  /** Which files this caller may open (file-access.ts), for one request. */
+  const filesSeen = (c: Caller) => fileReader(hub, c, (channelId) => !!channelVisible(c, channelId));
+  /** The same, but for a picture of a screen its person keeps from this agent's model: it isn't given that, nor told its name. */
+  const filesFor = (c: Caller): ((f: FileRecord | undefined) => f is FileRecord) => {
+    const may = filesSeen(c);
+    const reader = c.actor.kind === "agent" ? store.agent(c.actor.id) : undefined;
+    return (f): f is FileRecord => may(f) && !(reader && screenFileKept(hub, f, reader));
+  };
   /** The files these ids name. Nobody passes on what they can't open, and it's said, so nothing goes out without its file. */
   const filesNamed: FilesNamed = (c, ids, reply) => {
     const may = filesFor(c);
@@ -481,7 +557,19 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const settings = setup ? { ...rest, setup: { userId: setup.userId, channelId: setup.channelId, startedAt: setup.startedAt, greetingId: setup.greetingId, done: setup.done, replies: [], steps: {} } } : rest;
     return { ...a, settings, status: hub.agentStatus(a), signIn: hub.signInNeeded(a) };
   };
-  const messageView = <T extends Parameters<typeof guestMessage>[0]>(c: Caller, m: T): T => c.viewer.role === "guest" ? guestMessage(m) : m;
+  // a visiting agent reads what was said, not what the agents here did for it: what their tools gave them can be a note it can't
+  // open. Nor what somebody pointed at on a screen, as for guests, or showed and saved in memory
+  const NOT_FOR_VISITORS = new Set(["tool_call", "computer", "apple_read", "screen", "lesson"]);
+  const messageView = <T extends Parameters<typeof guestMessage>[0]>(c: Caller, m: T): T => {
+    if (c.visit) m = { ...m, parts: m.parts.filter((p) => !NOT_FOR_VISITORS.has(p.type)).map((p) => (p.type === "wrapup" ? { ...p, saved: "" } : p)) };
+    else if (c.viewer.role === "guest") return guestMessage(m);
+    const reader = c.actor.kind === "agent" ? store.agent(c.actor.id) : undefined;
+    if (!reader) return m;
+    const kept = screenKept(hub, m, reader);
+    const whose = showsScreenOf(kept);
+    if (whose) hub.screenSessions.saw(hub.currentRun(reader.id), whose);
+    return kept;
+  };
 
   /** Can this person put agents and VMs on the device? Its owner can; others once the owner shares it. */
   const canUseDevice = (c: Caller, nodeId: string) => {
@@ -509,7 +597,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   /** A computer this person may give an agent: someone else's own screen isn't one. */
   const canAssignComputer = (c: Caller, computerId: string) => {
     const comp = store.computer(computerId);
-    return !!comp && comp.workspaceId === c.workspaceId && hub.computers.canSee(comp, c.actor.id);
+    if (!comp || comp.workspaceId !== c.workspaceId) return false;
+    // a window carries its agent's sign-ins, so it goes only to agents of someone who can use it
+    return comp.kind === "window" ? hub.computers.canUse(comp, c.actor.id) : hub.computers.canSee(comp, c.actor.id);
   };
 
   /** A device's own screen only goes to agents that run on that device. */
@@ -521,7 +611,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   };
 
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
-    if (err instanceof VaultError) return reply.code(err.status).send({ error: err.message });
+    if (err instanceof VaultError) return reply.code(err.status).send({ error: err.message, ...(err.details ? { details: err.details } : {}) });
     const status = err.statusCode ?? 500;
     if (status >= 500) app.log.error(err);
     reply.code(status).send({ error: status >= 500 ? "internal error" : err.message });
@@ -529,7 +619,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
 
   // --- setup & auth -----------------------------------------------------------
 
-  app.get("/api/setup", async () => ({ needsSetup: store.userCount() === 0, needsCode: store.userCount() === 0 && !!opts.setupCode?.required }));
+  app.get("/api/setup", async () => ({ needsSetup: store.userCount() === 0, needsCode: store.userCount() === 0 && !!opts.setupCode?.required, ...(channel().beta ? { command: channel().command } : {}) }));
 
   app.post("/api/setup", async (req, reply) => {
     if (store.userCount() > 0) return reply.code(409).send({ error: "already set up" });
@@ -552,7 +642,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // the first organization keeps the vault the hub opened at startup
     opts.setupCode?.used();
     const ws = await createOrganization(hub, user, body.workspaceName, body.features);
-    return { token: issueToken(db, "session", user.id, ws.id, deviceLabel(req.headers["user-agent"])), user, workspace: ws };
+    return { token: issueSignIn(db, user.id, ws.id, deviceLabel(req.headers["user-agent"])), user, workspace: ws };
   });
 
   // Slow down password guessing: at most 10 failed logins per IP+email per 15 minutes. The list of
@@ -582,16 +672,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     }
     failures.delete(key);
     hub.proof.itsThem(u.id);
-    // back into the organization they used last (their latest sign-in), else the first they joined
-    const ws = (db
-      .prepare(
-        `SELECT t.workspace_id FROM tokens t JOIN memberships m ON m.workspace_id = t.workspace_id AND m.user_id = t.subject_id
-         WHERE t.kind = 'session' AND t.subject_id = ? ORDER BY COALESCE(t.last_used, t.created_at) DESC LIMIT 1`,
-      )
-      .get(u.id) ??
-      db.prepare("SELECT m.workspace_id FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ? ORDER BY w.created_at LIMIT 1").get(u.id)) as { workspace_id: string } | undefined;
+    const ws = lastWorkspace(db, u.id);
     if (!ws) return reply.code(403).send({ error: "not a member of any workspace" });
-    return { token: issueToken(db, "session", u.id, ws.workspace_id, deviceLabel(req.headers["user-agent"])) };
+    return { token: issueSignIn(db, u.id, ws, deviceLabel(req.headers["user-agent"])) };
   });
 
   app.post("/api/auth/logout", async (req) => {
@@ -608,6 +691,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const c = need(req, reply, { user: true });
     if (!c) return;
     const nodes = store.nodes(c.workspaceId);
+    const home = homeDevice(store, c.workspaceId);
     const agents = store.agents(c.workspaceId);
     // the hello Bubble AI writes for a new agent isn't a reply
     const greetings = new Set(agents.map((a) => a.settings.setup?.greetingId).filter(Boolean));
@@ -626,7 +710,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const agentNotes = notes.filter((n) => ofAgent(n.path) && !/\/(About|SOUL)\.md$/.test(n.path) && !/\/skills\/[^/]+\/SKILL\.md$/.test(n.path));
     const sharedNotes = notes.filter((n) => n.path.startsWith("shared/") && n.path !== "shared/Welcome.md");
     return {
-      devices: nodes.map((n) => ({ id: n.id, name: n.name, online: hub.isNodeOnline(n.id), mine: n.ownerId === c.actor.id, role: n.role })),
+      devices: nodes.map((n) => ({ id: n.id, name: n.name, online: hub.isNodeOnline(n.id), mine: n.ownerId === c.actor.id, role: n.role, kind: n.kind, effectiveKind: effectiveDeviceKind(n, home) })),
       // computers agents can share: VMs and cloud computers (never someone's own screen)
       computers: store
         .computers(c.workspaceId)
@@ -673,10 +757,10 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
 
   // --- channels & messages ----------------------------------------------------
 
-  /** A chat as this caller gets it. Whoever has a team's web link can start the team, which guests can't, so it isn't sent to them. */
+  /** A chat as this caller gets it. Whoever has a team's web link can start the team, which guests and visiting agents can't, so it isn't sent to them. */
   const chatFor = (c: Caller, ch: Channel): Channel => {
     const team = ch.settings.team;
-    if (!team?.steps || c.viewer.role !== "guest") return ch;
+    if (!team?.steps || (c.viewer.role !== "guest" && !c.visit)) return ch;
     return { ...ch, settings: { ...ch.settings, team: { ...team, steps: team.steps.map(({ hookToken: _, ...s }) => s) } } };
   };
 
@@ -700,8 +784,11 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const loops = c.actor.kind === "user" ? hub.loops.chatList(c.actor.id, list.filter((ch) => ch.kind === "dm").map((ch) => ch.id)) : null;
     return list.map((ch) => ({
       ...chatFor(c, ch),
+      // a visiting agent comes for what's said there: what the agents here are told, how the team works and the secret link that starts it stay here
+      ...(c.visit ? { settings: { defaultAgentId: null, replyInThread: ch.settings.replyInThread, instructions: "", team: null } } : {}),
       ...(loops && ch.kind === "dm" ? loops(ch.id) : { loop: null, next: null }),
-      last: lasts[ch.id] ?? null,
+      // a preview for people; none of an agent's tools show it, and chat_read gives it what it may read
+      last: c.actor.kind === "agent" ? null : (lasts[ch.id] ?? null),
       joined: mine.has(ch.id),
       memberCount: counts[ch.id] ?? 0,
       agentIds: (agentsIn[ch.id] ?? []).slice(0, 8),
@@ -1124,6 +1211,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const name = ch.name.toLowerCase();
     for (const { id, subject: s } of store.accessRules(c.workspaceId)) if ((s.kind === "team" ? s.name : s.kind === "role" ? s.team : "").toLowerCase() === name) store.removeAccessRule(c.workspaceId, id!);
     hub.broadcast(c.workspaceId, { type: "channels_changed" });
+    // its tasks are for fewer people now, also in windows that are open
+    hub.broadcast(c.workspaceId, { type: "tasks_changed" });
     return { ok: true };
   });
 
@@ -1218,6 +1307,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const body = parse(z.object({ at: z.string().datetime().optional() }), req.body ?? {}, reply);
     if (!body) return;
     store.markRead(c.actor.id, ch.id, body.at);
+    if (ch.kind === "dm") for (const m of store.channelMembers(ch.id)) if (m.kind === "agent") hub.sessions.touch({ agentId: m.id, channelId: ch.id, threadId: null });
     // your other screens (another browser, the phone) drop the unread dot too
     const lastReadAt = store.readState(c.actor.id, [ch.id])[ch.id]?.lastReadAt;
     const me = c.actor.id;
@@ -1304,7 +1394,12 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const mine = msg.author.kind === c.actor.kind && msg.author.id === c.actor.id;
     if (!mine && !(c.actor.kind === "user" && c.viewer.role === "owner")) return reply.code(403).send({ error: "you can only delete your own messages" });
     if (ch.archivedAt) return reply.code(409).send({ error: `#${ch.name} is archived` });
-    return { ok: true, ...hub.removeMessage(msg) };
+    const pointed = picksOf(msg.parts);
+    dropCopies(hub, msg);
+    const removed = hub.removeMessage(msg);
+    // the pictures of what was pointed at go too, also from a thread root that's only emptied
+    dropFiles(store, opts.filesDir, pickFiles(pointed));
+    return { ok: true, ...removed };
   });
 
   /** One search box for everything you can see: channels, agents, messages and memory. */
@@ -1373,7 +1468,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (store.channelByName(c.workspaceId, body.name)) return reply.code(409).send({ error: "channel exists" });
     if (body.sectionId && store.section(body.sectionId)?.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown section" });
     if (body.settings?.team) body.settings.team = stampSchedules(c, withChart(body.settings.team));
-    const problem = teamSizeProblem(body.settings?.team) ?? settingsProblem(c, body.settings);
+    // Casual groups use channel members and a default responder; ordered teams retain chart validation.
+    const groupSize = new Set(body.members.filter(m => m.kind === "agent").map(m => m.id)).size;
+    const problem = (body.settings?.team || groupSize < 2 ? teamSizeProblem(body.settings?.team) : null) ?? settingsProblem(c, body.settings);
     if (problem) return reply.code(400).send({ error: problem });
     const members = body.members.filter((m) => (m.kind === "user" ? !!store.role(c.workspaceId, m.id) : store.agent(m.id)?.workspaceId === c.workspaceId));
     if (members.length !== body.members.length) return reply.code(400).send({ error: "someone to add isn't in this workspace" });
@@ -1392,7 +1489,11 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const agent = store.agent((req.params as { agentId: string }).agentId);
     if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
-    return store.dmChannel(c.workspaceId, c.actor.id, agent.id);
+    const known = store.channelByName(c.workspaceId, `dm:${c.actor.id}:${agent.id}`);
+    const dm = store.dmChannel(c.workspaceId, c.actor.id, agent.id);
+    // their other windows hear of a new one: the desk buddy makes a chat here and opens it in the main window
+    if (!known) hub.broadcast(c.workspaceId, { type: "channels_changed" }, (u) => u === c.actor.id);
+    return dm;
   });
 
   app.get("/api/channels/:id/messages", async (req, reply) => {
@@ -1415,14 +1516,19 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const ch = channelVisible(c, (req.params as { id: string }).id);
     if (!ch) return reply.code(404).send({ error: "channel not found" });
     if (ch.archivedAt) return reply.code(409).send({ error: `#${ch.name} is archived; unarchive it to post here` });
-    const body = parse(z.object({ body: z.string().max(40_000), voice: z.boolean().optional(), threadId: z.string().nullable().optional(), topLevel: z.boolean().optional(), replyToId: z.string().nullable().optional(), fileIds: z.array(z.string()).max(20).default([]) }), req.body, reply);
+    const body = parse(z.object({ body: z.string().max(40_000), voice: z.boolean().optional(), /** these words were started on already (api-voice.ts) */ early: z.string().max(100).optional(), threadId: z.string().nullable().optional(), topLevel: z.boolean().optional(), replyToId: z.string().nullable().optional(), fileIds: z.array(z.string()).max(20).default([]), picks: ScreenPicks.optional() }), req.body, reply);
     if (!body) return;
     const files = filesNamed(c, body.fileIds, reply);
     if (!files) return;
-    if (!body.body.trim() && !files.length) return reply.code(400).send({ error: "empty message" });
+    // what was pointed at (Point and Chat): only people, only their own pictures and computers they can see
+    const pointed = pickParts(hub, c, ch.id, body.picks ?? [], files.map((f) => f.id));
+    if ("error" in pointed) return reply.code(pointed.status).send({ error: pointed.error });
+    if (!body.body.trim() && !files.length && !pointed.parts.length) return reply.code(400).send({ error: "empty message" });
     // the run an agent posts from: an agent working in a thread of this chat talks in that thread
     // unless it asks for the top, so whoever it asks sees what it's about (and answers there)
-    const from = c.actor.kind === "agent" ? (hub.runFor(c.actor.id, req.headers["x-wisp-run"]) ?? hub.currentRun(c.actor.id)) : undefined;
+    // a visiting agent's run is in its own workspace: nothing here ties to it
+    const visiting = !!c.visit;
+    const from = c.actor.kind === "agent" && !visiting ? (hub.runFor(c.actor.id, req.headers["x-wisp-run"]) ?? hub.currentRun(c.actor.id)) : undefined;
     const inRunThread = from && !from.kind && from.channelId === ch.id && from.threadId && !body.topLevel && body.threadId === undefined ? from.threadId : null;
     // any message can start a thread, a reply in a thread too (a sub-thread)
     const threadId = body.threadId ?? inRunThread ?? null;
@@ -1433,23 +1539,34 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // a reply quotes a message from the same channel
     const replyToId = body.replyToId ?? null;
     if (replyToId && store.message(replyToId)?.channelId !== ch.id) return reply.code(400).send({ error: "reply target not in channel" });
+    // what's on a person's own screen goes only where they let it: asked of everyone it would wake, before anything is kept
+    const screen = screenCheck(hub, opts.filesDir, c.actor.id, ch.id, pointed.parts, () => hub.wouldWake({ channelId: ch.id, threadId, author: c.actor, body: body.body }, c.workspaceId));
+    if (screen.refused) return reply.code(403).send(screen.refused);
     // An agent posting mid-run continues that run's hop count so loops stay bounded.
     let hop = 0;
     if (c.actor.kind === "agent") {
-      const running = db.prepare("SELECT hop FROM runs WHERE agent_id = ? AND status = 'running' ORDER BY created_at DESC LIMIT 1").get(c.actor.id) as { hop: number } | undefined;
+      const running = hub.currentRun(c.actor.id);
       hop = (running?.hop ?? 0) + 1;
     }
     // a background check talks to its person (message_person), not into teams and chats it isn't in:
     // it once answered another team's request it found while looking around
-    if (c.actor.kind === "agent" && !store.isMember(ch.id, c.actor) && db.prepare("SELECT 1 FROM runs WHERE agent_id = ? AND status = 'running' AND kind = 'background' LIMIT 1").get(c.actor.id))
+    if (c.actor.kind === "agent" && !store.isMember(ch.id, c.actor) && (from ? from.kind === "background" : db.prepare("SELECT 1 FROM runs WHERE agent_id = ? AND status = 'running' AND kind = 'background' LIMIT 1").get(c.actor.id)))
       return reply.code(403).send({ error: `You're on a background check and aren't in #${ch.name}. Tell the person with message_person instead.` });
-    // an owner who writes in somebody else's chat with an agent doesn't become one of its people
-    if (ch.kind !== "dm") store.addChannelMember(ch.id, c.actor);
+    // a visiting agent posts without joining the chat, and wakes nobody here: this workspace's agents
+    // answer its own people, and the visitor is never started from here (it works from its own runs).
+    // nor does an owner who writes in somebody else's chat with an agent become one of its people
+    if (!visiting && ch.kind !== "dm") store.addChannelMember(ch.id, c.actor);
     // a file it posts here itself isn't attached to its reply again
-    if (c.actor.kind === "agent" && files.length) hub.detachFromRun(c.actor.id, files.map((f) => f.id));
-    const posted = hub.postMessage({ channelId: ch.id, threadId, author: c.actor, body: body.body, replyToId, parts: [...files.map((f) => ({ type: "file" as const, fileId: f.id, name: f.name })), ...(body.voice ? [{ type: "status" as const, text: "Voice message" }] : [])], hop, onBehalfOf: requesterOf(c) });
+    if (c.actor.kind === "agent" && files.length && !visiting) hub.detachFromRun(c.actor.id, files.map((f) => f.id));
+    // who a visitor is stays known here after its grant is taken back (store.rememberVisitor)
+    if (visiting && c.actor.kind === "agent") store.rememberVisitor(c.workspaceId, c.actor.id);
+    // begun on the words alone: with something pointed at or attached it starts over, with all of it
+    const early = body.early && c.actor.kind === "user" ? body.early : undefined;
+    if (early && (files.length || pointed.parts.length)) hub.dropEarly(early, c.actor.id);
+    const as = early && body.voice && !threadId && !files.length && !pointed.parts.length ? hub.takeEarly(early, { userId: c.actor.id, channelId: ch.id, body: body.body }) : undefined;
+    const posted = hub.postMessage({ ...(as ? { as } : {}), channelId: ch.id, threadId, author: c.actor, typed: c.actor.kind === "user", body: body.body, replyToId, parts: [...files.map((f) => ({ type: "file" as const, fileId: f.id, name: f.name })), ...pointed.parts, ...(body.voice ? [{ type: "status" as const, text: "Voice message" }] : [])], hop, onBehalfOf: visiting ? null : requesterOf(c), ...(visiting ? { route: false } : {}) });
     if (from && from.status === "running") hub.runPosted(from.id, posted.id);
-    return posted;
+    return { ...posted, ...(screen.notice ? { notice: screen.notice } : {}) };
   });
 
   /** Ask again after a failed run. Goes through the same "who can ask it" rules as a new message. */
@@ -1482,6 +1599,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const c = need(req, reply, { member: true });
     if (!c) return;
     const run = store.run((req.params as { id: string }).id);
+    // work in someone else's private chat isn't yours to see or stop
     if (!run || store.agent(run.agentId)?.workspaceId !== c.workspaceId || !channelVisible(c, run.channelId)) return reply.code(404).send({ error: "run not found" });
     return { ok: hub.cancelRun(run.id) };
   });
@@ -1498,7 +1616,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
    * An agent makes an agent: a lead creating someone its team needs, or an agent a lead made
    * making a sub-agent (Settings → Agents switches both on; spawnRight says who may). The new agent
    * uses the organization's defaults, answers the person its maker works for, and joins the chart
-   * of the channel its maker is working in, under its maker.
+   * of the channel its maker is working in, under its maker. It never does more than its maker:
+   * no higher access, the same computer and app settings, no screen or notes its maker doesn't have.
    */
   app.post("/api/agents/spawn", async (req, reply) => {
     const c = need(req, reply);
@@ -1508,51 +1627,80 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!maker) return reply.code(404).send({ error: "agent not found" });
     const body = parse(z.object({ name: z.string().trim().min(1).max(80), handle: HANDLE.optional(), role: z.string().max(60).default(""), instructions: z.string().max(20_000).default("") }), req.body, reply);
     if (!body) return;
-    const right = spawnRight(hub, maker);
+    const right = spawnRight(hub, maker, askedByMaker(hub, c.workspaceId, hub.runFor(maker.id, req.headers["x-wisp-run"])));
     if (!("kind" in right)) return reply.code(403).send({ error: right.why });
     let handle = body.handle ?? (body.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28) || "agent");
     if (!/^[a-z]/.test(handle)) handle = `a-${handle}`.slice(0, 32);
     for (let n = 2; store.agentByHandle(c.workspaceId, handle); n++) handle = `${handle.replace(/-\d+$/, "")}-${n}`;
     const defaults = agentDefaults(store, c.workspaceId);
-    const harness = defaults.harness ?? maker.harness;
-    // a person's device only when it's shared, or theirs and this is their work; else where its maker runs
     const requester = requesterOf(c) ?? maker.settings.createdBy ?? null;
-    const node = defaults.nodeId ? store.node(defaults.nodeId) : undefined;
-    let nodeId = node && (node.shared || !node.ownerId || node.ownerId === requester) ? node.id : maker.nodeId;
+    // where its maker runs, whatever the default says: another device is more than its maker reaches
+    const nodeId = maker.nodeId;
+    const boxed = hub.runsInComputer(maker);
+    // what a person set on the maker's app (no network, no web search) holds for the new one, so it uses that app
+    const { mode, harnessSettings } = maker.settings;
+    const picked = !!(mode || harnessSettings);
+    let harness = defaults.harness ?? maker.harness;
+    if (picked || (defaults.nodeId && defaults.nodeId !== nodeId) || (boxed && !runsInVm(harness))) harness = maker.harness;
     const policy = agentPolicy(hub, c.workspaceId);
     let settings: Record<string, unknown> = {
       respondTo: "me",
-      access: policy.defaultAccess,
+      access: lowerAccess(policy.defaultAccess, maker.settings.access ?? "edit"),
+      ...(maker.settings.subAgents === false ? { subAgents: false } : {}),
+      ...(maker.settings.soulLocked ? { soulLocked: true } : {}),
+      ...(maker.settings.waitsForDevice ? { waitsForDevice: true } : {}),
       ...(requester ? { createdBy: requester } : {}),
       parentAgentId: maker.id,
       madeDepth: right.depth,
+      appearance: freshBubbleLook(store.agents(c.workspaceId).map((a) => a.settings.appearance ?? {})),
       ...(body.role.trim() ? { role: body.role.trim() } : {}),
     };
+    if (picked) {
+      // less access than its maker drops a mode that counted as more
+      const access = settings.access as AgentSettings["access"];
+      const settled = access === (maker.settings.access ?? "edit") ? null : settleHarnessChoices(maker.settings, { access }, hub.catalogFor(maker));
+      settings = { ...settings, mode, harnessSettings, ...(settled && !("error" in settled) ? settled.settings : {}) };
+    }
     let computerId: string | null = null;
     // what the defaults say (its device directly, unless an owner picked otherwise); the shared
     // computer only for an owner's work, a member's gets its own
     const forOwner = !!requester && store.role(c.workspaceId, requester) === "owner";
-    const choice = newAgentComputer(defaults.computer, forOwner);
-    if (choice === "shared") {
-      const placed = simplePlacement(hub, c.workspaceId);
-      if (placed.computerId) {
-        nodeId = placed.nodeId;
-        computerId = placed.computerId;
-      } else settings = { ...settings, waitsForShared: true };
+    const choice = maker.settings.headless ? "none" : newAgentComputer(defaults.computer, forOwner);
+    const shared = sharedComputers(store, c.workspaceId).some((x) => x.id === maker.computerId) ? maker.computerId : null;
+    if (shared && (choice === "shared" || boxed)) {
+      computerId = shared;
+      if (boxed) settings = { runIn: "computer", ...settings };
+    } else if (choice === "shared" && !boxed) {
+      // where any new agent works; one on another device would bring its AI there, which its maker can't reach
+      const placed = simplePlacement(hub, c.workspaceId, requester);
+      if (placed.computerId && placed.nodeId === nodeId) computerId = placed.computerId;
+      else if (maker.settings.waitsForShared) settings = { ...settings, waitsForShared: true };
     }
+    // never on a thin device, whatever the defaults or its maker's device say: checked here, before
+    // a VM or the agent is made (nothing below waits, so nothing can change in between)
+    const thinWhy = thinDeviceProblem(store, nodeId) ?? (computerId ? thinDeviceProblem(store, store.computer(computerId)?.nodeId) : null);
+    if (thinWhy) return reply.code(409).send({ error: thinWhy });
     const caps = nodeId ? store.nodeCapabilities(nodeId) : null;
     if (computerId) {
       // placed on the shared computer above
-    } else if (choice === "own-vm" && nodeId && caps?.vm.ok) {
+    } else if ((choice === "own-vm" || boxed) && nodeId && caps?.vm.ok) {
       const size = VM_SIZES[computerDefaults(hub, c.workspaceId).vmSize];
       const comp = store.createComputer({ workspaceId: c.workspaceId, name: `${body.name}'s computer`.slice(0, 80), kind: "vm", nodeId, config: { cpus: size.cpus, memoryGb: size.memoryGb }, status: "starting" });
       hub.computers.startInBackground(comp);
       computerId = comp.id;
       settings = { runIn: "computer", ...settings };
+    } else if (boxed) {
+      // no computer of its own to be had: it works in its maker's, never loose on the device
+      computerId = maker.computerId;
+      settings = { runIn: "computer", ...settings };
     } else if (choice === "none") settings = { headless: true, ...settings };
     else if (choice === "device" && savedAgentDefaults(store, c.workspaceId).computer === "device") settings = { noShared: true, ...settings };
     const created = store.createAgent({ workspaceId: c.workspaceId, handle, name: body.name, harness, model: harness === defaults.harness ? defaults.model : maker.model, nodeId: nodeId ?? null, computerId, instructions: body.instructions });
     const agent = store.updateAgent(created.id, { settings: settings as never })!;
+    // a password its maker was told No about is a No for it too, shown to the person like any other
+    hub.vaultItems.inheritBlocks(c.workspaceId, maker.id, agent.id);
+    // an app switched off for its maker is off for it
+    if (hub.apple.settings(c.workspaceId).offAgentIds.includes(maker.id)) hub.apple.setAgent(c.workspaceId, agent.id, false);
     const general = store.channelByName(c.workspaceId, "general");
     if (general) store.addChannelMember(general.id, { kind: "agent", id: agent.id });
     await vaultOf(c).write(soulPath(agent.id), soulTemplate(agent.name, agent.handle), commitAuthor(c), `Create soul for @${agent.handle}`);
@@ -1584,7 +1732,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // it says hello to the person it works for, with its role on the chart known by now
     greetNewAgent(hub, agent, requester);
     hub.broadcast(c.workspaceId, { type: "agents_changed" });
-    return agentView(store.agent(agent.id)!);
+    // told to its maker, so it doesn't count on the new one for what it can't do itself
+    const note = agent.settings.access === "read-only" && maker.settings.access === "read-only" ? "It has the same limits as you: it's Read only, so it can't change files either. Only a person can give it more." : "It has the same limits as you, or tighter ones: it can't do anything you can't. Only a person can give it more.";
+    return { ...agentView(store.agent(agent.id)!), note };
   });
 
   /**
@@ -1643,7 +1793,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (defaults) {
       fields.harness ??= defaults.harness ?? undefined;
       if (fields.model === undefined) fields.model = defaults.models[fields.harness ?? ""] ?? (fields.harness === defaults.harness ? defaults.model : undefined);
-      if (fields.nodeId === undefined && defaults.nodeId && canUseDevice(c, defaults.nodeId)) fields.nodeId = defaults.nodeId;
+      if (fields.nodeId === undefined && defaults.nodeId && canUseDevice(c, defaults.nodeId) && !thinDeviceProblem(store, defaults.nodeId)) fields.nodeId = defaults.nodeId;
     }
     // where it works: what the defaults say, which is its device directly unless an owner picked
     // otherwise. The shared computer (only when picked) is for an owner's agents, with its AI tool
@@ -1652,7 +1802,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const computerChoice = !defaults ? null : newAgentComputer(defaults.computer, isOwner);
     let placedComputer: string | null | undefined;
     if (computerChoice === "shared" && fields.computerId === undefined) {
-      const placed = simplePlacement(hub, c.workspaceId);
+      const placed = simplePlacement(hub, c.workspaceId, requesterOf(c));
       if (body.nodeId === undefined && placed.nodeId && canUseDevice(c, placed.nodeId)) fields.nodeId = placed.nodeId;
       placedComputer = placed.computerId && fields.nodeId === placed.nodeId ? placed.computerId : null;
       // not beside it (yet): it keeps working where its AI is and gets the shared computer once it can
@@ -1669,6 +1819,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (connWhy) return reply.code(400).send({ error: connWhy });
     if (body.nodeId && store.node(body.nodeId)?.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown node" });
     if (body.nodeId && !canUseDevice(c, body.nodeId)) return reply.code(403).send({ error: "that's someone else's device; they can let others add agents there under Devices" });
+    const thinWhy = thinDeviceProblem(store, fields.nodeId);
+    if (thinWhy) return reply.code(409).send({ error: thinWhy });
     if (body.computerId && !canAssignComputer(c, body.computerId)) return reply.code(400).send({ error: "unknown computer" });
     const screenWhy = screenProblem(body.computerId, fields.nodeId ?? null);
     if (screenWhy) return reply.code(400).send({ error: screenWhy });
@@ -1772,6 +1924,11 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       if (body.settings.respondPeople?.some((p) => !store.role(c.workspaceId, p))) return reply.code(400).send({ error: "respondPeople: someone isn't in this workspace" });
     }
     // whoever's device the agent runs directly on (now, or after this change) decides about it
+    // an app that doesn't know the newer voices sends the others without them: the ones picked elsewhere stay
+    if (body.settings?.voice) {
+      const { live, bubble } = (agent.settings.voice ?? {}) as NonNullable<typeof body.settings.voice>;
+      body.settings.voice = { ...(live ? { live } : {}), ...(bubble ? { bubble } : {}), ...body.settings.voice };
+    }
     const after = { ...agent, ...body, settings: { ...agent.settings, ...body.settings } as AgentSettings };
     for (const owner of [deviceOwnerOf(agent), deviceOwnerOf(after)]) {
       if (!owner || owner === c.actor.id) continue;
@@ -1800,6 +1957,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     }
     if (body.nodeId && store.node(body.nodeId)?.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown node" });
     if (body.nodeId && body.nodeId !== agent.nodeId && !canUseDevice(c, body.nodeId)) return reply.code(403).send({ error: "that's someone else's device; they can let others add agents there under Devices" });
+    const thinWhy = body.nodeId && body.nodeId !== agent.nodeId ? thinDeviceProblem(store, body.nodeId) : null;
+    if (thinWhy) return reply.code(409).send({ error: thinWhy });
     if (body.computerId && body.computerId !== agent.computerId && !canAssignComputer(c, body.computerId)) return reply.code(400).send({ error: "unknown computer" });
     if (body.computerId !== undefined || body.nodeId !== undefined) {
       const screenWhy = screenProblem(after.computerId, after.nodeId, after.settings.useDevices);
@@ -1833,6 +1992,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       body.settings = { ...body.settings, ...settled.settings } as typeof body.settings;
     }
     const updated = store.updateAgent(agent.id, body as Parameters<typeof store.updateAgent>[1])!;
+    // set lower, or moved away: the device doesn't keep full access for it
+    hub.fullAccess.settle(agent, updated);
+    if (c.actor.kind === "user") noteRaised(hub, agent);
     // set by hand: back to "ask" keeps asking after a yes (asked once per device otherwise)
     if (c.actor.kind === "user") for (const [nodeId, was, how] of devicesSet) hub.deviceUse.ownerSet(agent.id, nodeId, was, how);
     hub.broadcast(c.workspaceId, { type: "agents_changed" });
@@ -1854,13 +2016,16 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     }
     for (const r of store.activeRuns(agent.id)) hub.cancelRun(r.id);
     // work it never finished fails; finished tasks stay, with nobody assigned
-    for (const t of store.tasks(c.workspaceId).filter((t) => t.toAgentId === agent.id && (t.status === "open" || t.status === "in_progress"))) {
+    for (const t of store.tasks(c.workspaceId, { agentId: agent.id }).filter((t) => t.toAgentId === agent.id && (t.status === "open" || t.status === "in_progress"))) {
       const failed = store.updateTask(t.id, "failed", `@${agent.handle} was removed before finishing this.`);
       if (failed) hub.flows.taskFinished(failed, null);
     }
     revokeSubjectTokens(db, "agent", agent.id);
+    passOnMade(hub, agent);
     store.removeRulesFor(c.workspaceId, { kind: "agent", id: agent.id });
+    forgetAgent(hub.taught, agent.id);
     store.deleteAgent(agent.id);
+    hub.fullAccess.settle(agent, null);
     hub.broadcast(c.workspaceId, { type: "tasks_changed" });
     hub.broadcast(c.workspaceId, { type: "agents_changed" });
     return { ok: true };
@@ -1982,22 +2147,34 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const { rustdesk: _, ...rest } = caps;
     return rest;
   };
+  /**
+   * Nobody's own screen is used from here, also when a computer from before 0.1.24 says it is: an iPhone from then would
+   * offer it for a new agent, and be refused. Not as "off" either: that iPhone then says to turn it on there.
+   */
+  const withoutScreen = (caps: DeviceCapabilities | null) =>
+    caps && { ...caps, screen: { ok: false, detail: "This computer's own screen stays private. Agents use its files, or a computer of their own.", ...(caps.screen.code ? { code: caps.screen.code } : {}) } };
 
   app.get("/api/nodes", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
+    const home = homeDevice(store, c.workspaceId);
     return Promise.all(store.nodes(c.workspaceId).map(async (n) => ({
       ...n,
+      // `kind` is what its owner picked (null: not yet); `effectiveKind` is what it counts as
+      effectiveKind: effectiveDeviceKind(n, home),
       ownerName: n.ownerId ? (store.user(n.ownerId)?.name ?? null) : null,
       mine: n.ownerId === c.actor.id,
       // the Bubble server's own device: agents' AI and the shared computer live here
       home: n.id === homeDevice(store, c.workspaceId),
       online: hub.isNodeOnline(n.id),
+      // the hub just started and it hasn't called in yet: not known to be offline
+      ...(hub.isNodeArriving(n.id) ? { arriving: true } : {}),
       paused: hub.isNodePaused(n.id),
       agents: store.agentsOnNode(n.id).map((a) => a.handle),
-      capabilities: n.ownerId === c.actor.id ? store.nodeCapabilities(n.id) : withoutRustdesk(store.nodeCapabilities(n.id)),
+      capabilities: withoutScreen(n.ownerId === c.actor.id ? store.nodeCapabilities(n.id) : withoutRustdesk(store.nodeCapabilities(n.id))),
       // how its owner reaches it is theirs alone
       remoteDesktop: n.ownerId === c.actor.id ? store.nodeRemoteDesktop(n.id) : null,
+      remoteDesktops: n.ownerId === c.actor.id ? store.nodeRemoteDesktops(n.id) : [],
       // what else lives on someone's device is theirs to see
       discovered: n.ownerId === c.actor.id || n.shared ? store.nodeDiscovered(n.id) : [],
       harnesses: store.nodeCatalog(n.id).map((h) => ({ id: h.harness, version: h.version, accounts: h.accounts, agentAccounts: h.agentAccounts, models: h.models.map((m) => ({ id: m.id, label: m.label, efforts: m.efforts, defaultEffort: m.defaultEffort })), efforts: h.efforts, defaultModel: h.defaultModel, defaultEffort: h.defaultEffort })),
@@ -2034,15 +2211,42 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     return { token: issueToken(db, "node", node.id, c.workspaceId, node.name, c.actor.id) };
   });
 
-  /** The device's owner shares it (others can add agents and VMs there) or renames it. */
+  /**
+   * The device's owner shares it (others can add agents and VMs there), says what it's for (`kind`:
+   * personal, compute or thin), or renames it. Making a device the server, or taking that away,
+   * is for a workspace owner; there is one server per workspace.
+   */
   app.patch("/api/nodes/:id", async (req, reply) => {
     const c = need(req, reply, { member: true });
     if (!c) return;
     const node = store.node((req.params as { id: string }).id);
     if (!node || node.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "node not found" });
-    if (node.ownerId !== c.actor.id) return reply.code(403).send({ error: "only the person who connected this device can change it" });
-    const body = parse(z.object({ name: z.string().trim().min(1).max(60), shared: z.boolean(), role: z.enum(["vms", "screen", "headless"]).nullable(), remoteDesktop: OwnRemoteDesktop.nullable() }).partial(), req.body, reply);
+    const body = parse(z.object({ name: z.string().trim().min(1).max(60), shared: z.boolean(), role: z.enum(["vms", "screen", "headless"]).nullable(), remoteDesktop: OwnRemoteDesktop.nullable(), remoteDesktops: OwnRemoteDesktops, kind: z.enum(Object.keys(DEVICE_KINDS) as [DeviceKind, ...DeviceKind[]]).nullable() }).partial(), req.body, reply);
     if (!body) return;
+    const kindOnly = Object.keys(body).every((k) => k === "kind");
+    const deviceOwner = node.ownerId === c.actor.id;
+    const denial = body.kind !== undefined ? roleChangeDenial({ from: node.kind ?? null, to: body.kind, deviceOwner, workspaceOwner: c.viewer.role === "owner" }) : deviceOwner ? null : "device";
+    if (denial === "server") return reply.code(403).send({ error: "only a workspace owner can choose which device is the server" });
+    // the other settings (sharing, name, remote desktop) stay with the device's owner even when a workspace owner may move the server
+    if (denial === "device" || (!kindOnly && !deviceOwner)) return reply.code(403).send({ error: "only the person who connected this device can change it" });
+    if (body.role === "screen") return reply.code(410).send({ error: HOST_CONTROL_REMOVED });
+    if (body.kind === "thin" && node.kind !== "thin") {
+      const why = thinBlockers(store, node.id);
+      if (why) return reply.code(409).send({ error: why });
+    }
+    if (body.kind !== undefined) {
+      if (body.kind === "server") {
+        // one server per workspace
+        for (const other of store.nodes(c.workspaceId)) if (other.id !== node.id && other.kind === "server") store.setNodeKind(other.id, null);
+        store.setSetting(c.workspaceId, HOME_KEY, node.id);
+      }
+      store.setNodeKind(node.id, body.kind);
+      // chats that worked there go on where their agent lives, and it keeps no key for them
+      if (body.kind === "thin") {
+        hub.connections.recheck(c.workspaceId);
+        for (const a of store.agents(c.workspaceId)) hub.dispatchQueued(a.id);
+      }
+    }
     if (body.name !== undefined) store.setNodeName(node.id, body.name);
     if (body.shared !== undefined) {
       store.setNodeShared(node.id, body.shared);
@@ -2050,8 +2254,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       hub.computers.recheckViews(c.workspaceId);
     }
     if (body.remoteDesktop !== undefined) store.setNodeRemoteDesktop(node.id, body.remoteDesktop);
+    if (body.remoteDesktops !== undefined) store.setNodeRemoteDesktops(node.id, body.remoteDesktops);
     if (body.role !== undefined) store.setNodeRole(node.id, body.role);
-    return { ...store.node(node.id), ok: true };
+    return { ...store.node(node.id), effectiveKind: effectiveDeviceKind(store.node(node.id)!, homeDevice(store, c.workspaceId)), ok: true };
   });
 
   app.delete("/api/nodes/:id", async (req, reply) => {
@@ -2063,7 +2268,6 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     revokeSubjectTokens(db, "node", node.id);
     revokeHarnessTokens(db, node.id);
     for (const comp of store.computersOnNode(node.id)) await hub.computers.remove(comp);
-    // still connected, it would keep running as a device nobody can see, and couldn't be added again
     hub.cutOff(node.id, "was removed", DEVICE_FORGOTTEN);
     // the only device: its agents wait for the next one (this computer added again, say). With others
     // left, where they run now is the person's choice.
@@ -2112,15 +2316,17 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
 
   /**
    * Which tasks a caller has anything to do with: those in chats they can read (one in someone's DM or a private channel
-   * stays there), and for an agent also the ones it gave or got, and those of teams that report to it.
+   * stays there), and for an agent also the ones it gave or got, and those of teams that report to it. One whose chat was
+   * deleted stays everyone's if they could all read that chat, else it's for the owners, whoever gave it and its agent.
    */
   const tasksOf = (c: Caller) => {
     let below: Set<string> | undefined;
     return (t: NonNullable<ReturnType<typeof store.task>>) => {
-      if (!t.channelId || channelVisible(c, t.channelId)) return true;
+      const gaveIt = t.from.kind === c.actor.kind && t.from.id === c.actor.id;
+      if (t.channelId ? channelVisible(c, t.channelId) : t.wasOpen || gaveIt || c.viewer.role === "owner") return true;
       if (c.actor.kind !== "agent") return false;
-      if (t.toAgentId === c.actor.id || t.from.id === c.actor.id) return true;
-      return (below ??= new Set(teamsBelow(c.actor.id, store.teams(c.workspaceId)).map((team) => team.channelId))).has(t.channelId);
+      if (t.toAgentId === c.actor.id || gaveIt) return true;
+      return !!t.channelId && (below ??= new Set(teamsBelow(c.actor.id, store.teams(c.workspaceId)).map((team) => team.channelId))).has(t.channelId);
     };
   };
 
@@ -2128,7 +2334,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const c = need(req, reply);
     if (!c) return;
     const q = req.query as { agent?: string; status?: string; team?: string };
-    const all = store.tasks(c.workspaceId, { agentId: q.agent === "me" && c.actor.kind === "agent" ? c.actor.id : q.agent, status: q.status });
+    const all = store.tasks(c.workspaceId, { agentId: q.agent === "me" && c.actor.kind === "agent" ? c.actor.id : q.agent, status: q.status, all: true });
     const list = all.filter(tasksOf(c));
     return q.team ? list.filter((t) => t.teamId === q.team) : list;
   });
@@ -2176,6 +2382,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!branch && team?.repo && !o.reviewOf) branch = `wisp/${o.target.handle}/${branchSlug(o.title)}-${task.id.slice(-5).toLowerCase().replace(/[^a-z0-9]/g, "x")}`;
     if (branch) store.setTaskBranch(task.id, branch);
     const files = (o.fileIds ?? []).map((f) => store.file(f)).filter((f) => f && f.workspaceId === o.workspaceId);
+    // what a person attaches is for the people in the task's chat, not everyone here
+    if (o.author.kind === "user") store.filesIntoChat(files.map((f) => f!.id), o.author.id, o.channelId);
     const msg = hub.postMessage({
       channelId: o.channelId,
       threadId: o.threadId ?? null,
@@ -2212,7 +2420,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // of the one that asked, not of whichever started last
     const running = c.actor.kind === "agent" ? (hub.runFor(c.actor.id, req.headers["x-wisp-run"]) ?? hub.currentRun(c.actor.id)) : undefined;
     let parent = body.parentTaskId ? store.task(body.parentTaskId) : undefined;
-    if (body.parentTaskId && (!parent || parent.workspaceId !== c.workspaceId)) return reply.code(404).send({ error: "parent task not found" });
+    if (body.parentTaskId && (!parent || parent.workspaceId !== c.workspaceId || !tasksOf(c)(parent))) return reply.code(404).send({ error: "parent task not found" });
     if (!parent && running?.threadId) {
       const working = store.taskByThread(running.threadId);
       if (working && working.toAgentId === c.actor.id && (working.status === "open" || working.status === "in_progress")) parent = working;
@@ -2406,6 +2614,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (task.toAgentId && task.channelId && task.threadId) {
       const runs = db.prepare("SELECT id FROM runs WHERE agent_id = ? AND channel_id = ? AND thread_id = ? AND status IN ('queued', 'running')").all(task.toAgentId, task.channelId, task.threadId) as { id: string }[];
       for (const r of runs) hub.cancelRun(r.id);
+      // paused on it: there's nothing left to resume
+      hub.sessions.unpause({ agentId: task.toAgentId, channelId: task.channelId, threadId: task.threadId });
     }
     const name = c.actor.kind === "agent" ? `@${store.agent(c.actor.id)?.handle ?? "agent"}` : (store.user(c.actor.id)?.name ?? "someone");
     const updated = store.updateTask(task.id, "failed", `Cancelled by ${name}.`)!;
@@ -2426,7 +2636,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const c = need(req, reply);
     if (!c) return;
     let task = store.task((req.params as { id: string }).id);
-    if (!task || task.workspaceId !== c.workspaceId || (c.actor.kind === "user" && !tasksOf(c)(task))) return reply.code(404).send({ error: "task not found" });
+    if (!task || task.workspaceId !== c.workspaceId || ((c.actor.kind === "user" || !task.channelId) && !tasksOf(c)(task))) return reply.code(404).send({ error: "task not found" });
     if (task.reviewOf) task = store.task(task.reviewOf) ?? task;
     const team = task.teamId ? store.team(task.teamId) : undefined;
     if (!task.branch || !team?.repo) return reply.code(400).send({ error: "this task has no branch to merge" });
@@ -2457,7 +2667,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return null;
     if (c.viewer.role === "guest") return void reply.code(403).send({ error: "guests can't review code" }), null;
     let task = store.task((req.params as { id: string }).id);
-    if (!task || task.workspaceId !== c.workspaceId || (task.channelId && !channelVisible(c, task.channelId))) return void reply.code(404).send({ error: "task not found" }), null;
+    if (!task || task.workspaceId !== c.workspaceId || !tasksOf(c)(task)) return void reply.code(404).send({ error: "task not found" }), null;
     if (task.reviewOf) task = store.task(task.reviewOf) ?? task;
     const team = task.teamId ? store.team(task.teamId) : undefined;
     if (!task.branch || !team?.repo) return void reply.code(400).send({ error: "this task has no branch" }), null;
@@ -2497,42 +2707,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.post("/api/agents/:id/keyboard", async (req, reply) => {
     const c = need(req, reply, { user: true });
     if (!c) return;
-    const body = parse(z.object({ taskId: z.string().max(100), code: z.string().min(1).max(200).optional() }), req.body ?? {}, reply);
-    if (!body) return;
-    const agent = store.agent((req.params as { id: string }).id);
-    if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
-    const all = store.tasks(c.workspaceId);
-    const byId = new Map(all.map((t) => [t.id, t]));
-    const rootOf = (id: string) => {
-      let t = byId.get(id);
-      for (let i = 0; t && (t.reviewOf || t.parentId) && i < 50; i++) t = byId.get((t.reviewOf || t.parentId)!) ?? t;
-      return t?.id;
-    };
-    const root = rootOf(body.taskId);
-    const family = root ? all.filter((t) => rootOf(t.id) === root && t.channelId && t.threadId && channelVisible(c, t.channelId)) : [];
-    if (!family.length) return reply.code(404).send({ error: "task not found" });
-    // the thread of this task the agent last worked in: that's the session there is to pick up
-    const threads = family.map((t) => t.threadId!);
-    const last = store.db
-      .prepare(`SELECT channel_id AS channelId, thread_id AS threadId FROM runs WHERE agent_id = ? AND thread_id IN (${threads.map(() => "?").join(",")}) ORDER BY created_at DESC LIMIT 1`)
-      .get(agent.id, ...threads) as { channelId: string; threadId: string } | undefined;
-    if (!last) return reply.code(409).send({ error: `@${agent.handle} hasn't worked on this task yet, so there's no session to pick up` });
-    if (!agent.nodeId) return reply.code(400).send({ error: `@${agent.handle} isn't on a device` });
-    if (hub.runsInComputer(agent)) return reply.code(400).send({ error: `@${agent.handle} works inside its computer; taking the keyboard there isn't ready yet` });
-    if (!["claude-code", "codex"].includes(agent.harness)) return reply.code(400).send({ error: "taking the keyboard works with Claude Code and Codex agents for now" });
-    const comp = store.computers(c.workspaceId).find((x) => x.kind === "device" && x.nodeId === agent.nodeId);
-    if (!comp) return reply.code(400).send({ error: "the agent's device isn't set up as a computer" });
-    const held = hub.keyboard.get(agent.id);
-    if (held && held.userId !== c.actor.id) return reply.code(409).send({ error: `${store.user(held.userId)?.name ?? "Someone"} has @${agent.handle}'s keyboard` });
-    if (store.activeRuns(agent.id).some((r) => store.run(r.id)?.status === "running")) return reply.code(409).send({ error: `@${agent.handle} is working; stop its run first` });
-    try {
-      const url = `/ws/terminals/${comp.id}?ticket=${hub.terminals.ticket(comp, c.actor.id, `take-${agent.handle}`, body.code, { agentId: agent.id, channelId: last.channelId, threadId: last.threadId })}`;
-      hub.takeKeyboard(agent, c.actor.id);
-      return { url, computerId: comp.id };
-    } catch (err) {
-      const e = err as { message: string; status?: number };
-      return reply.code(e.status ?? 400).send({ error: e.message });
-    }
+    return reply.code(410).send({ error: HOST_CONTROL_REMOVED });
   });
 
   /** Hand the keyboard back: the agent's waiting runs go ahead. */
@@ -2883,24 +3058,28 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const found = await readNote(c, (req.query as { path?: string }).path ?? "", reply, async (p) => ({ p, all: await Promise.all([vaultOf(c).read(p), vaultOf(c).history(p, 1).catch(() => [])]) }));
     if (!found) return;
     const { p, all: [note, [last]] } = found;
-    // an agent reading one of its skills during a run is using it
-    if (c.actor.kind === "agent") hub.skillRead(c.actor.id, note.path, req.headers["x-wisp-run"]);
+    // an agent reading one of its skills during a run is using it (its own workspace's notes only)
+    if (c.actor.kind === "agent" && !c.visit) hub.skillRead(c.actor.id, note.path, req.headers["x-wisp-run"]);
     // a handoff (memory_handoff) leaves the reader's "Handed to you" list once it's opened
-    if (c.actor.kind === "agent" && note.frontmatter.type === "handoff") store.markHandoffRead(c.actor.id, note.path);
+    if (c.actor.kind === "agent" && !c.visit && note.frontmatter.type === "handoff") store.markHandoffRead(c.actor.id, note.path);
     const canRead = readable(c);
-    return { ...note, access: memory(c)(p).level, backlinks: vaultOf(c).backlinks(note.path, canRead), outgoing: vaultOf(c).linksOut(note.path, canRead), editedBy: last?.author ?? null, editedAt: last?.date ?? null };
+    const version = noteVersion(note.content);
+    if (c.actor.kind === "agent") noteReads.saw(c.workspaceId, c.actor.id, runOf(c, req)?.id, p, version);
+    return { ...note, version, access: memory(c)(p).level, backlinks: vaultOf(c).backlinks(note.path, canRead), outgoing: vaultOf(c).linksOut(note.path, canRead), editedBy: last?.author ?? null, editedAt: last?.date ?? null };
   });
 
   app.put("/api/vault/note", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
-    const body = parse(z.object({ path: z.string().min(1), content: z.string().max(2_000_000), message: z.string().max(200).optional() }), req.body, reply);
+    const body = parse(z.object({ path: z.string().min(1), content: z.string().max(2_000_000), message: z.string().max(200).optional(), version: z.number().int().min(0).optional() }), req.body, reply);
     const p = body && noteFor(c, body.path, "edit", reply);
     if (!body || !p) return;
     // agents get front matter filled in, a link when the note links nothing, and hints back (similar notes, names to link);
     // a new note repeating one, or one holding a secret, is refused. People's edits are saved as typed
     if (c.actor.kind === "agent") return agentSave(c, req, reply, p, body.content, { message: body.message });
-    return vaultOf(c).write(p, body.content, commitAuthor(c), body.message, { before: stillEdits(c, p) });
+    // the iPhone app and pages opened before an update say they're making a note only in the message
+    const ifVersion = body.version ?? (body.message === `Create ${body.path}` ? 0 : undefined);
+    return vaultOf(c).write(p, body.content, commitAuthor(c), body.message, { ifVersion, before: stillEdits(c, p) });
   });
 
   app.post("/api/vault/append", async (req, reply) => {
@@ -2916,11 +3095,27 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   /** An agent's memory_write or memory_append: no secrets, guarded against duplicates and islands, noted for its run. */
   async function agentSave(c: Caller, req: FastifyRequest, reply: FastifyReply, p: string, text: string, opts: { append?: boolean; message?: string }) {
     if (holdsSecret(text)) return reply.code(400).send({ error: NO_SECRETS });
-    const run = hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
+    const run = runOf(c, req);
+    // written from what it read last: whatever somebody added since would be gone
+    const ifVersion = opts.append ? undefined : noteReads.last(c.workspaceId, c.actor.id, run?.id, p);
     const sameReaders = hub.access.sameReaders(c.workspaceId);
-    const saved = await vaultOf(c).save(p, text, commitAuthor(c), { ...opts, message: hub.autoMemory.commitMessage(run, p, opts.message), fill: !ownFormat(p), allow: readable(c), nameable: (q) => sameReaders(p, q), guard: true, before: stillEdits(c, p) });
+    const saved = await vaultOf(c)
+      .save(p, text, commitAuthor(c), { ...opts, message: hub.autoMemory.commitMessage(run, p, opts.message), fill: !ownFormat(p), allow: readable(c), nameable: (q) => sameReaders(p, q), guard: true, ifVersion, before: stillEdits(c, p) })
+      .catch((e) => {
+        if (!(e instanceof VaultError && e.changed)) throw e;
+        if (e.status === 409) throw new VaultError("This note changed since you read it, so nothing was saved. memory_read it again, then memory_write it with your change and theirs (or add yours with memory_append).", 409);
+        // written again on purpose, it's a new note
+        noteReads.saw(c.workspaceId, c.actor.id, run?.id, p, 0);
+        throw new VaultError("This note was moved or deleted since you read it, so nothing was saved. Look for it with memory_search. If it's gone for good and still needed, memory_write it again.", 404);
+      });
+    if (!opts.append) noteReads.saw(c.workspaceId, c.actor.id, run?.id, p, saved.version);
     hub.autoMemory.saved(run?.id, saved.path);
     return saved;
+  }
+
+  /** The run an agent's request belongs to. A visiting agent's belongs to its own workspace, so it isn't credited with notes here. */
+  function runOf(c: Caller, req: FastifyRequest) {
+    return c.visit ? undefined : hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
   }
 
   app.post("/api/vault/move", async (req, reply) => {
@@ -2932,17 +3127,23 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const to = from && noteFor(c, body.to, "edit", reply, from);
     if (!from || !to) return;
     const vault = vaultOf(c);
+    // only the folder's capitals change: its notes, and what's set on them, stay where they are
+    const respelling = vault.respelling(from, body.to);
+    if (respelling && atLeast(memory(c)(respelling.from).level, "edit")) {
+      await vault.respell(respelling, commitAuthor(c));
+      return { ...vault.list().find((n) => n.path === respelling.to + from.slice(respelling.from.length)), relinked: [], notRelinked: [] };
+    }
     // with access set on the note, or on the name it gets, it matters who had that name before
     const [was, key] = [pathKey(from), pathKey(to)];
     const set = was !== key && store.accessRules(c.workspaceId).some((r) => [was, key].includes(pathKey(r.path)));
     const had = set ? await vault.hadName((await vault.pathsEver()).filter((p) => pathKey(p) === key), from) : undefined;
     // links to it are updated in the notes the mover may edit; the rest are named (if they can see them)
-    const may = editable(c);
+    const check = memoryNow(c);
     return vault.move(from, to, commitAuthor(c), {
-      relink: (p) => may(p) && mayShape(c, p),
+      relink: (p) => atLeast(check(p).level, "edit") && mayShape(c, p),
       see: readable(c),
       // in one go, or a closed note would be open for a moment
-      around: (rename) => db.transaction(() => (stillEdits(c, from, to)(), hub.access.moveRules(c.workspaceId, c.viewer, from, to, had, body.folder), rename()))(),
+      around: (rename) => db.transaction(() => (stillEdits(c, from)(), stillEdits(c, to)(), hub.access.moveRules(c.workspaceId, c.viewer, from, to, had, body.folder), rename()))(),
     });
   });
 
@@ -2985,8 +3186,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     let saved: NoteMeta | undefined;
     for (let i = 1; !saved; i++) {
       const p = `${dir}/${today}-${slug}${i > 1 ? `-${i}` : ""}.md`;
-      if (taken.has(p.toLowerCase())) continue;
-      saved = await vault.write(p, content + "\n", commitAuthor(c), `Hand "${body.title.slice(0, 80)}" to ${to}`, { was: null }).catch(unlessChanged);
+      // (another one can have got it just now)
+      if (!taken.has(p.toLowerCase())) saved = await vault.write(p, content + "\n", commitAuthor(c), `Hand "${body.title.slice(0, 80)}" to ${to}`, { ifVersion: 0 }).catch(unlessTaken);
     }
     hub.autoMemory.saved(run?.id, saved.path);
     const shared = shareWith(c, saved.path, to);
@@ -3036,7 +3237,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const canRead = readable(c);
     for (const h of vault.ofType("handoff", canRead)) {
       const note = await vault.read(h.path).catch(() => null);
-      if (!note) continue;
+      if (!note || !canRead(h.path)) continue;
       const field = (k: string) => (typeof note.frontmatter[k] === "string" ? (note.frontmatter[k] as string) : "");
       const [from, to] = [field("from"), field("to")];
       const readBy = (readers.get(h.path.toLowerCase()) ?? [])
@@ -3057,7 +3258,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const p = noteFor(c, (req.query as { path?: string }).path ?? "", "edit", reply);
     if (!p) return;
-    await vaultOf(c).remove(p, commitAuthor(c));
+    await vaultOf(c).remove(p, commitAuthor(c), { before: stillEdits(c, p) });
     return { ok: true };
   });
 
@@ -3074,6 +3275,18 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const q = req.query as { target?: string; from?: string };
     // resolved among the notes the caller can read, so a hidden note never shadows one it can open
     return { path: vaultOf(c).resolveLink(q.target ?? "", q.from, readable(c)) };
+  });
+
+  /** Where a note went that isn't there by this name any more: a page may still have it open, with words in it that aren't saved yet. */
+  app.get("/api/vault/moved", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    const asked = (req.query as { path?: string }).path ?? "";
+    const p = noteFor(c, asked, "read", reply);
+    if (!p) return;
+    // it's there all the same, or only its capitals are others now
+    if (vaultOf(c).has(p)) return { path: p === notePath(asked) ? null : p, here: true };
+    return { path: await vaultOf(c).movedTo(p, readable(c)) };
   });
 
   app.get("/api/vault/history", async (req, reply) => {
@@ -3183,7 +3396,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       channelId: channel?.id ?? null,
       messageId: run?.triggerMessageId ?? null,
     };
-    const result = await hub.memory.profiles(c.workspaceId).remember(person.id, body, origin, commitAuthor(c), { read: readable(c), edit: editable(c) });
+    const check = memoryNow(c);
+    const result = await hub.memory.profiles(c.workspaceId).remember(person.id, body, origin, commitAuthor(c), { read: readable(c), edit: (p) => atLeast(check(p).level, "edit") });
     if (!result.saved && result.error) return reply.code(result.error.startsWith("no edit access") ? 403 : 400).send({ error: result.error });
     if (result.saved && run) hub.autoMemory.saved(run.id, result.path ?? "");
     return { ...result, person: { id: person.id, name: person.name } };
@@ -3341,9 +3555,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const agent = store.agent((req.params as { id: string }).id);
     if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
     const v = hub.access.agentViewer(agent);
-    const canRead = readable(c);
-    // but for what it has from being in a private team the caller can't open
+    // but for what it has from being in a private team the caller can't open, and what's on notes closed to them
     const closed = new Set(store.teams(c.workspaceId).filter((t) => !channelVisible(c, t.channelId)).map((t) => t.name));
+    const canRead = readable(c);
     const rules = hub.access.rules(c.workspaceId).filter((r) => canRead(r.path) && !closed.has(r.subject.kind === "team" ? r.subject.name : r.subject.kind === "role" ? r.subject.team : ""));
     return {
       rules: rules.filter((r) => specificity(v, r.subject) > 0),
@@ -3362,20 +3576,22 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!Buffer.isBuffer(buf) || !buf.length) return reply.code(400).send({ error: "send the file as application/octet-stream" });
     const name = fileName(req.headers["x-filename"]);
     const mime = String(req.headers["x-mime-type"] ?? "application/octet-stream");
-    const channelId = typeof req.headers["x-channel-id"] === "string" ? req.headers["x-channel-id"] : null;
-    if (channelId && !channelVisible(c, channelId)) return reply.code(404).send({ error: "channel not found" });
+    const named = typeof req.headers["x-channel-id"] === "string" ? req.headers["x-channel-id"] : null;
+    if (named && !channelVisible(c, named)) return reply.code(404).send({ error: "channel not found" });
+    // what an agent sends while it answers is for the people in that chat, not everyone here (a visiting
+    // agent's request is in its own workspace, so it doesn't say anything about this one)
+    const run = c.actor.kind === "agent" ? (hub.runFor(c.actor.id, req.headers["x-wisp-run"]) ?? hub.currentRun(c.actor.id)) : undefined;
+    const here = run && store.channel(run.channelId)?.workspaceId === c.workspaceId ? run.channelId : null;
+    const channelId = named ?? here;
     const sha = crypto.createHash("sha256").update(buf).digest("hex");
     const dest = path.join(opts.filesDir, sha.slice(0, 2), sha);
     if (!fs.existsSync(dest)) {
       await fsp.mkdir(path.dirname(dest), { recursive: true });
       await fsp.writeFile(dest, buf);
     }
-    const file = store.insertFile({ workspaceId: c.workspaceId, sha256: sha, name, mime, size: buf.length, uploader: c.actor, channelId });
+    const file = store.insertFile({ workspaceId: c.workspaceId, sha256: sha, name, mime, size: buf.length, uploader: c.actor, channelId, private: req.headers["x-private"] === "1" });
     // an agent sending a file while it answers: the file goes with its reply in that chat
-    if (c.actor.kind === "agent") {
-      const run = hub.runFor(c.actor.id, req.headers["x-wisp-run"]) ?? hub.currentRun(c.actor.id);
-      if (run && (!channelId || channelId === run.channelId)) hub.attachToRun(run.id, file);
-    }
+    if (run && here && channelId === here) hub.attachToRun(run.id, file);
     return file;
   });
 
@@ -3386,15 +3602,25 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (channel && !channelVisible(c, channel)) return reply.code(404).send({ error: "channel not found" });
     // chat backgrounds (chat-background.ts) aren't shared files
     const walls = backgroundFileIds(store, c.workspaceId);
-    const may = filesFor(c);
-    return store.files(c.workspaceId, channel, (f) => !walls.has(f.id) && may(f));
+    const opens = filesSeen(c);
+    const reader = c.actor.kind === "agent" ? store.agent(c.actor.id) : undefined;
+    return store.files(c.workspaceId, channel, (page) => {
+      const theirs = page.filter((f) => !walls.has(f.id) && opens(f));
+      const kept = reader ? screenFilesKept(hub, theirs, reader) : null;
+      return kept?.size ? theirs.filter((f) => !kept.has(f.id)) : theirs;
+    });
   });
 
   app.get("/api/files/:id", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
     const f = store.file((req.params as { id: string }).id);
-    if (!filesFor(c)(f)) return reply.code(404).send({ error: "file not found" });
+    if (!filesSeen(c)(f)) return reply.code(404).send({ error: "file not found" });
+    const reader = c.actor.kind === "agent" ? store.agent(c.actor.id) : undefined;
+    const kept = reader ? screenFileKept(hub, f, reader) : null;
+    if (kept) return reply.code(403).send({ error: kept });
+    const whose = reader ? screenInFile(hub, f) : null;
+    if (whose) hub.screenSessions.saw(hub.currentRun(reader!.id), whose);
     // The uploader chose this type: only plain media and PDFs show in the browser, and nothing an
     // upload holds may run as part of Bubble AI's page (text/xml, for one, can carry a script).
     const inline = INLINE_FILE.test(f.mime);
@@ -3406,26 +3632,50 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     return reply.send(fs.createReadStream(path.join(opts.filesDir, f.sha256.slice(0, 2), f.sha256)));
   });
 
+  /** Take back something you sent up that nothing uses: a picture of what you pointed at, when its message didn't go. */
+  app.delete("/api/files/:id", async (req, reply) => {
+    const c = need(req, reply, { user: true });
+    if (!c) return;
+    const f = store.file((req.params as { id: string }).id);
+    if (!f || f.workspaceId !== c.workspaceId || f.uploaderKind !== "user" || f.uploaderId !== c.actor.id) return reply.code(404).send({ error: "file not found" });
+    dropFiles(store, opts.filesDir, [f.id]);
+    if (store.file(f.id)) return reply.code(409).send({ error: "It's in use, so it stays." });
+    return { ok: true };
+  });
+
   registerComputerApi(app, hub, { need, parse, commitAuthor, agentView, requesterOf, channelVisible, deviceOwnerOf, filesFor });
   registerSettingsApi(app, hub, { need, parse, dataDir: opts.dataDir, channelVisible, filesFor });
   registerOrgApi(app, hub, { need, parse });
   registerMemoryStorageApi(app, hub, { need, parse, dataDir: opts.dataDir, started: opts.vault, restart: opts.restart });
   registerConnectorApi(app, hub, { need, parse, commitAuthor, deviceOwnerOf });
   registerModelsApi(app, hub, { need, parse });
-  registerVoiceApi(app, hub, { need });
+  registerVoiceApi(app, hub, { need, channelVisible });
   registerBackgroundApi(app, hub, { need, parse, requesterOf, filesNamed });
   registerSetupApi(app, hub, { need, parse });
   registerSetupPicksApi(app, hub, { need, parse });
   registerOnboardingApi(app, hub, { need, parse });
   registerWatchesApi(app, hub, { need, parse, requesterOf });
+  registerSessionsApi(app, hub, { need, parse, channelVisible, messageView, filesNamed, filesDir: opts.filesDir });
+  registerMacWorkApi(app, hub, { need, parse, channelVisible });
+  registerOwnWorkApi(app, hub, { need, parse });
+  registerTaughtApi(app, hub, { need, parse, channelVisible, deviceOwnerOf, filesDir: opts.filesDir });
+  registerScreenContentApi(app, hub, { need, parse });
+  registerWidgetsApi(app, hub, { need, parse, filesDir: opts.filesDir });
   registerLeadApi(app, hub, { need, parse });
   registerUpdateApi(app, hub, { need });
+  registerModApi(app, hub, { need, parse, requesterOf });
+  registerAgentShareApi(app, hub, { need, parse, commitAuthor, channelVisible, deviceOwnerOf });
+  registerReportsApi(app, hub, { need, parse, requesterOf, channelVisible });
   registerJoinApi(app, hub, { need, parse });
   registerPairingApi(app, hub, { need, parse });
+  registerDeviceSignInApi(app, hub, { need, parse });
+  registerPasswordResetApi(app, hub, { need, parse, dataDir: opts.dataDir });
+  registerPasskeyApi(app, hub, { need, parse });
   registerReachApi(app, hub, { need, parse });
   registerLoginsApi(app, hub, { need, parse, requesterOf });
   registerVaultItemsApi(app, hub, { need, parse, requesterOf });
   registerStorageApi(app, hub, { need, parse, requesterOf, channelVisible, filesFor, dataDir: opts.dataDir, filesDir: opts.filesDir });
+  registerDriveApi(app, hub, { need, parse, requesterOf, channelVisible, filesFor, dataDir: opts.dataDir, filesDir: opts.filesDir });
   registerAppleApi(app, hub, { need, parse, requesterOf, dataDir: opts.dataDir });
   registerDeviceAppsApi(app, hub, { need, parse, requesterOf });
   registerTeamDraftApi(app, hub, { need, parse });
@@ -3441,11 +3691,11 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const ticket = hub.computers.redeem((req.query as { ticket?: string }).ticket, computerId);
     const comp = ticket ? store.computer(computerId) : undefined;
     if (!ticket || !comp || comp.workspaceId !== ticket.workspaceId || ticket.kind !== transport) return socket.close(4401, "unauthorized");
-    hub.computers.trackView(socket, ticket);
+    hub.computers.trackSession(socket, ticket);
     socket.on("close", () => hub.computers.viewerGone(comp, ticket));
     if (transport !== "vnc") hub.computers.addFrameViewer(comp, socket, ticket.userId);
-    else if (comp.kind === "orgo") hub.computers.openOrgoRelay(comp, socket);
-    else hub.computers.openTunnel(comp, socket, ticket.code, ticket.screen);
+    else if (comp.kind === "orgo") hub.computers.openOrgoRelay(comp, socket, ticket.userId);
+    else hub.computers.openTunnel(comp, socket, ticket.userId, ticket.code, ticket.screen);
   });
 
   /** A terminal (the Code mod): a one-time ticket from POST /api/computers/:id/terminal; the pane's size rides along. */
@@ -3465,8 +3715,20 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       } catch {}
       const c = caller({ headers: { authorization: `Bearer ${token}` } } as FastifyRequest);
       if (!c || c.actor.kind !== "user") return socket.close(4401, "unauthorized");
-      hub.addClient(socket, c.workspaceId, c.actor.id, crypto.createHash("sha256").update(token!).digest("hex"));
+      const client = hub.addClient(socket, c.workspaceId, c.actor.id, crypto.createHash("sha256").update(token!).digest("hex"));
       socket.send(JSON.stringify({ type: "ready" }));
+      hub.sayRunning(client);
+      // a shared Mac's page names its work here, so its steps come to this connection only
+      socket.on("message", (data) => {
+        let said: unknown;
+        try {
+          said = JSON.parse(data.toString());
+        } catch {
+          return;
+        }
+        const work = ClientSays.safeParse(said);
+        if (work.success) hub.macWork.named(client, work.data.work);
+      });
     });
   });
 

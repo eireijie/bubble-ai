@@ -1,6 +1,12 @@
+import { Monitor } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api.ts";
+import type { PlanUse, PlanWindow } from "@bubble-ai/core";
 import { useStore } from "../../store.ts";
+import { windowName } from "../../models.ts";
+import { LOW, leftOf, planNote, resetsText, usePlans } from "../../plans.ts";
+import { HarnessLogo, ProviderLogo, hasProviderLogo } from "../../components/HarnessLogo.tsx";
+import { ThinBar } from "../../components/RunParts.tsx";
 import { AgentAvatar, cx } from "../../components/ui.tsx";
 
 type Range = "today" | "7d" | "30d";
@@ -31,8 +37,9 @@ const LIMITS: { key: string; label: string; tokens: number | null }[] = [
 ];
 const MIN_LIMIT = 10_000;
 const MAX_LIMIT = 1_000_000_000;
-const CHAT_SHADE = "var(--accent)";
-const OWN_SHADE = "color-mix(in oklab, var(--accent) 45%, var(--card))";
+// the bubble lavender, for what your agents used and what is left (2026-12-24 boards)
+const CHAT_SHADE = "var(--wisp)";
+const OWN_SHADE = "color-mix(in oklab, var(--wisp) 45%, var(--card))";
 
 /** 340k, 1.6M, 2B; small numbers stay as they are */
 export function compact(n: number): string {
@@ -235,8 +242,63 @@ function LimitCard({ current, onSave }: { current: number | null; onSave: (token
   );
 }
 
-/** Settings → Usage: what your agents used, who used it, and the daily limit for work they do on their own. */
-export function UsagePage() {
+/** One window of a plan: what's left of it, and when it fills up again. */
+function WindowLeft({ w }: { w: PlanWindow }) {
+  const left = leftOf(w);
+  const low = left < LOW;
+  return (
+    <div className="min-w-0">
+      <div className="flex items-baseline gap-2 text-[13.5px] leading-[19px]">
+        <span className="min-w-0 flex-1 truncate">{windowName(w.window)}</span>
+        <span className={cx("shrink-0 font-semibold tabular-nums", low && "text-warn")}>{left}% left</span>
+      </div>
+      <ThinBar pct={left} color={low ? "var(--warn)" : CHAT_SHADE} className="mt-[7px] h-1.5!" />
+      {w.resetsAt && <div className="mt-[7px] text-[12.5px] leading-4 text-muted">{resetsText(w.resetsAt)}</div>}
+    </div>
+  );
+}
+
+/** One AI your agents run on: how much of it is left, and which agents used it in this time. */
+function PlanCard({ p }: { p: PlanUse }) {
+  const agents = useStore((s) => s.agents);
+  const used = p.agents.map((a) => ({ ...a, agent: agents.find((x) => x.id === a.agentId) })).filter((a) => a.agent);
+  return (
+    <section aria-label={[p.name, p.detail].filter(Boolean).join(", ")} className={cx(card, "flex flex-col gap-3.5 px-[18px] py-4")}>
+      <div className="flex min-w-0 items-center gap-3">
+        {p.provider && hasProviderLogo(p.provider) ? <ProviderLogo provider={p.provider} size={20} /> : p.kind === "local" ? <Monitor size={20} strokeWidth={1.8} className="shrink-0 text-muted" aria-hidden /> : p.harness ? <HarnessLogo harness={p.harness} size={20} /> : <ProviderLogo provider={p.provider ?? ""} size={20} />}
+        <h3 className="truncate text-[15px] font-semibold leading-[22px]">{p.name}</h3>
+        {p.detail && <span className="min-w-0 flex-1 truncate text-[13px] text-muted">{p.detail}</span>}
+      </div>
+      {p.windows.length > 0 ? (
+        <div className={cx("grid gap-x-7 gap-y-3.5", p.windows.length > 1 && "sm:grid-cols-2")}>
+          {p.windows.map((w) => (
+            <WindowLeft key={w.window} w={w} />
+          ))}
+        </div>
+      ) : (
+        <p className="text-[13.5px] leading-[19px] text-muted">{planNote(p)}</p>
+      )}
+      {used.length > 0 && (
+        <ul aria-label="Tokens by agent" className="flex flex-wrap gap-x-[18px] gap-y-2">
+          {used.map((a) => (
+            <li key={a.agentId} className="flex min-w-0 items-center gap-[7px] text-[13px] leading-5 text-muted">
+              <AgentAvatar agent={a.agent!} size={20} badge={false} interactive={false} />
+              <span className="truncate">{a.agent!.name}</span>
+              <span className="tabular-nums text-ink">{compact(a.tokens)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Usage, in Explore: how much of each AI plan is left and who used it, what your agents used in all,
+ * and the daily limit for work they do on their own. `title` is said beside the range (phones have
+ * it in the bar above).
+ */
+export function UsagePage({ title }: { title?: string } = {}) {
   const agents = useStore((s) => s.agents);
   const backgroundVersion = useStore((s) => s.backgroundVersion);
   // changes when an agent starts or finishes working, so the page catches up when a run ends
@@ -246,6 +308,7 @@ export function UsagePage() {
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const seq = useRef(0);
+  const plans = usePlans(true, range, data);
 
   const load = useCallback(async () => {
     const mine = ++seq.current;
@@ -290,8 +353,9 @@ export function UsagePage() {
   };
 
   const header = (
-    <div className="flex items-end justify-end gap-4">
-      <Seg label="Range" value={range} options={RANGES.map(([key, label]) => ({ key, label }))} onChange={(k) => setRange(k as Range)} className="w-[220px] max-w-[60%]" />
+    <div className="flex items-center justify-between gap-4">
+      {title && <h1 className="t-title">{title}</h1>}
+      <Seg label="Range" value={range} options={RANGES.map(([key, label]) => ({ key, label }))} onChange={(k) => setRange(k as Range)} className={title ? "w-[220px] max-w-[60%]" : "w-full"} />
     </div>
   );
 
@@ -329,6 +393,14 @@ export function UsagePage() {
           <button type="button" onClick={() => void load()} className="underline">
             Retry
           </button>
+        </div>
+      )}
+
+      {plans && plans.length > 0 && (
+        <div className="space-y-3">
+          {plans.map((p) => (
+            <PlanCard key={p.id} p={p} />
+          ))}
         </div>
       )}
 

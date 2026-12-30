@@ -7,6 +7,7 @@ import { parseScreenInfo, parseScreenList, screenSlug } from "../src/computers/a
 import { ComputerHost } from "../src/computers/index.ts";
 import { DockerVm } from "../src/computers/docker.ts";
 import { exec } from "../src/computers/driver.ts";
+import { LOOK_SCRIPT } from "../src/computers/look-script.ts";
 
 const RECIPE = path.resolve(import.meta.dirname, "../../../docker/computer");
 const vmSpec = (shared: boolean, image?: string): ComputerSpec => ({ id: `screens-test-${shared ? "shared" : "own"}`, name: shared ? "Shared" : "Own", kind: "vm", config: { shared, resolution: "1280x800", ...(image ? { image } : {}) } });
@@ -49,6 +50,27 @@ describe("the VM image's agent screens", () => {
     const background = screen.split("\n").filter((l) => /&\s*$/.test(l) && !l.trim().startsWith("#"));
     expect(background.length).toBeGreaterThanOrEqual(3);
     for (const line of background) expect(line).toMatch(/<\/dev\/null >\S+ 2>&1 9>&- &$/);
+  });
+});
+
+// the engine that stands in here is a shell script
+describe.skipIf(process.platform === "win32")("what's on an agent's own screen", () => {
+  it("is asked of that screen's display and browser, with the script on stdin", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bubble-screens-look-"));
+    const bin = path.join(dir, "docker"), log = path.join(dir, "log"), script = path.join(dir, "script");
+    const answers = [`"inspect -f"*) echo true;;`, `*"wisp-screen up"*) echo "DISPLAY=:12 VNC_PORT=5912 CDP_PORT=9312";;`, `*"--input-type=module"*) echo "$*" > ${log}; cat > ${script}; echo '{"element":null,"window":null}';;`];
+    fs.writeFileSync(bin, `#!/bin/sh\ncase "$*" in\n${answers.join("\n")}\nesac\n`, { mode: 0o755 });
+    const vm = new DockerVm(vmSpec(true), dir, { bin, kind: "docker" });
+    const own = await vm.forAgent("agt_1");
+    expect(await own.inspect!({ x: 4, y: 5, up: 0, any: true })).toEqual({ element: null, window: null });
+    expect(fs.readFileSync(log, "utf8")).toContain(`-e DISPLAY=:12 -e CDP_PORT=9312`);
+    expect(fs.readFileSync(log, "utf8").trim().endsWith(`node --input-type=module - {"x":4,"y":5,"up":0,"any":true}`)).toBe(true);
+    expect(fs.readFileSync(script, "utf8")).toBe(LOOK_SCRIPT);
+    // the main screen's is asked on its own display
+    await vm.inspect({ x: 4, y: 5, up: 0 });
+    expect(fs.readFileSync(log, "utf8")).toContain("-e DISPLAY=:1 ");
+    expect(fs.readFileSync(log, "utf8")).not.toContain("CDP_PORT");
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });
 

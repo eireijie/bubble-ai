@@ -291,6 +291,9 @@ function lightness(hex: string): number {
   return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
 }
 
+/** A colour deep enough, as light mode shows it, for white letters: the small lines on it turn white there, as on a photo. Paler ones keep grey letters. */
+export const deepColor = (bg: ChatBackground): boolean => bg.kind === "color" && lightness(shownColor(bg.color, false)) < 0.7;
+
 /** The CSS background for one, or null for none (and for a photo still loading). A colour shows its half for the mode (shownColor), as a soft gradient. */
 export function backgroundCss(bg: ChatBackground, photoSrc: string | null, dark = false): string | null {
   if (bg.kind === "color") return colorGradient(shownColor(bg.color, dark), dark);
@@ -309,6 +312,7 @@ export function usePageBackground(active: boolean, agentId?: string | null) {
   const css = active ? backgroundCss(bg, src) : null;
   const dark = active ? backgroundCss(bg, src, true) : null;
   const tint = active && bg.kind === "color" ? shownColor(bg.color, true) : null;
+  const deep = active && deepColor(bg);
   useEffect(() => {
     if (!css || !dark) return;
     const root = document.documentElement;
@@ -317,11 +321,13 @@ export function usePageBackground(active: boolean, agentId?: string | null) {
     // the solid colour under a gradient, for things tinted by it (the agent's bubbles, menus)
     if (tint) root.style.setProperty("--chat-wall-tint-dark", tint);
     root.dataset.chatWall = bg.kind;
+    if (deep) root.dataset.chatWallDeep = "";
     return () => {
       root.style.removeProperty("--chat-wall-light");
       root.style.removeProperty("--chat-wall-dark");
       root.style.removeProperty("--chat-wall-tint-dark");
       delete root.dataset.chatWall;
+      delete root.dataset.chatWallDeep;
     };
-  }, [css, dark, tint, bg.kind]);
+  }, [css, dark, tint, deep, bg.kind]);
 }

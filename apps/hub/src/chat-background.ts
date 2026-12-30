@@ -50,7 +50,8 @@ export function backgroundProblem(store: Store, workspaceId: string, bg: ChatBac
   if (bg.kind !== "photo") return null;
   const f = store.file(bg.url.slice("/api/files/".length));
   if (!f || f.workspaceId !== workspaceId || (mayOpen && !mayOpen(f))) return "background: that photo isn't uploaded here";
-  if (f.channelId) return "background: upload the photo on its own, not into a chat";
+  // (what an agent sends in a chat it made for them: whoever may open it can pick it)
+  if (f.channelId && f.uploaderKind !== "agent") return "background: upload the photo on its own, not into a chat";
   if (!BACKGROUND_IMAGE.test(f.mime)) return "background: pick a photo (PNG, JPEG, GIF, WebP, AVIF or BMP)";
   return null;
 }

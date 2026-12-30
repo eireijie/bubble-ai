@@ -62,8 +62,8 @@ beforeAll(async () => {
   await fsp.writeFile(path.join(files, "Clients/AcmeEvil/secret.txt"), "not yours");
   await fsp.writeFile(path.join(files, "Private/diary.txt"), "dear diary");
   await fsp.writeFile(path.join(files, "Photos/cat.txt"), "a cat");
-  stubs = await startStubs(files, { user: "yug", password: "app-pass-123" });
-  [davUrl, davUser, davPass] = LIVE ?? [`${stubs.base}/dav/`, "yug", "app-pass-123"];
+  stubs = await startStubs(files, { user: "mia", password: "app-pass-123" });
+  [davUrl, davUser, davPass] = LIVE ?? [`${stubs.base}/dav/`, "mia", "app-pass-123"];
 
   const built = await buildHub({ dataDir: dir, setupCode: false });
   hub = built.hub;
@@ -286,7 +286,7 @@ describe("Nextcloud sign-in", () => {
     expect((await api("POST", "/api/storage/nextcloud/poll", { pendingId: start.data.pendingId })).data).toEqual({ waiting: true });
     stubs.approveNextcloud();
     const done = await api("POST", "/api/storage/nextcloud/poll", { pendingId: start.data.pendingId });
-    expect(done.data.connection).toMatchObject({ service: "nextcloud", account: "yug", url: `${stubs.base}/nc/remote.php/dav/files/yug/`, signIn: "app-password" });
+    expect(done.data.connection).toMatchObject({ service: "nextcloud", account: "mia", url: `${stubs.base}/nc/remote.php/dav/files/mia/`, signIn: "app-password" });
     expect((await api("POST", "/api/storage/nextcloud/poll", { pendingId: start.data.pendingId })).status).toBe(410);
     expect((await api("GET", `/api/storage/${done.data.connection.id}/browse?path=/Clients`)).data.entries.length).toBeGreaterThan(0);
     await api("DELETE", `/api/storage/${done.data.connection.id}`);

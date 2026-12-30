@@ -4,7 +4,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { HARNESSES, VM_HARNESSES, harnessInfo, runsInVm } from "@bubble-ai/core";
 import { DockerVm, PRUNE_CONNECTIONS_SCRIPT, SIGNED_IN, SIGN_IN_COMMAND, recipeTag, runArgs, vmHostname, writeFileScript } from "../src/computers/docker.ts";
-import { exec, jpegSize } from "../src/computers/driver.ts";
+import { exec, jpegSize, perform, type Driver, type Look } from "../src/computers/driver.ts";
+import { AT_SPI_INSTALL } from "../src/computers/at-spi.ts";
 import { localFiles, shellFiles } from "../src/computers/transfer.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { xdo } from "../src/computers/x11.ts";
@@ -239,5 +240,133 @@ describe("a VM's name inside", () => {
     const spec = { id: "cmp_x", kind: "vm", name: "Shared computer", config: { shared: true } } as never;
     const args = runArgs(spec, { name: "wisp-cmp_x", volume: "v", files: "/f", image: "img", kind: "docker" });
     expect(args[args.indexOf("--hostname") + 1]).toBe("shared");
+  });
+});
+
+// a script for the VM's Linux, run by this computer's shell
+describe.skipIf(process.platform === "win32")("what AT-SPI needs, put into a VM that lacks it", () => {
+  /** Runs the script with a dpkg-query and apt-get that only write down what they're asked. */
+  const install = (o: { installed?: number; apt?: boolean; update?: number } = {}) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bubble-apt-"));
+    const log = path.join(dir, "log");
+    const program = (name: string, body: string) => fs.writeFileSync(path.join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    // only what the script needs, so there's no apt-get but the one here
+    for (const tool of ["grep", "mktemp", "chmod", "mkdir", "rm"]) fs.symlinkSync(spawnSync("/bin/sh", ["-c", `command -v ${tool}`]).stdout.toString().trim(), path.join(dir, tool));
+    program("dpkg-query", `for i in $(echo ${"x ".repeat(o.installed ?? 0)}); do echo 'install ok installed'; done`);
+    if (o.apt !== false) program("apt-get", `echo "$DEBIAN_FRONTEND $*" >> ${log}; for a in "$@"; do [ "$a" = update ] && exit ${o.update ?? 0}; done; exit 0`);
+    const r = spawnSync("/bin/sh", ["-c", AT_SPI_INSTALL], { env: { PATH: dir } });
+    const asked = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : [];
+    fs.rmSync(dir, { recursive: true, force: true });
+    return { code: r.status, asked };
+  };
+
+  it("installs only when something is missing, with package lists of its own that go afterwards", () => {
+    expect(install({ installed: 3 })).toEqual({ code: 0, asked: [] });
+    const { code, asked } = install({ installed: 2 });
+    expect(code).toBe(0);
+    expect(asked.map((a) => a.split(" ").includes("update"))).toEqual([true, false]);
+    expect(asked[1]).toMatch(/^noninteractive .*install --no-install-recommends at-spi2-core gir1\.2-atspi-2\.0 python3-gi$/);
+    const lists = asked.map((a) => /Dir::State::Lists=(\S+)/.exec(a)![1]!);
+    expect(lists[0]).toBe(lists[1]);
+    expect(lists[0]).not.toContain("/var/lib/apt");
+    expect(fs.existsSync(lists[0]!)).toBe(false);
+    for (const a of asked) expect(a).toContain("DPkg::Lock::Timeout=60");
+  });
+
+  it("gives up quietly offline, or without apt", () => {
+    const offline = install({ update: 100 });
+    expect(offline.code).toBe(0);
+    expect(offline.asked).toHaveLength(1);
+    expect(install({ apt: false })).toEqual({ code: 0, asked: [] });
+  });
+});
+
+// the engine that stands in here is a shell script
+describe.skipIf(process.platform === "win32")("starting a VM", () => {
+  /** An engine that only writes down what it's asked. `running`: how its container is found; `detached` what `exec -d` does. */
+  const engine = (running: "true" | "false", detached = "exit 0") => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bubble-engine-"));
+    const log = path.join(dir, "log"), bin = path.join(dir, "docker");
+    fs.writeFileSync(bin, `#!/bin/sh\nprintf '%s ' "$@" | tr '\\n' ' ' >> ${log}; echo >> ${log}\ncase "$*" in "inspect -f"*) echo ${running};; "exec -d"*) ${detached};; esac\n`, { mode: 0o755 });
+    const vm = new DockerVm({ id: "cmp_at", name: "Desk", kind: "vm", config: {} }, dir, { bin, kind: "docker" });
+    const installs = () => fs.readFileSync(log, "utf8").split("\n").filter((l) => l.includes("python3-gi"));
+    return { vm, installs, remove: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  };
+
+  it("sets AT-SPI going once, as root and detached, when its desktop comes up", async () => {
+    const e = engine("false");
+    await Promise.all([e.vm.ready(), e.vm.ready()]);
+    for (let i = 0; i < 100 && !e.installs().length; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(e.installs()).toHaveLength(1);
+    expect(e.installs()[0]).toMatch(/^exec -d -u root wisp-cmp_at sh -c /);
+    e.remove();
+  });
+
+  it("leaves a VM that's already up alone", async () => {
+    const e = engine("true");
+    await e.vm.ready();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(e.installs()).toEqual([]);
+    e.remove();
+  });
+
+  it("never waits for it, and doesn't mind it failing", async () => {
+    for (const detached of ["sleep 20", "exit 1"]) {
+      const e = engine("false", detached);
+      const began = Date.now();
+      await e.vm.ready();
+      expect(Date.now() - began, detached).toBeLessThan(5000);
+      e.remove();
+    }
+  }, 15_000);
+});
+
+describe("asking what's on a screen", () => {
+  const place = { x: 101, y: 50, width: 201, height: 41 };
+  /** A 1280×800 screen that answers everything, whatever's asked, and writes down the question. */
+  const screen = (asked: Look[]): Driver =>
+    ({
+      label: "VM",
+      screenSize: async () => ({ width: 1280, height: 800 }),
+      inspect: async (look: Look) => {
+        asked.push(look);
+        return { element: { url: "", role: "button", name: "Go", rect: place }, window: { id: 5, title: "t", app: "a", rect: place }, things: [{ role: "button", name: "Go", rect: place }], text: "Go", secrets: [place] };
+      },
+    }) as unknown as Driver;
+
+  it("puts the question in the screen's pixels and every place of the answer back in the picture's", async () => {
+    const asked: Look[] = [];
+    const found = await perform(screen(asked), { action: "inspect", x: 100, y: 50, up: 2, any: true, window: 5, rect: { x: 50, y: 25, width: 100, height: 50 }, space: { width: 640, height: 400 } });
+    expect(asked).toEqual([{ x: 200, y: 100, up: 2, any: true, window: 5, rect: { x: 100, y: 50, width: 200, height: 100 } }]);
+    const half = { x: 51, y: 25, width: 101, height: 21 };
+    // a private box is rounded outwards, so none of it is left showing
+    expect(found).toMatchObject({ element: { rect: half }, window: { rect: half }, things: [{ rect: half }], secrets: [{ x: 50, y: 25, width: 101, height: 21 }] });
+  });
+
+  it("answers the old question with the element alone", async () => {
+    expect(await perform(screen([]), { action: "inspect", x: 5, y: 5 })).toEqual({ element: { url: "", role: "button", name: "Go", rect: place } });
+  });
+
+  it("is never an error", async () => {
+    const broken = { label: "VM", screenSize: async () => ({ width: 1, height: 1 }), inspect: async () => Promise.reject(new Error("gone")) } as unknown as Driver;
+    expect(await perform(broken, { action: "inspect", x: 0, y: 0, any: true })).toEqual({ element: null });
+    expect(await perform({ label: "device" } as Driver, { action: "inspect", x: 0, y: 0 })).toEqual({ element: null });
+  });
+
+  it.skipIf(process.platform === "win32")("says a place couldn't be checked for private boxes when asking about it failed, so no picture is taken of it", async () => {
+    const rect = { x: 0, y: 0, width: 1, height: 1 };
+    const broken = { label: "VM", screenSize: async () => ({ width: 1, height: 1 }), inspect: async () => Promise.reject(new Error("gone")) } as unknown as Driver;
+    expect(await perform(broken, { action: "inspect", x: 0, y: 0, any: true, rect })).toEqual({ element: null, unsure: true });
+    // the VM's engine: the script didn't run, or was cut off
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bubble-engine-look-")), bin = path.join(dir, "docker");
+    for (const says of ["exit 1", "echo '{\"elem'"]) {
+      fs.writeFileSync(bin, `#!/bin/sh\ncase "$*" in "inspect -f"*) echo true;; *"--input-type=module"*) cat >/dev/null; ${says};; esac\n`, { mode: 0o755 });
+      const vm = new DockerVm({ id: "cmp_look", name: "Desk", kind: "vm", config: {} }, dir, { bin, kind: "docker" });
+      expect(await vm.inspect({ x: 0, y: 0, up: 0, any: true, rect }), says).toEqual({ element: null, unsure: true });
+      expect(await vm.inspect({ x: 0, y: 0, up: 0, any: true }), says).toEqual({ element: null });
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+    // a computer that never can says neither
+    expect(await perform({ label: "device" } as Driver, { action: "inspect", x: 0, y: 0, rect })).toEqual({ element: null });
   });
 });

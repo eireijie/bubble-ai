@@ -12,7 +12,7 @@ const initial = useStore.getState();
 afterEach(() => useStore.setState(initial, true));
 
 describe("add agent onboarding", () => {
-  it("is one sheet, filled in: look rows, template, role and AI in view, the rest under More options", () => {
+  it("is one sheet, filled in: look rows, AI, model and where it runs in view; template, role, effort and the rest under More options", () => {
     const html = renderToStaticMarkup(
       createElement(CreateAgent, { nodes: [], onClose() {} }),
     );
@@ -23,14 +23,25 @@ describe("add agent onboarding", () => {
     expect(html).toMatch(/aria-label="Name"[^>]*value="[A-Z][a-z]+"/);
     // its look as seven rows, every choice a small bubble wearing it
     for (const row of ["Shape", "Colour", "Eyes", "Motion"]) expect(html).toContain(`role="radiogroup" aria-label="${row}"`);
-    for (const t of ['aria-label="Start from"', "What it does", 'aria-label="Harness"', 'aria-label="Model"', 'aria-label="Effort"', "More options", "Make it a team", "Bring one in"]) expect(html).toContain(t);
+    for (const t of ['aria-label="Harness"', 'aria-label="Model"', "Runs on", "More options", "Make it a team", "Bring one in"]) expect(html).toContain(t);
     // folded until opened; the closed row says what's picked
-    for (const t of ['aria-label="Instructions"', 'aria-label="Computer"', ">Apps<", ">Skills<", "Use my defaults", "Customize"]) expect(html).not.toContain(t);
+    for (const t of ['aria-label="Start from"', 'aria-label="What it does"', 'aria-label="Effort"', 'aria-label="Instructions"', 'aria-label="Computer"', ">Apps<", ">Skills<", "Use my defaults", "Customize"]) expect(html).not.toContain(t);
     expect(html).toContain('aria-expanded="false"');
     // nothing to create until your defaults have loaded
     expect(html).toMatch(/disabled=""[^>]*>(<!-- -->)?Create</);
     // no emoji tiles for templates
     for (const t of ["🧭", "📥"]) expect(html).not.toContain(t);
+  });
+
+  it("compact (the + menu): AI app, model and Runs on in view, one More options, the look folded away", () => {
+    const html = renderToStaticMarkup(createElement(CreateAgent, { nodes: [], onClose() {}, compact: true }));
+    for (const t of ['aria-label="Harness"', 'aria-label="Model"', "Runs on", 'aria-label="Name"']) expect(html).toContain(t);
+    expect(html.match(/More options/g)).toHaveLength(1);
+    // nothing is picked unseen while the defaults load, and Create waits
+    expect(html).toContain("Choose an AI app…");
+    expect(html).toMatch(/disabled=""[^>]*>(<!-- -->)?Create</);
+    for (const row of ["Shape", "Colour", "Hat"]) expect(html).not.toContain(`aria-label="${row}"`);
+    for (const t of ["Make it a team", "Bring one in", 'aria-label="Instructions"']) expect(html).not.toContain(t);
   });
 
   it("can open before any device or agent is connected", () => {
