@@ -186,6 +186,11 @@ if (values.help || !cmd) {
   if (envVar("EXIT_IF_REJECTED")) daemon.onRejected = (forgotten) => process.exit(forgotten ? FORGOTTEN_CODE : REJECTED_CODE);
   if (envVar("EXIT_IF_REPLACED")) daemon.onReplaced = () => void daemon.stop().finally(() => process.exit(REPLACED_CODE));
   daemon.start();
+  // on Windows, quitting the app only shows here as whoever started this being gone
+  if (kept) {
+    process.removeAllListeners("disconnect");
+    process.on("disconnect", () => void daemon.leave().finally(() => process.exit(0)));
+  }
   watchForUpdates(async () => {
     if (!kept) return console.log("[wisp] Bubble AI was updated; restart `bubble-ai node start` to use the new version");
     console.log("[wisp] Bubble AI was updated; restarting once no agent is running");

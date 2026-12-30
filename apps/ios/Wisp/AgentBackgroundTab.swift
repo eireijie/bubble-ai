@@ -196,9 +196,10 @@ struct BackgroundPreviewSheet: View {
   }
 
   private func bubble(_ text: String, me: Bool) -> some View {
-    Text(text).font(.system(size: 15)).foregroundStyle(me ? Palette.mineInk : Palette.text)
+    let mine = MineLook.of(agent)
+    return Text(text).font(.system(size: 15)).foregroundStyle(me ? mine.ink : Palette.text)
       .padding(.horizontal, 14).padding(.vertical, 8)
-      .background(RoundedRectangle(cornerRadius: 19, style: .continuous).fill(me ? Palette.mine : Color(light: 0xFFFFFF, lightAlpha: 0.82, dark: 0xFFFFFF, darkAlpha: 0.13)))
+      .background(RoundedRectangle(cornerRadius: 19, style: .continuous).fill(me ? mine.fill : Color(light: 0xFFFFFF, lightAlpha: 0.82, dark: 0xFFFFFF, darkAlpha: 0.13)))
       .frame(maxWidth: 280, alignment: me ? .trailing : .leading)
       .frame(maxWidth: .infinity, alignment: me ? .trailing : .leading)
   }

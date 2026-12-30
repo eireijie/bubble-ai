@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { HarnessAdapter } from "@bubble-ai/adapters";
+import { DEVICE_QUIT } from "@bubble-ai/core";
 import { ComputerHost } from "../src/computers/index.ts";
 import { NodeDaemon } from "../src/daemon.ts";
 
@@ -169,6 +170,16 @@ it("never starts a run that was stopped while it waited its turn", async () => {
   await until(() => lines[0].got.some((m) => m.type === "run_done" && m.runId === "r1"));
   await new Promise((r) => setTimeout(r, 100));
   expect(began).toEqual(["r1"]);
+});
+
+it.each([["stopped", () => daemon.stop(200)], ["quit with no time to stop", () => daemon.leave()]] as const)("says goodbye when it's %s, so nobody is told that it's gone", async (_, end) => {
+  daemon.start();
+  await hello(0);
+  const bye = new Promise((r) => lines[0].ws.on("close", (code, why) => r([code, why.toString()])));
+  await end();
+  expect(await bye).toEqual([1000, DEVICE_QUIT]);
+  await new Promise((r) => setTimeout(r, 300));
+  expect(lines).toHaveLength(1);
 });
 
 it("asks again when a question to the hub is never answered", async () => {

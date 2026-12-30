@@ -55,7 +55,7 @@ function Settled({ approval, className }: { approval: Approval; className?: stri
 
 const PILL = "m-press h-8 md:h-10 rounded-[8px] px-4 md:px-5 text-[13px] md:text-[15px] disabled:opacity-50";
 /** Allow wears the open agent's colour (the Bubble AI violet in a team), like your bubbles and the send button. */
-const ALLOW = cx(PILL, "bg-[var(--bubble-me)] font-semibold text-[var(--bubble-me-ink)] transition-[filter,transform] duration-150 hover:brightness-[0.94]");
+const ALLOW = cx(PILL, "bg-[var(--wisp)] font-semibold text-[var(--wisp-ink)] transition-[filter,transform] duration-150 hover:brightness-[0.94]");
 const NOT_NOW = cx(PILL, "border border-line2 font-medium hover:bg-hover");
 
 /**

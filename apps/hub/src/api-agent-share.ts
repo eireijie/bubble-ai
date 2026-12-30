@@ -75,7 +75,7 @@ export function registerAgentShareApi(app: FastifyInstance, hub: Hub, { need, pa
   };
 
   const readableBy = (c: Caller) => {
-    const check = hub.access.checker(c.workspaceId, c.viewer);
+    const check = hub.access.asNow(c.workspaceId, c.viewer);
     return (p: string) => check(p).level !== "none";
   };
   const sees = (c: Caller) => (r: Routine) => maySeeRoutine(hub, channelVisible, c, r);

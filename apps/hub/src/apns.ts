@@ -51,6 +51,9 @@ export interface PushResult {
   reason?: string;
 }
 
+/** One that didn't arrive, and whether it went by way of the relay. */
+type Refused = PushResult & { via?: "relay" };
+
 export type PushTransport = (origin: string, path: string, headers: Record<string, string>, body: string) => Promise<PushResult>;
 
 export const DEFAULT_TOPIC = "ai.bubbleai.ios";
@@ -71,6 +74,8 @@ export class Apns {
   private seen = new Set<string>();
   /** Bubble AI's push relay, for workspaces without a key of their own */
   readonly relay: PushRelay;
+  /** why the last push to someone's iPhones or Android phones didn't arrive ("workspace:platform:user" → plain words), until one does */
+  private problems = new Map<string, string>();
 
   constructor(private hub: Hub) {
     this.relay = new PushRelay(hub.store, (workspaceId) => !!this.config(workspaceId));
@@ -111,6 +116,7 @@ export class Apns {
     this.hub.store.setSetting(workspaceId, SETTING, cfg ? JSON.stringify(cfg) : null);
     this.jwt = null;
     this.relay.settle();
+    this.clearProblems(workspaceId, "ios");
   }
 
   /**
@@ -226,6 +232,32 @@ export class Apns {
     return [...out];
   }
 
+  // --- what's wrong (GET /api/me/push) ------------------------------------------------------------
+
+  /** Why pushes to this person's phones aren't arriving, in plain words; null when nothing says they aren't. */
+  problem(workspaceId: string, userId: string, platform: "ios" | "android"): string | null {
+    return this.problems.get(`${workspaceId}:${platform}:${userId}`) ?? null;
+  }
+
+  /** A new key or service account: what the old one was refused for says nothing about it. */
+  clearProblems(workspaceId: string, platform: "ios" | "android") {
+    for (const key of this.problems.keys()) if (key.startsWith(`${workspaceId}:${platform}:`)) this.problems.delete(key);
+  }
+
+  /** A refused push is otherwise silent: remember why for the app, and say it once in the log. */
+  private noteResult(workspaceId: string, userId: string, platform: "ios" | "android", result: { sent: number; failed: Refused[] }) {
+    const key = `${workspaceId}:${platform}:${userId}`;
+    if (result.sent) return void this.problems.delete(key);
+    for (const f of result.failed) {
+      const said = problemText(platform, f);
+      if (!said) continue;
+      // only a status and a one-word reason: an error's message could hold anything
+      const why = /^[A-Za-z_]{1,60}$/.test(f.reason ?? "") ? `${f.status} ${f.reason}` : String(f.status);
+      if (this.problems.get(key) !== said) console.warn(`[bubble-ai] a notification didn't reach an ${platform === "ios" ? "iPhone" : "Android phone"}: ${why}`);
+      return void this.problems.set(key, said);
+    }
+  }
+
   // --- sending ------------------------------------------------------------------------------------
 
   /** Push to this person's phones in the event's workspace, with that workspace's unread badge. */
@@ -237,11 +269,14 @@ export class Apns {
     // Android phones go through Firebase (fcm.ts)
     if (all.some((d) => d.platform === "android")) {
       const android = await this.hub.fcm.sendTo(workspaceId, userId, payload, badge);
+      this.noteResult(workspaceId, userId, "android", android);
       result.sent += android.sent;
       result.failed.push(...android.failed);
     }
     const devices = all.filter((d) => d.platform !== "android");
     const cfg = devices.length ? this.config(workspaceId) : null;
+    const refused: Refused[] = [];
+    let arrived = 0;
     // a phone with widgets refreshes them with it, by whichever way it's sent
     const ridden = devices.length ? this.hub.widgets.ride(workspaceId, userId, payload) : payload;
     const full = { ...ridden, aps: { sound: "default", badge, ...ridden.aps } };
@@ -249,8 +284,11 @@ export class Apns {
     for (const d of devices) {
       if (d.via === "relay") {
         const r = await this.throughRelay(d, full);
-        if (r.status === 200) result.sent++;
-        else result.failed.push(r);
+        if (r.status === 200) result.sent++, arrived++;
+        else {
+          result.failed.push(r);
+          refused.push({ ...r, via: "relay" });
+        }
         continue;
       }
       if (!cfg) continue;
@@ -260,12 +298,14 @@ export class Apns {
         this.jwt = null;
         r = await this.post(cfg, env, d, body).catch((err: Error) => ({ status: 0, reason: err.message }) as PushResult);
       }
-      if (r.status === 200) result.sent++;
+      if (r.status === 200) result.sent++, arrived++;
       else {
         result.failed.push(r);
+        refused.push(r);
         if (goneForGood(r)) this.db.prepare("DELETE FROM push_devices WHERE token = ?").run(d.token);
       }
     }
+    this.noteResult(workspaceId, userId, "ios", { sent: arrived, failed: refused });
     return result;
   }
 
@@ -366,6 +406,23 @@ const goneForGood = (r: PushResult) => r.status === 410 || (r.status === 400 && 
 /** "@alex", "@alexandra": what people are @mentioned as (their preferred name and first name). */
 function handlesOf(p: { name: string; preferredName: string | null }) {
   return [p.preferredName, p.name.split(/\s+/)[0]].filter((x): x is string => !!x).map((x) => x.toLowerCase());
+}
+
+/**
+ * What a refused push means for the person, in a sentence. Null when it says nothing about the next one: the
+ * app was deleted from a phone that is now forgotten.
+ */
+function problemText(platform: "ios" | "android", f: Refused): string | null {
+  // no key of this server's to blame: the relay signs with its own
+  if (f.via === "relay") return goneForGood(f) ? null : "Bubble AI's notification service couldn't deliver the last notification.";
+  if (f.reason === "Unregistered" || f.reason === "UNREGISTERED" || f.reason === "ExpiredToken") return null;
+  const who = platform === "ios" ? "Apple" : "Google";
+  const keyRefused = f.status === 401 || f.status === 403 || /ProviderToken$|^SENDER_ID_MISMATCH$|^THIRD_PARTY_AUTH_ERROR$|^Google refused/.test(f.reason ?? "");
+  if (platform === "ios" && (f.reason === "TopicDisallowed" || f.reason === "DeviceTokenNotForTopic" || f.reason === "BadDeviceToken"))
+    return "Apple says this server's notification key doesn't work for this app.";
+  if (keyRefused) return `${who} turned down this server's notification key. Its owner needs to check it.`;
+  if (f.status === 0) return `This server couldn't reach ${who}.`;
+  return `${who} didn't accept the last notification.`;
 }
 
 function preview(m: Message) {

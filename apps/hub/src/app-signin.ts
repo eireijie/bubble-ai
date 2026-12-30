@@ -10,7 +10,7 @@ import type { SecretBox } from "./secret-box.ts";
  *
  * Those companies only send people back to an address registered with the app, and every
  * self-hosted hub has its own address. So unless a hub has its own app for a company
- * (BUBBLE_<COMPANY>_CLIENT_ID and _SECRET), the sign-in goes through the relay on Bubble AI's website:
+ * (BUBBLE_<COMPANY>_CLIENT_ID and _SECRET), the sign-in goes through a relay, when one is set (BUBBLE_SIGNIN_RELAY):
  *
  *   1. The hub sends the browser to the company's sign-in page, with the relay as the address to
  *      come back to and this hub's address inside `state`.
@@ -24,9 +24,6 @@ import type { SecretBox } from "./secret-box.ts";
  */
 
 export const APP_CALLBACK_PATH = "/api/connectors/app/callback";
-// Still the site's address from before the rename: the GitHub, Slack and Google sign-in apps only send people
-// back to the callback registered with them (docs/sign-in.md). Move it once those apps list the new site too.
-export const DEFAULT_RELAY = "https://wisp-app.pages.dev";
 
 type Row = {
   connector_id: string;
@@ -63,11 +60,13 @@ export class AppSignInError extends Error {
   }
 }
 
-/** The relay URL, or null when this hub was told not to use one (BUBBLE_SIGNIN_RELAY=off). */
+const relaySetting = () => envVar("SIGNIN_RELAY")?.trim() ?? "";
+/** Whoever runs this hub wants no relay (BUBBLE_SIGNIN_RELAY=off). */
+const relayOff = () => /^(off|none)$/.test(relaySetting());
+
+/** The relay this hub was given (BUBBLE_SIGNIN_RELAY), or null: there's none it would ask by itself. */
 export function relayUrl(): string | null {
-  const v = envVar("SIGNIN_RELAY")?.trim();
-  if (v === "off" || v === "none") return null;
-  return (v || DEFAULT_RELAY).replace(/\/+$/, "");
+  return relayOff() ? null : relaySetting().replace(/\/+$/, "") || null;
 }
 
 /** `state` for a relay sign-in: the hub's address (so the relay knows where to send the code) and a random part. */
@@ -134,7 +133,7 @@ export class AppSignIn {
     if (await this.source(provider)) return { ok: true };
     const name = SIGN_IN_PROVIDERS[provider].name;
     // Bubble AI's own app with that company isn't made yet: it's coming, not broken
-    return relayUrl() ? { ok: false, reason: `Signing in with ${name} is coming soon.`, soon: true } : { ok: false, reason: `Signing in with ${name} needs Bubble AI's sign-in service, which this hub has turned off.` };
+    return !relayOff() ? { ok: false, reason: `Signing in with ${name} is coming soon.`, soon: true } : { ok: false, reason: `Signing in with ${name} needs Bubble AI's sign-in service, which this hub has turned off.` };
   }
 
   /**

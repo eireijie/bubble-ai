@@ -98,7 +98,7 @@ People add **connectors** on the Connectors page (MCP servers, local or remote, 
 |---|---|---|---|
 | Claude Code | `--mcp-config` | `--mcp-config` | yes |
 | Codex | `-c mcp_servers.<name>.command/args/env` | `-c mcp_servers.<name>.url/http_headers` | yes |
-| ACP agents | `session/new` `mcpServers` | not yet (optional in ACP) | yes |
+| ACP agents | `session/new` `mcpServers` | Hermes only | yes |
 | MCP-only (Grok, custom) | not wired: they run outside Bubble AI | | |
 
 **Skills** from the Skills page are written into each agent's private folder as `agents/<id>/skills/<slug>/SKILL.md` and listed in its prompt (name, when to use it, path), so any harness that can read its memory follows them. Nothing adapter-specific is needed.

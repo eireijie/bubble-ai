@@ -160,7 +160,10 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const firebase = hub.fcm.client(c.workspaceId);
     // `?relay=1` is an iPhone app that can sign up with Bubble AI's push relay; `relay` is what it needs to
     const { available, relay } = await hub.apns.reach(c.workspaceId, (req.query as { relay?: string }).relay === "1");
-    return { available, devices: hub.apns.devices(c.actor.id).length, ...(relay ? { relay } : {}), android: { available: !!firebase, firebase } };
+    // `problem`: why notifications to your phone aren't arriving (no way to send them, or Apple or Google said no); null when nothing says so
+    const problem = available ? hub.apns.problem(c.workspaceId, c.actor.id, "ios") : "This server can't send iPhone notifications yet.";
+    const androidProblem = firebase ? hub.apns.problem(c.workspaceId, c.actor.id, "android") : "This server can't send Android notifications yet.";
+    return { available, devices: hub.apns.devices(c.actor.id).length, problem, ...(relay ? { relay } : {}), android: { available: !!firebase, firebase, problem: androidProblem } };
   });
 
   /**
@@ -246,6 +249,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const body = parse(z.object({ on: z.boolean() }), req.body, reply);
     if (!body) return;
     hub.apns.relay.turn(c.workspaceId, body.on);
+    hub.apns.clearProblems(c.workspaceId, "ios");
     return relaySettings(c.workspaceId);
   });
 

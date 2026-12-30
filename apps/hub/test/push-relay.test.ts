@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
@@ -580,6 +580,38 @@ describe("a hub without an Apple key", () => {
     const again = await iphone(PHONE);
     expect(again.server).not.toBe(server);
     expect((await api("POST", "/api/me/push/test")).data).toEqual({ sent: 1, failed: [] });
+  });
+
+  it("says when a notification didn't get through, without blaming a key this server doesn't have", async () => {
+    await iphone(PHONE);
+    expect((await status()).problem).toBeNull();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const undelivered = "Bubble AI's notification service couldn't deliver the last notification.";
+    try {
+      appleDown = true;
+      expect((await api("POST", "/api/me/push/test")).data.sent).toBe(0);
+      expect((await status()).problem).toBe(undelivered);
+      appleDown = false;
+      expect((await api("POST", "/api/me/push/test")).data).toEqual({ sent: 1, failed: [] });
+      expect((await status()).problem).toBeNull();
+      // off and on again starts over
+      relayDown = true;
+      await api("POST", "/api/me/push/test");
+      relayDown = false;
+      expect((await status()).problem).toBe(undelivered);
+      await api("PUT", "/api/settings/push/relay", { on: false });
+      expect((await status()).problem).toBe("This server can't send iPhone notifications yet.");
+      await api("PUT", "/api/settings/push/relay", { on: true });
+      expect((await status()).problem).toBeNull();
+      // a phone whose app was deleted says nothing about the next one
+      await iphone(PHONE);
+      gone.add(PHONE);
+      await api("POST", "/api/me/push/test");
+      expect((await status()).problem).toBeNull();
+    } finally {
+      warn.mockRestore();
+      await api("PUT", "/api/settings/push/relay", { on: true });
+    }
   });
 
   it("lets an owner turn the relay off: nothing goes through it, and it forgets the phones", async () => {

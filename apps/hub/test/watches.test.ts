@@ -305,6 +305,40 @@ describe("one reminder at most", () => {
     await expect(agent.messagePerson("Reminder: car service.", [], [], "car-service")).rejects.toThrow(/settled/);
   });
 
+  it("knows an item by its id whatever key names it: the agent's own key and the watch's are one thing", async () => {
+    const event = { id: "none", agentId, requestedBy: me };
+    hub.store.db.pragma("foreign_keys = OFF"); // changes of a watch that isn't there
+    const found = (itemId: string, title: string) => hub.store.db.prepare("INSERT INTO app_events (id, watch_id, agent_id, user_id, service, kind, item_id, title, happened_at, created_at, run_id) VALUES (?, 'w', ?, ?, 'mcp', 'new', ?, ?, ?, ?, 'none')").run(itemId, agentId, me, itemId, title, new Date().toISOString(), new Date().toISOString());
+    found("composio/1a232c4433368d43", "Dinner Friday?");
+    found("composio/1a232c4433368d44", "Lunch Sunday?");
+    hub.store.db.pragma("foreign_keys = ON");
+    const lines = () => hub.watches.promptLines(event, "Me", String).join("\n").split("\n");
+    expect(lines().filter((l) => l.includes("already raised: don't bring it up"))).toEqual([]);
+    await agent.messagePerson("Dana asks you to confirm dinner Friday at 7.", [], [], "gmail:1a232c4433368d43", hours(20));
+    await expect(max.messagePerson("New email: confirm dinner Friday at 7?", [], [], "mcp:composio/1a232c4433368d43")).rejects.toThrow(/Dot already raised "gmail:1a232c4433368d43"/);
+    await expect(agent.messagePerson("About that dinner email…", [], [], "dinner-1a232c4433368d43")).rejects.toThrow(/already raised/);
+    expect(hub.watches.mention(me, "mcp:composio/1a232c4433368d43")?.about).toBe("gmail:1a232c4433368d43");
+    // the next check hears it with the change itself, and only with that one
+    expect(lines().filter((l) => l.includes("already raised: don't bring it up"))).toEqual([expect.stringContaining("Dinner Friday?")]);
+    // the one reminder is one for all its keys
+    backdate("gmail:1a232c4433368d43", 5 * 60);
+    await max.messagePerson("Reminder: Dana still waits to hear about dinner tomorrow.", [], [], "mcp:composio/1a232c4433368d43");
+    expect(hub.watches.mention(me, "gmail:1a232c4433368d43")).toMatchObject({ about: "gmail:1a232c4433368d43", reminderAgentId: otherId });
+    await expect(agent.messagePerson("Reminder: dinner.", [], [], "gmail:1a232c4433368d43")).rejects.toThrow(/Never a third time/);
+    hub.store.db.prepare("DELETE FROM app_events WHERE run_id = 'none'").run();
+    // a number that only its app gives a meaning
+    await agent.messagePerson("ENG-7 is waiting for your review.", [], [], "linear:ENG-7");
+    await expect(max.messagePerson("ENG-7 needs you.", [], [], "mcp:linear/eng-7")).rejects.toThrow(/Dot already raised "linear:eng-7"/);
+    await max.messagePerson("ENG-7 in Jira needs you.", [], [], "jira:ENG-7");
+  });
+
+  it("never takes two things for one because they share a day, a time, a channel or an amount", async () => {
+    for (const about of ["bill:2026-12-30", "meeting:2026-12-30", "gym:2026-12-30T09:00:00Z", "standup:20261230T090000Z", "slack:C0123ABCD9:lunch", "slack:C0123ABCD9:keys", "invoice:1234567890", "refund:1234567890"]) {
+      expect(hub.watches.mention(me, about), about).toBeUndefined();
+      await agent.messagePerson(`About ${about}`, [], [], about);
+    }
+  });
+
   it("moves what agents raised to one list per person, keeping the first time anyone raised it", () => {
     const db = hub.store.db;
     db.exec("CREATE TABLE mentions (agent_id TEXT NOT NULL, user_id TEXT NOT NULL, about TEXT NOT NULL, message_id TEXT, said_at TEXT NOT NULL, answered_at TEXT, PRIMARY KEY (agent_id, user_id, about))");

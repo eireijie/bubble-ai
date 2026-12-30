@@ -186,6 +186,8 @@ struct Agent: Codable, Identifiable, Hashable {
   /** set by the hub while its harness is known not to be signed in where it runs, so it can't answer yet */
   var signIn: AgentSignIn?
   var instructions: String?
+  /** the kinds of apps at a web address its AI app takes ("http", "sse"), where it says so itself; nil when it takes none, or hasn't said */
+  var webApps: [String]?
 
   /** online, but it can't answer until someone signs its harness in where it runs */
   var needsSignIn: Bool { status == .online && signIn != nil }

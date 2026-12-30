@@ -30,7 +30,7 @@ import { ConnectCard } from "../components/ConnectCard.tsx";
 import { TaughtCard } from "../taught/TaughtCard.tsx";
 import { FilePreview, SAVE_WORDS, useSave } from "../components/FilePreview.tsx";
 import { fileKind } from "../components/fileKind.ts";
-import { AgentAvatar, Menu, Pill, StatusDot, UserAvatar, agentColor, clockTime, cx } from "../components/ui.tsx";
+import { AgentAvatar, Menu, Pill, StatusDot, UserAvatar, agentColor, bubbleVars, clockTime, cx, inkOn } from "../components/ui.tsx";
 import { AgentHead, ChatHead } from "../components/AgentPill.tsx";
 import { HelpersCard, useChatSessions, useHelperSpots } from "../components/Helpers.tsx";
 import { RoundButton } from "../components/kit.tsx";
@@ -227,9 +227,9 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
   const startCall = compact ? smallCall && (() => smallCall(channel.id)) : () => go({ view: "chat", channelId: channel.id, threadId: null, call: true });
 
   return (
-    // your bubbles are the Bubble AI violet in every chat, the same as on the iPhone and Android; the
+    // your bubbles wear the agent's color in a chat with one agent, the Bubble AI violet in a team's; the
     // chat's own background (chatBackground.ts) is painted behind it by .chat-wall
-    <div className="chat-wall flex-1 min-h-0 flex">
+    <div className="chat-wall flex-1 min-h-0 flex" style={bubbleVars(dmAgent)}>
       <div className={cx("chat-walled relative flex-1 min-w-0 flex flex-col", threadPane && "hidden lg:flex")}>
         <BannerSlot.Provider value={bannerSlot}>
         {/* like Messages (round 4): the agent's bubble over a small glass capsule in the middle, round glass
@@ -2233,9 +2233,7 @@ export function useDictation(onText: (text: string) => void, resetKey = "") {
 /** The round button wears the agent's own colour, with white or near-black on top, whichever reads better. */
 function agentInk(agent: Parameters<typeof agentColor>[0]) {
   const c = agentColor(agent);
-  const n = parseInt(c.slice(1), 16);
-  const lum = (((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) / 255;
-  return { "--agent": c, "--agent-ink": lum > 0.62 ? "#121212" : "#ffffff" } as CSSProperties;
+  return { "--agent": c, "--agent-ink": inkOn(c) } as CSSProperties;
 }
 
 export function Composer({ channelId, threadId, agentId, placeholder, onDetails, onCall, callName, quiet, onSend, layout, who, onPosted, models = false }: { channelId: string; threadId?: string; agentId?: string; placeholder: string; onDetails?: (agentId: string) => void; onCall?: () => void; callName?: string; /** the chat shows what its agent is doing: no line for that here */ quiet?: boolean; /** what Send does instead of posting here (a new session's first message); it throws to keep the words */ onSend?: (body: string, fileIds: string[], picks?: ScreenPick[]) => Promise<unknown>; /** "box": the message box alone, beside what was pointed at (views/MessageBox.tsx), with `who` in place of the + */ layout?: "box"; who?: ReactNode; /** the message went */ onPosted?: () => void; /** its agent's model and effort sit in the box, to change here */ models?: boolean }) {

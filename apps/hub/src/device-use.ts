@@ -99,8 +99,9 @@ export class DeviceUse {
     if (no) throw new ComputerError(no.replace("{agent}", `@${agent.handle}`).replace("{device}", node.name), 403);
     // a device that can't answer says so now, before anyone is asked about it
     if (!this.hub.isNodeOnline(node.id)) {
-      const last = store.nodes(agent.workspaceId).find((n) => n.id === node.id)?.lastSeen;
-      throw new ComputerError(`${node.name} is asleep or offline${last ? ` (last seen ${ago(last)})` : ""}. Try again later, or use another device (devices_list).`, 503);
+      const told = this.hub.absences.needed(node.id, agent.id);
+      const last = store.nodeLastSeen(node.id);
+      throw new ComputerError(`${node.name} is asleep or offline${last ? ` (last seen ${ago(last)})` : ""}.${told} Try again later, or use another device (devices_list).`, 503);
     }
     if (this.hub.isNodePaused(node.id)) throw new ComputerError(`${node.name} is paused at the device, so agents can't use it. Only ${owner}, at ${node.name}, can resume it; tell them how in one line. ${PAUSED_HOW}.`, 423);
     if (!filesOpen(caps))

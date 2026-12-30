@@ -459,6 +459,11 @@ CREATE TABLE IF NOT EXISTS run_activity (
   -- a device that was offline when its run was stopped: it's told when it's back
   stop_node TEXT
 );
+-- devices that went away and aren't back to stay (absences.ts)
+CREATE TABLE IF NOT EXISTS device_absences (
+  node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE, since TEXT NOT NULL,
+  quit INTEGER NOT NULL DEFAULT 0, needed_by TEXT, told_at TEXT
+);
 CREATE INDEX IF NOT EXISTS runs_by_chat ON runs(agent_id, channel_id, thread_id, created_at);
 -- sessions a person paused (sessions.ts); run_id: the run that was interrupted, or the one still waiting to start
 CREATE TABLE IF NOT EXISTS paused_sessions (

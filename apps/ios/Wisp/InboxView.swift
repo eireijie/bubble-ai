@@ -1,32 +1,20 @@
 import SwiftUI
 
-/** Everything agents asked you, waiting and decided: the Inbox tab. */
+/** Needs you, a tab of Activity: everything agents asked you, and (behind Done) what was decided and finished. */
 struct InboxView: View {
-  enum Mode: Hashable { case needs, done }
-
   @Environment(Store.self) private var store
-  @Environment(\.dismiss) private var dismiss
-  @State private var mode: Mode = .needs
+  @Binding var tab: ActivityTab
+  var needs: NeedsYou
+  @State private var showDone = false
   @State private var chat: ChatTarget?
   @State private var thread: ThreadRef?
   @State private var agentPage: Agent?
   @State private var harnessesOpen = false
-  @State private var showTasks = false
   @State private var computerId: String?
   @State private var addingAgent = false
   @State private var creating = false
-  /** "Not now" on a request to help on a computer: hidden here until the app is reopened; it stays in the chat and on Computers */
-  @State private var putOff: Set<String> = []
-  @State private var failures: [StandingFailure] = []
   @State private var action = FormAction()
 
-  private var helpWanted: [Computer] {
-    store.canViewComputers ? store.computers.filter { $0.help != nil && !putOff.contains(helpKey($0)) } : []
-  }
-  private func helpKey(_ c: Computer) -> String { "\(c.id):\(c.help?.at ?? "")" }
-  private var pending: [Approval] { store.role == "guest" ? [] : store.pendingApprovals }
-  private var shownFailures: [StandingFailure] { store.role == "guest" ? [] : failures.filter { f in store.agent(f.agentId)?.status != .busy } }
-  private var needsCount: Int { pending.count + helpWanted.count + shownFailures.count }
   /** the setup card above says something is left to do, so "All caught up" would be untrue */
   private var setupPending: Bool {
     guard store.role != "guest" else { return false }
@@ -36,19 +24,15 @@ struct InboxView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      TopBar {
-        CircleButton(symbol: "chevron.left", label: "Back", id: "inbox-back") { dismiss() }
-      } center: {
-        Text("Inbox").font(.system(size: 20, weight: .bold)).foregroundStyle(Palette.text)
-      } trailing: {
-        if canNewTask { CircleButton(symbol: "plus", label: "New task", id: "inbox-new-task") { creating = true } }
-      }
-      switcher.tourTarget("needs-you")
-      ScrollView {
-        StaggeredStack(spacing: 12) {
-          if mode == .needs { needs } else { InboxDone() }
+      ActivityHead(tab: $tab, inset: canNewTask ? 112 : 64) {
+        HStack(spacing: 8) {
+          CircleButton(symbol: "clock.arrow.circlepath", label: "Done", id: "inbox-done") { showDone = true }
+          if canNewTask { CircleButton(symbol: "plus", label: "New task", id: "inbox-new-task") { creating = true } }
         }
-        .padding(.horizontal, 18).padding(.top, 4).padding(.bottom, 24)
+      }
+      ScrollView {
+        VStack(spacing: 12) { sections }
+        .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24)
       }
       .scrollIndicators(.hidden)
     }
@@ -56,18 +40,17 @@ struct InboxView: View {
     .toolbar(.hidden, for: .navigationBar)
     .navigationBarBackButtonHidden(true)
     .task { await load() }
-    .task(id: store.agents.map { "\($0.id):\($0.status)" }.joined(separator: ",")) { if store.role != "guest" { failures = await store.standingFailures() } }
-    .onChange(of: TourRun.shared.nav, initial: true) { if TourRun.shared.active && TourRun.shared.place == .inbox { mode = .needs } }
     .bubbleRefresh {
       await store.refreshApprovals()
       await store.refreshComputers()
+      await needs.load(store)
       await load()
     }
     .navigationDestination(item: $chat) { ChannelView(channel: $0.channel, draft: $0.draft) }
     .navigationDestination(item: $thread) { ThreadView(ref: $0) }
     .navigationDestination(item: $agentPage) { AgentPage(agent: $0) }
     .navigationDestination(isPresented: $harnessesOpen) { HarnessesView() }
-    .navigationDestination(isPresented: $showTasks) { TasksView() }
+    .navigationDestination(isPresented: $showDone) { KitPage("Done", spacing: 12) { InboxDone() } }
     .navigationDestination(item: $computerId) { ComputerDetail(computerId: $0) }
     // a new agent has already said hello in its DM, so that's where you land
     .sheet(isPresented: $addingAgent) { AddAgent { agent in Task { if let ch = try? await store.dm(with: agent) { chat = ChatTarget(channel: ch, draft: "") } else { chat = nil; agentPage = agent } } } }
@@ -75,65 +58,16 @@ struct InboxView: View {
     .managementAlert(action)
   }
 
-  private var switcher: some View {
-    HStack(spacing: 0) {
-      tab("Needs you\(needsCount > 0 ? " · \(needsCount)" : "")", .needs, id: "inbox-needs")
-      tab("Done", .done, id: "inbox-done")
-    }
-    .padding(4)
-    .background(Capsule().fill(Palette.field))
-    .padding(.horizontal, 18).padding(.top, 4).padding(.bottom, 8)
-    .accessibilityElement(children: .contain)
-  }
-
-  private func tab(_ title: String, _ value: Mode, id: String) -> some View {
-    Button { withAnimation(.snappy(duration: 0.2)) { mode = value } } label: {
-      Text(title)
-        .font(.system(size: 13, weight: mode == value ? .semibold : .medium))
-        .foregroundStyle(mode == value ? Palette.text : Palette.muted)
-        .frame(maxWidth: .infinity).frame(height: 36)
-        .background { if mode == value { Capsule().fill(Color(light: 0xFFFFFF, dark: 0x363636)) } }
-        .contentShape(Capsule())
-    }
-    .buttonStyle(.plain)
-    .accessibilityAddTraits(mode == value ? .isSelected : [])
-    .accessibilityIdentifier(id)
-  }
-
-  @ViewBuilder private var needs: some View {
+  @ViewBuilder private var sections: some View {
     let others = !store.workingAgents.isEmpty || !store.unreadChats.isEmpty || !store.recentChats.isEmpty || !store.tasksToCheck.isEmpty
-    if needsCount > 0 {
-      InboxHead(title: "Needs you", right: "\(needsCount)")
-      ForEach(helpWanted) { c in
-        HelpNeedCard(computer: c, open: { computerId = c.id }, notNow: { putOff.insert(helpKey(c)) })
-      }
-      ForEach(pending) { a in
-        if let apple = a.apple { AppleNeedCard(approval: a, request: apple, openChat: { openApprovalChat(a) }) }
-        else if a.login != nil { LoginNeedCard(approval: a) }
-        else if let full = a.fullAccess { FullAccessCard(approval: a, request: full, wide: true) }
-        else { ApprovalNeedCard(approval: a, openChat: { openApprovalChat(a) }) }
-      }
-      ForEach(shownFailures) { f in
-        FailedNeedCard(failure: f, openChat: { openFailureChat(f) }, done: { failures.removeAll { $0.runId == f.runId } })
-      }
-    }
-    InboxSections(caughtUp: needsCount == 0, open: open)
-    if needsCount == 0, store.unreadChats.isEmpty, store.workingAgents.isEmpty, !setupPending { CaughtUp(compact: others || !store.agents.isEmpty) }
-  }
-
-  private func openFailureChat(_ f: StandingFailure) {
-    guard let ch = store.channels.first(where: { $0.id == f.channelId }) else { return }
-    if let t = f.threadId { thread = ThreadRef(channelId: ch.id, rootId: t) } else { chat = ChatTarget(channel: ch, draft: "") }
-  }
-
-  private func openApprovalChat(_ a: Approval) {
-    guard let ch = store.channels.first(where: { $0.id == a.channelId }) else { return }
-    if let t = a.threadId { thread = ThreadRef(channelId: ch.id, rootId: t) } else { chat = ChatTarget(channel: ch, draft: "") }
+    let caughtUp = needs.count(store) == 0
+    NeedsCards(needs: needs, open: open)
+    InboxSections(caughtUp: caughtUp, open: open)
+    if caughtUp, store.unreadChats.isEmpty, store.workingAgents.isEmpty, !setupPending { CaughtUp(compact: others || !store.agents.isEmpty) }
   }
 
   /** The pieces the sections show that the app doesn't already keep fresh. */
   private func load() async {
-    if store.role != "guest" { failures = await store.standingFailures() }
     try? await store.refreshOnboarding()
     if store.features.tasks { try? await store.refreshTasks() }
     if store.features.background { try? await store.refreshAllowance() }
@@ -151,7 +85,7 @@ struct InboxView: View {
     case .harnesses: harnessesOpen = true
     case .addAgent: addingAgent = true
     case .computer(let id): computerId = id
-    case .tasks: showTasks = true
+    case .tasks: tab = .tasks
     case .dm(let a, let draft): action.run { chat = ChatTarget(channel: try await store.dm(with: a), draft: draft) }
     }
   }
@@ -265,7 +199,7 @@ struct ApprovalNeedCard: View {
         // a problem report is there in full: with it comes what to look over first
         let report = approval.report != nil
         if !report { Button(more ? "Hide details" : "Show details") { more.toggle() }.font(.system(size: 13)).foregroundStyle(Palette.muted).buttonStyle(.plain) }
-        if more || report { MarkdownText(approval.details).font(.callout).padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Palette.sheet, in: RoundedRectangle(cornerRadius: 12, style: .continuous)) }
+        if more || report { details.font(.callout).padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Palette.sheet, in: RoundedRectangle(cornerRadius: 12, style: .continuous)) }
       }
       CardField(placeholder: "Add a note (optional)", text: $note).disabled(busy)
       HStack(spacing: 10) {
@@ -280,6 +214,17 @@ struct ApprovalNeedCard: View {
     .background(Palette.card, in: RoundedRectangle(cornerRadius: Corner.card, style: .continuous))
     .overlay(RoundedRectangle(cornerRadius: Corner.card, style: .continuous).strokeBorder(Palette.cardBorder))
     .accessibilityElement(children: .contain)
+  }
+
+  @ViewBuilder private var details: some View {
+    if approval.report == nil { MarkdownText(approval.details) } else {
+      // word for word what is sent: drawn as Markdown, the address behind a link is hidden. In pieces, since one tall Text is too big to paint
+      VStack(alignment: .leading, spacing: 0) {
+        ForEach(Array(MarkdownText.pieces(approval.details).enumerated()), id: \.offset) { _, piece in
+          Text(verbatim: piece.text).fixedSize(horizontal: false, vertical: true).padding(.top, piece.gap ? MarkdownText.paragraphGap : 0)
+        }
+      }
+    }
   }
 
   private func decide(_ yes: Bool) {

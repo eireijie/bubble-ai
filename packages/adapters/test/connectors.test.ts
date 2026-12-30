@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConnectorSpec } from "@bubble-ai/core";
-import { acpMcpServers, claudeArgs, codexArgs, codexEnv } from "../src/index.ts";
+import { acpIsolationArgs, acpMcpServers, acpWebServers, claudeArgs, codexArgs, codexEnv } from "../src/index.ts";
 
 const connectors: ConnectorSpec[] = [
   { name: "github", kind: "mcp-http", url: "https://api.githubcopilot.com/mcp/", headers: { Authorization: "Bearer t0k" } },
@@ -70,7 +70,18 @@ describe("connectors reach the harness", () => {
     expect(codexEnv(input)).toEqual({ API_KEY: "one", REGION: "eu" });
   });
 
-  it("acp: stdio connectors only", () => {
+  it("acp: apps at a web address go along as the agent takes them, by the kind their address is", () => {
+    expect(acpWebServers(connectors, ["http", "sse"])).toEqual([
+      { type: "http", name: "github", url: "https://api.githubcopilot.com/mcp/", headers: [{ name: "Authorization", value: "Bearer t0k" }] },
+      { type: "sse", name: "legacy", url: "https://example.com/sse", headers: [] },
+    ]);
+    expect(acpWebServers(connectors, ["http"]).map((s) => s.name)).toEqual(["github"]);
+    expect(acpWebServers(connectors, [])).toEqual([]);
+    // Gemini CLI only starts the servers it's told by name: those it's given
+    expect(acpIsolationArgs("gemini", { mcp: wisp, connectors })).toEqual(["-e", "none", "--allowed-mcp-server-names=wisp", "--allowed-mcp-server-names=postgres"]);
+  });
+
+  it("acp: commands for every agent", () => {
     const servers = acpMcpServers(wisp, undefined, connectors);
     expect(servers.map((s: any) => s.name)).toEqual(["wisp", "postgres"]);
     expect(servers[1]).toEqual({ name: "postgres", command: "npx", args: ["-y", "@modelcontextprotocol/server-postgres", "postgres://h/db"], env: [{ name: "PGSSL", value: "1" }] });

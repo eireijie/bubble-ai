@@ -231,13 +231,14 @@ extension Store {
 
   /** Whether the hub can notify this phone, and who it is at the relay when it goes through that. */
   func loadPushStatus() async {
-    struct Status: Decodable { var available: Bool; var relay: PushRelay? }
+    struct Status: Decodable { var available: Bool; var problem: String?; var relay: PushRelay? }
     let gen = session
     let status: Status? = try? await fetch { try await $0.get("/api/me/push", ["relay": "1"]) }
     guard gen == session else { return }
     // a hub on another relay needs an app built for that one
     let ours = status?.relay == nil || status?.relay?.url == pushRelayHome
     pushAvailable = (status?.available ?? false) && ours
+    pushProblem = status?.problem
     pushRelay = ours ? status?.relay : nil
   }
 

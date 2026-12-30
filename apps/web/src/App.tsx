@@ -5,14 +5,14 @@ import { api, connectEvents, getToken, setToken } from "./api.ts";
 import { startAfresh } from "./leaving.ts";
 import { useStore } from "./store.ts";
 import { BackButton } from "./components/BackButton.tsx";
-import { closePopup, go, goBack, href, isAgentApp, isDialogRoute, parseRoute, popupKey, popupSize, profileUnder, routeForRole, appHashBeforeSettings, useRoute, type Route } from "./router.ts";
+import { closePopup, go, goBack, goReplace, href, isAgentApp, isDialogRoute, parseRoute, popupKey, popupSize, profileUnder, routeForRole, appHashBeforeSettings, useRoute, type Route } from "./router.ts";
 import { useAppearance, type ModeChoice } from "./theme.ts";
 import { ChatList, NewChatPicker } from "./components/ChatList.tsx";
 import { Rail, homeChat, rememberChat } from "./components/Rail.tsx";
 import { useLive } from "./voice/live.ts";
 import { OfflineBanner, UpdatedBanner } from "./components/Banners.tsx";
 import { OrgList, useOrgs } from "./components/OrgSwitcher.tsx";
-import { ChannelBrowser } from "./components/Channels.tsx";
+import { ChannelBrowser, TeamsView } from "./components/Channels.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
 import { SettingsDialog, type DialogSize } from "./components/SettingsDialog.tsx";
 import { ProfileSide } from "./components/ProfileSide.tsx";
@@ -55,6 +55,7 @@ const TasksView = lazyView(() => import("./views/TasksView.tsx").then((m) => m.T
 const NewTask = lazyView(() => import("./views/TasksView.tsx").then((m) => m.NewTask));
 const FilesView = lazyView(() => import("./views/FilesView.tsx").then((m) => m.FilesView));
 const PasswordsView = lazyView(() => import("./views/PasswordsView.tsx").then((m) => m.PasswordsView));
+const ActivityView = lazyView(() => import("./views/ActivityView.tsx").then((m) => m.ActivityView));
 const WorkingView = lazyView(() => import("./views/WorkingView.tsx").then((m) => m.WorkingView));
 const SharedAgentView = lazyView(() => import("./views/SharedAgentView.tsx").then((m) => m.SharedAgentView));
 const CallHost = lazyView(() => import("./voice/CallScreen.tsx").then((m) => m.CallHost));
@@ -80,7 +81,7 @@ export const preloadRoute = (route: Route): Promise<void> => viewFor(route)?.pre
 function viewFor(route: Route): Pick<LazyView<object>, "preload"> | null {
   const views: Partial<Record<Route["view"], Pick<LazyView<object>, "preload">>> = {
     more: YouPage, vault: VaultView, agents: AgentsView, you: YouPage, explore: ExplorePage, settings: SettingsView, welcome: WelcomeView, here: HereView, about: AboutView,
-    computers: ComputersView, tasks: TasksView, code: CodeView, marketplace: MarketplaceView, connectors: MarketplaceView, skills: MarketplaceView,
+    computers: ComputersView, activity: ActivityView, working: WorkingView, tasks: TasksView, code: CodeView, marketplace: MarketplaceView, connectors: MarketplaceView, skills: MarketplaceView,
     help: HelpView, files: FilesView, passwords: PasswordsView, buddy: BuddyView, authorize: AuthorizeView, signin: SignInApprovalView, forgot: ForgotPassword, reset: NewPassword, taught: TaughtPage,
   };
   return views[route.view] ?? null;
@@ -196,6 +197,13 @@ function tabGroup(route: Route): string {
     case "files":
     case "passwords":
       return "vault";
+    // so are Activity's tabs, and Agents' two
+    case "dashboard":
+    case "working":
+    case "tasks":
+      return "activity";
+    case "teams":
+      return "agents";
     default:
       return route.view;
   }
@@ -342,7 +350,7 @@ function Workspace() {
     // Explore is a menu on desktops, not a page
     if (!phone && asked.view === "explore") location.replace("#/");
     // Tasks board is a Marketplace item: until it's added, its address (the desktop's Go › Tasks, an old link) shows its page there
-    if (loaded && asked.view === "tasks" && !features.tasks) location.replace(href({ view: "marketplace", app: "m:tasks" }));
+    if (loaded && asked.view === "tasks" && !features.tasks) goReplace({ view: "marketplace", app: "m:tasks" });
     // a compact window is narrow like a phone, but waits for its own chat (CompactChat) instead
     if (phone && !compact && route.view === "chat" && !route.channelId) go({ view: "chats" });
   }, [phone, route, asked, loaded, popped, home, features.tasks, me, compact, floating]);
@@ -438,7 +446,11 @@ function Workspace() {
       case "explore":
         return <ExplorePage />;
       case "dashboard":
-        return <DashboardView onBack={phone ? toExploreFn : undefined} />;
+        return <DashboardView placed onBack={phone ? toExploreFn : undefined} />;
+      case "activity":
+        return <ActivityView onBack={phone ? toExplore : undefined} />;
+      case "teams":
+        return <TeamsView onBack={phone ? toExplore : undefined} />;
       case "marketplace":
         if (route.section === "mods") return <ModsView />;
         return <MarketplaceView section={route.section ?? "all"} app={route.app ?? null} forAgent={route.forAgent ?? null} device={route.device ?? null} onBack={phone ? toExplore : undefined} />;
@@ -455,7 +467,7 @@ function Workspace() {
         );
       case "agents":
         // one agent's page has its own Back to the list
-        return route.agentId ? <AgentsView agentId={route.agentId} tab={route.tab ?? null} /> : backBar(<AgentsView agentId={route.agentId} tab={route.tab ?? null} />);
+        return route.agentId ? <AgentsView agentId={route.agentId} tab={route.tab ?? null} /> : <AgentsView agentId={null} tab={null} onBack={phone ? toExplore : undefined} />;
       case "about":
         return <AboutView onBack={phone ? toExplore : undefined} />;
       case "tasks":
@@ -470,7 +482,7 @@ function Workspace() {
         return <SharedAgentView code={route.code} onBack={phone ? toExplore : undefined} />;
       case "code":
         // its Back sits in Code's own bar, beside the pill, so there is no empty row above it
-        return <CodeView back={phone ? href({ view: "explore" }) : undefined} />;
+        return <CodeView back={phone ? href({ view: "computers", computerId: null }) : undefined} />;
       case "computers": {
         const computers = (
           <div data-tour="computers-page" className="contents">
@@ -538,7 +550,7 @@ function Workspace() {
           <NewTask onClose={() => useStore.setState({ newTaskOpen: false })} />
         </Suspense>
       )}
-      {channelBrowser && <ChannelBrowser sectionId={channelBrowser.sectionId} create={channelBrowser.create} template={channelBrowser.template} onClose={() => useStore.setState({ channelBrowser: null })} />}
+      {channelBrowser && <ChannelBrowser sectionId={channelBrowser.sectionId} create={channelBrowser.create} name={channelBrowser.name} template={channelBrowser.template} onClose={() => useStore.setState({ channelBrowser: null })} />}
       {/* teaching a task, wherever it was started (never in the bubble's or a small chat's window) */}
       <Suspense fallback={null}>
         <TeachingHost />
@@ -602,17 +614,19 @@ function popupLabel(r: Route): string {
       return r.agentId ? "The app it runs on" : "Agents";
     case "computers":
       return "Computers";
+    case "activity":
+    case "dashboard":
     case "tasks":
-      return "Tasks";
     case "working":
-      return "Working now";
+      return "Activity";
+    case "teams":
+      return "Agents";
     case "shared":
       return "Add an agent";
     case "marketplace":
-      return r.section === "mods" ? "Community" : "Marketplace";
     case "connectors":
     case "skills":
-      return "Marketplace";
+      return "Apps";
     case "help":
       return "Help";
     case "about":

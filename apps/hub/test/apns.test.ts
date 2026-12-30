@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import http2 from "node:http2";
@@ -102,6 +102,36 @@ describe("push notifications", () => {
     expect(last.path).toBe(`/3/device/${PHONE}`);
     expect(last.headers).toMatchObject({ "apns-topic": "ai.bubbleai.ios", "apns-push-type": "alert" });
     expect(last.body).toMatchObject({ aps: { alert: { title: "Bubble AI" }, sound: "default", badge: 0 }, wisp: { kind: "test", category: "other" } });
+  });
+
+  it("says what is wrong: no key, or a push Apple refused, until one gets through or the key changes", async () => {
+    const problem = async () => (await api("GET", "/api/me/push")).data.problem;
+    await api("DELETE", "/api/settings/push");
+    expect(await problem()).toBe("This server can't send iPhone notifications yet.");
+
+    // a key from another Apple team than the app's
+    const refused = { keyId: "KEY1234567", teamId: "OTHER12345", key: p8, environment: "sandbox" };
+    await api("PUT", "/api/settings/push", refused);
+    expect(await problem()).toBeNull();
+    const warned: string[] = [];
+    const warn = vi.spyOn(console, "warn").mockImplementation((...a) => void warned.push(a.join(" ")));
+    try {
+      expect((await api("POST", "/api/me/push/test")).data).toEqual({ sent: 0, failed: [{ status: 403, reason: "InvalidProviderToken" }] });
+      await api("POST", "/api/me/push/test");
+    } finally {
+      warn.mockRestore();
+    }
+    // said once in the log, not on every push
+    expect(warned).toEqual([expect.stringContaining("InvalidProviderToken")]);
+    expect(await problem()).toBe("Apple turned down this server's notification key. Its owner needs to check it.");
+    // saving a key starts over
+    await api("PUT", "/api/settings/push", refused);
+    expect(await problem()).toBeNull();
+
+    await api("POST", "/api/me/push/test");
+    await api("PUT", "/api/settings/push", { ...refused, teamId: "TEAM123456" });
+    expect((await api("POST", "/api/me/push/test")).data).toEqual({ sent: 1, failed: [] });
+    expect(await problem()).toBeNull();
   });
 
   it("pushes an agent's DM and its reply in your thread, with your unread count as the badge", async () => {

@@ -1,3 +1,5 @@
+import { openTeamFlow } from "../components/teamFlow.ts";
+import { PlaceTabs, appsTitle } from "../components/Places.tsx";
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AudioLines,
@@ -964,20 +966,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
   /** Use this team: the team builder with it loaded, drawn by the app itself so it sits over everything (the pop-up closes first). */
   const startTeam = (t: TeamTemplate) => {
     setTeamOpen(null);
-    const open = () => useStore.setState({ channelBrowser: { sectionId: null, create: true, template: t } });
-    if (!inPopup) return open();
-    // the browser closes when the address changes: open it once the pop-up's address is gone
-    let done = false;
-    const run = () => {
-      if (done) return;
-      done = true;
-      window.removeEventListener("hashchange", later);
-      open();
-    };
-    const later = () => setTimeout(run, 0);
-    window.addEventListener("hashchange", later);
-    setTimeout(run, 400);
-    inPopup.close();
+    openTeamFlow({ template: t }, inPopup?.close);
   };
   const deleteTeam = (t: TeamTemplate) => {
     if (!confirm(`Delete ${t.name}? Teams already made from it stay.`)) return;
@@ -1089,7 +1078,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
   const list = (
     <>
       <div className="flex shrink-0 items-center gap-3 pl-[30px] pr-[22px] pt-4 max-md:pl-5 max-md:pr-3 max-md:pt-[max(1rem,env(safe-area-inset-top))]">
-        <h1 className="min-w-0 flex-1 truncate text-[21px] font-semibold leading-7">Marketplace</h1>
+        <h1 className="min-w-0 flex-1 truncate text-[21px] font-semibold leading-7">{appsTitle(!!inPopup)}</h1>
         <button
           type="button"
           aria-pressed={chip === "installed" && !searching}
@@ -1116,6 +1105,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
           </a>
         </div>
       )}
+      {!forA && !embedded && <PlaceTabs place="apps" on="apps" className="shrink-0 overflow-x-auto px-[30px] pt-3 [scrollbar-width:none] max-md:px-5" />}
       <div className="shrink-0 px-[30px] pt-4 max-md:px-5">
         <label className="r11-float-search flex h-10 items-center gap-[9px] rounded-[12px] bg-hover px-[13px] text-muted">
           <Search size={16} strokeWidth={1.8} aria-hidden className="shrink-0" />

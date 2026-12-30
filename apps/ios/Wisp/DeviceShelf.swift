@@ -93,7 +93,7 @@ enum ShelfLogic {
 enum ConnectorSupport {
   static func allows(_ agent: Agent, kind: String) -> Bool {
     let proto = HarnessChoice.all.first { $0.id == agent.harness }?.protocolName ?? (agent.harness.hasPrefix("acp:") ? "acp" : "mcp")
-    return proto == "native" || proto == "acp" && kind != "mcp-http"
+    return proto == "native" || proto == "acp" && (kind != "mcp-http" || agent.webApps?.isEmpty == false)
   }
 }
 

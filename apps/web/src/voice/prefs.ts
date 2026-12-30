@@ -46,6 +46,9 @@ export function useCallPrefs(): CallPrefs {
   return useSyncExternalStore(subscribeCallPrefs, callPrefs, defaultCallPrefs);
 }
 
+/** The language calls are in: the one picked, else the browser's. */
+export const callLanguage = (): string => callPrefs().language || (typeof navigator !== "undefined" && navigator.language) || "en-US";
+
 /** "1x", "1.25x" */
 export const speedLabel = (speed: number) => `${speed}x`;
 

@@ -4,9 +4,10 @@ import { api } from "../api.ts";
 import { useStore } from "../store.ts";
 import { cx } from "../components/ui.tsx";
 import { BUBBLE_VOICE_CHOICES, bubbleVoice } from "./bubbleVoice.ts";
+import { callLanguage, useCallPrefs } from "./prefs.ts";
 import { cloudVoice, deviceVoices, ELEVEN_VOICES, LIVE_VOICE_CHOICES, liveVoice, OPENAI_VOICES, type VoiceEngine } from "./providers.ts";
 import { recommendVoices } from "./VoicePicker.tsx";
-import { pickDeviceVoice, type VoiceInfo } from "./voices.ts";
+import { pickDeviceVoice, speaksLanguage, type VoiceInfo } from "./voices.ts";
 
 const SHOWN = 4;
 
@@ -14,7 +15,7 @@ const SHOWN = 4;
 export function callVoices({ engine, voices, language, handle, saved }: { engine: VoiceEngine; voices: VoiceInfo[]; language: string; handle: string; saved: AgentSettings["voice"] }): { now: string; list: { id: string; name: string }[] } {
   if (engine === "device") {
     const now = pickDeviceVoice(voices, { language, seed: handle, saved: saved?.device });
-    const best = recommendVoices(voices, language, SHOWN);
+    const best = recommendVoices(voices.filter((v) => speaksLanguage(v, language)), language, SHOWN);
     const list = !now || best.some((v) => v.voiceURI === now.voiceURI) ? best : [now, ...best.slice(0, SHOWN - 1)];
     return { now: now?.voiceURI ?? "", list: list.map((v) => ({ id: v.voiceURI, name: v.name.replace(/\s*\(.*$/, "") })) };
   }
@@ -37,8 +38,11 @@ export function VoiceRow({ agent, engine, onTry, onClose }: { agent: Agent; engi
     return () => window.speechSynthesis?.removeEventListener("voiceschanged", update);
   }, []);
   const saved = agent.settings.voice;
-  const { now, list } = callVoices({ engine, voices, language: navigator.language || "en", handle: agent.handle, saved });
-  useEffect(() => { if (list.length && !order.length) setOrder(list); }, [list.length]);
+  useCallPrefs(); // drawn again when the call's language changes
+  const language = callLanguage();
+  const { now, list } = callVoices({ engine, voices, language, handle: agent.handle, saved });
+  useEffect(() => setOrder([]), [language]);
+  useEffect(() => { if (list.length && !order.length) setOrder(list); }, [list.length, order.length]);
   const shown = order.length ? order : list;
   const put = (voice: AgentSettings["voice"]) => useStore.setState((s) => ({ agents: s.agents.map((a) => (a.id === agent.id ? { ...a, settings: { ...a.settings, voice } } : a)) }));
   const pick = async (id: string) => {

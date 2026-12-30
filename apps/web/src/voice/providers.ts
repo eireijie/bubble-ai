@@ -1,8 +1,8 @@
 import { LIVE_VOICES, type AgentSettings } from "@bubble-ai/core";
 import { api, getToken } from "../api.ts";
-import { callPrefs } from "./prefs.ts";
+import { callLanguage } from "./prefs.ts";
 import { voiceIndex } from "./text.ts";
-import { pickDeviceVoice, voicesListed } from "./voices.ts";
+import { pickDeviceVoice, speaksLanguage, voicesListed, type VoiceInfo } from "./voices.ts";
 import { bubbleSpeaker, bubbleVoice } from "./bubbleVoice.ts";
 import { MIC_NEEDS_SECURE, micAvailable, planListening, type ListenEngine, type ListenPlan } from "./engine.ts";
 import { listenBridge, listenOnMac, type Whole } from "./native.ts";
@@ -352,9 +352,26 @@ export function cloudVoice(engine: "openai" | "elevenlabs", voices: AgentSetting
   return voices?.[engine] || (engine === "openai" ? OPENAI_VOICES[voiceIndex(seed, OPENAI_VOICES.length)] : ELEVEN_VOICES[voiceIndex(seed, ELEVEN_VOICES.length)].id);
 }
 
-/** `speed` is read at every reply, so a change in the middle of a call is heard on the next one. */
-export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSettings["voice"], seed: string, speed: () => number = () => 1): VoiceSpeaker {
-  if (engine === "bubble") return bubbleSpeaker(bubbleVoice(voices, seed), { speed, language: () => callPrefs().language || navigator.language, other: () => createSpeaker("device", voices, seed, speed) });
+/** Voice samples are in English, so they're read as English; a device voice someone asks to hear reads in its own. */
+export function sampleLanguage(asked?: Pick<VoiceInfo, "lang">): string {
+  if (asked) return asked.lang.replace("_", "-");
+  const own = typeof navigator === "undefined" ? "" : navigator.language;
+  return own && speaksLanguage({ lang: own }, "en") ? own : "en-US";
+}
+
+/** "No French voice on this device." */
+function noVoice(language: string): Error {
+  let name: string | undefined;
+  try { name = new Intl.DisplayNames(["en"], { type: "language" }).of(language.split(/[-_]/)[0]!); } catch { /* a tag it can't read */ }
+  return new Error(`No ${name ?? language} voice on this device.`);
+}
+
+/**
+ * `speed` and `language` (what the words are in) are read at every reply, so a change in the middle of a
+ * call is heard on the next one.
+ */
+export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSettings["voice"], seed: string, speed: () => number = () => 1, language: () => string = callLanguage): VoiceSpeaker {
+  if (engine === "bubble") return bubbleSpeaker(bubbleVoice(voices, seed), { speed, language, other: () => createSpeaker("device", voices, seed, speed, language) });
   if (engine === "device") deviceVoices(); // Trigger asynchronous OS voice discovery before the first reply.
   let cancelCurrent = () => {};
   return {
@@ -378,9 +395,15 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
           await voicesListed(window.speechSynthesis);
           if (cancelled) return;
         }
+        const spoken = language(), listed = deviceVoices();
+        const voice = pickDeviceVoice(listed, { language: spoken, seed, saved: voices?.device });
+        // no voice for it: the words stay on screen. An empty list says nothing about what the system has,
+        // and English then goes to whatever voice it uses by itself.
+        if (!voice && (listed.length || !speaksLanguage({ lang: spoken }, "en"))) throw noVoice(spoken);
         return new Promise<void>((resolve, reject) => {
           const utterance = new SpeechSynthesisUtterance(text);
-          utterance.voice = pickDeviceVoice(deviceVoices(), { language: navigator.language, seed, saved: voices?.device });
+          utterance.voice = voice;
+          utterance.lang = spoken;
           utterance.rate = 1.03 * speed();
           let interval: ReturnType<typeof setInterval> | undefined, finished = false;
           const end = (error?: Error) => {

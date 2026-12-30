@@ -144,7 +144,7 @@ private struct ConnectOnePasswordSheet: View {
         MarketNote(text: "Found the \(found.vaultName) vault · \(found.count) \(found.count == 1 ? "login" : "logins")")
         MarketPrimaryButton(title: "Done") { dismiss(); onDone() }
       } else {
-        Text("Bubble AI asks 1Password for one login at a time, only after you approve it in Inbox. Nothing is saved in Bubble AI.").font(.system(size: 15)).foregroundStyle(Palette.text.opacity(0.9)).padding(.horizontal, 4)
+        Text("Bubble AI asks 1Password for one login at a time, only after you approve it in Activity. Nothing is saved in Bubble AI.").font(.system(size: 15)).foregroundStyle(Palette.text.opacity(0.9)).padding(.horizontal, 4)
         MarketField(label: "Service account token", placeholder: "ops_…", text: $token, secure: true, mono: true, plain: true)
         Button("Where do I find this?") { if let url = URL(string: "https://developer.1password.com/docs/service-accounts/get-started/") { openURL(url) } }.font(.system(size: 13)).padding(.horizontal, 4)
         Text("Make a vault called “Agents” and a service account that can read only that vault, then copy its token.").font(.system(size: 13)).foregroundStyle(Palette.faint).padding(.horizontal, 4)

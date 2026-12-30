@@ -3,7 +3,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { shortDescription, type AccessLevel, type AgentEvent, type CommandOption, type ConnectorSpec, type HarnessCatalog, type HarnessMode, type ModelOption } from "@bubble-ai/core";
+import { shortDescription, webAppKind, type AccessLevel, type AgentEvent, type CommandOption, type ConnectorSpec, type HarnessCatalog, type HarnessMode, type ModelOption, type WebAppKind } from "@bubble-ai/core";
 import { findProgram, type ProgramOptions } from "@bubble-ai/core/src/programs.ts";
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, McpServerSpec, RunInput, RunPicture, RunResult } from "./types.ts";
 import { AcpLiveSession, type AcpKeep } from "./acp-live.ts";
@@ -37,6 +37,12 @@ export class AcpConnection {
   private buf = "";
   stderr = "";
   private closed: Error | null = null;
+  /** the kinds of apps at a web address it's given (AcpCommand.webApps) */
+  webApps?: WebAppKind[];
+  /** apps' tokens it was given, and their addresses (some have a key in them): an error of its own that repeats one goes to the chat and the log without it */
+  hide: string[] = [];
+  /** it wrote something, whatever it was (RunInput.heard) */
+  heard?: () => void;
   readonly exited: Promise<number | null>;
 
   constructor(
@@ -47,6 +53,7 @@ export class AcpConnection {
   ) {
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
+      this.heard?.();
       this.buf += chunk;
       let i: number;
       while ((i = this.buf.indexOf("\n")) >= 0) {
@@ -57,6 +64,7 @@ export class AcpConnection {
     });
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (c: string) => {
+      this.heard?.();
       this.stderr = (this.stderr + c).slice(-8000);
     });
     this.exited = new Promise((resolve) => {
@@ -73,8 +81,13 @@ export class AcpConnection {
     child.stdin.on("error", () => {});
   }
 
+  private plain(text: string): string {
+    return this.hide.reduce((t, secret) => t.replaceAll(secret, "[hidden]"), text);
+  }
+
   private fail(err: Error) {
     if (this.closed) return;
+    err.message = this.plain(err.message);
     this.closed = err;
     for (const p of this.pending.values()) p.reject(err);
     this.pending.clear();
@@ -112,7 +125,7 @@ export class AcpConnection {
       const p = this.pending.get(msg.id);
       if (!p) return;
       this.pending.delete(msg.id);
-      if (msg.error) p.reject(new AcpError(msg.error.message ?? "error", msg.error.code, msg.error.data));
+      if (msg.error) p.reject(new AcpError(this.plain(String(msg.error.message ?? "error")), msg.error.code, msg.error.data));
       else p.resolve(msg.result ?? null);
     } else if (msg.method && msg.id !== undefined) {
       this.onRequest(msg.method, msg.params).then(
@@ -192,13 +205,29 @@ export function acpMcpServers(mcp: McpServerSpec | undefined, browser?: McpServe
   for (const [name, s] of [["wisp", mcp], ["browser", browser]] as [string, McpServerSpec | undefined][]) {
     if (s) out.push({ name, command: s.command, args: s.args, env: Object.entries(s.env).map(([n, value]) => ({ name: n, value })) });
   }
-  // every ACP agent must accept stdio servers; http ones are optional in the protocol, so they're left out
+  // every ACP agent must accept stdio servers; those at a web address are optional in the protocol (acpWebServers)
   for (const c of connectors) {
     if (c.kind !== "mcp-stdio" || out.some((o) => o.name === c.name)) continue;
     out.push({ name: c.name, command: c.command ?? "", args: c.args ?? [], env: Object.entries(c.env ?? {}).map(([n, value]) => ({ name: n, value })) });
   }
   return out;
 }
+
+/** The apps connected by a web address, for an agent that takes those kinds, with the headers that sign in to them. Exported for tests. */
+export function acpWebServers(connectors: ConnectorSpec[] = [], takes: readonly WebAppKind[]): Json[] {
+  return connectors.flatMap((c) => {
+    if (c.kind !== "mcp-http" || !c.url || !takes.includes(webAppKind(c.url))) return [];
+    return [{ type: webAppKind(c.url), name: c.name, url: c.url, headers: Object.entries(c.headers ?? {}).map(([n, value]) => ({ name: n, value })) }];
+  });
+}
+
+/**
+ * Hermes takes both kinds (its gateway/session_local_mcp.py), and refuses a session with more servers than this. Others
+ * get none, also those that say they'd take them (`mcpCapabilities`): Goose signs in by itself to one that isn't signed
+ * in, in a browser, and answers nobody until that's done. They can have them once each is tried from here first.
+ */
+const HERMES_WEB_APPS: WebAppKind[] = ["http", "sse"];
+const HERMES_MOST = 16;
 
 /**
  * Answer a permission request from the agent. Read-only agents may look but not change or run
@@ -233,6 +262,16 @@ function contentText(c: Json): string {
  */
 export function parseAcpUpdate(update: Json, tools = new Map<string, string>(), agents = new Map<string, string[]>()): AdapterEvent[] {
   return [...parseAcpMessage(update, tools), ...acpSubAgents(update, agents)];
+}
+
+/** Keeps `going` in step with one session/update: the tool calls at work. Returns how many. */
+export function acpGoing(update: Json, going: Set<string>): number {
+  const id = update?.toolCallId;
+  if (id && (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update")) {
+    if (update.status === "completed" || update.status === "failed") going.delete(id);
+    else if (update.sessionUpdate === "tool_call" || update.status === "in_progress") going.add(id);
+  }
+  return going.size;
 }
 
 function parseAcpMessage(update: Json, tools: Map<string, string>): AdapterEvent[] {
@@ -285,6 +324,8 @@ export interface AcpCommand {
   env?: Record<string, string>;
   /** it gives its tools a few seconds to start and goes on without those that take longer, so it's only told of them once they're up (ready-tools.ts) */
   toolsReady?: boolean;
+  /** the kinds of apps at a web address it's given */
+  webApps?: WebAppKind[];
   /** once it's gone */
   ended?: () => void;
 }
@@ -358,6 +399,8 @@ export async function spawnAcp(label: string, input: RunInput, cmd: AcpCommand, 
   if (!held) throw new Error(`${label} can't be kept to its own folder on this computer, so it needs full access here`);
   const conn = new AcpConnection(spawnCommand(held.command, held.args, { cwd: l.cwd, env: { ...process.env, ...l.env, ...cmd.env }, stdio: ["pipe", "pipe", "pipe"] }), onNotify, onRequest);
   if (cmd.toolsReady) conn.toolsReady = { cwd: l.cwd, lock: input.lock };
+  conn.webApps = cmd.webApps;
+  conn.hide = (input.connectors ?? []).flatMap((c) => (c.kind === "mcp-http" ? [c.url ?? "", ...Object.values(c.headers ?? {})] : [])).map((v) => v.replace(/^(?:Bearer|Basic|Token)\s+/i, "")).filter((v) => v.length >= 6);
   if (cmd.ended) void conn.exited.then(cmd.ended).catch(() => {});
   return conn;
 }
@@ -369,12 +412,18 @@ export async function spawnAcp(label: string, input: RunInput, cmd: AcpCommand, 
  * whether the agent says it takes pictures in a prompt.
  */
 export async function openAcpSession(conn: AcpConnection, label: string, input: RunInput, onEvent: (e: AdapterEvent) => void, opened: (sessionId: string) => void): Promise<{ sessionId: string; prompt: string; session: Json; takesPictures: boolean }> {
-  const servers = acpMcpServers(input.mcp, input.browser, input.connectors);
-  // they start while the app does
+  let servers = acpMcpServers(input.mcp, input.browser, input.connectors);
+  // they start while the app does, and the ones at a web address are reached with them
+  if (conn.toolsReady) servers.push(...acpWebServers(input.connectors, HERMES_WEB_APPS));
+  if (conn.toolsReady && servers.length > HERMES_MOST) {
+    onEvent({ type: "notice", text: `${label} takes ${HERMES_MOST} connected apps and tools at a time, so it goes without ${servers.slice(HERMES_MOST).map((s) => s.name).join(", ")}.` });
+    servers = servers.slice(0, HERMES_MOST);
+  }
   const tools = conn.toolsReady && servers.length ? new ReadyTools(conn.toolsReady) : null;
   if (tools) void conn.exited.then(() => tools.close());
   const starting = tools?.start(servers);
   const init = await conn.request("initialize", { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: "wisp", version: "0.1.0" } }, 60_000);
+  if (!tools) servers.push(...acpWebServers(input.connectors, conn.webApps ?? []));
   for (const { name, why } of (await starting) ?? []) {
     if (name === OWN_TOOLS) throw new AcpError(`Bubble's tools didn't start, so this stopped before it began: ${why}`);
     onEvent({ type: "notice", text: `Connected app ${name} didn't start: ${why}` });
@@ -465,7 +514,7 @@ export const ACP_KEEP_OPEN: Record<string, AcpKeep> = {
 export function acpAdapter(info: { id: string; label: string; binary: string; args: string[]; /** asked for the version when the ACP program prints none (pi-acp: pi) */ cli?: string; vm?: { binary: string; args: string[] } }): HarnessAdapter {
   /** What to start for a run here: `command`, unless it's a Hermes that works through a service (hermes-service.ts). */
   const starts = async (input: RunInput): Promise<AcpCommand> => {
-    const cmd = command(input);
+    const cmd = { ...command(input), ...(info.id === "hermes" ? { webApps: HERMES_WEB_APPS } : {}) };
     const service = info.id === "hermes" && !input.launch ? await hermesService(cmd.command) : null;
     if (!service) return cmd;
     return { ...(input.lock?.home ? await heldHermes(service, input.lock.home) : cmd), toolsReady: true };
@@ -486,6 +535,7 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
     async run(input: RunInput, onEvent: (e: AdapterEvent) => void): Promise<RunResult> {
       const tools = new Map<string, string>();
       const agents = new Map<string, string[]>();
+      const going = new Set<string>();
       let text = "";
       let prompting = false;
       let sessionId: string | null = null;
@@ -500,6 +550,7 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
             if (e.type === "text") text += e.text;
             onEvent(e);
           }
+          input.heard?.(acpGoing(params.update, going));
         },
         async (method, params) => {
           if (method === "session/request_permission") return permissionOutcome(params, input.access ?? "edit");
@@ -507,6 +558,7 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
           throw new Error(`${method} is not supported by Bubble AI`);
         },
       );
+      conn.heard = () => input.heard?.();
       const onAbort = () => {
         if (sessionId) conn.notify("session/cancel", { sessionId });
         setTimeout(() => conn.close(), 3000).unref();
@@ -538,7 +590,7 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
       if (place && !info.vm) return { harness: info.id, version: null, models: [], efforts: [] };
       const cmd: AcpCommand = place ? { command: info.vm!.binary, args: info.vm!.args } : command();
       const version = place ? await place.exec(cmd.command, ["--version"], { timeout: 20_000 }).then(versionLine, () => null) : await commandVersion(info.cli ?? info.binary);
-      const base: HarnessCatalog = { harness: info.id, version, models: [], efforts: [] };
+      const base: HarnessCatalog = { harness: info.id, version, models: [], efforts: [], ...(info.id === "hermes" && version !== null ? { webApps: HERMES_WEB_APPS } : {}) };
       if (version === null) return base;
       const dir = place ? null : fs.mkdtempSync(path.join(os.tmpdir(), "wisp-acp-"));
       const l = place ? await place.launch({ command: cmd.command, args: cmd.args, cwd: "", env: {} }) : { command: cmd.command, args: cmd.args, cwd: dir!, env: cmd.env ?? {} };

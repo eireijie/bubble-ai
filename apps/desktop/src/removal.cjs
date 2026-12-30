@@ -8,6 +8,7 @@ const os = require("node:os");
 const { execFile, spawn: nativeSpawn } = require("node:child_process");
 
 const { RELEASE, BETA, identity } = require("./identity.cjs");
+const { startScript, ps: qp } = require("./win-script.cjs");
 const { ourCommand } = require("./commands.cjs");
 
 const RELEASE_LIST = {
@@ -68,7 +69,6 @@ function locations({ platform, home, appData, root = "", LIST = RELEASE_LIST, na
 }
 
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
-const qp = (s) => `'${String(s).replace(/'/g, "''")}'`;
 
 /** The helper that finishes after the app has quit. It only gets paths guard() has passed. */
 function helperScript({ platform, pid, paths, uninstaller = null, failures = [], report, name = RELEASE.name }) {
@@ -445,7 +445,7 @@ function createRemoval({
     return { steps, app, setupGone: picked.has("data") || picked.has("state") || picked.has("install") };
   }
 
-  /** Leave the helper running, for the app to quit. */
+  /** Leave the helper running, for the app to quit once `running` says it does (it rejects when Windows didn't start it). */
   function finish() {
     if (!plan?.finish) throw new Error("There's nothing left to finish.");
     const { paths, uninstaller: exe, failures } = plan.finish;
@@ -453,12 +453,15 @@ function createRemoval({
     if (exe && exe !== uninstaller()) throw new Error("Refused to run that uninstaller.");
     const dir = fs.mkdtempSync(p.join(tmpdir, "wisp-remove-"));
     const file = p.join(dir, platform === "win32" ? "finish.ps1" : "finish.sh");
-    fs.writeFileSync(file, helperScript({ platform, pid, paths, uninstaller: exe, failures, report: at.report, name: NAME }), { mode: 0o700 });
-    const child = platform === "win32"
-      ? spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", file], { detached: true, stdio: "ignore", windowsHide: true })
-      : spawn("/bin/sh", [file], { detached: true, stdio: "ignore", env, cwd: tmpdir });
-    child.unref();
-    return file;
+    const script = helperScript({ platform, pid, paths, uninstaller: exe, failures, report: at.report, name: NAME });
+    if (platform === "win32") {
+      const running = startScript(file, script, { spawn });
+      running.catch(() => {}); // (whoever asks still hears it)
+      return { file, running };
+    }
+    fs.writeFileSync(file, script, { mode: 0o700 });
+    spawn("/bin/sh", [file], { detached: true, stdio: "ignore", env, cwd: tmpdir }).unref();
+    return { file, running: Promise.resolve() };
   }
 
   /** Where a backup can't go: it would be deleted with the rest. */

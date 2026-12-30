@@ -1,4 +1,4 @@
-import { CONNECTOR_CATALOG, SAME_MODEL_AS_AGENT, runFailureReason, zonedParts, type Allowance, type BackgroundSource, type BackgroundUsage, type BackgroundWork, type Followup } from "@bubble-ai/core";
+import { CONNECTOR_CATALOG, SAME_MODEL_AS_AGENT, STOPPED_RESPONDING, runFailureReason, zonedParts, type Allowance, type BackgroundSource, type BackgroundUsage, type BackgroundWork, type Followup } from "@bubble-ai/core";
 import { featureOn } from "./features.ts";
 import type { Hub } from "./hub.ts";
 import { watcherFor } from "./watchers/index.ts";
@@ -355,6 +355,23 @@ export class Background {
       watches.retry(run.id);
       if (promises.length) this.hub.broadcast(ws, { type: "channels_changed" }, (u) => u === run.requestedBy);
     };
+    const channel = store.dmChannel(ws, run.requestedBy, run.agentId);
+    const say = (text: string) => {
+      const msg = store.insertMessage({ channelId: channel.id, threadId: null, author: { kind: "user", id: "system" }, body: "", parts: [{ type: "status", text }], hop: 0 });
+      this.hub.broadcast(ws, { type: "message", message: msg }, this.hub.audience(channel.id));
+    };
+    /** What it carried is over now; returns it, for the person to read. `all`: also its own looks back, and what's new on pages it watches. */
+    const drop = (all = false) => {
+      const events = watches.eventsForRun(run.id).filter((e) => all || e.kind !== "browser_check");
+      watches.delivered(run.id);
+      const dropped = [...(all ? carried : promises).map((f) => f.label ?? f.note), ...events.map((e) => e.title)].map((t) => `"${t.slice(0, 80)}"`);
+      return dropped.length ? `${dropped.slice(0, 5).join(", ")}${dropped.length > 5 ? ` and ${dropped.length - 5} more` : ""}` : "";
+    };
+    // its app got stuck after it had begun: all of it may be done, so it isn't done again by itself
+    if (error.includes(STOPPED_RESPONDING) && this.hub.sessions.didSomething(run.id)) {
+      const what = drop(true);
+      return say(`${agent.name}'s AI app got stuck during a background check, so the check was ended.${what ? ` This may be done already, so ${agent.name} won't do it again by itself: ${what}. Ask ${agent.name} to look if you're not sure.` : ""}`);
+    }
     // the plan's limit: its pause holds everything until the reset, and says so itself
     if (limits.reached(agent, at)) return reopen();
     const fails = (this.retry(ws, run.agentId, run.requestedBy)?.fails ?? 0) + 1;
@@ -362,11 +379,6 @@ export class Background {
     const reason = runFailureReason(agent.harness, error);
     const why = (reason === "not_installed" || reason === "no_device" ? this.hub.failureWhy(agent, error, reason) : this.hub.explainFailure(agent, error, run.requestedBy)).trim();
     const plain = /[.!?…]$/.test(why) ? why : `${why}.`;
-    const channel = store.dmChannel(ws, run.requestedBy, run.agentId);
-    const say = (text: string) => {
-      const msg = store.insertMessage({ channelId: channel.id, threadId: null, author: { kind: "user", id: "system" }, body: "", parts: [{ type: "status", text }], hop: 0 });
-      this.hub.broadcast(ws, { type: "message", message: msg }, this.hub.audience(channel.id));
-    };
     if (fails < MAX_ATTEMPTS) {
       const minutes = RETRY_MINUTES[Math.min(fails, RETRY_MINUTES.length) - 1];
       store.setSetting(ws, this.retryKey(run.agentId, run.requestedBy), JSON.stringify({ fails, until: new Date(at.getTime() + minutes * 60_000).toISOString() }));
@@ -379,11 +391,9 @@ export class Background {
       return;
     }
     // given up: what it carried is over, and the person hears what wasn't done
-    const events = watches.eventsForRun(run.id).filter((e) => e.kind !== "browser_check");
-    watches.delivered(run.id);
+    const what = drop();
     store.setSetting(ws, this.retryKey(run.agentId, run.requestedBy), JSON.stringify({ fails: 0, until: new Date(at.getTime() + REST_AFTER_GIVING_UP_MINUTES * 60_000).toISOString() }));
-    const dropped = [...promises.map((f) => f.label ?? f.note), ...events.map((e) => e.title)].map((t) => `"${t.slice(0, 80)}"`);
-    const list = dropped.length ? ` Not done: ${dropped.slice(0, 5).join(", ")}${dropped.length > 5 ? ` and ${dropped.length - 5} more` : ""}.` : "";
+    const list = what ? ` Not done: ${what}.` : "";
     say(`${agent.name}'s background check failed ${MAX_ATTEMPTS} times in a row, so it stopped trying for now: ${plain}${list} Write to ${agent.name} once that's fixed and it picks up again.`);
   }
 

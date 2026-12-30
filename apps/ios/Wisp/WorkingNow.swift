@@ -1,8 +1,10 @@
 import SwiftUI
 
-/** Working now: every session going on, with Pause and Stop. */
+/** Working now: every session going on, with Pause and Stop. A page of its own from Chats, and a tab of Activity. */
 struct WorkingNowView: View {
   @Environment(Store.self) private var store
+  /** the tab picked in Activity; nil on its own page */
+  var tab: Binding<ActivityTab>? = nil
   @State private var goTo: SessionPlace?
   @State private var confirming = false
   @State private var stopped: String?
@@ -27,37 +29,22 @@ struct WorkingNowView: View {
 
   var body: some View {
     let going = Self.going(store.work.all)
-    let finished = Self.finished(store.work.all)
-    KitPage("Working now", spacing: 12) {
-      if store.role == "owner" && !going.isEmpty {
-        KitPill(title: "Stop all") { confirming = true }.accessibilityIdentifier("stop-all")
-      } else {
-        Color.clear.frame(width: 44, height: 44)
-      }
-    } content: {
-      if !store.connected {
-        Text("Not connected. This may be out of date.").font(.system(size: 13)).foregroundStyle(Palette.muted)
-      }
-      if let stopped { Text(stopped).font(.system(size: 13)).foregroundStyle(Palette.muted) }
-      if !store.work.loaded {
-        if let error = store.work.error {
-          Text("Couldn't load what's working. \(error)").font(.system(size: 14)).foregroundStyle(Palette.muted)
-          KitPill(title: "Try again") { Task { await store.refreshWork() } }
-        } else {
-          ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
-        }
-      } else if going.isEmpty {
-        Text("Nobody's working right now.").font(.system(size: 14)).foregroundStyle(Palette.muted)
-      }
-      ForEach(going) { s in
-        WorkingCard(session: s) { goTo = .of(s) }
-      }
-      if !finished.isEmpty {
+    Group {
+      if let tab {
         VStack(spacing: 0) {
-          KitCaption("Finished today")
-          KitCard(inset: 62) { ForEach(finished) { s in FinishedRow(session: s) { goTo = .of(s) } } }
+          ActivityHead(tab: tab, inset: 112) { stopAll(going) }
+          ScrollView {
+            VStack(alignment: .leading, spacing: 12) { sessions(going) }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 60)
+          }
+          .bubbleRefreshSlot()
         }
-        .padding(.top, 12)
+        .background(Palette.ground.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
+      } else {
+        KitPage("Working now", spacing: 12) { stopAll(going) } content: { sessions(going) }
       }
     }
     .bubbleRefresh { await store.refreshWork() }
@@ -71,6 +58,42 @@ struct WorkingNowView: View {
         }
       }
     } message: { Text("Everything running or waiting its turn stops.") }
+  }
+
+  @ViewBuilder private func stopAll(_ going: [AgentSession]) -> some View {
+    if store.role == "owner" && !going.isEmpty {
+      KitPill(title: "Stop all") { confirming = true }.accessibilityIdentifier("stop-all")
+    } else {
+      Color.clear.frame(width: 44, height: 44)
+    }
+  }
+
+  @ViewBuilder private func sessions(_ going: [AgentSession]) -> some View {
+    let finished = Self.finished(store.work.all)
+    if !store.connected {
+      Text("Not connected. This may be out of date.").font(.system(size: 13)).foregroundStyle(Palette.muted)
+    }
+    if let stopped { Text(stopped).font(.system(size: 13)).foregroundStyle(Palette.muted) }
+    if !store.work.loaded {
+      if let error = store.work.error {
+        Text("Couldn't load what's working. \(error)").font(.system(size: 14)).foregroundStyle(Palette.muted)
+        KitPill(title: "Try again") { Task { await store.refreshWork() } }
+      } else {
+        ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+      }
+    } else if going.isEmpty {
+      Text("Nobody's working right now.").font(.system(size: 14)).foregroundStyle(Palette.muted)
+    }
+    ForEach(going) { s in
+      WorkingCard(session: s) { goTo = .of(s) }
+    }
+    if !finished.isEmpty {
+      VStack(spacing: 0) {
+        KitCaption("Finished today")
+        KitCard(inset: 62) { ForEach(finished) { s in FinishedRow(session: s) { goTo = .of(s) } } }
+      }
+      .padding(.top, 12)
+    }
   }
 }
 

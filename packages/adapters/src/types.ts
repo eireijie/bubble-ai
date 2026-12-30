@@ -72,6 +72,12 @@ export interface RunInput {
    * how to send them (resolves false when the app wouldn't take them).
    */
   onSteerable?: (steer: (text: string) => Promise<boolean>) => void;
+  /**
+   * Called whenever the app says anything, also what isn't shown, and with how many of its tools and
+   * sub-agents are at work when that's known: the device tells one that's busy without a word (a build,
+   * a download) from one that got stuck.
+   */
+  heard?: (going?: number) => void;
   /** reasoning effort; null/undefined = harness default */
   effort?: string | null;
   /** what the agent may do on this device; defaults to "edit" */

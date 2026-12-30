@@ -791,7 +791,8 @@ struct PickTile: View {
   var body: some View {
     PickPicture(pick: pick, fileName: fileName) { image, failed in
       // its own shape first, so a wide or tall picture never changes the tile
-      Color.primary.opacity(0.14)
+      // the bubble's own ink
+      Rectangle().fill(.foreground).opacity(0.14)
         .aspectRatio(Self.shape, contentMode: .fit)
         .overlay {
           if let image { Image(uiImage: image).resizable().scaledToFill() }

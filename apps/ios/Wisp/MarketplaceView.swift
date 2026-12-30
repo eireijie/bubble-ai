@@ -47,6 +47,15 @@ enum TemplateSheet: Identifiable {
   }
 }
 
+/** The Marketplace tab's two halves. */
+struct MarketTabs: View {
+  @Binding var community: Bool
+  var body: some View {
+    KitSeg(options: [(false, "Skills and apps"), (true, "Community mods")], selection: $community, label: "What to show", ids: { $0 ? "market-community" : "market-skills-apps" })
+      .padding(.horizontal, 16).padding(.bottom, 8)
+  }
+}
+
 /**
  * Connect apps (round 9, the web's 0.1.6 pop-up on the phone): apps, skills and every item in one place,
  * opened as a sheet from the chat list's "Connect apps" pill (and from More). One search; chips for
@@ -63,6 +72,8 @@ struct MarketplaceView: View {
   var inSheet = false
   /** the Marketplace tab (round 11): no Back */
   var asTab = false
+  /** the tab's other half, Community mods; nil on a page or in the sheet, where it's under More */
+  var community: Binding<Bool>? = nil
   /** opened from a device's "Found on it": Your computers shows only that device */
   var onlyDevice: String? = nil
   @State private var query = ""
@@ -142,8 +153,7 @@ struct MarketplaceView: View {
 
   /** the chip that's on: all, apps, skills, devices, installed (Connected), or a topic */
   @State private var chip = "all"
-  /** Community is a page of its own, under More as on the desktop */
-  @State private var community = false
+  @State private var communityOpen = false
   @State private var connecting = AppConnecting()
   @State private var itemAction = FormAction()
   @Environment(\.dismiss) private var dismiss
@@ -200,6 +210,7 @@ struct MarketplaceView: View {
   var body: some View {
     VStack(spacing: 0) {
       header
+      if let community { MarketTabs(community: community) }
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
           MarketSearch(text: $query, prompt: chip == "installed" ? "Search apps" : showsTemplates ? "Search apps, skills, agents and teams" : "Search apps and skills")
@@ -240,7 +251,7 @@ struct MarketplaceView: View {
     }
     .connectFlow($editor, chat: $chat)
     .navigationDestination(item: $chat) { ChannelView(channel: $0.channel, draft: $0.draft) }
-    .navigationDestination(isPresented: $community) { CommunityView() }
+    .navigationDestination(isPresented: $communityOpen) { CommunityView() }
     .navigationDestination(item: $settingUp) { target in
       ConnectorCatalogDetail(entry: ShelfLogic.connector(target.nodeId, target.item), summary: ShelfLogic.summary(target.item), presetEnv: target.item.env ?? [:])
     }
@@ -281,6 +292,7 @@ struct MarketplaceView: View {
       }
       if inSheet { CircleButton(symbol: "xmark", label: "Close", size: 34) { dismiss() } }
     }
+    .frame(minHeight: asTab ? 44 : nil)
     .padding(.horizontal, 18).padding(.top, inSheet ? 16 : 8).padding(.bottom, 8)
   }
 
@@ -293,8 +305,8 @@ struct MarketplaceView: View {
         }
         Menu {
           // the hub keeps Community from guests
-          if store.role != "guest" {
-            Button { community = true } label: { Label("Community", systemImage: "puzzlepiece") }
+          if store.role != "guest" && community == nil {
+            Button { communityOpen = true } label: { Label("Community", systemImage: "puzzlepiece") }
             Divider()
           }
           ForEach(AppTopic.more, id: \.self) { t in

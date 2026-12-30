@@ -58,6 +58,7 @@ struct ChannelView: View {
   private var current: Channel { store.channels.first { $0.id == channel.id } ?? channel }
 
   private var list: [Message] { store.messages[channel.id] ?? [] }
+  private var lastIsMine: Bool { list.last?.author == Actor(kind: .user, id: store.me?.id ?? "") }
 
   var body: some View {
     // the messages over the message bar, in a plain stack: a bottom safe-area inset made SwiftUI measure every
@@ -130,6 +131,8 @@ struct ChannelView: View {
                    access: { closePanel(); tool = .access(agent) }, contextTool: { closePanel(); tool = .context(agent) }, profile: { closePanel(); showDetails = true })
       }
     })
+    // last, so the menu's lifted copy of a message gets it too
+    .environment(\.mineLook, MineLook.of(store.dmAgent(current)))
   }
 
   private func choose(_ choice: SessionMenuItems.Choice, _ agent: Agent) {
@@ -229,19 +232,26 @@ struct ChannelView: View {
     .followsStreaming(follower)
     .keepsItsEnd(proxy)
     .background { StreamWatch(channelId: channel.id, thread: nil, proxy: proxy, follower: follower) }
-    .onChange(of: list.last?.id) {
+    .onChange(of: list.last?.id) { was, _ in
+      // reading older ones: a new message doesn't pull you down (the ↓ is there for that). Your own does
+      guard (was == nil && !settled) || ChatScroll.follows(away: scrolled.away, mine: lastIsMine) else { return }
       // the end isn't built (reading far back): a new list, which starts there
       if !window.reachesEnd { return jumpToNewest() }
       follower.reset()
+      follower.state.away = false
+      if scrolled.away { scrolled.away = false }
       Bottom.follow(proxy)
     }
     // once more after layout, for a row whose height arrives late (a picture, a card that loads)
     .task(id: list.last?.id) {
-      // this also runs on coming back from a file, a note or a thread: with nothing new, the chat stays where it was read
-      if list.last != nil && followed == list.last?.id && scrolled.away { return }
+      // this also runs on coming back from a file, a note or a thread. Reading back, the chat stays where it was
+      // read, unless the newest message is new and yours
+      let first = followed == nil
+      if !first && !ChatScroll.follows(away: scrolled.away, mine: followed != list.last?.id && lastIsMine) { return }
       followed = list.last?.id
       try? await Task.sleep(for: .milliseconds(300))
-      guard !Task.isCancelled, window.reachesEnd else { return }
+      // scrolled away in the meantime: leave it there
+      guard !Task.isCancelled, window.reachesEnd, first || !scrolled.away else { return }
       Bottom.follow(proxy)
       try? await Task.sleep(for: .milliseconds(700))
       if !Task.isCancelled && !scrolled.away { place.settle($window, list) }
@@ -566,6 +576,7 @@ struct ThreadScreen: View {
     .onAppear { store.openThreads[ref.rootId] = ref.channelId }
     .onDisappear { store.openThreads[ref.rootId] = nil }
     .messageActionsHost()
+    .environment(\.mineLook, MineLook.of(dmAgent))
   }
 
   private func choose(_ choice: SessionMenuItems.Choice, _ agent: Agent) {
@@ -662,7 +673,10 @@ struct ThreadScreen: View {
     .followsStreaming(follower)
     .keepsItsEnd(proxy)
     .background { StreamWatch(channelId: ref.channelId, thread: ref.rootId, proxy: proxy, follower: follower) }
-    .onChange(of: replies.last?.id) {
+    .onChange(of: replies.last?.id) { was, _ in
+      // as in the chat: reading older replies, only your own brings you down
+      let own = replies.last?.author == Actor(kind: .user, id: store.me?.id ?? "")
+      guard (was == nil && !settled) || ChatScroll.follows(away: follower.state.away, mine: own) else { return }
       follower.reset()
       if !window.reachesEnd {
         window.release()
@@ -671,7 +685,14 @@ struct ThreadScreen: View {
         jumps += 1
         return
       }
+      follower.state.away = false
       Bottom.follow(proxy)
+    }
+    // The list is placed at its end before the bars around it have their size, so it stands past it, with an empty
+    // strip under the last reply. (Replies that are still to load bring it to its end themselves, above.)
+    .task {
+      try? await Task.sleep(for: .milliseconds(50))
+      if !Task.isCancelled && window.reachesEnd && !follower.state.away { Bottom.jump(proxy) }
     }
     .task(id: replies.last?.id) {
       try? await Task.sleep(for: .seconds(1))
@@ -887,6 +908,9 @@ enum ChatScroll {
     case .between: was
     }
   }
+
+  /** A new message scrolls the chat to it when you're at the end, or when you sent it. */
+  static func follows(away: Bool, mine: Bool) -> Bool { mine || !away }
 
   /** What decides whether the end is still in view after the list changes size. */
   struct Viewport: Equatable {
@@ -1372,17 +1396,8 @@ struct Composer: View {
     }
   }
 
-  /** the round button wears the agent's own colour in its chat, the accent elsewhere; the icon is white or near-black, whichever reads better */
-  private var agentHex: String? {
-    guard let agent = chatAgent else { return nil }
-    return (agent.settings?.appearance ?? GhostLook.defaultAppearance(agent.handle)).resolved.color
-  }
-  private var roundFill: Color { agentHex.map { Color(hex: $0) } ?? Palette.mine }
-  private var roundInk: Color {
-    guard let hex = agentHex, let n = UInt32(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) else { return Palette.mineInk }
-    let lum = (Double((n >> 16) & 255) * 0.299 + Double((n >> 8) & 255) * 0.587 + Double(n & 255) * 0.114) / 255
-    return lum > 0.62 ? Color(white: 0.07) : .white
-  }
+  /** the round button wears the agent's own colour in its chat, the accent elsewhere: the same as your bubbles there */
+  private var round: MineLook { MineLook.of(chatAgent) }
   private var draftKey: String? { channelId.map { ComposerDrafts.key(channel: $0, thread: thread) } }
   private var slashQuery: SlashQuery.Parsed? {
     focused && channel != nil ? SlashQuery.parse(String(text.prefix(caret))) : nil
@@ -1447,9 +1462,9 @@ struct Composer: View {
         Button { if calls { onCall?() } else { submit() } } label: {
           Image(systemName: calls ? "waveform" : sending ? "ellipsis" : "arrow.up")
             .font(.system(size: 16, weight: .bold))
-            .foregroundStyle(roundInk)
+            .foregroundStyle(round.ink)
             .frame(width: 40, height: 40)
-            .background(Circle().fill(roundFill))
+            .background(Circle().fill(round.fill))
             .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.press)

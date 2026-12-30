@@ -140,4 +140,18 @@ describe("moving memory to another folder", () => {
     }, true);
     expect(git(target, "log", "--format=%an")).toContain("Bubble AI");
   });
+
+  it("puts nothing where a link in the new folder leads", async () => {
+    write(path.join(data, "vault/shared/a.md"), "mine");
+    write(path.join(data, "vault/people/b.md"), "mine");
+    const target = path.join(tmp, "Linked");
+    const other = path.join(tmp, "other");
+    fs.mkdirSync(path.join(target, "people"), { recursive: true });
+    fs.mkdirSync(other);
+    fs.symlinkSync(other, path.join(target, "shared"), "junction");
+    if (process.platform !== "win32") fs.symlinkSync(path.join(other, "b.md"), path.join(target, "people/b.md"));
+    saveVaultLocation(data, target);
+    expect(carryOverVault(data, target)).toMatchObject({ how: "merged" });
+    expect(fs.readdirSync(other)).toEqual([]);
+  });
 });

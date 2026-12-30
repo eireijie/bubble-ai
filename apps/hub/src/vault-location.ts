@@ -130,7 +130,7 @@ export interface MoveResult {
  * When the vault's folder changed since last start, bring the earlier memory along without ever
  * touching it: an empty new folder gets a full copy (with git history); a folder that already has
  * notes (an existing Obsidian vault) gets only the files it doesn't have yet, so nothing there is
- * overwritten. The earlier folder is left exactly as it was.
+ * overwritten, nor where a link there leads. The earlier folder is left exactly as it was.
  */
 export function carryOverVault(dataDir: string, to: string): MoveResult | null {
   const saved = readSaved(dataDir);
@@ -140,7 +140,9 @@ export function carryOverVault(dataDir: string, to: string): MoveResult | null {
   fs.mkdirSync(to, { recursive: true });
   const empty = fs.readdirSync(to).length === 0;
   let files = 0;
+  const there = (p: string) => fs.lstatSync(p, { throwIfNoEntry: false });
   const copy = (src: string, dst: string) => {
+    if (dst !== to && there(dst)?.isSymbolicLink()) return;
     fs.mkdirSync(dst, { recursive: true });
     for (const e of fs.readdirSync(src, { withFileTypes: true })) {
       // an earlier vault's tool folders (.git, .obsidian) only travel when the new folder is empty
@@ -148,7 +150,7 @@ export function carryOverVault(dataDir: string, to: string): MoveResult | null {
       const a = path.join(src, e.name);
       const b = path.join(dst, e.name);
       if (e.isDirectory()) copy(a, b);
-      else if (e.isFile() && !fs.existsSync(b)) {
+      else if (e.isFile() && !there(b)) {
         fs.copyFileSync(a, b);
         files++;
       }

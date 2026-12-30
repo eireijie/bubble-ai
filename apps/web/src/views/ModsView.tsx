@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BarChart3, BookOpen, Calculator, CalendarDays, ChevronLeft, CircleAlert, ClipboardPaste, Code, CupSoda, Download, FileUp, Flag, Gem, Heart, Leaf, ListChecks, Mail, Map as MapIcon, MoreHorizontal, Music, NotebookPen, Pencil, Plus, Puzzle, Search, Share2, Shapes, Sparkles, Star, Timer, Trash2, Wallet, Wheat, Wrench, type LucideIcon } from "lucide-react";
 import { api } from "../api.ts";
-import { goBack } from "../router.ts";
 import { useStore } from "../store.ts";
 import { saveBlob } from "../save.ts";
 import { RemoveConfirm } from "../components/MarketParts.tsx";
 import { useInPopup } from "../components/SettingsDialog.tsx";
 import { AgentAvatar, Menu, cx } from "../components/ui.tsx";
+import { PlaceTabs, appsTitle } from "../components/Places.tsx";
 import { KitCard, KitRow, Label, PillButton, PopTop, RoundButton, Switch } from "../components/kit.tsx";
 import { CAN, EXAMPLE, MAX_FILE, madeBy, readPackage, shortText, toolIcons, type InstalledMod, type ModCapability, type ModOutput, type ModPackage, type ToolIcon } from "./community.ts";
 import "./community.css";
@@ -302,8 +302,8 @@ export function ModsView() {
   // desktops always have one open; phones start on the list
   const open = mods?.find((m) => m.package.id === openId) ?? (desktop ? mods?.[0] : undefined) ?? null;
   const empty = !!mods && !mods.length;
-  // adding, reading code and an empty page are one narrow column (the boards' 480)
-  const narrow = !!step || empty;
+  // adding and reading code are one narrow column (the boards' 480)
+  const narrow = !!step;
   const setSize = popup?.setSize;
   useEffect(() => {
     setSize?.(narrow ? "narrow" : null);
@@ -333,9 +333,8 @@ export function ModsView() {
     }
   };
 
-  const title = !step ? "Community" : step.kind === "paste" ? (step.was ? `Change ${step.was.package.name}` : "Paste one") : step.pkg.name;
+  const title = !step ? appsTitle(desktop) : step.kind === "paste" ? (step.was ? `Change ${step.was.package.name}` : "Paste one") : step.pkg.name;
   const leaveStep = () => setStep(step?.kind === "code" ? step.back : null);
-  const phoneBack = !desktop && !step && <RoundButton icon={<ChevronLeft size={20} aria-hidden />} label="Back" onClick={() => goBack({ view: "you" })} />;
   const stepBack = step && <RoundButton size={32} icon={<ChevronLeft size={18} aria-hidden />} label="Back" onClick={leaveStep} />;
   const onPhoneTool = !desktop && !!open && !step;
 
@@ -406,7 +405,7 @@ export function ModsView() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {!onPhoneTool && (
-        <PopTop title={title} back={stepBack || phoneBack || undefined}>
+        <PopTop title={title} back={stepBack || undefined}>
           {!step && owner && !empty && mods && (
             <Menu
               align="right"
@@ -420,6 +419,7 @@ export function ModsView() {
           )}
         </PopTop>
       )}
+      {!onPhoneTool && !step && <PlaceTabs place="apps" on="mods" />}
       {onPhoneTool && <div className="shrink-0 pt-[max(0.5rem,env(safe-area-inset-top))]" />}
       <input
         ref={file}

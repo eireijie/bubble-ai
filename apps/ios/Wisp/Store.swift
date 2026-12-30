@@ -125,6 +125,8 @@ final class Store {
   var runPlaces: [RunPlace] = []
   /** what each of those runs is doing; nothing draws from it directly */
   @ObservationIgnored var runNow: [String: RunNow] = [:]
+  /** installs under way: they go on whatever page the person is on, and asked for again it's the same one */
+  @ObservationIgnored var installs: [HarnessInstallKey: Task<String, Error>] = [:]
   /** replies being written right now, by run, until the posted message replaces them */
   var liveRuns: [String: LiveRun] = [:] {
     didSet {
@@ -162,6 +164,8 @@ final class Store {
   /** when the relay was last asked for a code, and the last one that reached this phone and wasn't used */
   @ObservationIgnored var pushAsked: Date?
   @ObservationIgnored var pushCode: PushCode?
+  /** why notifications aren't reaching this person's iPhones, in the server's words; older servers don't say */
+  var pushProblem: String?
   /** the short "Get a note when…" explanation that comes before the system's notification prompt */
   var showNotificationPrimer = false
   var notificationStatus: UNAuthorizationStatus = .notDetermined
@@ -310,7 +314,7 @@ final class Store {
     activityThread = [:]; activityPath = [:]; discussions = [:]
     openChannel = nil; openThreads = [:]
     noEarlierThreads = []; seenReplies = []; removedReplies = []
-    allowance = nil; changes = nil; joinRequests = []; pushAvailable = false; pushRegistrationError = nil
+    allowance = nil; changes = nil; joinRequests = []; pushAvailable = false; pushProblem = nil; pushRegistrationError = nil
     pushRelay = nil; pushAsked = nil
     route = nil
     picks.clear()
