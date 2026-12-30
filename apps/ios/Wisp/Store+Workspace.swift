@@ -1,5 +1,7 @@
 import Foundation
 
+struct HarnessInstallKey: Hashable { var node: String; var harness: String }
+
 extension Store {
   var isOwner: Bool { role == "owner" }
   func refreshTeams() async throws { teams = try await fetch { try await $0.get("/api/teams") } }
@@ -61,6 +63,15 @@ extension Store {
     return result.token
   }
   func installHarness(_ harness: String, node: String) async throws -> String {
+    let key = HarnessInstallKey(node: node, harness: harness)
+    if let running = installs[key] { return try await running.value }
+    let job = Task { defer { installs[key] = nil }; return try await install(harness, node) }
+    installs[key] = job
+    return try await job.value
+  }
+  /** The app being installed on this computer right now. */
+  func installing(on node: String) -> String? { installs.keys.first { $0.node == node }?.harness }
+  private func install(_ harness: String, _ node: String) async throws -> String {
     let result: HarnessInstall = try await fetch { connection in
       var api = connection; api.timeout = (HarnessChoice.usesInstaller(harness) ? 40 : 16) * 60 + 10
       return try await api.post("/api/nodes/\(node)/install", ["harness": harness])

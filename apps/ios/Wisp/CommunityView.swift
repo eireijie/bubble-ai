@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 struct CommunityView: View {
   @Environment(Store.self) private var store
   @Environment(\.scenePhase) private var scenePhase
+  /** beside Skills and apps in the Marketplace tab; nil on its own page */
+  var tab: Binding<Bool>? = nil
   @State private var shelf = CommunityShelf()
   @State private var step: CommunityStep?
   @State private var open: CommunityOpen?
@@ -17,27 +19,27 @@ struct CommunityView: View {
   private var empty: Bool { shelf.mods?.isEmpty == true }
 
   var body: some View {
-    KitPage("Community", spacing: 12) {
-      if store.isOwner && !mods.isEmpty {
-        KitPill(title: "Add", symbol: "plus") { adding = true }
-          .accessibilityIdentifier("community-add")
-      }
-    } content: {
-      InlineError(error: shelf.problem).padding(.horizontal, 4)
-      if shelf.mods == nil {
-        if shelf.failed {
-          HStack {
-            Text("Couldn't load Community.").font(.system(size: 15)).foregroundStyle(Palette.muted)
-            Spacer()
-            KitPill(title: "Try again") { Task { await shelf.load(store) } }
+    Group {
+      if let tab {
+        VStack(spacing: 0) {
+          HStack(spacing: 10) {
+            Text("Marketplace").font(.system(size: 20, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 6)
+            add
           }
-        } else {
-          ProgressView().frame(maxWidth: .infinity).accessibilityLabel("Loading")
+          .frame(minHeight: 44)
+          .padding(.horizontal, 18).padding(.vertical, 8)
+          MarketTabs(community: tab)
+          ScrollView {
+            VStack(alignment: .leading, spacing: 12) { content }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 40)
+          }
         }
-      } else if empty {
-        nothingYet
+        .background(Palette.sheet.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
       } else {
-        list
+        KitPage("Community", spacing: 12) { add } content: { content }
       }
     }
     .refreshable { await shelf.load(store) }
@@ -65,6 +67,32 @@ struct CommunityView: View {
         await shelf.load(store)
         if shelf.mod(id) != nil { open = CommunityOpen(id: id) }
       }
+    }
+  }
+
+  @ViewBuilder private var add: some View {
+    if store.isOwner && !mods.isEmpty {
+      KitPill(title: "Add", symbol: "plus") { adding = true }
+        .accessibilityIdentifier("community-add")
+    }
+  }
+
+  @ViewBuilder private var content: some View {
+    InlineError(error: shelf.problem).padding(.horizontal, 4)
+    if shelf.mods == nil {
+      if shelf.failed {
+        HStack {
+          Text("Couldn't load Community.").font(.system(size: 15)).foregroundStyle(Palette.muted)
+          Spacer()
+          KitPill(title: "Try again") { Task { await shelf.load(store) } }
+        }
+      } else {
+        ProgressView().frame(maxWidth: .infinity).accessibilityLabel("Loading")
+      }
+    } else if empty {
+      nothingYet
+    } else {
+      list
     }
   }
 

@@ -17,18 +17,18 @@ final class TourTests: XCTestCase {
     XCTAssertTrue(app.buttons["tab-chats"].waitForExistence(timeout: 30), "The test session must reach Bubble AI.")
     for id in ["tab-chats", "tab-computers", "tab-memory", "tab-marketplace", "home-initials", "home-explore", "new-menu"] { XCTAssertTrue(app.buttons[id].exists, id) }
     XCTAssertFalse(app.buttons["tab-more"].exists, "More moved into Explore")
-    app.buttons["home-explore"].tap()
+    press("home-explore")
 
-    open("profile-tasks")
+    open("explore-activity"); open("activity-tasks")
     shot("tasks")
     if let task = first("task-row") { task.tap(); shot("task-detail"); back() }
     else { shot("task-detail", note: "No tasks; detail is unavailable in this workspace.") }
     back()
-    app.buttons["explore-close"].tap()
+    press("explore-close")
 
-    app.buttons["tab-memory"].tap(); shot("memory")
+    press("tab-memory"); shot("memory")
     // pull the Vault's sheet up to reach its list
-    app.buttons["vault-grabber"].tap()
+    press("vault-grabber")
     // Folders are native navigation rows; descend until a note is available.
     var depth = 0
     while first("note-row") == nil && depth < 6 {
@@ -47,7 +47,7 @@ final class TourTests: XCTestCase {
     for _ in 0..<depth { back() }
 
     // your initials open your settings
-    app.buttons["tab-chats"].tap(); app.buttons["home-initials"].tap()
+    press("tab-chats"); press("home-initials")
     open("profile-settings-you"); shot("settings-you")
     open("settings-profile"); shot("profile"); back()
     back()
@@ -56,13 +56,14 @@ final class TourTests: XCTestCase {
     else { shot("people", note: "Not available in this workspace.") }
     back()
     open("profile-workspace"); shot("workspace-page"); back()
-    app.buttons["profile-close"].tap()
-    app.buttons["home-explore"].tap()
+    press("profile-close")
+    press("home-explore")
     open("profile-agents")
     if let agent = first("agent-tile") {
       agent.tap()
       XCTAssertTrue(app.buttons["agent-sessions"].waitForExistence(timeout: 10), "the agent's page")
-      open("agent-routines"); shot("routines", note: "Its routines."); back()
+      press("agent-tab-setup")
+      open("setup-routines"); shot("routines", note: "Its routines."); back()
     } else {
       shot("routines", note: "Add an agent to use routines.")
     }
@@ -71,6 +72,12 @@ final class TourTests: XCTestCase {
   private func first(_ id: String) -> XCUIElement? {
     let element = app.descendants(matching: .any).matching(identifier: id).firstMatch
     return element.exists ? element : nil
+  }
+  /** Tabs opened before are kept behind the one in front, with their own buttons: the one that can be touched. */
+  private func press(_ id: String) {
+    let all = app.buttons.matching(identifier: id)
+    XCTAssertTrue(all.firstMatch.waitForExistence(timeout: 5), "Missing button: \(id)")
+    (all.allElementsBoundByIndex.first { $0.isHittable } ?? all.firstMatch).tap()
   }
   @discardableResult private func reveal(_ id: String) -> Bool {
     if let element = first(id), element.isHittable { return true }
@@ -90,7 +97,7 @@ final class TourTests: XCTestCase {
     if let screen = Self.screens[id] { waitForScreen(screen) } else { Thread.sleep(forTimeInterval: 1.2) }
   }
   /** a row, and the page it opens; pages without a name of their own just get a moment */
-  private static let screens = ["profile-tasks": "tasks", "profile-settings-you": "settings-you", "settings-profile": "profile", "profile-settings-privacy": "settings-privacy",
+  private static let screens = ["activity-tasks": "tasks", "profile-settings-you": "settings-you", "settings-profile": "profile", "profile-settings-privacy": "settings-privacy",
     "settings-people": "people", "profile-workspace": "workspace-page"]
   private func waitForScreen(_ id: String) {
     let screen = app.descendants(matching: .any).matching(identifier: "screen-" + id).firstMatch
@@ -100,8 +107,8 @@ final class TourTests: XCTestCase {
     for _ in 0..<40 {
       Thread.sleep(forTimeInterval: 0.15)
       let frame = screen.frame
-      // (a page in your sheet can start a point or two in)
-      if frame == last && frame.minX < 40 { return }
+      // (the name can be on any part of the page, its title in the middle too)
+      if frame == last && app.frame.contains(CGPoint(x: frame.midX, y: app.frame.midY)) { return }
       last = frame
     }
     XCTFail("\(id) never settled on screen")
@@ -109,12 +116,13 @@ final class TourTests: XCTestCase {
   private func back() {
     // settings pages draw their own back circle
     let own = app.buttons["settings-back"].firstMatch
-    if own.exists { own.tap(); return }
+    if own.exists { own.tap(); Thread.sleep(forTimeInterval: 0.8); return }
     // the redrawn pages draw their own too
     let page = app.buttons["Back"].firstMatch
     let button = page.exists ? page : app.navigationBars.buttons.element(boundBy: 0)
     XCTAssertTrue(button.exists)
     button.tap()
+    Thread.sleep(forTimeInterval: 0.8) // both pages are there while one slides away
   }
   private func shot(_ name: String, note: String? = nil) {
     if note == nil { waitForScreen(name) }

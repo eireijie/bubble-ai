@@ -1,10 +1,10 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { buildHub } from "../src/app.ts";
 import type { Hub } from "../src/hub.ts";
-import { normalizeTokens } from "../src/app-signin.ts";
+import { AppSignIn, normalizeTokens, relayUrl } from "../src/app-signin.ts";
 import * as relay from "../../../site/functions/_relay.ts";
 
 /**
@@ -101,6 +101,23 @@ describe("which apps can sign in from here", () => {
     const https = (await api("GET", `/api/connectors/sign-in?origin=${encodeURIComponent("https://wisp.example.ts.net")}`)).data;
     expect(https.notion.signIn).toBe(true);
     expect(https.vercel.signIn).toBe(false);
+  });
+
+  it("asks no relay when none is set, and says it's coming soon", async () => {
+    const asked = vi.fn(async (input: any): Promise<Response> => { throw new Error(`the hub called ${input}`); });
+    for (const [set, reason] of [[undefined, "Signing in with Google is coming soon."], ["", "Signing in with Google is coming soon."], ["off", /turned off/]] as const) {
+      if (set === undefined) delete process.env.BUBBLE_SIGNIN_RELAY;
+      else process.env.BUBBLE_SIGNIN_RELAY = set;
+      const signIn = new AppSignIn(hub.store.db, () => asked as typeof fetch, null as any);
+      try {
+        expect(relayUrl()).toBeNull();
+        expect(await signIn.available("google")).toEqual({ ok: false, reason: typeof reason === "string" ? reason : expect.stringMatching(reason), ...(set === "off" ? {} : { soon: true }) });
+        await expect(signIn.start(["c"], "google", [], base, "u", null)).rejects.toThrow(/Signing in with Google/);
+      } finally {
+        process.env.BUBBLE_SIGNIN_RELAY = RELAY;
+      }
+    }
+    expect(asked).not.toHaveBeenCalled();
   });
 
   it("won't start an MCP sign-in that can't come back", async () => {

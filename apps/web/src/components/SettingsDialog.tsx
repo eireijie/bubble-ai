@@ -4,7 +4,7 @@ import { X } from "lucide-react";
 import { cx } from "./ui.tsx";
 
 /** How big a pop-up is (router.popupSize), and "full" for the one page that needs the whole window inside it (Memory's graph). */
-export type DialogSize = "large" | "medium" | "small" | "profile" | "full" | "apps" | "account" | "roomy" | "sheet" | "narrow" | "agent";
+export type DialogSize = "large" | "medium" | "small" | "profile" | "full" | "apps" | "wide" | "account" | "roomy" | "sheet" | "narrow" | "agent";
 
 /**
  * Inside a pop-up: how to close it, and how big it is. Views use it to drop their own page chrome
@@ -50,6 +50,8 @@ export const DIALOG_SIZE: Record<DialogSize, string> = {
   // Connect apps (round 8): a fixed 940 × 690 liquid-glass panel with its own header and close button
   apps: "h-[min(690px,calc(100vh-48px-var(--wc-h)))] w-[min(940px,calc(100vw-48px))]",
   // the December 2026 boards: Working now and Community (860 × 640), one computer (540), nothing added yet or one thing to add (480), an agent's settings (880 × 820)
+  // as big as Apps, in a plain panel
+  wide: "h-[min(690px,calc(100vh-48px-var(--wc-h)))] w-[min(940px,calc(100vw-48px))]",
   roomy: "h-[min(640px,calc(100vh-48px-var(--wc-h)))] w-[min(860px,calc(100vw-48px))]",
   sheet: "min-h-[min(300px,calc(100vh-48px-var(--wc-h)))] max-h-[min(720px,calc(100vh-48px-var(--wc-h)))] w-[min(540px,calc(100vw-48px))]",
   narrow: "h-[min(640px,calc(100vh-48px-var(--wc-h)))] w-[min(480px,calc(100vw-48px))]",
@@ -90,7 +92,7 @@ export function SettingsDialog({ label, closing, onClose, size = "large", swapKe
   // open: moving between its sections, or its list loading, doesn't make it jump. A swap starts over.
   useLayoutEffect(() => {
     const el = panel.current;
-    if (!el || size === "full" || size === "apps" || size === "roomy" || size === "narrow" || size === "agent" || typeof ResizeObserver === "undefined") return;
+    if (!el || size === "full" || size === "apps" || size === "wide" || size === "roomy" || size === "narrow" || size === "agent" || typeof ResizeObserver === "undefined") return;
     let tallest = 0;
     el.style.minHeight = "";
     const ro = new ResizeObserver(() => {
@@ -110,7 +112,8 @@ export function SettingsDialog({ label, closing, onClose, size = "large", swapKe
   useEffect(() => {
     if (swapKey === firstKey.current) return;
     firstKey.current = undefined;
-    panel.current?.focus({ preventScroll: true });
+    // tabs moved with the keyboard keep the focus (Places.tsx)
+    if (!panel.current?.contains(document.activeElement)) panel.current?.focus({ preventScroll: true });
   }, [swapKey]);
   return (
     <div

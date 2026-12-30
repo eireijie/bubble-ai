@@ -6,7 +6,7 @@
 .com-list > button:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
 .com-tool { padding: 6px 20px 24px 10px; }
 .com-one { flex: 1; min-height: 0; overflow-y: auto; padding: 0 20px 24px; }
-.com-empty { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 0 40px 60px; }
+.com-empty { flex: 1; box-sizing: border-box; width: 100%; max-width: 480px; margin: 0 auto; display: flex; flex-direction: column; justify-content: center; padding: 0 40px 60px; }
 
 .com-field { min-height: 50px; padding-block: 8px; }
 .com-field input { min-width: 120px; max-width: 60%; height: 34px; padding: 0 12px; border: 0; border-radius: 9px; background: var(--kit-well); color: var(--ink); font: inherit; font-size: 14px; text-align: right; outline: none; field-sizing: content; }

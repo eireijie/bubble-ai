@@ -81,6 +81,8 @@ export interface OnboardingAnswers {
   /** the page the first run is on, and that it ended: quitting halfway comes back to it (firstRunOpen) */
   setupScreen?: import("./views/WelcomeView.tsx").WelcomeScreen;
   firstRunComplete?: boolean;
+  /** AI apps Simple setup already installed by itself (agent/computer/AI), so it doesn't start them again */
+  autoInstalled?: string[];
   introAbout?: string;
   introTalk?: "short" | "friendly" | "thorough";
   introWhen?: "morning" | "evening" | "needed";

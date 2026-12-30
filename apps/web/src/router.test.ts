@@ -128,9 +128,9 @@ describe("hash routing", () => {
     remove();
   });
 
-  it("sizes pop-ups: large for the busy places, medium for lists, the app an agent runs on its own size, Needs you a list too", () => {
+  it("sizes pop-ups: large for the busy places, medium for lists, the app an agent runs on its own size, a place's tabs all the same", () => {
     const size = (hash: string) => router.popupSize(router.parseRoute(hash));
-    for (const hash of ["#/settings/voice", "#/settings/agents", "#/computers", "#/tasks"]) expect(size(hash), hash).toBe("large");
+    for (const hash of ["#/settings/voice", "#/settings/agents", "#/computers"]) expect(size(hash), hash).toBe("large");
     // your Profile, the settings home: its own two-column pop-up
     expect(size("#/settings")).toBe("account");
     // Connect apps (round 8): its own 940 × 690 glass pop-up
@@ -138,14 +138,18 @@ describe("hash routing", () => {
     // an agent's profile, every tab of it, sits beside the chat; the app it runs on is a terminal, 880 × 820
     for (const hash of ["#/agents/agt1", "#/agents/agt1/overview", "#/agents/agt1/screen", "#/agents/agt1/look", "#/agents/agt1/model", "#/agents/agt1/instructions"]) expect(size(hash), hash).toBe("profile");
     expect(size("#/agents/agt1/app")).toBe("agent");
-    for (const hash of ["#/agents", "#/help", "#/about"]) expect(size(hash), hash).toBe("medium");
-    // the December 2026 boards: Working now and Community are roomy, one computer's or device's page a sheet
-    for (const hash of ["#/working", "#/marketplace/mods"]) expect(size(hash), hash).toBe("roomy");
+    for (const hash of ["#/help", "#/about"]) expect(size(hash), hash).toBe("medium");
+    // flipping a place's tabs never moves the pop-up: Activity's four and Community (beside Apps) are wide, Agents and Teams roomy
+    for (const hash of ["#/activity", "#/dashboard", "#/working", "#/tasks", "#/marketplace/mods"]) expect(size(hash), hash).toBe("wide");
+    for (const hash of ["#/agents", "#/teams"]) expect(size(hash), hash).toBe("roomy");
+    const key = (hash: string) => router.popupKey(router.parseRoute(hash));
+    expect(new Set(["#/activity", "#/dashboard", "#/working", "#/tasks"].map(key))).toEqual(new Set(["activity"]));
+    expect(key("#/teams")).toBe(key("#/agents"));
+    // one computer's or device's page is a sheet
     for (const hash of ["#/computers/pc1", "#/computers/d/node1"]) expect(size(hash), hash).toBe("sheet");
     for (const hash of ["#/shared", "#/shared/AB12C-DE34F-GH56J-KM78N"]) expect(size(hash), hash).toBe("small");
     // the old Templates page is the Marketplace now
     expect(size("#/templates")).toBe("apps");
-    expect(size("#/dashboard")).toBe("medium");
     // the marketplace's sections and app pages are one pop-up: moving inside it isn't a swap
     expect(router.popupKey(router.parseRoute("#/marketplace/app/b:gmail"))).toBe(router.popupKey(router.parseRoute("#/skills")));
     expect(router.popupKey(router.parseRoute("#/computers"))).not.toBe(router.popupKey(router.parseRoute("#/tasks")));

@@ -65,7 +65,7 @@ struct FlowStrip: View {
         if let id = approvalId(lane, flow) {
           NavigationLink { ApprovalDetail(approvalId: id) } label: { Text("Open it").font(.footnote.weight(.semibold)) }
         } else {
-          Text("Answer it in your Inbox.").font(.footnote).foregroundStyle(.secondary)
+          Text("Answer it in Activity.").font(.footnote).foregroundStyle(.secondary)
         }
       } else {
         Text(waiting.why).font(.footnote).foregroundStyle(.orange)

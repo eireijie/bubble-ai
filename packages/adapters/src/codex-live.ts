@@ -4,7 +4,7 @@ import path from "node:path";
 import { modelRefused } from "@bubble-ai/core";
 import type { AdapterEvent, LiveSession, McpServerSpec, RunInput, RunResult } from "./types.ts";
 import { LiveSessionError, noteUsed, withoutRun } from "./claude-live.ts";
-import { codexAppServerArgs, codexEnv, codexInstructions, codexPersonal, codexServerAnswer, codexServerEvent, codexSwappedModel, newServerRunState, reportCodexUsage, runCodexHome, type CodexSkill, type ServerRunState } from "./codex.ts";
+import { codexAppServerArgs, codexEnv, codexGoing, codexInstructions, codexPersonal, codexServerAnswer, codexServerEvent, codexSwappedModel, newServerRunState, reportCodexUsage, runCodexHome, type CodexSkill, type ServerRunState } from "./codex.ts";
 import { codexHoldArgs, codexHolds, HOLD_ENV } from "./codex-hold.ts";
 import { NO_PICTURE, codexInput, shownPictures } from "./pictures.ts";
 import { launched, RunFiles, runJsonl, rewriteRunFile } from "./process.ts";
@@ -51,6 +51,7 @@ interface Turn {
   id: string;
   /** another model may do the work: its error waits (codex.ts) */
   refused: string | null;
+  heard?: RunInput["heard"];
   over: () => void;
   ended: Promise<void>;
 }
@@ -128,7 +129,7 @@ export class CodexLiveSession implements LiveSession {
       if (hold) rmSync(hold, { force: true });
       live.hold = hold;
       const l = await launched(as, binary, [...codexAppServerArgs(as, personal.servers, personal.skills), ...holdArgs], { ...codexEnv(as), ...(hold ? { [HOLD_ENV]: hold } : {}) });
-      live.exited = runJsonl(l.command, l.args, { cwd: l.cwd, env: l.env, signal: live.stopper.signal, talk: (x) => { live.line = x; } }, (m) => live.onLine(m)).then(
+      live.exited = runJsonl(l.command, l.args, { cwd: l.cwd, env: l.env, signal: live.stopper.signal, talk: (x) => { live.line = x; }, heard: () => live.current?.heard?.() }, (m) => live.onLine(m)).then(
         (r) => { live.stderr = r.stderr; live.gone(); },
         (err) => { live.stderr = (err as Error).message; live.gone(); },
       );
@@ -277,6 +278,9 @@ export class CodexLiveSession implements LiveSession {
     const early = this.ahead || this.dropping ? await this.confirmed(input) : null;
     const turn = early?.turn ?? newTurn(this.sessionId, onEvent);
     this.current = turn;
+    turn.heard = input.heard;
+    // one that began early may have a tool waiting already
+    turn.heard?.(turn.st.going.size);
     this.lastUsed = noteUsed();
     const { signal } = input;
     let killTimer: NodeJS.Timeout | undefined;
@@ -389,6 +393,8 @@ export class CodexLiveSession implements LiveSession {
       if (e.type === "error" && !turn.st.wrote && modelRefused(e.message) !== null) turn.refused = e.message;
       else turn.onEvent(e);
     }
+    const going = codexGoing(m, turn.st.going);
+    turn.heard?.(going);
     if (turn.st.done) turn.over();
   }
 }

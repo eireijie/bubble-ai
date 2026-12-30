@@ -8,10 +8,10 @@ import { acpAdapter, acpModels, deviceAdapters, parseAcpUpdate, permissionOutcom
 
 const FAKE = fileURLToPath(new URL("./fake-acp-agent.mjs", import.meta.url));
 
-function setup(mode?: string) {
+function setup(mode?: string, id = "fake") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wisp-acp-test-"));
   const logFile = path.join(dir, "log.jsonl");
-  const adapter = acpAdapter({ id: "fake", label: "Fake", binary: process.execPath, args: [FAKE] });
+  const adapter = acpAdapter({ id, label: "Fake", binary: process.execPath, args: [FAKE] });
   const env = { FAKE_ACP_LOG: logFile, ...(mode ? { FAKE_ACP_MODE: mode } : {}) };
   const received = () =>
     fs.existsSync(logFile)
@@ -55,6 +55,51 @@ describe("ACP adapter", () => {
     expect(received().some((m) => m.method === "session/new")).toBe(false);
     // read-only agents don't get to run commands
     expect(received().find((m) => m.id !== undefined && !m.method)?.result).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
+  });
+
+  describe("apps connected by a web address", () => {
+    const connectors = [
+      { name: "keyed", kind: "mcp-http" as const, url: "https://example.com/k/synthetic-k3y/mcp" },
+      { name: "notion", kind: "mcp-http" as const, url: "https://mcp.notion.com/mcp", headers: { Authorization: "Bearer synthetic-t0ken-1" } },
+      { name: "legacy", kind: "mcp-http" as const, url: "https://example.com/sse" },
+    ];
+    const given = (msgs: any[]) => msgs.find((m) => m.method === "session/new").params.mcpServers;
+
+    // (one that says it takes them may sign in to them by itself, in a browser, and answer nobody meanwhile: Goose)
+    it("reach Hermes, and no other agent, whatever it says it takes", async () => {
+      for (const [id, web, names] of [["hermes", "", ["keyed", "notion", "legacy"]], ["goose", "http,sse", []], ["fake", "http", []]] as const) {
+        const { dir, adapter, env, received } = setup(undefined, id);
+        const argv = path.join(dir, "argv.json");
+        await adapter.run({ prompt: "hi", cwd: dir, env: { ...env, FAKE_ACP_WEB: web, FAKE_ACP_ARGV: argv }, mcp, connectors }, () => {});
+        expect(given(received()).map((s: any) => s.name), id).toEqual(["wisp", ...names]);
+        if (names.length) expect(given(received())[2]).toEqual({ type: "http", name: "notion", url: "https://mcp.notion.com/mcp", headers: [{ name: "Authorization", value: "Bearer synthetic-t0ken-1" }] });
+        // the token goes in over the connection, never where other programs can read it
+        expect(fs.readFileSync(argv, "utf8")).not.toMatch(/synthetic-t0ken-1|synthetic-k3y/);
+      }
+    });
+
+    it("keep their token out of what an agent's error says", async () => {
+      const { dir, adapter, env } = setup("blab", "hermes");
+      const failed = await adapter.run({ prompt: "hi", cwd: dir, env, connectors }, () => {}).catch((e: Error) => e.message);
+      expect(failed).toContain("can't use");
+      expect(failed).toContain("notion");
+      expect(failed).not.toMatch(/synthetic-t0ken-1|synthetic-k3y/);
+    });
+
+    it("are told in the list of what the app offers, so the hub knows", async () => {
+      const { adapter, env } = setup(undefined, "hermes");
+      const before = { ...process.env };
+      Object.assign(process.env, env, { FAKE_ACP_WEB: "http,sse" });
+      try {
+        expect((await adapter.catalog!()).webApps).toEqual(["http", "sse"]);
+        expect((await setup(undefined, "goose").adapter.catalog!()).webApps).toBeUndefined();
+        // also when it can't open a session yet, as before it's signed in
+        process.env.FAKE_ACP_MODE = "closed";
+        expect(await adapter.catalog!()).toMatchObject({ models: [], webApps: ["http", "sse"] });
+      } finally {
+        process.env = before;
+      }
+    }, 30_000);
   });
 
   it("tells a session that has to start over everything, not just the new message", async () => {

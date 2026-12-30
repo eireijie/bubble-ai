@@ -77,33 +77,44 @@ struct BrowseChannels: View {
   @Environment(\.dismiss) private var dismiss
   var onOpen: (Channel) -> Void
   @State private var search = ""
-  @State private var filter = "all"
+  @State private var filter = Filter.all
   @State private var action = FormAction()
 
-  private var list: [Channel] {
-    store.channels.filter { ch in
-      !ch.isDM && (filter == "archived" ? ch.archivedAt != nil : ch.archivedAt == nil && (filter != "joined" || ch.joined == true)) &&
+  enum Filter: String, CaseIterable {
+    case all, joined, archived
+    var label: String { self == .all ? "All teams" : rawValue.capitalized }
+  }
+
+  static func list(_ channels: [Channel], filter: Filter, search: String) -> [Channel] {
+    channels.filter { ch in
+      !ch.isDM && (filter == .archived ? ch.archivedAt != nil : ch.archivedAt == nil && (filter != .joined || ch.joined == true)) &&
         (search.isEmpty || ch.name.localizedCaseInsensitiveContains(search) || ch.topic.localizedCaseInsensitiveContains(search))
     }.sorted { a, b in
       (a.memberCount ?? 0) == (b.memberCount ?? 0) ? a.name < b.name : (a.memberCount ?? 0) > (b.memberCount ?? 0)
     }
   }
 
+  /** The team as it is once you're in it: joined first when you weren't. */
+  @MainActor static func enter(_ channel: Channel, store: Store) async throws -> Channel {
+    if channel.joined != true && channel.archivedAt == nil { try await store.joinChannel(channel.id) }
+    return store.channels.first { $0.id == channel.id } ?? channel
+  }
+
+  private var list: [Channel] { Self.list(store.channels, filter: filter, search: search) }
+
   var body: some View {
     NavigationStack {
       List {
         Picker("Teams", selection: $filter) {
-          Text("All teams").tag("all")
-          Text("Joined").tag("joined")
-          Text("Archived").tag("archived")
+          ForEach(Filter.allCases, id: \.self) { Text($0.label).tag($0) }
         }.pickerStyle(.segmented)
         InlineError(error: action.error)
         ForEach(list) { channel in
           Button {
             action.run {
-              if channel.joined != true && channel.archivedAt == nil { try await store.joinChannel(channel.id) }
+              let entered = try await Self.enter(channel, store: store)
               dismiss()
-              onOpen(store.channels.first { $0.id == channel.id } ?? channel)
+              onOpen(entered)
             }
           } label: {
             HStack {

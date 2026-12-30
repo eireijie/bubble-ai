@@ -57,7 +57,8 @@ object Push {
     fun state(c: Context): JSONObject = JSONObject()
         .put("available", prefs(c).getString(FIREBASE, null) != null)
         .put("permission", hasPermission(c))
-        .put("registered", prefs(c).getString(TOKEN, null) != null)
+        // a token only counts while the server can send to it (sync forgets FIREBASE when it can't)
+        .put("registered", prefs(c).getString(TOKEN, null) != null && prefs(c).getString(FIREBASE, null) != null)
 
     /**
      * Learns from the hub whether it can send to Android. If so, remembers the Firebase settings and

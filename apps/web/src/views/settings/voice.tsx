@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Input } from "../../components/ui.tsx";
-import { createSpeaker, DEFAULT_VOICE, getVoiceSettings, listenHere, saveVoiceSettings, type VoiceSettings, type VoiceSpeaker } from "../../voice/providers.ts";
+import { createSpeaker, DEFAULT_VOICE, getVoiceSettings, listenHere, sampleLanguage, saveVoiceSettings, type VoiceSettings, type VoiceSpeaker } from "../../voice/providers.ts";
 import { Card, Row, Select } from "./parts.tsx";
 
 type Result = { ok: boolean; text: string } | null;
@@ -67,7 +67,7 @@ function useSpeakerTest(engine: VoiceSettings["speak"]) {
     speaker.current?.cancel();
     setTesting(true); setResult(null);
     try {
-      speaker.current = createSpeaker(engine, undefined, "test");
+      speaker.current = createSpeaker(engine, undefined, "test", undefined, () => sampleLanguage());
       await speaker.current.speak("Hello! This is how your agents will sound.", () => {});
       if (current === run.current) setResult({ ok: true, text: "Did you hear it? If not, check your volume." });
     } catch (e) { if (current === run.current) setResult({ ok: false, text: (e as Error).message }); }

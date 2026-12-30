@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Wisp
 
@@ -87,5 +88,42 @@ final class ChatBubbleTests: XCTestCase {
     let m = try JSONDecoder().decode(Message.self, from: Data(json.utf8))
     XCTAssertEqual(m.replyTo?.snippet, "Plan")
     XCTAssertEqual(m.replyToId, "m0")
+  }
+
+  /** Words on the agent's color: near-black or white, whichever has the higher WCAG contrast. */
+  func testInkIsTheOneWithMoreContrast() {
+    XCTAssertEqual(MineLook.ink(on: "#ffffff"), 0x121212)
+    XCTAssertEqual(MineLook.ink(on: "#f7d774"), 0x121212)
+    XCTAssertEqual(MineLook.ink(on: "#000000"), 0xFFFFFF)
+    XCTAssertEqual(MineLook.ink(on: "#1e3a8a"), 0xFFFFFF)
+    // a pure red is dim by eye but still reads better with near-black
+    XCTAssertEqual(MineLook.ink(on: "#ff0000"), 0x121212)
+    XCTAssertEqual(MineLook.ink(on: "2563eb"), 0xFFFFFF, "with or without the #")
+    XCTAssertNil(MineLook.ink(on: "violet"))
+    for (hex, _) in [("#6d53c5", 0), ("#b2a0ff", 0), ("#777777", 0), ("#30d158", 0)] {
+      let l = MineLook.luminance(UInt32(hex.dropFirst(), radix: 16)!)
+      let dark = (l + 0.05) / (MineLook.luminance(MineLook.dark) + 0.05), white = 1.05 / (l + 0.05)
+      XCTAssertEqual(MineLook.ink(on: hex), dark >= white ? 0x121212 : 0xFFFFFF, hex)
+      XCTAssertGreaterThan(max(dark, white), 4.3, hex)
+    }
+  }
+
+  /** Only a chat with one agent takes its color: teams, and chats between people, keep the app's violet. */
+  @MainActor func testWhichChatsTakeTheAgentsColor() throws {
+    let store = Store(loadSession: false, persistToken: { _ in })
+    var agent = Agent(id: "agt_1", handle: "scout", name: "Scout", harness: "codex", status: .online)
+    agent.settings = Agent.Settings(appearance: GhostLook(color: "#f7d774"))
+    store.agents = [agent]
+    func look(_ name: String, kind: String) throws -> MineLook {
+      let c = try Wire.decoder.decode(Channel.self, from: Data(#"{"id":"c","name":"\#(name)","kind":"\#(kind)","topic":"","joined":true,"createdAt":"2026-12-23T10:00:00Z"}"#.utf8))
+      return MineLook.of(store.dmAgent(c))
+    }
+    XCTAssertEqual(try look("dm:usr_1:agt_1", kind: "dm"), MineLook(fill: Color(hex: "#f7d774"), ink: Color(hex: UInt32(0x121212))))
+    XCTAssertEqual(try look("dm:usr_1:usr_2", kind: "dm"), .app)
+    XCTAssertEqual(try look("scout", kind: "channel"), .app)
+    XCTAssertEqual(EnvironmentValues().mineLook, .app)
+    // one that never picked a look still has its own color
+    agent.settings = nil
+    XCTAssertEqual(MineLook.of(agent), MineLook.of(GhostLook.defaultAppearance("scout")))
   }
 }

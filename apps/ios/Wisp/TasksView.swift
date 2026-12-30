@@ -5,17 +5,23 @@ import UniformTypeIdentifiers
 struct TaskRef: Identifiable, Hashable { var id: String }
 
 /**
- * Tasks: work that's been planned and handed out, in groups (waiting on you, in progress, to do,
+ * Tasks, a tab of Activity: work that's been planned and handed out, in groups (waiting on you, in progress, to do,
  * done). A task nobody assigned goes to the lead, who splits it up; the pieces are its subtasks.
  */
 struct TasksView: View {
   @Environment(Store.self) private var store
-  @Environment(\.dismiss) private var dismiss
+  @Binding var tab: ActivityTab
   @State private var action = FormAction()
   @State private var creating = false
   @State private var who = ""
   @State private var mine = false
   @State private var open: TaskRef?
+  /** what isn't finished, without the pieces a task was split into */
+  static func open(_ tasks: [WorkTask]) -> [WorkTask] {
+    let ids = Set(tasks.map(\.id))
+    return tasks.filter { t in !t.closed && !((t.parentId ?? t.reviewOf).map(ids.contains) ?? false) }
+  }
+
   private var roots: [WorkTask] {
     store.tasks.filter { task in
       let parent = task.parentId ?? task.reviewOf
@@ -39,11 +45,7 @@ struct TasksView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      TopBar {
-        CircleButton(symbol: "chevron.left", label: "Back to Inbox", id: "tasks-back") { dismiss() }
-      } center: {
-        Text("Tasks").font(.system(size: 20, weight: .bold)).foregroundStyle(Palette.text)
-      } trailing: {
+      ActivityHead(tab: $tab) {
         if store.canManage && !store.agents.isEmpty { CircleButton(symbol: "plus", label: "New task", id: "tasks-new") { creating = true } }
       }
       ScrollView {
@@ -68,13 +70,14 @@ struct TasksView: View {
           taskGroup("Failed", Array(roots.filter(\.failedOnItsOwn).prefix(20)), retry: true)
           taskGroup("Done", Array(roots.filter { $0.closed && !$0.failedOnItsOwn }.prefix(20)))
         }
-        .padding(.horizontal, 18).padding(.top, 4).padding(.bottom, 24)
+        .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24)
       }
       .scrollIndicators(.hidden)
       .bubbleRefresh { await load() }
     }
     .background(Palette.ground.ignoresSafeArea())
     .toolbar(.hidden, for: .navigationBar)
+    .navigationBarBackButtonHidden(true)
     .accessibilityIdentifier("screen-tasks")
     .sheet(isPresented: $creating) { NewTaskView() }
     .sheet(item: $open) { TaskSheet(taskId: $0.id) }

@@ -372,6 +372,16 @@ enum FirstChat {
   static let quick = ["Yes, go ahead", "Something else first"]
   static let fresh: TimeInterval = 7 * 86_400
 
+  /** Does a hello ask an open question ("What would you like me to do?"), which a yes or no can't answer? (opensQuestion in FirstChat.tsx) */
+  static func opensQuestion(_ text: String) -> Bool {
+    text.range(of: #"\b(what|which|how|where|who|when)\b[^?.!]*\?"#, options: [.regularExpression, .caseInsensitive]) != nil
+  }
+
+  /** The hello: the first top-level agent message in the chat (empty until it loads). */
+  static func hello(_ messages: [Message]) -> String {
+    messages.first { $0.author.kind == .agent && $0.threadId == nil }?.body ?? ""
+  }
+
   /** Is this the chat the agent's hello started, and has the hello been said? */
   static func isFirstChat(_ agent: Agent?, channelId: String, now: Date = Date()) -> Bool {
     guard let s = agent?.settings?.setup, s.channelId == channelId, s.greetingId != nil, let started = s.startedAt.flatMap(Wire.date) else { return false }

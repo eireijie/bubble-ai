@@ -9,7 +9,7 @@ import { windowVisible } from "../seen.ts";
 import { useStore } from "../store.ts";
 import { cameThroughHistory, go, goBack, href } from "../router.ts";
 import { Ghost } from "../components/Ghost.tsx";
-import { cx } from "../components/ui.tsx";
+import { bubbleVars, cx } from "../components/ui.tsx";
 import { VoiceCall, INITIAL_CALL, type CallLeft, type CallState } from "./call.ts";
 import { callFacts, type CallFacts } from "./facts.ts";
 import { AskPill, answerAsk, askFrom, plainAsk } from "./ask.tsx";
@@ -386,7 +386,7 @@ export function CallPage({ who, name }: { who: CallWith; name: string }) {
   const small = [aside(state, facts), facts.timer].filter(Boolean).join(" · ");
   const quiet = facts.offline ? `${agent.name} is asleep` : trouble ? "" : facts.label;
   return (
-    <section aria-label={`Call with ${agent.name}`} className="type-app flex min-h-0 min-w-0 flex-1 flex-col bg-app">
+    <section aria-label={`Call with ${agent.name}`} className="type-app flex min-h-0 min-w-0 flex-1 flex-col bg-app" style={who.mention ? undefined : bubbleVars(agent)}>
       <header className="grid shrink-0 grid-cols-[80px_1fr_80px] items-start px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <button type="button" onClick={leave} aria-label="Go back and keep talking" className="call-well grid size-11 place-items-center rounded-full text-ink outline-none focus-visible:ring-2 focus-visible:ring-ink md:invisible"><ChevronDown size={22} strokeWidth={1.75} aria-hidden /></button>
         <span className="flex min-w-0 flex-col items-center">

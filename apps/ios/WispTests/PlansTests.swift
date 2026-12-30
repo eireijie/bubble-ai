@@ -83,15 +83,6 @@ final class PlansTests: XCTestCase {
     XCTAssertNil(PlanWords.tightest([plan("plan", "Grok", reports: false), plan("key", "K", used: [0.99])]))
   }
 
-  func testHintFallsBackToTodaysUse() {
-    let limited = Allowance(dailyTokens: 1_000_000, todayTokens: 412_000, estimated: false, agents: [])
-    let open = Allowance(dailyTokens: nil, todayTokens: 412_000, estimated: false, agents: [])
-    XCTAssertEqual(ExploreSheet.usageHint([], today: limited), "41%")
-    XCTAssertEqual(ExploreSheet.usageHint([], today: open), "412k")
-    XCTAssertEqual(ExploreSheet.usageHint([], today: nil), "")
-    XCTAssertEqual(ExploreSheet.usageHint([plan("plan", "Claude", used: [0.74])], today: limited), "Claude 26% left")
-  }
-
   private func makeStore() throws -> Store {
     ManagementHTTPStub.responses.withLock { $0 = [:] }
     ManagementHTTPStub.requests.withLock { $0 = [] }

@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { WebSocket } from "ws";
-import { CANT_SEE_PICTURES, type RunImage, FULL_ACCESS_HOW, friendlyModel, modelNames, smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type Agent, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, parseMentions, addressedMentions, asksAgent, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST, showSettingValue, channel, pickFiles, pickLines } from "@bubble-ai/core";
+import { CANT_SEE_PICTURES, type RunImage, FULL_ACCESS_HOW, friendlyModel, modelNames, smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type Agent, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, parseMentions, addressedMentions, asksAgent, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST, showSettingValue, channel, pickFiles, pickLines, DEVICE_QUIT } from "@bubble-ai/core";
 import { VISITOR, atLeast, covers, pathKey, type AccessRule, type Viewer } from "@bubble-ai/core";
 import { currentMode, describeSettings, findMode, findSetting, parseSettingValue, settleHarnessChoices } from "./harness-choices.ts";
 import { id, revokeHarnessTokens } from "./auth.ts";
@@ -60,6 +60,7 @@ import { defaultDeviceUse } from "./device-defaults.ts";
 import { DeviceUse } from "./device-use.ts";
 import { FullAccess } from "./full-access.ts";
 import { Reports } from "./reports.ts";
+import { Absences } from "./absences.ts";
 import { MacWork } from "./mac-work.ts";
 import { openedBy, ownWorkLines, reopened, reportDue, sendReport } from "./own-work.ts";
 import { ChatPlacements } from "./chat-placement.ts";
@@ -181,6 +182,8 @@ export class Hub {
   /** Bubble's own voice: its files (app.ts sets it) */
   voiceModel!: VoiceModel;
   readonly deviceUse: DeviceUse;
+  /** devices that went away, and who hears of it */
+  readonly absences: Absences;
   readonly fullAccess: FullAccess;
   readonly reports: Reports;
   readonly macWork: MacWork;
@@ -278,6 +281,7 @@ export class Hub {
     this.computers = new Computers(this);
     this.terminals = new Terminals(this);
     this.deviceUse = new DeviceUse(this);
+    this.absences = new Absences(this);
     this.fullAccess = new FullAccess(this);
     this.reports = new Reports(this);
     this.macWork = new MacWork(this);
@@ -314,6 +318,12 @@ export class Hub {
       const a = store.agent(agentId);
       return !!a && a.nodeId === nodeId && this.harnessOnDevice(a);
     };
+    // Claude Code and Codex take them all; for an app that speaks ACP, where it runs says which it's given
+    this.connectors.takesWeb = (agentId, kind) => {
+      const a = store.agent(agentId);
+      const acp = !!a && (harnessInfo(a.harness)?.protocol === "acp" || a.harness.startsWith("acp:"));
+      return !acp || !!this.catalogFor(a)?.webApps?.includes(kind);
+    };
     this.deviceApps = new DeviceApps(this);
     this.models = new ModelConnections(store.db, (...a) => this.fetchImpl(...a), this.secrets);
     this.skills = new SkillStore(store.db);
@@ -338,6 +348,7 @@ export class Hub {
     const missing = [...this.arriving];
     this.arriving.clear();
     for (const id of missing) {
+      this.absences.missing(id);
       for (const a of this.store.agentsOnNode(id)) this.broadcast(a.workspaceId, { type: "agent_status", agentId: a.id, status: "offline" });
       for (const c of this.store.computersOnNode(id)) this.computers.changed(c.id);
     }
@@ -475,6 +486,9 @@ export class Hub {
   /** Stop handling events and drop every connection (before the database closes). */
   shutdown() {
     this.closed = true;
+    this.absences.shutdown();
+    // one that doesn't come back after this was last here now
+    for (const nodeId of this.nodes.keys()) this.store.touchNode(nodeId);
     clearInterval(this.beatTimer);
     clearTimeout(this.arrivingTimer);
     this.sessions.shutdown();
@@ -636,6 +650,7 @@ export class Hub {
   /** Drop a device's connection; with its token revoked it can't come back. The device hears why. */
   disconnectNode(nodeId: string, why = "device removed") {
     this.arriving.delete(nodeId);
+    this.absences.forget(nodeId);
     const conn = this.nodes.get(nodeId);
     if (!conn) return;
     this.nodes.delete(nodeId);
@@ -1000,7 +1015,7 @@ export class Hub {
       }
       this.onNodeMessage(conn, msg);
     });
-    socket.on("close", () => {
+    socket.on("close", (code, reason) => {
       if (this.closed || this.nodes.get(nodeId) !== conn) return;
       // "last seen" is when it went away, not when it last said hello
       this.store.touchNode(nodeId);
@@ -1013,6 +1028,8 @@ export class Hub {
     this.terminals.nodeGone(nodeId);
     this.liveVoice.nodeGone(nodeId);
       this.releaseNodeConnections(nodeId);
+      // 1005: closed on purpose without saying why, as devices from before DEVICE_QUIT do
+      this.absences.gone(nodeId, code === 1005 || String(reason) === DEVICE_QUIT);
     });
   }
 
@@ -1023,6 +1040,7 @@ export class Hub {
         store.touchNode(conn.nodeId, msg.nodeName);
         this.updates.deviceConnected(conn.nodeId, msg.version);
         if (msg.runs) this.settleRuns(conn, new Set(msg.runs), new Set(msg.cut));
+        this.absences.back(conn.nodeId);
         // last report said paused: refuse work until this connection's capabilities say it resumed
         if (store.nodeCapabilities(conn.nodeId)?.paused) this.pausedNodes.add(conn.nodeId);
         // agents made before any device could run them (first-run setup) get this one. Their queued
@@ -1114,13 +1132,15 @@ export class Hub {
         // what it says about sign-ins changes whether its agents can answer: apps show that before anyone writes
         const agents = store.agentsOnNode(conn.nodeId);
         const signedOut = agents.filter((a) => this.signInNeeded(a));
-        const before = JSON.stringify(agents.map((a) => this.signInNeeded(a)));
+        // and which apps they can use, whether they're offered them
+        const shown = () => JSON.stringify(agents.map((a) => [this.signInNeeded(a), this.catalogFor(a)?.webApps]));
+        const before = shown();
         // a VM's harnesses only for a VM of this device
         if (msg.computerId) {
           const c = store.computer(msg.computerId);
           if (c?.kind === "vm" && c.nodeId === conn.nodeId) store.setComputerCatalog(conn.nodeId, c.id, msg.catalog);
         } else store.setNodeCatalog(conn.nodeId, msg.catalog);
-        if (JSON.stringify(agents.map((a) => this.signInNeeded(a))) !== before) this.broadcast(conn.workspaceId, { type: "agents_changed" });
+        if (shown() !== before) this.broadcast(conn.workspaceId, { type: "agents_changed" });
         this.signedInAgain(signedOut.filter((a) => !this.signInNeeded(a)), false);
         return;
       }
@@ -1617,6 +1637,15 @@ export class Hub {
       const run = this.store.run(id);
       if (run && run.status !== "running" && run.status !== "queued") this.send(conn, { type: "cancel", runId: id });
     }
+  }
+
+  /** The agents at work on this device for somebody. (Not what they look at by themselves, nor a discussion.) */
+  agentsAtWorkOn(nodeId: string): string[] {
+    const theirs = this.store.runningRunsForNode(nodeId).filter(({ id }) => {
+      const run = this.store.run(id);
+      return !!run && !run.kind && !run.discussionId && this.nodeOf(id) === nodeId;
+    });
+    return [...new Set(theirs.map((r) => r.agentName))];
   }
 
   private loseRun(workspaceId: string, runId: string, why: string) {

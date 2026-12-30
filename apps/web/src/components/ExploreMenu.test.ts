@@ -3,36 +3,33 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../api.ts", () => ({ api: vi.fn(() => new Promise(() => {})), uploadFile: vi.fn(), setToken: vi.fn(), getToken: () => null, observeEvents: () => () => {} }));
 vi.mock("../theme.ts", () => ({ motionReduced: () => false, useMotionReduced: () => false }));
 const { exploreGroups, exploreLabel, exploreResults } = await import("./ExploreMenu.tsx");
+const { placeTabs } = await import("./Places.tsx");
+const { href, parseRoute } = await import("../router.ts");
 const { chatPreviewLine } = await import("./ChatList.tsx");
 
-const nothing = { guest: false, needs: 0, working: 0, openTasks: 0, agents: 0, teams: 0, computersOn: 0, setup: 0 };
-const labels = (o: Partial<Parameters<typeof exploreGroups>[0]>) => exploreGroups({ ...nothing, ...o }).map((g) => g.map((r) => `${r.label}${r.hint ? ` (${r.hint})` : ""}`));
+const labels = (guest: boolean, needs = 0) => Object.values(exploreGroups({ guest, needs })).map((g) => g.map((r) => `${r.label}${r.hint ? ` (${r.hint})` : ""}`));
 
 describe("Explore", () => {
-  it("lists every page that isn't a setting, with real counts", () => {
-    expect(labels({ needs: 2, working: 3, openTasks: 3, agents: 6, teams: 2, computersOn: 2, plan: "Claude 26% left" })).toEqual([
-      ["Needs you (2)", "Working now (3)", "Tasks (3 open)"],
-      ["Agents (6)", "Teams (2)"],
-      ["Vault (Notes, files, passwords)", "Computers (2 on)"],
-      ["Skills and apps", "Community mods", "Terminals"],
-      ["Usage (Claude 26% left)", "Help"],
-    ]);
+  it("is five places, with Usage and Help at the foot", () => {
+    expect(labels(false)).toEqual([["Activity", "Agents", "Vault", "Computers", "Apps"], ["Usage", "Help"]]);
   });
 
-  it("marks only what waits on you", () => {
-    expect(exploreGroups({ ...nothing, needs: 1, working: 1 }).flat().filter((r) => r.waiting).map((r) => r.key)).toEqual(["needs"]);
-    expect(exploreGroups(nothing).flat().some((r) => r.waiting)).toBe(false);
+  it("counts only what waits on you", () => {
+    expect(labels(false, 2)[0]).toEqual(["Activity (2)", "Agents", "Vault", "Computers", "Apps"]);
+    expect(exploreGroups({ guest: false, needs: 120 }).places[0]).toMatchObject({ hint: "99+", waiting: true });
     expect([exploreLabel(0), exploreLabel(1), exploreLabel(3)]).toEqual(["Explore", "Explore, 1 needs you", "Explore, 3 need you"]);
   });
 
-  it("leaves out a count of nothing, and what a guest may not open", () => {
-    expect(labels({})[0]).toEqual(["Needs you", "Working now", "Tasks"]);
-    expect(labels({ guest: true, needs: 2, working: 2, computersOn: 2, agents: 1 })).toEqual([["Agents (1)", "Teams"], ["Vault (Notes, files)"], ["Skills and apps"], ["Help"]]);
+  it("leaves out what a guest may not open", () => {
+    expect(labels(true, 2)).toEqual([["Agents", "Vault", "Apps"], ["Help"]]);
   });
 
-  it("has Finish setup only while setup isn't finished", () => {
-    expect(labels({ setup: 2 })[0]).toContain("Finish setup (2 left)");
-    expect(labels({}).flat().join()).not.toContain("setup");
+  it("loses no page: each one that was a row is a place or a tab in one", () => {
+    const tabs = (guest: boolean) => (["activity", "agents", "computers", "apps"] as const).flatMap((p) => placeTabs(p, guest).map((t) => href(t.to)));
+    expect(tabs(false)).toEqual(["#/activity", "#/dashboard", "#/working", "#/tasks", "#/agents", "#/teams", "#/computers", "#/code", "#/marketplace", "#/marketplace/mods"]);
+    for (const hidden of ["#/activity", "#/working", "#/tasks", "#/code", "#/marketplace/mods"]) expect(tabs(true)).not.toContain(hidden);
+    // and each address opens the page it names
+    for (const at of tabs(false)) expect(href(parseRoute(at))).toBe(at);
   });
 
   const agent = { id: "a1", name: "Holly", handle: "holly", harness: "claude-code", status: "online", settings: {} };
@@ -49,6 +46,9 @@ describe("Explore", () => {
     expect(search("holl", true).map((r) => r.group)).not.toContain("Computers");
     expect(search("vau")[0].label).toBe("Vault");
     expect(search("  ")).toEqual([]);
+    // the pages that are tabs now are found by their own names
+    for (const [typed, label] of [["activity", "Activity"], ["terminals", "Terminals"], ["teams", "Teams"], ["community", "Community mods"], ["working", "Working now"], ["tasks", "Tasks"], ["usage", "Usage"]]) expect(search(typed).map((r) => r.label), typed).toContain(label);
+    expect(search("terminals", true).map((r) => r.label)).not.toContain("Terminals");
   });
 });
 

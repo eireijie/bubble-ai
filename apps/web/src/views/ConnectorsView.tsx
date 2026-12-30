@@ -99,7 +99,7 @@ function missingOn(a: Agent, command: string, devices: DeviceInfo[] | null): Dev
 /** Why a connector won't reach this agent, if it won't (or may not start). */
 function agentNote(kind: ConnectorKind, command: string, devices: DeviceInfo[] | null) {
   return (a: Agent) => {
-    const why = connectorUnsupportedReason(a.harness, kind);
+    const why = connectorUnsupportedReason(a.harness, kind, a.webApps);
     if (why) return why;
     const device = kind === "mcp-stdio" ? missingOn(a, command, devices) : null;
     if (device) return `${device.name} doesn't have ${command.trim().split(/\s+/)[0]}`;
@@ -111,10 +111,10 @@ function agentNote(kind: ConnectorKind, command: string, devices: DeviceInfo[] |
  * True when agents would get this connector but none of them could use it. "All agents" means every
  * agent; otherwise only the ones checked (none checked means nobody yet, which is allowed).
  */
-export function connectBlocked(agents: Pick<Agent, "id" | "harness">[], agentIds: string[], kind: ConnectorKind, allAgents = false): boolean {
+export function connectBlocked(agents: Pick<Agent, "id" | "harness" | "webApps">[], agentIds: string[], kind: ConnectorKind, allAgents = false): boolean {
   const chosen = allAgents ? agents : agents.filter((a) => agentIds.includes(a.id));
   if (!chosen.length) return false;
-  return !chosen.some((a) => harnessSupportsConnectors(a.harness, kind));
+  return !chosen.some((a) => harnessSupportsConnectors(a.harness, kind, a.webApps));
 }
 
 /** What an installed app is reachable at, in a few words (its address, its command, or the names of its keys). */
@@ -179,7 +179,7 @@ export function ConnectorForm({ entry, existing, agents, taken, onClose, onSaved
     const all = [...fromFields, ...extra, ...preset];
     return all.length || entry ? all : [{ key: "", value: "" }];
   });
-  const [agentIds, setAgentIds] = useState<string[]>(existing?.agentIds ?? presetAgents ?? (agents.length === 1 && harnessSupportsConnectors(agents[0].harness, existing?.kind ?? entry?.kind ?? "mcp-stdio") ? [agents[0].id] : []));
+  const [agentIds, setAgentIds] = useState<string[]>(existing?.agentIds ?? presetAgents ?? (agents.length === 1 && harnessSupportsConnectors(agents[0].harness, existing?.kind ?? entry?.kind ?? "mcp-stdio", agents[0].webApps) ? [agents[0].id] : []));
   const [allAgents, setAllAgents] = useState(existing?.allAgents ?? !presetAgents);
   // a different kind (custom form) can rule out agents that were ticked
   useEffect(() => {
@@ -187,7 +187,7 @@ export function ConnectorForm({ entry, existing, agents, taken, onClose, onSaved
     setAgentIds((ids) => {
       const keep = ids.filter((id) => {
         const a = agents.find((x) => x.id === id);
-        return !a || harnessSupportsConnectors(a.harness, kind);
+        return !a || harnessSupportsConnectors(a.harness, kind, a.webApps);
       });
       return keep.length === ids.length ? ids : keep;
     });
@@ -361,7 +361,7 @@ export function ConnectorForm({ entry, existing, agents, taken, onClose, onSaved
 
         <div className="space-y-2">
           <Label>Who can use it</Label>
-          <AgentPicker agents={agents} value={agentIds} onChange={setAgentIds} note={agentNote(kind, command, devices)} unavailable={(a) => !harnessSupportsConnectors(a.harness, kind)} allAgents={{ on: allAgents, onChange: setAllAgents }} />
+          <AgentPicker agents={agents} value={agentIds} onChange={setAgentIds} note={agentNote(kind, command, devices)} unavailable={(a) => !harnessSupportsConnectors(a.harness, kind, a.webApps)} allAgents={{ on: allAgents, onChange: setAllAgents }} />
         </div>
         {cantStart.map((w) => (
           <p key={w} role="alert" className="rounded-2xl border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn">

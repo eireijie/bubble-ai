@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { AdapterEvent, LiveSession, McpServerSpec, RunInput, RunResult } from "./types.ts";
-import { AcpConnection, AcpError, acpFailure, chooseEffort, openAcpSession, parseAcpUpdate, permissionOutcome, promptAcp, spawnAcp, type AcpCommand } from "./acp.ts";
+import { AcpConnection, AcpError, acpFailure, acpGoing, chooseEffort, openAcpSession, parseAcpUpdate, permissionOutcome, promptAcp, spawnAcp, type AcpCommand } from "./acp.ts";
 import { LiveSessionError, claudeLiveFingerprint, noteUsed } from "./claude-live.ts";
 import { shownPictures } from "./pictures.ts";
 import { RunFiles, rewriteRunFile } from "./process.ts";
@@ -63,6 +63,8 @@ interface Turn {
   prompting: boolean;
   tools: Map<string, string>;
   agents: Map<string, string[]>;
+  /** its tool calls at work */
+  going: Set<string>;
 }
 
 /** What a kept process was started with. Effort isn't part of it: that's changed in the session, so a spoken message (low effort) and a typed one share a process. */
@@ -129,6 +131,7 @@ export class AcpLiveSession implements LiveSession {
           return permissionOutcome(params, turn.input.access ?? "edit");
         },
       );
+      live.conn.heard = () => live.current?.input.heard?.();
       return live;
     } catch (err) {
       await files.cleanup();
@@ -167,7 +170,7 @@ export class AcpLiveSession implements LiveSession {
   async turn(input: RunInput, onEvent: (e: AdapterEvent) => void, runId?: string): Promise<RunResult> {
     if (!this.alive) throw new LiveSessionError("the live session has ended");
     if (this.current) throw new LiveSessionError("the live session is busy");
-    const turn: Turn = { input, onEvent, text: "", prompting: false, tools: new Map(), agents: new Map() };
+    const turn: Turn = { input, onEvent, text: "", prompting: false, tools: new Map(), agents: new Map(), going: new Set() };
     this.current = turn;
     this.lastUsed = noteUsed();
     const signal = input.signal;
@@ -249,6 +252,7 @@ export class AcpLiveSession implements LiveSession {
       if (e.type === "text") turn.text += e.text;
       turn.onEvent(e);
     }
+    turn.input.heard?.(acpGoing(params.update, turn.going));
   }
 
   /** This prompt's share of a usage that counts since the process started. */

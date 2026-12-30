@@ -8,6 +8,7 @@ import { useFeatures } from "../features.ts";
 import { go, href } from "../router.ts";
 import { openDm } from "../openDm.ts";
 import { AgentAvatar, cx, timeAgo } from "../components/ui.tsx";
+import { PlaceTop } from "../components/Places.tsx";
 import { MotionMark } from "../components/MotionMark.tsx";
 import { ChatAvatar, shortTime } from "../components/ChatList.tsx";
 import { ApprovalNeed, CardButton, HelpNeed, NeedRow, ReminderNeed, stoppedLine, useHelpSeen, helpKey } from "../components/InboxParts.tsx";
@@ -66,7 +67,7 @@ export function agentNeed(agent: Pick<Agent, "id" | "nodeId" | "harness" | "name
  * due. Under them, Later (what they put off) and Earlier (what was answered and what finished).
  * Everything else the Inbox listed lives in the sidebar. Fed live by the store's websocket events.
  */
-export function DashboardView({ onBack, popover = false }: { onBack?: () => void; /** desktops: drawn in the popover beside the sidebar's Needs you row, which carries the title */ popover?: boolean }) {
+export function DashboardView({ onBack, popover = false, quiet = false, placed = false }: { onBack?: () => void; /** the rows alone, on a page that has its own title (Activity) */ popover?: boolean; /** with nothing waiting, say nothing */ quiet?: boolean; /** a tab of Activity, with its name and tabs on top */ placed?: boolean }) {
   const me = useStore((s) => s.me)!;
   const agents = useStore((s) => s.agents);
   const teams = useTeams();
@@ -189,7 +190,7 @@ export function DashboardView({ onBack, popover = false }: { onBack?: () => void
               <FailedNeed key={f.runId} failure={f} onDone={reloadFailures} />
             ))}
           </ul>
-        ) : (
+        ) : quiet && agents.length > 0 ? null : (
           <div data-tour="needs-you" className="flex items-center gap-3 py-3">
             <MotionMark size={40} mood="drift" />
             <div>
@@ -213,7 +214,7 @@ export function DashboardView({ onBack, popover = false }: { onBack?: () => void
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
-      <header className="shrink-0 px-4 md:px-8 pt-[max(0.75rem,env(safe-area-inset-top))] md:pt-[max(56px,env(safe-area-inset-top))] pb-2 md:pb-3">
+      {placed ? <PlaceTop place="activity" on="needs" onBack={onBack} /> : <header className="shrink-0 px-4 md:px-8 pt-[max(0.75rem,env(safe-area-inset-top))] md:pt-[max(56px,env(safe-area-inset-top))] pb-2 md:pb-3">
         <div className="mx-auto max-w-[520px] flex items-center gap-3">
           {onBack && (
             <button className="md:hidden! circle shrink-0" onClick={onBack} aria-label="Back">
@@ -223,7 +224,7 @@ export function DashboardView({ onBack, popover = false }: { onBack?: () => void
           <h1 className="t-title">Needs you</h1>
           {count > 0 && <span key={count} className="m-fade-in grid h-6 min-w-6 place-items-center rounded-[6px] bg-st-needs/15 px-2 text-[13px] font-semibold tabular-nums text-st-needs">{count}</span>}
         </div>
-      </header>
+      </header>}
 
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-[584px] min-h-full px-4 md:px-8 pb-[max(2rem,env(safe-area-inset-bottom))] md:pb-10 flex flex-col">

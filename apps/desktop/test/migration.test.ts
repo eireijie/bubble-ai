@@ -185,6 +185,7 @@ describe("legacy services are migrated by the bundled CLI", () => {
 
   it("recognizes old Windows task names and preserves failure for the caller", async () => {
     const f = fixture("win32");
+    f.write("home/.warren/node.json");
     f.runner.mockResolvedValueOnce({ stdout: "Warren hub\r\nWarren node\r\n" }).mockRejectedValueOnce(new Error("migration failed"));
     await expect(f.migration.migrateServices(runtime)).rejects.toThrow("migration failed");
     expect(f.runner.mock.calls[0][0]).toBe("powershell.exe");
@@ -202,9 +203,35 @@ describe("legacy services are migrated by the bundled CLI", () => {
 describe("Windows service migration with no legacy tasks", () => {
   it("continues startup when the task query returns no matches", async () => {
     const f = fixture("win32");
+    f.write("home/.warren/node.json");
     f.runner.mockResolvedValueOnce({ stdout: "" });
     expect(await f.migration.migrateServices(runtime)).toEqual([]);
     expect(f.runner).toHaveBeenCalledOnce();
     expect(f.runner.mock.calls[0][1][2]).toContain("exit 0");
+  });
+
+  it("asks nothing where there never was a Warren folder, so starting doesn't wait for PowerShell", async () => {
+    const f = fixture("win32");
+    f.write("home/.wisp/node.json", "{}");
+    f.migration.prepare();
+    expect(await f.migration.migrateServices(runtime)).toEqual([]);
+    expect(f.runner).not.toHaveBeenCalled();
+  });
+
+  it("still asks once the Warren folder has become an alias", async () => {
+    const f = fixture("win32");
+    f.write("home/.warren/node.json", "{}");
+    f.migration.prepare();
+    f.runner.mockResolvedValueOnce({ stdout: "Warren node\r\n" });
+    await f.migration.migrateServices(runtime);
+    expect(f.runner).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([{ killed: true }, { code: "ENOENT" }, { code: 1 }])("starts all the same when PowerShell gives no answer (%o)", async (how) => {
+    const f = fixture("win32");
+    f.write("home/.warren/node.json", "{}");
+    f.runner.mockRejectedValueOnce(Object.assign(new Error("Command failed: powershell.exe -NoProfile"), how));
+    expect(await f.migration.migrateServices(runtime)).toEqual([]);
+    expect(f.runner).toHaveBeenCalledOnce();
   });
 });

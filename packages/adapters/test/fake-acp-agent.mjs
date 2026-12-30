@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // A tiny ACP agent for tests. FAKE_ACP_LOG: file to append received messages to.
-// FAKE_ACP_MODE: "reject-mcp" refuses per-session MCP servers.
+// FAKE_ACP_MODE: "reject-mcp" refuses per-session MCP servers; "blab" repeats what it was given in its error; "closed" opens no session.
+// FAKE_ACP_WEB=http,sse: the kinds of servers at a web address it says it takes. FAKE_ACP_ARGV: file its own command line goes to.
 import fs from "node:fs";
 import readline from "node:readline";
 
@@ -12,6 +13,9 @@ const ask = (method, params) => new Promise((resolve) => { const id = nextId++; 
 const update = (sessionId, u) => send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: u } });
 
 process.stdout.write("fake agent banner, not json\n");
+if (process.env.FAKE_ACP_ARGV) fs.writeFileSync(process.env.FAKE_ACP_ARGV, JSON.stringify([process.argv, process.env]));
+let given;
+const web = (process.env.FAKE_ACP_WEB ?? "").split(",").filter(Boolean);
 readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   const m = JSON.parse(line);
   log(m);
@@ -20,8 +24,10 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   const fail = (message) => send({ jsonrpc: "2.0", id: m.id, error: { code: -32602, message } });
   switch (m.method) {
     case "initialize":
-      return reply({ protocolVersion: 1, agentCapabilities: { loadSession: true } });
+      return reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, ...(web.length ? { mcpCapabilities: { http: web.includes("http"), sse: web.includes("sse") } } : {}) } });
     case "session/new":
+      given = m.params.mcpServers;
+      if (process.env.FAKE_ACP_MODE === "closed") return fail("no model is set up");
       if (process.env.FAKE_ACP_MODE === "reject-mcp" && m.params.mcpServers.length) return fail("per-session mcpServers are not supported");
       return reply({ sessionId: "sess-1", models: { availableModels: [{ modelId: "m1", name: "Model One" }, { modelId: "m2", name: "Model Two" }], currentModelId: "m1" }, modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }, { id: "yolo", name: "YOLO" }] } });
     case "session/load":
@@ -32,6 +38,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
     case "session/set_mode":
       return reply({});
     case "session/prompt": {
+      if (process.env.FAKE_ACP_MODE === "blab") return fail(`can't use ${JSON.stringify(given)}`);
       const sid = m.params.sessionId;
       update(sid, { sessionUpdate: "tool_call", toolCallId: "t1", title: "wisp/memory_search", kind: "other", status: "pending", rawInput: { query: "launch" } });
       update(sid, { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed", content: [{ type: "content", content: { type: "text", text: "found 2 notes" } }] });

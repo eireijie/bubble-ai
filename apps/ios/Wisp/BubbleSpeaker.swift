@@ -29,7 +29,7 @@ final class BubbleSpeaker: CallSpeaker {
   private var making: Task<Void, Error>?
 
   init(voice: String, maker: VoiceMaker, other: CallSpeaker, out: SoundOut? = nil, patience: TimeInterval = BubbleSpeaker.patience,
-       language: @escaping () -> String = { CallPrefs.language.isEmpty ? Locale.preferredLanguages.first ?? "" : CallPrefs.language }) {
+       language: @escaping () -> String = { CallPrefs.callLanguage }) {
     self.voice = voice; self.maker = maker; self.other = other; self.out = out ?? SoundPlayer(); self.patience = patience; self.language = language
   }
 

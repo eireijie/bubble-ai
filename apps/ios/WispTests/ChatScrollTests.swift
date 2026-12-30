@@ -29,6 +29,12 @@ final class ChatScrollTests: XCTestCase {
     XCTAssertFalse(ChatScroll.Viewport(height: 640, atEnd: false).hidesEnd(was: open), "scrolling up")
   }
 
+  func testANewMessageFollowsAtTheEndOrWhenItIsYours() {
+    XCTAssertTrue(ChatScroll.follows(away: false, mine: false))
+    XCTAssertTrue(ChatScroll.follows(away: true, mine: true))
+    XCTAssertFalse(ChatScroll.follows(away: true, mine: false))
+  }
+
   func testBands() {
     XCTAssertEqual(ChatScroll.band(0), .near)
     XCTAssertEqual(ChatScroll.band(ChatScroll.awayOff - 1), .near)

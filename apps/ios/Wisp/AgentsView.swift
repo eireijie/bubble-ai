@@ -1,14 +1,22 @@
 import SwiftUI
 
 /**
- * Everyone you work with: each agent's ghost, what it's doing now, and a tap to open its page.
- * A page in More (round 10); it opens agents and chats on More's own stack through `push`.
+ * Everyone you work with, in Explore: Agents (each one's ghost, what it's doing now, and a tap to open its
+ * page) and Teams. It opens agents and chats through `push`. Guests only get Teams.
  */
 struct AgentsScreen: View {
   @Environment(Store.self) private var store
   @Environment(\.dismiss) private var dismiss
   var push: (any Hashable) -> Void
   @State private var adding = false
+  @State private var creatingTeam = false
+  @State private var teams: Bool
+
+  /** `teams` opens on that tab */
+  init(push: @escaping (any Hashable) -> Void, teams: Bool = false) { self.push = push; _teams = State(initialValue: teams) }
+
+  private var guest: Bool { store.role == "guest" }
+  private var showsTeams: Bool { teams || guest }
 
   private var sorted: [Agent] {
     store.agents.sorted { a, b in
@@ -18,45 +26,53 @@ struct AgentsScreen: View {
   }
 
   var body: some View {
-      VStack(spacing: 0) {
-        TopBar {
-          CircleButton(symbol: "chevron.left", label: "Back", id: "agents-back") { dismiss() }
-        } center: {
-          EmptyView()
-        } trailing: {
-          if store.canManage { CircleButton(symbol: "plus", label: "New agent", id: "agents-add") { adding = true } }
+    VStack(spacing: 0) {
+      TopBar {
+        CircleButton(symbol: "chevron.left", label: "Back", id: "agents-back") { dismiss() }
+      } center: {
+        Text(guest ? "Teams" : "Agents").font(.system(size: 18, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1).accessibilityAddTraits(.isHeader)
+      } trailing: {
+        if store.canManage {
+          if showsTeams { CircleButton(symbol: "plus", label: "New team", id: "teams-add") { creatingTeam = true } }
+          else { CircleButton(symbol: "plus", label: "New agent", id: "agents-add") { adding = true } }
         }
-        ScrollView {
-          VStack(alignment: .leading, spacing: 0) {
-            Text("Agents").font(.system(size: 22, weight: .semibold)).foregroundStyle(Palette.text)
-              .padding(.horizontal, 4).padding(.top, 8).padding(.bottom, 14)
-              .accessibilityAddTraits(.isHeader)
-            if store.agents.isEmpty {
-              ContentUnavailableView {
-                Label("No agents yet", systemImage: "person.crop.circle.badge.plus")
-              } description: {
-                Text("Give it a job and a computer.")
-              } actions: {
-                if store.canManage { Button("Add agent") { adding = true }.primaryButton() }
-              }.padding(.top, 60)
-            } else {
-              LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ForEach(Array(sorted.enumerated()), id: \.element.id) { i, a in
-                  AgentTile(agent: a, doing: store.activity[a.id], openSettings: { push(a) }, openChat: { push($0) })
-                    .rowEntrance(i)
-                }
-              }
+      }
+      if !guest {
+        KitSeg(options: [(false, "Agents"), (true, "Teams")], selection: $teams, label: "What to show", ids: { $0 ? "explore-teams" : "explore-agents" })
+          .padding(.horizontal, 16).padding(.bottom, 8)
+      }
+      if showsTeams { TeamsPane { push($0) } } else { agents }
+    }
+    .background(Palette.ground.ignoresSafeArea())
+    .toolbar(.hidden, for: .navigationBar)
+    // a new agent has already said hello in its DM, so that's where you land
+    .sheet(isPresented: $adding) { AddAgent { agent in Task { await openNew(agent) } } }
+    .sheet(isPresented: $creatingTeam) { NewChannel { push($0) } }
+    .navigationBarBackButtonHidden(true)
+  }
+
+  private var agents: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 0) {
+        if store.agents.isEmpty {
+          ContentUnavailableView {
+            Label("No agents yet", systemImage: "person.crop.circle.badge.plus")
+          } description: {
+            Text("Give it a job and a computer.")
+          } actions: {
+            if store.canManage { Button("Add agent") { adding = true }.primaryButton() }
+          }.padding(.top, 60)
+        } else {
+          LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+            ForEach(sorted) { a in
+              AgentTile(agent: a, doing: store.activity[a.id], openSettings: { push(a) }, openChat: { push($0) })
             }
           }
-          .padding(.horizontal, 18).padding(.bottom, 24)
         }
-        .bubbleRefresh { await store.load() }
       }
-      .background(Palette.ground.ignoresSafeArea())
-      .toolbar(.hidden, for: .navigationBar)
-      // a new agent has already said hello in its DM, so that's where you land
-      .sheet(isPresented: $adding) { AddAgent { agent in Task { await openNew(agent) } } }
-      .navigationBarBackButtonHidden(true)
+      .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24)
+    }
+    .bubbleRefresh { await store.load() }
   }
 
   private func openNew(_ agent: Agent) async {

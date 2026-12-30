@@ -477,6 +477,7 @@ async function until(fn: () => boolean, ms = 5000) {
 describe("an existing Obsidian vault", () => {
   it("is adopted in place: notes indexed, settings and trash left alone and out of git", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "wisp-obsidian-"));
+    const opened: Vault[] = [];
     try {
       await put(root, ".obsidian/app.json", '{"theme":"mine"}');
       await put(root, ".obsidian/plugins/thing/README.md", "# plugin readme");
@@ -485,6 +486,7 @@ describe("an existing Obsidian vault", () => {
       await put(root, "Ideas.md", "# Ideas\nunicornlantern");
       await put(root, "Attachments/pic.png", "not really a png");
       const v = new Vault(root, new Database(":memory:"));
+      opened.push(v);
       await v.init();
 
       expect(v.list().map((n) => n.path)).toEqual(["Daily/2026-01-01.md", "Ideas.md"]);
@@ -498,15 +500,18 @@ describe("an existing Obsidian vault", () => {
       expect(gitOut(root, "log", "-1", "--format=%s")).toBe("Start tracking this folder");
       // starting again changes nothing
       const head = gitOut(root, "rev-parse", "HEAD");
-      await new Vault(root, new Database(":memory:")).init();
+      opened.push(new Vault(root, new Database(":memory:")));
+      await opened[1].init();
       expect(gitOut(root, "rev-parse", "HEAD")).toBe(head);
     } finally {
+      for (const v of opened) await v.drain(); // Windows keeps a folder a git program is in
       await fs.rm(root, { recursive: true, force: true });
     }
   });
 
   it("keeps the history of a folder that is already a git repository", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "wisp-obsidian-"));
+    const opened: Vault[] = [];
     try {
       gitOut(root, "init", "-q");
       await put(root, "note.md", "# Mine");
@@ -514,11 +519,13 @@ describe("an existing Obsidian vault", () => {
       gitOut(root, "add", "-A");
       gitOut(root, "-c", "user.name=Me", "-c", "user.email=me@example.com", "commit", "-q", "-m", "my own commit");
       const v = new Vault(root, new Database(":memory:"));
+      opened.push(v);
       await v.init();
       expect(gitOut(root, "log", "--format=%s")).toBe("Keep Obsidian settings and trash out of memory\nmy own commit");
       expect(await fs.readFile(path.join(root, ".gitignore"), "utf8")).toBe("secret/\n.obsidian/\n.trash/\n");
       expect((await v.history("note.md"))[0].author).toBe("Me");
     } finally {
+      for (const v of opened) await v.drain();
       await fs.rm(root, { recursive: true, force: true });
     }
   });
@@ -538,6 +545,315 @@ describe("a broken .git folder", () => {
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("a vault that git lost something of", { timeout: 60_000 }, () => {
+  const file = (name: string) => {
+    const id = gitOut(dir, "rev-parse", name);
+    return path.join(dir, ".git", "objects", id.slice(0, 2), id.slice(2));
+  };
+  const lose = async (...names: string[]) => {
+    for (const f of names.map(file)) await fs.rm(f, { force: true });
+  };
+  const reopened = async () => {
+    vault = new Vault(dir, new Database(":memory:"));
+    Object.assign(vault, { patience: 1 });
+    await vault.init();
+    await vault.drain();
+  };
+  const head = () => gitOut(dir, "rev-parse", "HEAD");
+  const said = () => gitOut(dir, "log", "--format=%an: %s").split("\n");
+  /** Nothing in its history is missing, and nothing is left to save. */
+  const whole = () => {
+    gitOut(dir, "rev-list", "--objects", "--quiet", "HEAD");
+    expect(gitOut(dir, "status", "--porcelain")).toBe("");
+  };
+
+  it("gets the newest save back exactly as it was, and has what couldn't be saved since", async () => {
+    await vault.write("shared/a.md", "one\n", me);
+    await vault.write("shared/gone.md", "bye\n", me);
+    await vault.move("shared/a.md", "shared/b.md", me);
+    const newest = head();
+    // what went in the real ones: the newest commit, and the folders and words only it had
+    await lose("HEAD:shared/b.md", "HEAD:shared", "HEAD^{tree}", "HEAD");
+    // refused, but on the disk by then
+    await expect(vault.write("shared/c.md", "new\n", me)).rejects.toThrow();
+    await expect(vault.remove("shared/gone.md", me)).rejects.toThrow();
+    await put(dir, ".git/index.lock", ""); // from one that broke off
+
+    await reopened();
+    whole();
+    expect(gitOut(dir, "rev-parse", "HEAD~1")).toBe(newest);
+    expect(said().slice(0, 3)).toEqual(["Bubble AI: Save again what was lost from the history", "Tester: Move shared/a.md -> shared/b.md", "Tester: Update shared/gone.md"]);
+    expect(vault.list().map((n) => n.path)).toEqual(["shared/b.md", "shared/c.md"]);
+    await vault.write("shared/b.md", "two\n", me);
+    expect((await vault.history("shared/b.md")).map((h) => h.author)).toEqual(["Tester", "Tester", "Tester"]);
+  });
+
+  it("gets a note's words back from the note, and loses none of the saves since", async () => {
+    await vault.write("shared/a.md", "one\n", me);
+    await vault.write("people/b.md", "two\n", me);
+    await vault.write("people/c.md", "three\n", me);
+    const newest = head();
+    await lose("HEAD:shared/a.md", "HEAD:.gitignore");
+    await reopened();
+    whole();
+    expect(head()).toBe(newest);
+
+    // the note reads differently by now, and a power cut left a folder's record empty
+    const folder = file("HEAD:people");
+    await lose("HEAD:shared/a.md");
+    await fs.rm(folder);
+    await fs.writeFile(folder, "");
+    await put(dir, "shared/a.md", "five\n");
+    await reopened();
+    expect(gitOut(dir, "rev-parse", "HEAD~1")).toBe(newest);
+    expect(gitOut(dir, "status", "--porcelain")).toBe("");
+    await vault.write("people/d.md", "six\n", me);
+    expect(gitOut(dir, "ls-tree", "-r", "--name-only", "HEAD~2").split("\n")).toEqual([".gitignore", "people/b.md", "people/c.md", "shared/a.md"]);
+  });
+
+  it("takes no words from where a link leads", async (t) => {
+    if (process.platform === "win32") return t.skip(); // (making links takes rights there)
+    const out = await fs.mkdtemp(path.join(os.tmpdir(), "wisp-out-"));
+    try {
+      await vault.write("shared/in/a.md", "one\n", me);
+      const id = gitOut(dir, "rev-parse", "HEAD:shared/in/a.md");
+      await lose("HEAD:shared/in/a.md");
+      await fs.rename(path.join(dir, "shared/in"), path.join(out, "in"));
+      await fs.symlink(path.join(out, "in"), path.join(dir, "shared/in"));
+      await reopened();
+      expect(() => gitOut(dir, "cat-file", "-e", id)).toThrow();
+      await vault.write("shared/b.md", "two\n", me);
+      expect(said()[0]).toBe("Tester: Update shared/b.md");
+    } finally {
+      await fs.rm(out, { recursive: true, force: true });
+    }
+  });
+
+  it("gets words back that were noted for a save that never came", async () => {
+    await vault.write("shared/a.md", "one\n", me);
+    await put(dir, "shared/a.md", "two\n");
+    gitOut(dir, "add", "-A");
+    const id = gitOut(dir, "rev-parse", ":shared/a.md");
+    // (long enough ago that git takes the file for the one it knows)
+    await new Promise((r) => setTimeout(r, 1100));
+    gitOut(dir, "status");
+    await fs.rm(path.join(dir, ".git", "objects", id.slice(0, 2), id.slice(2)));
+    await reopened();
+    whole();
+    expect(said()[0]).toBe("Bubble AI: Save again what was lost from the history");
+    expect((await vault.history("shared/a.md")).length).toBe(2);
+  });
+
+  it("gets a save from the middle of its history back, while others go on", async () => {
+    for (const n of ["one", "two", "three"]) await vault.write(`shared/${n}.md`, `${n}\n`, me);
+    const newest = head();
+    await lose("HEAD~1^{tree}", "HEAD~1");
+    await expect(vault.history("shared/one.md")).rejects.toThrow();
+    vault = new Vault(dir, new Database(":memory:"));
+    await vault.init();
+    await vault.write("shared/four.md", "four\n", me);
+    await vault.drain();
+    whole();
+    expect(gitOut(dir, "rev-parse", "HEAD~1")).toBe(newest);
+    expect(await vault.history("shared/one.md")).toHaveLength(1);
+  });
+
+  it("gets saves back that were followed by another one to the same note, or by its end", async () => {
+    await vault.write("shared/log.md", "one\n", me);
+    await vault.append("shared/log.md", "two\n", me);
+    await vault.append("shared/log.md", "three\n", me);
+    await vault.write("shared/short.md", "four\n", me);
+    const newest = head();
+    // in the middle the words are still there, and the newest note is deleted while nothing can be saved
+    await lose("HEAD~2^{tree}", "HEAD~2", "HEAD:shared", "HEAD^{tree}", "HEAD");
+    await expect(vault.remove("shared/short.md", me)).rejects.toThrow();
+    await reopened();
+    whole();
+    expect(gitOut(dir, "rev-parse", "HEAD~1")).toBe(newest);
+    expect(await vault.pathsEver()).toContain("shared/short.md");
+    expect(await vault.history("shared/log.md")).toHaveLength(3);
+    const [, two] = await vault.history("shared/log.md");
+    expect(await vault.readAt("shared/log.md", two.hash)).toBe("one\ntwo\n");
+  });
+
+  it("makes git's index anew when a power cut damaged it, wherever that was, and what's staged in a good one stays", async () => {
+    await vault.write("shared/a.md", "one\n", me);
+    const index = path.join(dir, ".git", "index");
+    for (const [n, size] of [0, 5, 0.3, 0.5, 0.8, 0.99, 1].entries()) {
+      const newest = head();
+      const good = await fs.readFile(index);
+      // cut off somewhere, or the end of it never written
+      await fs.writeFile(index, size === 1 ? Buffer.concat([good.subarray(0, good.length >> 1), Buffer.alloc(good.length >> 1)]) : good.subarray(0, size < 1 ? Math.floor(good.length * size) : size));
+      await put(dir, "shared/b.md", `${n}\n`); // from a save that was refused
+      await reopened();
+      whole();
+      expect(gitOut(dir, "rev-parse", "HEAD~1"), `${size}`).toBe(newest);
+      await vault.write("shared/a.md", `${n}\n`, me);
+      expect(said()[0]).toBe("Tester: Update shared/a.md");
+    }
+    await put(dir, "shared/c.md", "mine\n");
+    gitOut(dir, "add", "shared/c.md");
+    await fs.rm(path.join(dir, "shared/c.md"));
+    await reopened();
+    expect(gitOut(dir, "show", ":shared/c.md")).toBe("mine");
+  });
+
+  it("leaves a good index that was written without a checksum as it is", async () => {
+    await vault.write("shared/a.md", "one\n", me);
+    await put(dir, "shared/c.md", "mine\n");
+    // by a git that's set to it: nothing here says so
+    execFileSync("git", ["-c", "index.skipHash=true", "add", "shared/c.md"], { cwd: dir });
+    const index = path.join(dir, ".git", "index");
+    expect((await fs.readFile(index)).subarray(-20).some(Boolean)).toBe(false);
+    await fs.rm(path.join(dir, "shared/c.md"));
+    await reopened();
+    expect(existsSync(`${index}.damaged`)).toBe(false);
+    expect(gitOut(dir, "show", ":shared/c.md")).toBe("mine");
+  });
+
+  it("makes git's index anew when a part of it that's kept in another file is gone", async () => {
+    await vault.write("shared/a.md", "one\n", me);
+    gitOut(dir, "config", "core.splitIndex", "true");
+    gitOut(dir, "update-index", "--split-index");
+    const parts = (await fs.readdir(path.join(dir, ".git"))).filter((f) => f.startsWith("sharedindex."));
+    expect(parts.length).toBeGreaterThan(0);
+    for (const f of parts) await fs.rm(path.join(dir, ".git", f), { force: true });
+    await reopened();
+    await vault.write("shared/b.md", "two\n", me);
+    whole();
+    expect(said()[0]).toBe("Tester: Update shared/b.md");
+  });
+
+  it("leaves a good index as it is when git couldn't open it for a moment", async () => {
+    await vault.write("shared/a.md", "one\n", me);
+    await put(dir, "shared/c.md", "mine\n");
+    gitOut(dir, "add", "shared/c.md");
+    await fs.rm(path.join(dir, "shared/c.md"));
+    const next = new Vault(dir, new Database(":memory:"));
+    const { runs } = next as unknown as { runs: (args: string[], opts?: object) => Promise<string> };
+    let refused = 0;
+    Object.assign(next, { patience: 1, runs: async (args: string[], opts?: object) => {
+      if (args.includes("ls-files") && refused++ < 2) throw Object.assign(new Error("index file open failed: Permission denied"), { code: 128 });
+      return runs(args, opts);
+    } });
+    await next.init();
+    await next.drain();
+    expect(refused).toBeGreaterThan(2);
+    expect(existsSync(path.join(dir, ".git", "index.damaged"))).toBe(false);
+    expect(gitOut(dir, "show", ":shared/c.md")).toBe("mine");
+  });
+
+  it("doesn't look again for what couldn't be found, however long ago that was", async () => {
+    await vault.write("shared/a.md", "one\n", me);
+    await vault.write("shared/a.md", "two\n", me);
+    await lose(gitOut(dir, "rev-list", "--max-parents=0", "HEAD"));
+    await reopened();
+    const mark = path.join(dir, ".git", "lost-to-bubble");
+    const long = new Date(Date.now() - 3600_000);
+    await fs.utimes(mark, long, long);
+    await reopened();
+    expect((await fs.stat(mark)).mtimeMs).toBeCloseTo(long.getTime(), -3);
+  });
+
+  it("says a save failed when git's index is damaged, and doesn't wait for that to pass", async () => {
+    for (const n of ["a", "b", "c"]) await vault.write(`shared/${n}.md`, `${n}\n`, me);
+    const index = path.join(dir, ".git", "index");
+    const good = await fs.readFile(index);
+    await fs.writeFile(index, good.subarray(0, good.length >> 1));
+    await expect(vault.write("shared/d.md", "d\n", me)).rejects.toThrow();
+    await reopened();
+    whole();
+    expect(vault.list().map((n) => n.path)).toContain("shared/d.md");
+  });
+
+  // two saves right after each other, and what they do to a note
+  const pairs: [string, (() => Promise<unknown>)[]][] = [
+    ["edited outside twice", ["two\n", "three\n"].map((text) => async () => (await put(dir, "shared/log.md", text), vault.syncFromDisk()))],
+    ["saved twice under a name of its own", ["two\n", "three\n"].map((text) => () => vault.write("shared/log.md", text, me, "Remember: it"))],
+    ["renamed, then changed", [() => vault.move("shared/log.md", "shared/new/log.md", me), () => vault.write("shared/new/log.md", "two\n", me)]],
+    ["deleted, then made anew", [() => vault.remove("shared/log.md", me), () => vault.write("shared/log.md", "two\n", me)]],
+  ];
+  it.each(pairs)("gets back the first of two saves: %s", async (_, [first, second]) => {
+    await vault.write("shared/a.md", "a\n", me);
+    await vault.write("shared/log.md", "one\n", me);
+    // in the middle
+    await first();
+    const middle = head();
+    await second();
+    const newest = head();
+    await lose(...["shared/new", "shared"].filter((d) => gitOut(dir, "ls-tree", "-d", "--name-only", middle, d)).map((d) => `${middle}:${d}`), `${middle}^{tree}`, middle);
+    await reopened();
+    whole();
+    expect(head()).toBe(newest);
+  });
+
+  it("knows the names of notes that were there while saves were refused", async () => {
+    await vault.write("shared/a.md", "one\n", me);
+    await lose("HEAD:shared", "HEAD^{tree}", "HEAD");
+    await expect(vault.write("shared/cuts.md", "two\n", me)).rejects.toThrow();
+    await expect(vault.remove("shared/cuts.md", me)).rejects.toThrow();
+    const db = (vault as unknown as { db: Database.Database }).db;
+    vault = new Vault(dir, db);
+    Object.assign(vault, { patience: 1 });
+    await vault.init();
+    await vault.drain();
+    whole();
+    expect(await vault.pathsEver()).toEqual(expect.arrayContaining(["shared/a.md", "shared/cuts.md"]));
+    expect(await vault.hadName(["shared/cuts.md"], "shared/a.md")).toEqual({ others: true, last: "another" });
+  });
+
+  it("sees what's gone also where git's own list of commits still names it", async () => {
+    await vault.write("shared/a.md", "one\n", me);
+    await vault.write("shared/b.md", "two\n", me);
+    await vault.write("shared/c.md", "three\n", me);
+    const newest = head();
+    gitOut(dir, "commit-graph", "write", "--reachable");
+    await lose("HEAD");
+    await reopened();
+    whole();
+    expect(head()).toBe(newest);
+    await lose("HEAD~1:shared", "HEAD~1^{tree}", "HEAD~1");
+    await reopened();
+    whole();
+    expect(head()).toBe(newest);
+    // only which files were in it
+    await lose("HEAD~1^{tree}");
+    await reopened();
+    whole();
+  });
+
+  it("never drops a save from the history: one that can't be made again keeps others out, as names in it may be closed", async () => {
+    await vault.write("shared/a.md", "one\n", me);
+    await vault.write("shared/a.md", "two\n", me, "Two lines\n\nin its name");
+    const newest = head();
+    const commit = file("HEAD");
+    const kept = await fs.readFile(commit);
+    await fs.rm(commit);
+    await reopened();
+    expect(head()).toBe(newest);
+    expect((await vault.read("shared/a.md")).content).toBe("two\n");
+    await expect(vault.write("shared/b.md", "three\n", me)).rejects.toThrow();
+    await expect(vault.pathsEver()).rejects.toThrow();
+    // and goes on from there once it's back (it was on another disk, or only locked)
+    await fs.writeFile(commit, kept);
+    await reopened();
+    await vault.syncFromDisk();
+    whole();
+    expect(gitOut(dir, "merge-base", "--is-ancestor", newest, "HEAD")).toBe("");
+    expect(vault.list().map((n) => n.path)).toEqual(["shared/a.md", "shared/b.md"]);
+  });
+
+  it("stays as it is when nothing's lost", async () => {
+    await vault.write("shared/a.md", "one\n", me);
+    await put(dir, "shared/b.md", "outside\n");
+    const newest = head();
+    await reopened();
+    expect(head()).toBe(newest);
+    expect(await vault.syncFromDisk()).toBe(1);
+    expect(said()[0]).toBe("Edited in Obsidian: Edited in Obsidian");
   });
 });
 
@@ -942,7 +1258,9 @@ describe("a note's earlier versions", { timeout: 30_000 }, () => {
     await vault.move("shared/école.md", "shared/École.md", me);
     await fs.rename(path.join(dir, "shared/über"), path.join(dir, "shared/Über"));
     await vault.syncFromDisk();
-    for (const [was, is, how] of [["école", "École", "Move shared/école.md -> shared/École.md"], ["über/a", "Über/a", "Renamed in Obsidian"]]) {
+    // to a disk that tells capitals apart it's a file gone and another come, like any other name
+    const same = await fs.stat(path.join(dir, ".GIT")).then(() => true, () => false);
+    for (const [was, is, how] of [["école", "École", "Move shared/école.md -> shared/École.md"], ["über/a", "Über/a", same ? "Renamed in Obsidian" : "Edited in Obsidian"]]) {
       const h = await vault.history(`shared/${is}.md`, 50, (p) => p.startsWith("shared/"));
       expect(h.map((e) => e.message)).toEqual([how, `Update shared/${was}.md`, `Update shared/${was}.md`]);
       expect(await Promise.all(h.map((e) => vault.readAt(`shared/${is}.md`, e.hash)))).toEqual([`${was} two\n`, `${was} two\n`, `${was} one\n`]);

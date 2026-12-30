@@ -15,7 +15,10 @@ enum CallPrefs {
   static var speed: Double { let v = WispPreferences.standard.double(forKey: speedKey); return speeds.contains(v) ? v : 1 }
   static var language: String { WispPreferences.standard.string(forKey: languageKey) ?? "" }
   static var showActivity: Bool { WispPreferences.standard.object(forKey: activityKey) as? Bool ?? true }
-  static var listenLocale: Locale { language.isEmpty ? Locale.current : Locale(identifier: language) }
+  /** the language calls are in: the one picked, else the phone's */
+  static var callLanguage: String { language.isEmpty ? Locale.preferredLanguages.first ?? "en" : language }
+  /** heard in the language it's answered in. Not `Locale.current`: that's the app's, English on a French phone too */
+  static var listenLocale: Locale { Locale(identifier: callLanguage) }
   static func speedLabel(_ v: Double) -> String { v == v.rounded() ? "\(Int(v))x" : "\(v)x" }
 }
 
@@ -159,7 +162,7 @@ final class CallController {
   /** this agent's voices for the engine the call speaks with, Automatic first */
   func voiceChoices() -> [VoiceChoice] {
     let all = DeviceVoices.installed()
-    let language = Locale.preferredLanguages.first ?? "en"
+    let language = CallPrefs.callLanguage
     return AgentVoices.choices(engine: speakEngine, agent: agent, selected: voice[speakEngine] ?? "", recommended: AgentVoices.recommend(all, language: language), all: all,
                                language: { Locale.current.localizedString(forIdentifier: $0) ?? $0 })
   }
@@ -174,11 +177,8 @@ final class CallController {
     let saved = voice[speakEngine] ?? ""
     let few = 4
     if speakEngine == "device" {
-      let all = DeviceVoices.installed(), language = Locale.preferredLanguages.first ?? "en"
-      let now = AgentVoices.pick(all, language: language, seed: agent.handle, saved: saved)
-      let best = AgentVoices.recommend(all, language: language, count: few)
-      let list = now.map { v in best.contains { $0.id == v.id } ? best : [v] + best.prefix(few - 1) } ?? best
-      return (now?.id ?? "", list.map { VoiceChoice(id: $0.id, label: $0.name.replacingOccurrences(of: "\\s*\\(.*$", with: "", options: .regularExpression)) })
+      let (now, list) = AgentVoices.offered(DeviceVoices.installed(), language: CallPrefs.callLanguage, seed: agent.handle, saved: saved, count: few)
+      return (now, list.map { VoiceChoice(id: $0.id, label: $0.name.replacingOccurrences(of: "\\s*\\(.*$", with: "", options: .regularExpression)) })
     }
     let all = switch speakEngine {
     case "bubble": AgentVoices.bubble.map { VoiceChoice(id: $0.id, label: $0.name) }
@@ -532,6 +532,8 @@ struct CallScreen: View {
     .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     .accessibilityElement(children: .contain).accessibilityLabel("\(live.name)'s voice")
     .onAppear { offered = list }
+    // other voices speak the other language
+    .onChange(of: language) { offered = list }
     .onDisappear { offered = [] }
   }
 

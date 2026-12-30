@@ -6,9 +6,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { CONNECTOR_CATALOG, DEVICE_FORGOTTEN, HOST_CONTROL_REMOVED, OWN_COMMANDS_HOW, OWN_COMMANDS_OFF, builtInCommand, looksLikeKey, envVar, HARNESSES, HubToNode, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, limitsItself, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, type DeviceCapabilities, signInProblem, CANT_SEE_PICTURES, MAX_RUN_IMAGES } from "@bubble-ai/core";
+import { CONNECTOR_CATALOG, DEVICE_FORGOTTEN, DEVICE_QUIT, STOPPED_RESPONDING, HOST_CONTROL_REMOVED, OWN_COMMANDS_HOW, OWN_COMMANDS_OFF, builtInCommand, looksLikeKey, envVar, HARNESSES, HubToNode, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, limitsItself, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, type DeviceCapabilities, signInProblem, CANT_SEE_PICTURES, MAX_RUN_IMAGES } from "@bubble-ai/core";
 import { HARNESS_SPECS, HarnessAccounts, codexConfiguredServers, codexPersonalSkills, adapters as builtinAdapters, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent, type LockedTo, codexConnectionArgs, hermesService, writeLockWorks, NO_PICTURE, pictureRefused, learnCodexHold } from "@bubble-ai/adapters";
 import { Lanes } from "./lanes.ts";
+import { SilenceWatch } from "./silence.ts";
 import { LiveVoices, canCarryVoice } from "./live-voice.ts";
 import { BlindModels, loadPictures } from "./pictures.ts";
 import { LiveSessions, keepsOpen, liveSessionsOn, runLiveOrOnce, type LiveSession } from "./live-sessions.ts";
@@ -69,6 +70,8 @@ const OWN_CONTAINER = process.platform === "linux" && fs.existsSync("/.dockerenv
 const CLI = OWN_CONTAINER && process.env.HOME === "/opt/wisp/device" ? "cd /opt/wisp && docker compose exec device bubble-ai" : "bubble-ai";
 /** Why a run was stopped, when someone here turned full access off. */
 const FULL_ACCESS_OFF = "full access off";
+/** Why a run was stopped, when its AI app got stuck (silence.ts). */
+const STUCK = "stuck";
 /** Where Hermes's servers on this computer say they're running, each with a key to it (Hermes's gateway/status.py _get_lock_dir). */
 const HERMES_SERVERS = () => [...new Set([process.env.XDG_STATE_HOME, path.join(os.homedir(), ".local", "state")].filter((d): d is string => !!d && path.isAbsolute(d)).map((d) => path.join(d, "hermes", "gateway-locks"))), ...(process.env.HERMES_GATEWAY_LOCK_DIR ? [process.env.HERMES_GATEWAY_LOCK_DIR] : [])];
 const MCP_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-mcp.mjs", import.meta.url));
@@ -138,6 +141,9 @@ export interface NodeConfig {
   noPrepare?: boolean;
   /** how often the connection is checked for life; for tests */
   beatMs?: number;
+  /** how long an AI app may be silent, and how long a stuck one gets to stop (silence.ts); for tests */
+  silentMs?: number;
+  stuckMs?: number;
   /** the home folder whose harness configs Settings → Harnesses reads and changes (default: this user's); for tests */
   harnessHome?: string;
   /**
@@ -204,6 +210,8 @@ export class NodeDaemon {
   private registry: Record<string, HarnessAdapter>;
   readonly computers: ComputerHost;
   private tunnels = new Map<string, Tunnel>();
+  /** installs running now, by harness */
+  private installs = new Map<string, Promise<string>>();
   /** per-agent tokens for harnesses, so a harness never holds this device's own token */
   private agentTokens: Record<string, string>;
   /** harnesses given by the caller (tests), not read from node.json */
@@ -796,7 +804,17 @@ export class NodeDaemon {
     const end = Date.now() + wait;
     while (this.aborts.size && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
     await Promise.all([windows, live]);
-    this.ws?.close();
+    this.ws?.close(1000, DEVICE_QUIT);
+  }
+
+  /** Quit without the time to stop properly: the hub at least hears it was on purpose. */
+  async leave(wait = 500): Promise<void> {
+    this.stopped = true;
+    const ws = this.ws;
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    const closed = new Promise<void>((r) => ws.once("close", () => r()));
+    ws.close(1000, DEVICE_QUIT);
+    await Promise.race([closed, new Promise((r) => setTimeout(r, wait))]);
   }
 
   /** Resolves once no agent is running on this device, so a restart doesn't cut one off. */
@@ -1076,7 +1094,7 @@ export class NodeDaemon {
       await this.refresh();
     } else if (msg.type === "install_harness") {
       if (this.local.paused) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: `${this.cfg.name} is paused` });
-      this.installHarness(msg.harness).then(
+      this.installOnce(msg.harness).then(
         async (output) => {
           const connected = msg.credential ? await this.connectInstalled(msg.harness, msg.credential) : null;
           await this.refresh();
@@ -1480,6 +1498,7 @@ export class NodeDaemon {
     };
     const modelKey = `${agent.harness} ${(credential && run.credential?.connectionId) || ""} ${model ?? ""}`;
     if (pictures.length && this.blind.has(modelKey)) withoutPictures();
+    const silence = new SilenceWatch({ maxMs: this.cfg.silentMs, stopMs: this.cfg.stuckMs });
     const attempt = async (sessionId: string | null) =>
       runOnce(
         {
@@ -1508,6 +1527,7 @@ export class NodeDaemon {
           place: inside ? vmPlace(vm!) : undefined,
           connection: credential && run.credential ? { provider: run.credential.provider, kind: run.credential.kind } : undefined,
           signal: abort.signal,
+          heard: (going) => silence.heard(going),
           onSteerable: (steer) => {
             this.steers.set(run.runId, steer);
             this.send({ type: "run_steerable", runId: run.runId });
@@ -1515,6 +1535,9 @@ export class NodeDaemon {
           options: this.cfg.harnessOptions?.[agent.harness],
         },
         (said) => {
+          silence.heard();
+          // a stuck app that was left behind: what it still says is nobody's
+          if (this.aborts.get(run.runId) !== abort) return;
           const e = byOwnName(said, shelved);
           if (e.type === "commands") return void this.learnCommands(agent.harness, inside ? run.computer!.id : null, e.commands);
           if (e.type === "session") {
@@ -1579,8 +1602,10 @@ export class NodeDaemon {
       // stopped while it was being set up: it never starts
       if (abort.signal.aborted) throw new Error("cancelled");
       let result;
+      // an app that got stuck, and may not even hear that it's stopped, doesn't hold its chat for good
+      const unlessStuck = (sessionId: string | null) => silence.during(answer(sessionId), () => abort.abort(STUCK));
       try {
-        result = await answer(resumeId);
+        result = await unlessStuck(resumeId);
         if (run.early) return;
         if (run.ready) return void this.log(`@${agent.handle} (${adapter.label}) is ready for a call`);
       } catch (err) {
@@ -1591,7 +1616,7 @@ export class NodeDaemon {
         if (!resumeId || abort.signal.aborted || progressed) throw err;
         this.log(`@${agent.handle}: resume failed before it got going (${(err as Error).message}); starting a fresh session`);
         delete this.sessions[sessionKey];
-        result = await answer(null);
+        result = await unlessStuck(null);
       }
       if (adapter.systemPrompt !== true && !run.fresh && this.sessions[sessionKey]) this.toldRules.set(sessionKey, { session: this.sessions[sessionKey], rules, turns: known && this.sessions[sessionKey] === resumeId ? heard!.turns + 1 : 1 });
       // commits made inside the VM go to the device's copy of the repo, for reviews and merges
@@ -1605,7 +1630,10 @@ export class NodeDaemon {
       this.send({ type: "run_done", runId: run.runId, finalText: result.finalText });
       this.log(`@${agent.handle} finished ${run.runId}`);
     } catch (err) {
-      const message = abort.signal.aborted ? (abort.signal.reason === "paused" ? `stopped: ${this.cfg.name} was paused` : abort.signal.reason === FULL_ACCESS_OFF ? `stopped: full access was turned off on ${this.cfg.name}` : "cancelled") : (err as Error).message;
+      const stuck = abort.signal.reason === STUCK;
+      const message = stuck ? `${agent.name} ${STOPPED_RESPONDING}. It may have done part of it already.` : abort.signal.aborted ? (abort.signal.reason === "paused" ? `stopped: ${this.cfg.name} was paused` : abort.signal.reason === FULL_ACCESS_OFF ? `stopped: full access was turned off on ${this.cfg.name}` : "cancelled") : (err as Error).message;
+      // the next message gets an app of its own, not the one that got stuck
+      if (stuck) void this.live?.drop(sessionKey).catch(() => {});
       await reportRenewal();
       // turned away for its own sign-in (not a Models connection's): show it as signed out from now on
       if (!credential && !abort.signal.aborted && signInProblem(agent.harness, message)) this.signInFailed(agent, inside ? run.computer!.id : null);
@@ -1761,6 +1789,13 @@ export class NodeDaemon {
   private async sendShelf() {
     const items = await scanShelf(this.accounts.homes()).catch((err) => (this.log(`couldn't look through the harnesses' skills and apps: ${(err as Error).message}`), []));
     this.send({ type: "shelf", items });
+  }
+
+  /** Asked for again while it installs (a reload in the middle of setup): the same install answers both. */
+  private installOnce(id: string): Promise<string> {
+    let job = this.installs.get(id);
+    if (!job) this.installs.set(id, (job = this.installHarness(id).finally(() => this.installs.delete(id))));
+    return job;
   }
 
   /**

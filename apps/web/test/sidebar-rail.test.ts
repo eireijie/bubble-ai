@@ -141,7 +141,7 @@ describe("docked sidebar", () => {
     initial.approvals = {};
   });
 
-  it("shows only pins as tiles (round 16): an unpinned agent is a chat row under Chats, a pinned one a big bubble with no heading and nothing behind it", () => {
+  it("shows only pins as tiles (round 16): an unpinned agent is a chat row under Chats, a pinned one a big bubble with no heading and nothing behind it at rest", () => {
     initial.channels = [{ id: "c1", kind: "dm", name: "dm:person:a1", unread: 0, notify: "default", starred: false, sectionId: null } as unknown as (typeof initial.channels)[number]];
     const loose = render({ width: 360, collapsed: false });
     expect(loose).not.toContain("side-tile ");
@@ -152,10 +152,11 @@ describe("docked sidebar", () => {
     const pinned = render({ width: 360, collapsed: false });
     pins.sidebar = { pins: [], sections: [] };
     expect(pinned).not.toContain(">Pinned<");
-    // 72px, and no box behind it, resting or under the pointer
+    // 72px, and nothing behind it at rest: the grey only comes under the pointer
     const tile = /<a[^>]*side-tile [^>]*>.*?<\/a>/s.exec(pinned)![0];
     expect(tile).toContain("width:72px;height:72px");
-    expect(tile.slice(0, tile.indexOf(">"))).not.toMatch(/\bbg-|hover:bg-/);
+    const look = /class="([^"]*)"/.exec(tile)![1]!.split(" ").filter((c) => /\bbg-/.test(c));
+    expect(look).toEqual(["hover:after:bg-ink/6"]);
     // everything is pinned: there is no list to name
     expect(pinned).not.toContain(">Chats<");
     expect(pinned).toContain('aria-label="Iris, pinned"');

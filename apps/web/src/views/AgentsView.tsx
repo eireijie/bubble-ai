@@ -10,6 +10,7 @@ import { agentReadiness, useDevices, type DeviceInfo } from "../devices.ts";
 import { workingLine } from "../components/agentActivity.ts";
 import { AgentAvatar, StatusDot, harnessLabel, cx } from "../components/ui.tsx";
 import { prettyModel } from "../models.ts";
+import { PlaceTop } from "../components/Places.tsx";
 import { openDm } from "../openDm.ts";
 
 import { CreateAgent } from "./CreateAgent.tsx";
@@ -33,7 +34,7 @@ export function agentListLine(a: Pick<ListAgent, "id" | "status" | "harness" | "
 }
 
 /** Agents: one row each (ghost, name, one line). The row opens its chat; the "…" at its end opens its page. */
-export function AgentsView({ agentId, tab }: { agentId: string | null; tab: AgentTab | null }) {
+export function AgentsView({ agentId, tab, onBack }: { agentId: string | null; tab: AgentTab | null; /** phones, from the list */ onBack?: () => void }) {
   const agents = useStore((s) => s.agents);
   const live = useStore(liveShape);
   const me = useStore((s) => s.me);
@@ -76,10 +77,9 @@ export function AgentsView({ agentId, tab }: { agentId: string | null; tab: Agen
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
+      <PlaceTop place="agents" on="agents" onBack={onBack} />
       <div className="flex-1 overflow-y-auto">
-        {/* phones: the top room the back bar over this page takes back (App's PhoneBack) */}
-        <div className="mx-auto max-w-[640px] px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] md:px-6 md:pt-7">
-          <h1 className="t-title mb-4 px-1">Agents</h1>
+        <div className="mx-auto max-w-[640px] px-5 pb-[max(2rem,env(safe-area-inset-bottom))] max-md:px-3">
           <div className="mb-3 flex items-center gap-2">
             <label className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[10px] bg-card px-3 text-faint">
               <Search size={15} strokeWidth={2} className="shrink-0" />
