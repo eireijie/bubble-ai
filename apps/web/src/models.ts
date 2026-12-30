@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { MODEL_PROVIDER_INFO, harnessLabel, providerLabel, type AccessLevel, type Agent, type ConnectionModel, type HarnessCatalog, type ModelConnection, type ModelProvider, type ModelProviderInfo, type CredentialSupport, type PlanUsage } from "@bubble-ai/core";
+import { MODEL_PROVIDER_INFO, bareModel, harnessLabel, modelMaker, providerLabel, shortModel, type AccessLevel, type Agent, type ConnectionModel, type HarnessCatalog, type ModelConnection, type ModelProvider, type ModelProviderInfo, type CredentialSupport, type PlanUsage } from "@bubble-ai/core";
 import { api } from "./api.ts";
 import { useStore } from "./store.ts";
 
@@ -64,14 +64,20 @@ const SHORT: Record<string, string> = { minimal: "Min", medium: "Med", xhigh: "X
 /** Shorter names when many levels share one row. */
 export const effortShort = (e: string, many: boolean) => (many ? (SHORT[e] ?? effortLabel(e)) : effortLabel(e));
 
-/** "GPT-6-Luna" → "GPT-6 Luna". */
-/** A model id in words: its maker (the first word), its line (the words without numbers) and its version. */
-function modelWords(id: string): { maker: string; line: string; version: number[] } {
-  const words = id.toLowerCase().split(/[-_:/\s]+/).filter(Boolean);
+/**
+ * A model id in words: its maker (whose list it is from, "anthropic:", else its first word), its line (the
+ * words without numbers) and its version. `big`: a bigger window of the same model ("gpt-6-sol-900k").
+ */
+function modelWords(id: string): { from: string; maker: string; line: string; version: number[]; big: boolean } {
+  const bare = bareModel(id);
+  const from = id.endsWith(bare) ? id.slice(0, id.length - bare.length).toLowerCase() : "";
+  let big = false;
+  const words = bare.toLowerCase().split(/[-_:/\s]+/).filter(Boolean);
   const version: number[] = [];
   const rest: string[] = [];
   words.forEach((w, i) => {
     if (/^\d{8}$/.test(w)) return; // a release date
+    if (i > 0 && /^\d+[km]$/.test(w)) return void (big = true);
     // "llama3.2": a name with its version stuck on
     const stuck = i === 0 ? /^([a-z]+)(\d+(?:\.\d+)*)$/.exec(w) : null;
     if (stuck) {
@@ -80,34 +86,126 @@ function modelWords(id: string): { maker: string; line: string; version: number[
     } else if (/^\d+(\.\d+)*$/.test(w) && rest.length) version.push(...w.split(".").map(Number));
     else rest.push(w);
   });
-  return { maker: rest[0] ?? id, line: rest.join("-"), version };
+  return { from, maker: from || (rest[0] ?? id), line: rest.join("-"), version, big };
+}
+
+/**
+ * A model's place among the others: its line and version. Claude's lines go by their own name, however a
+ * list writes them: "opus" (Claude Code's name for the newest, which says its version in the label) and
+ * "claude-opus-5-5" are one line, and its four lines are one maker's.
+ */
+function placed(m: { id: string; label?: string }) {
+  const w = modelWords(m.id);
+  const own = w.line.replace(/^claude-(?=.)/, "");
+  const said = !w.version.length && m.label ? modelWords(m.label) : null;
+  const claude = own !== w.line || /^(fable|opus|sonnet|haiku)$/.test(own);
+  return { ...w, line: w.from + own, maker: claude ? `${w.from}claude` : w.maker, version: said && said.line.replace(/^claude-/, "") === own ? said.version : w.version, claude };
 }
 
 /**
  * The newest model in each line, for a short list: "gpt-6.1-sol" over "gpt-6-sol", and nothing from an
  * older generation of the same maker ("gpt-5.6-terra" once there's a GPT-6). A model's line is its id
- * without the version numbers (and dates); its maker is the first word. Models without a version stay.
- * Keeps the given order.
+ * without the version numbers (and dates); its maker is the first word. Models without a version stay,
+ * and a bigger window of a model that's there doesn't count as another. Keeps the given order.
  */
-export function latestModels<T extends { id: string }>(models: T[]): T[] {
-  const parse = modelWords;
-  const newer = (a: number[], b: number[]) => {
-    for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
-    return false;
-  };
-  const parsed = models.map((m) => ({ m, ...parse(m.id) }));
+export function latestModels<T extends { id: string; label?: string }>(models: T[]): T[] {
   const topOfLine = new Map<string, number[]>();
   const topMajor = new Map<string, number>();
+  const parsed = models.map((m) => ({ m, ...placed(m) }));
   for (const p of parsed) {
     if (!p.version.length) continue;
     const top = topOfLine.get(p.line);
-    if (!top || newer(p.version, top)) topOfLine.set(p.line, p.version);
+    if (!top || newer(p.version, top) > 0) topOfLine.set(p.line, p.version);
     topMajor.set(p.maker, Math.max(topMajor.get(p.maker) ?? -1, p.version[0]!));
   }
-  return parsed.filter((p) => !p.version.length || (!newer(topOfLine.get(p.line)!, p.version) && p.version[0] === topMajor.get(p.maker))).map((p) => p.m);
+  const smaller = new Set(parsed.filter((p) => !p.big).map((p) => `${p.line} ${p.version}`));
+  return parsed.filter((p) => !(p.big && smaller.has(`${p.line} ${p.version}`)) && (!p.version.length || (newer(topOfLine.get(p.line)!, p.version) <= 0 && p.version[0] === topMajor.get(p.maker)))).map((p) => p.m);
 }
 
-export const prettyModel = (label: string) => label.replace(/(\d)-(?=[A-Z])/g, "$1 ");
+/** Which of two versions is newer: above 0 when `a` is. */
+function newer(a: number[], b: number[]): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) - (b[i] ?? 0);
+  return 0;
+}
+
+/** One block of the model menu. `lead`: its first model is the newest of one line, so it's the one to show off. */
+export interface ModelGroup<T> {
+  key: string;
+  lead: boolean;
+  models: T[];
+}
+
+/**
+ * Every model for the menu: a block per line (the id without its version numbers and dates), newest
+ * first in each, the lines in the order the app lists them. In a long list, a run of one-model lines
+ * from the same maker shares a block, so dozens of them don't get a divider each.
+ */
+export function modelGroups<T extends { id: string; label?: string }>(models: T[]): ModelGroup<T>[] {
+  const lines = new Map<string, { maker: string; models: { m: T; version: number[] }[] }>();
+  const seen = new Set<string>();
+  for (const m of models) {
+    if (seen.has(m.id)) continue;
+    seen.add(m.id);
+    const { line, version, claude, ...w } = placed(m);
+    const maker = claude ? line : w.maker;
+    const at = lines.get(line);
+    if (at) at.models.push({ m, version });
+    else lines.set(line, { maker, models: [{ m, version }] });
+  }
+  const blocks = [...lines].map(([key, l]) => ({ key, maker: l.maker, models: [...l.models].sort((a, b) => newer(b.version, a.version)).map((x) => x.m) }));
+  const out: ModelGroup<T>[] = [];
+  const long = seen.size > 8;
+  for (let i = 0; i < blocks.length; ) {
+    let j = i + 1;
+    if (long && blocks[i]!.models.length === 1) while (j < blocks.length && blocks[j]!.models.length === 1 && blocks[j]!.maker === blocks[i]!.maker) j++;
+    if (j - i >= 3) out.push({ key: blocks[i]!.key, lead: false, models: blocks.slice(i, j).map((b) => b.models[0]!) });
+    else for (const b of blocks.slice(i, j)) out.push({ key: b.key, lead: true, models: b.models });
+    i = j;
+  }
+  return out;
+}
+
+/** One maker's models in the menu. No name when the list is one maker's alone. */
+export interface ModelSection<T> {
+  name: string | null;
+  /** every one, a line at a time, newest first */
+  models: T[];
+  /** the ones worth showing before anybody asks for the rest */
+  newest: T[];
+}
+
+/**
+ * The menu's list: a section for each maker the app names ("Claude", "ChatGPT"), and what's nobody's under
+ * "Other". The newest of each line show first; from a list of dozens of makers, only the first few do.
+ */
+export function modelSections<T extends { id: string; label?: string }>(models: T[]): ModelSection<T>[] {
+  const by = new Map<string, T[]>();
+  for (const m of models) {
+    const maker = modelMaker(m);
+    const name = !maker || shortModel(m.label || m.id) === maker ? "" : maker;
+    by.set(name, [...(by.get(name) ?? []), m]);
+  }
+  const names = [...by.keys()].filter(Boolean);
+  return [...names, ...(by.has("") ? [""] : [])].map((name, i) => {
+    const sorted = modelGroups(by.get(name)!).flatMap((g) => g.models);
+    const latest = new Set(latestModels(sorted));
+    const room = names.length < 2 ? 8 : names.length > 3 ? 3 : 5;
+    const first = name || !names.length ? i < 4 : false;
+    return { name: names.length > 1 || (names.length && !name) ? name || "Other" : null, models: sorted, newest: first ? sorted.filter((m) => latest.has(m)).slice(0, room) : [] };
+  });
+}
+
+/**
+ * Claude Code takes a line's bare name ("opus") for its newest version. A connection's own list names
+ * full versions only, so there this is the one such a pick means; any other id is itself.
+ */
+export function meantModel<T extends { id: string; label?: string }>(harness: string, models: T[], id: string): string {
+  if (harness !== "claude-code" || models.some((m) => m.id === id) || !/^(fable|opus|sonnet|haiku)$/.test(id)) return id;
+  return modelGroups(models).find((g) => g.key === id)?.models[0]?.id ?? id;
+}
+
+/** A model by its short name, whatever the app calls it (core model-name.ts). */
+export const prettyModel = shortModel;
 
 /** Which provider a harness signs in to on its own, for the grey name next to a model it runs on its own login. */
 const OWN_PROVIDER: Record<string, ModelProvider> = { "claude-code": "anthropic", codex: "openai" };
@@ -117,10 +215,8 @@ export function modelName(ctx: Pick<AgentContext, "model" | "harness" | "connect
   const id = ctx.model;
   const entry = models?.models?.find((m) => m.id === id) ?? models?.catalog?.models.find((m) => m.id === id);
   const provider = ctx.connection?.provider ?? OWN_PROVIDER[ctx.harness] ?? null;
-  // Hermes labels its models "OpenAI Codex · gpt-5.6-luna": the part before the dot is its provider, not the harness
-  const [own, model] = /^(.+?) · (.+)$/.exec(entry?.label ?? "")?.slice(1) ?? [];
-  const label = model ?? entry?.label ?? id;
-  return { name: label ? prettyModel(label) : "Default model", provider: provider ? providerLabel(provider) : (own ?? null) };
+  const label = entry?.label ?? id;
+  return { name: label ? prettyModel(label) : "Default model", provider: provider ? providerLabel(provider) : entry ? modelMaker(entry) : null };
 }
 
 /** The chat's quiet line about who runs: "Hermes · Opus 5.5 · High", or just "Hermes" with no model set. */
@@ -156,15 +252,20 @@ export function planLeft(plan: Pick<PlanUsage, "usedFraction" | "resetsAt">, now
   return { left, text: `${left}% left${plan.resetsAt ? ` · resets ${resetTime(plan.resetsAt, now)}` : ""}` };
 }
 
-/** "5-hour window", "This week". */
+/** "5-hour window", "This week"; "This week, Opus" where one model is counted apart. */
 export function windowName(window: string): string {
+  const only = /^weekly (.+)$/i.exec(window);
+  if (only) return `This week, ${only[1]}`;
+  if (/^extra usage$/i.test(window)) return "Extra usage";
+  // "7-day", "30-day": not today's
+  if (/^(?!1-)\d+-day$/i.test(window)) return `${window} window`;
   if (/week/i.test(window)) return "This week";
   if (/day|daily/i.test(window)) return "Today";
   if (/month/i.test(window)) return "This month";
   return /window/i.test(window) ? window : `${window} window`;
 }
 
-/** "Signed in · Max · yug@…" or "API key ····a91f". */
+/** "Signed in · Max · mia@…" or "API key ····a91f". */
 export function connectionSub(c: Pick<ModelConnection, "kind" | "plan" | "account" | "keyHint">, short = false): string {
   if (c.kind === "key") return `Key ····${c.keyHint ?? ""}`;
   return ["Signed in", c.plan, short ? null : c.account].filter(Boolean).join(" · ");

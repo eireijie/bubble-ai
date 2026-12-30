@@ -220,6 +220,20 @@ final class AgentParityTests: XCTestCase {
     XCTAssertEqual(AgentVoices.filter(voices, query: "", lang: "en_GB").map(\.id), ["d"])
   }
 
+  func testAutomaticVoiceIsNeverAJokeOrRobotic() {
+    let id = { (n: String) in "com.apple.voice.compact.en-US.\(n)" }
+    let voices = ["Bells", "Bubbles", "Superstar", "Zarvox"].map { DeviceVoice(name: $0, lang: "en-US", id: "com.apple.speech.synthesis.voice.\($0)") }
+      + ["Eddy", "Flo", "Reed"].map { DeviceVoice(name: $0, lang: "en-US", id: "com.apple.eloquence.en-US.\($0)") }
+      + [("Samantha", "en-US"), ("Daniel", "en-GB"), ("Karen", "en-AU"), ("Moira", "en-IE"), ("Tessa", "en-ZA"), ("Rishi", "en-IN")].map { DeviceVoice(name: $0.0, lang: $0.1, id: id($0.0)) }
+    for seed in ["harry", "juno", "nova", "test", "max", "sam"] {
+      XCTAssertTrue(["Samantha", "Daniel", "Karen"].contains(AgentVoices.pick(voices, language: "en-US", seed: seed)!.name), seed)
+    }
+    XCTAssertEqual(AgentVoices.recommend(voices, language: "en-US").map(\.name), ["Samantha", "Daniel", "Karen", "Moira"])
+    // picked on the desktop app, found here by name; a joke voice someone chose stays chosen
+    XCTAssertEqual(AgentVoices.pick(voices, language: "en-US", seed: "harry", saved: "Moira")?.id, id("Moira"))
+    XCTAssertEqual(AgentVoices.pick(voices, language: "en-US", seed: "harry", saved: "Bells")?.name, "Bells")
+  }
+
   func testVoiceChoicesKeepASavedVoiceVisible() throws {
     let agent = try Wire.decoder.decode(Agent.self, from: Data(agentJSON.utf8))
     let openai = AgentVoices.choices(engine: "openai", agent: agent, selected: "nova", recommended: [], all: [], language: { $0 })

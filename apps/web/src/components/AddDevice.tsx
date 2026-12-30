@@ -174,7 +174,7 @@ export type AddStep = "list" | "here" | "linux" | "computer" | "phone" | "cloud"
 
 const ADD_ROWS: { step: Exclude<AddStep, "list">; label: string; icon: ReactNode }[] = [
   { step: "here", label: "This computer", icon: <Laptop size={18} strokeWidth={1.8} /> },
-  { step: "linux", label: "A Linux computer", icon: <Server size={18} strokeWidth={1.8} /> },
+  { step: "linux", label: "Private Linux desktop", icon: <Server size={18} strokeWidth={1.8} /> },
   { step: "computer", label: "Another computer", icon: <Monitor size={18} strokeWidth={1.8} /> },
   { step: "phone", label: "A phone", icon: <Smartphone size={18} strokeWidth={1.8} /> },
   { step: "cloud", label: "A cloud computer", icon: <Cloud size={18} strokeWidth={1.8} /> },
@@ -189,7 +189,6 @@ const ADD_ROWS: { step: Exclude<AddStep, "list">; label: string; icon: ReactNode
 export function AddDeviceDialog({ onClose, start = "list" }: { onClose: () => void; start?: AddStep }) {
   const [step, setStep] = useState<AddStep>(start);
   const devices = useDevices();
-  const computers = useStore((s) => s.computers);
   const { info, inDesktop, connect } = useDesktopInfo();
   const missing = thisComputerMissing(info, devices);
   const [adding, setAdding] = useState(false);
@@ -202,9 +201,6 @@ export function AddDeviceDialog({ onClose, start = "list" }: { onClose: () => vo
     onClose();
     go({ view: "computers", computerId: null, ...(now.nodeId ? { deviceId: now.nodeId } : {}) });
   };
-  // "This computer" is your own screen: once each of your devices has its screen added, there is nothing left to add there
-  const mine = (devices ?? []).filter((d) => d.mine);
-  const screenAdded = mine.length > 0 && mine.every((d) => computers.some((c) => c.kind === "device" && c.nodeId === d.id));
   // in a browser with no computer to put one on, this one joins like any other: with the app
   const joins = step === "here" && !inDesktop && !!devices && !usableDevices(devices).length;
   if ((step === "here" && !joins) || step === "linux" || step === "cloud")
@@ -217,8 +213,8 @@ export function AddDeviceDialog({ onClose, start = "list" }: { onClose: () => vo
     return (
       <Modal title="Add" onClose={onClose}>
         <div className="overflow-hidden rounded-[12px] bg-card divide-y divide-line">
-          {/* a phone can't run agents itself: no "This computer" there, nor once it is added; the rest add one that can */}
-          {ADD_ROWS.filter((r) => r.step !== "here" || missing || (!touchFirst() && !screenAdded)).map((r) => (
+          {/* a phone can't run agents itself: no "This computer" there, unless the app says it can join; the rest add one that can */}
+          {ADD_ROWS.filter((r) => r.step !== "here" || missing || !touchFirst()).map((r) => (
             <button key={r.step} type="button" disabled={adding} onClick={() => (r.step === "here" && missing ? void addThis() : setStep(r.step))} className="flex h-[51px] w-full items-center gap-3 px-3.5 text-left text-[14px] font-medium hover:bg-hover">
               <span className="shrink-0 text-muted">{r.icon}</span>
               {r.label}

@@ -12,7 +12,7 @@ interface Helpers {
 }
 
 /**
- * Settings → Logins (owners connect a password manager; members see which logins agents can use)
+ * The password manager on the Passwords screen (owners connect it; members see which logins agents can use)
  * and login_fill for agents. No route ever returns a password or the manager's token.
  */
 export function registerLoginsApi(app: FastifyInstance, hub: Hub, h: Helpers) {

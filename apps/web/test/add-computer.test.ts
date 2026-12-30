@@ -39,10 +39,10 @@ describe("add computer choices", () => {
 
   const render = (devices: DeviceInfo[], only?: "here" | "linux" | "cloud") => renderToStaticMarkup(createElement(AddComputer, { devices, only, onClose: () => {}, onCreated: () => {} }));
 
-  it("offers its own desktop, your screen and a cloud computer, with no question to answer first", () => {
+  it("offers dedicated desktops and cloud computers without personal screen control", () => {
     const html = render([mac]);
     expect(html).toContain("Its own desktop");
-    expect(html).toContain("My screen");
+    expect(html).not.toContain("My screen");
     expect(html).toContain("A cloud computer");
     expect(html).not.toContain("What should the agent be able to do?");
     expect(html).not.toContain("Answer questions only");
@@ -66,11 +66,11 @@ describe("add computer choices", () => {
 
   it("makes a Linux computer on a device that can run one, without an agent", () => {
     const html = render([mac], "linux");
-    expect(html).toContain("A Linux computer");
+    expect(html).toContain("Private Linux desktop");
     expect(html).toContain("Linux computer · Medium · On This Mac");
     expect(html).not.toContain("My screen");
     expect(html).not.toContain("A cloud computer");
-    expect(render([], "linux")).toContain("Add a computer that can run it first.");
+    expect(render([], "linux")).toContain("Connect an execution device with Docker or Apple containers first.");
     const refused = render([{ ...mac, capabilities: { ...mac.capabilities!, vm: { ok: false, detail: "Docker is installed but not running." } } }], "linux");
     expect(refused).toContain("Docker is installed but not running.");
   });
@@ -83,7 +83,7 @@ describe("add computer choices", () => {
 describe("the Add list", () => {
   it("is one list of what can be added", () => {
     const html = renderToStaticMarkup(createElement(AddDeviceDialog, { onClose: () => {} }));
-    const rows = ["This computer", "A Linux computer", "Another computer", "A phone", "A cloud computer"];
+    const rows = ["This computer", "Private Linux desktop", "Another computer", "A phone", "A cloud computer"];
     for (const row of rows) expect(html).toContain(row);
     expect(rows.map((r) => html.indexOf(r))).toEqual([...rows.map((r) => html.indexOf(r))].sort((a, b) => a - b));
   });

@@ -6,8 +6,14 @@
 # UPLOAD=0 stops after exporting the .ipa (left in apps/ios/build/testflight).
 # Before signing in to Apple it checks the app icons have no alpha channel (App Store Connect rejects the upload
 # otherwise), and after archiving that the app is ai.bubbleai.ios named "Bubble AI" (override with BUNDLE_ID/APP_NAME).
+# WIDGETS=0 leaves the widgets out, for as long as their id and App Group aren't registered with Apple. It works in a copy.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ "${WIDGETS:-1}" == 0 ]]; then
+  mkdir -p build; rsync -a --delete --exclude /build --exclude Wisp.xcodeproj ./ build/no-widgets/
+  python3 scripts/without-widgets.py build/no-widgets
+  cd build/no-widgets && xcodegen generate
+fi
 team="${APPLE_TEAM_ID:-388D9S7Y7P}"
 build="${BUILD_NUMBER:-$(date +%Y%m%d%H%M)}"
 out="build/testflight"

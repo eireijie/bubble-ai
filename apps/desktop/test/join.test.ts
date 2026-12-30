@@ -16,15 +16,16 @@ describe("desktop invite addresses", () => {
     expect(parseTarget("home:4747").origins).toEqual(["http://home:4747", "https://home:4747"]);
     expect(() => parseTarget("https://name:password@wisp.example/join/secret")).toThrow();
     expect(() => parseTarget("https://wisp.example/join/")).toThrow(/incomplete/);
+    expect(() => parseTarget("https://wisp.example/join/50%off")).toThrow(/incomplete/);
     expect(() => parseTarget("")).toThrow();
   });
 });
 
 describe("Wi-Fi discovery", () => {
-  const service = { name: "Bubble AI", port: 4747, addresses: ["fe80::1", "169.254.1.1", "192.168.1.2"], txt: { v: "1", id: "stable", name: "Yug's Bubble AI", host: "mac.local" } };
+  const service = { name: "Bubble AI", port: 4747, addresses: ["fe80::1", "169.254.1.1", "192.168.1.2"], txt: { v: "1", id: "stable", name: "Mia's Bubble AI", host: "mac.local" } };
 
   it("resolves usable addresses and requires the supported protocol", () => {
-    expect(serviceWisp(service)).toEqual({ id: "stable", name: "Yug's Bubble AI", host: "mac.local", url: "http://192.168.1.2:4747" });
+    expect(serviceWisp(service)).toEqual({ id: "stable", name: "Mia's Bubble AI", host: "mac.local", url: "http://192.168.1.2:4747" });
     expect(serviceWisp({ ...service, addresses: ["fd12::2"] }).url).toBe("http://[fd12::2]:4747");
     expect(serviceWisp({ ...service, txt: { v: "2" } })).toBeNull();
   });

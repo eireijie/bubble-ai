@@ -57,6 +57,15 @@ describe("ACP adapter", () => {
     expect(received().find((m) => m.id !== undefined && !m.method)?.result).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
   });
 
+  it("tells a session that has to start over everything, not just the new message", async () => {
+    const { dir, adapter, env, received } = setup();
+    await adapter.run({ prompt: "NEW", fromStart: "RULES EARLIER NEW", cwd: dir, env, sessionId: "gone" }, () => {});
+    expect(received().find((m) => m.method === "session/prompt").params.prompt[0].text).toBe("RULES EARLIER NEW");
+    const kept = setup();
+    await kept.adapter.run({ prompt: "NEW", fromStart: "RULES EARLIER NEW", cwd: kept.dir, env: kept.env, sessionId: "sess-1" }, () => {});
+    expect(kept.received().find((m) => m.method === "session/prompt").params.prompt[0].text).toBe("NEW");
+  });
+
   it("starts fresh when the old session is gone", async () => {
     const { dir, adapter, env, received } = setup();
     const res = await adapter.run({ prompt: "x", cwd: dir, env, sessionId: "expired" }, () => {});
@@ -64,12 +73,12 @@ describe("ACP adapter", () => {
     expect(received().some((m) => m.method === "session/new")).toBe(true);
   });
 
-  it("still runs when the agent refuses per-session MCP servers, and says so", async () => {
-    const { dir, adapter, env } = setup("reject-mcp");
+  it("stops before prompting when the agent refuses mandatory shared-memory tools", async () => {
+    const { dir, adapter, env, received } = setup("reject-mcp");
     const events: AdapterEvent[] = [];
-    const res = await adapter.run({ prompt: "x", cwd: dir, env, mcp }, (e) => events.push(e));
-    expect(res.finalText).toMatch(/^Hello world/);
+    await expect(adapter.run({ prompt: "x", cwd: dir, env, mcp }, (e) => events.push(e))).rejects.toThrow(/Shared memory is required/);
     expect(events.some((e) => e.type === "status" && /bubble-ai-mcp/.test(e.text))).toBe(true);
+    expect(received().some((m) => m.method === "session/prompt")).toBe(false);
   });
 
   it("starts the copy that comes with a VM when a launcher takes it there, not the device's own command", async () => {
@@ -109,6 +118,8 @@ describe("ACP pieces", () => {
   it("maps updates", () => {
     const tools = new Map<string, string>();
     expect(parseAcpUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hi" } }, tools)).toEqual([{ type: "text", text: "hi" }]);
+    // Hermes's service adds to each server's name
+    for (const [title, name] of [["mcp__editor_wisp_e5fe31ee__chat_send", "wisp.chat_send"], ["mcp__editor_my_notes_0a1b2c3d__search", "mcp__my_notes__search"]]) expect(parseAcpUpdate({ sessionUpdate: "tool_call", toolCallId: name, title, kind: "other", rawInput: {} })).toEqual([{ type: "tool_call", name, input: {} }]);
     expect(parseAcpUpdate({ sessionUpdate: "tool_call", toolCallId: "a", title: "mcp__wisp__chat_send", kind: "other", rawInput: { channel: "general" } }, tools)).toEqual([
       { type: "tool_call", name: "wisp.chat_send", input: { channel: "general" } },
     ]);

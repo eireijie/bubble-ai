@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src data:" />
+<title>Share my screen</title>
+<link rel="stylesheet" href="work-look.css" />
+<style>
+  html, body { height: 100%; }
+  body { display: grid; place-items: center; }
+  .panel { display: flex; flex-direction: column; width: 720px; height: 560px; padding: 22px 27px 20px; border-radius: 16px; }
+  header { height: 22px; margin-bottom: 20px; -webkit-app-region: drag; }
+  h1 { margin: 0; overflow: hidden; font-size: 17px; line-height: 22px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+  /* room round the grid for the chosen outline, and beside it for its scrollbar */
+  #grid { display: grid; flex: 1; align-content: start; grid-template-columns: repeat(3, 208px); grid-auto-rows: max-content; gap: 18px 20px; min-height: 0; margin: -4px -12px -4px -4px; padding: 4px; overflow-y: auto; }
+  #grid::-webkit-scrollbar { width: 8px; }
+  #grid::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--line); }
+  .tile { display: flex; flex-direction: column; gap: 8px; width: 208px; border-radius: 10px; }
+  .tile:focus-visible { outline: none; }
+  .shot { position: relative; display: grid; place-items: center; width: 208px; height: 130px; overflow: hidden; border-radius: 10px; background: var(--seg); box-shadow: 0 0 0 1px var(--line); color: var(--faint); }
+  /* a picture keeps its own shape; a window's sits a little in, with a window's corners */
+  .shot > img { display: block; max-width: 208px; max-height: 130px; }
+  .tile.window .shot > img { max-width: 196px; max-height: 118px; border-radius: 5px; }
+  .stand img { width: 40px; height: 40px; }
+  .cap { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 18px; font-size: 13px; line-height: 18px; color: var(--muted); }
+  .cap img { width: 16px; height: 16px; }
+  .cap .name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .tile[aria-checked="true"] .shot { box-shadow: 0 0 0 2px var(--ink); }
+  .tile[aria-checked="true"] .cap { color: var(--ink); font-weight: 600; }
+  .tile:focus-visible .shot { box-shadow: 0 0 0 2px var(--ink), 0 0 0 4px color-mix(in srgb, var(--ink) 30%, transparent); }
+  #failed { flex: 1; color: var(--muted); }
+  #never { margin-top: 12px; }
+  .label { font-size: 13px; line-height: 18px; color: var(--faint); }
+  #never ul { display: flex; flex-wrap: wrap; gap: 8px; max-height: 72px; margin: 8px 0 0; padding: 0; overflow: hidden; list-style: none; }
+  #never li { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 8px; border-radius: 8px; background: var(--card); font-size: 13px; line-height: 18px; white-space: nowrap; opacity: 0.5; }
+  #never li img { width: 20px; height: 20px; }
+  #never li svg { color: var(--muted); }
+  footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+  #share { min-width: 84px; }
+</style>
+</head>
+<body>
+<section class="panel float" id="dialog" role="dialog" aria-label="Share my screen">
+  <header><h1 id="title">Share my screen</h1></header>
+  <div id="grid" role="radiogroup" aria-labelledby="title"></div>
+  <p id="failed" hidden>Couldn’t list your windows.</p>
+  <div id="never" hidden><p class="label" id="never-label">Never shared</p><ul aria-labelledby="never-label"></ul></div>
+  <footer>
+    <button type="button" class="pill line" id="cancel">Cancel</button>
+    <button type="button" class="pill main" id="share" disabled>Share</button>
+  </footer>
+</section>
+<script src="work-look.js"></script>
+<script src="share-picker.js"></script>
+</body>
+</html>

@@ -374,8 +374,17 @@ struct Footnote: View {
 
 // MARK: - Harness
 
-/** The harnesses on the agent's computer; switching keeps its model, memory, skills and chats. */
 struct HarnessPicker: View {
+  var agent: Agent
+  var info: RunInfo
+
+  var body: some View {
+    PickerPage(title: "Harness", id: "harness-picker") { HarnessChoices(agent: agent, info: info) }
+  }
+}
+
+/** The harnesses on the agent's computer; switching keeps its model, memory, skills and chats. */
+struct HarnessChoices: View {
   @Environment(Store.self) private var store
   var agent: Agent
   var info: RunInfo
@@ -389,11 +398,12 @@ struct HarnessPicker: View {
   private var computer: HarnessComputer? { computers.flatMap { HarnessPlace.computer(of: current, in: $0) } }
 
   var body: some View {
-    PickerPage(title: "Harness", id: "harness-picker") {
+    VStack(alignment: .leading, spacing: 10) {
       if let computers {
         if let computer {
           GroupCaption(title: "On \(computer.name)")
           if computer.harnesses.isEmpty {
+            only
             Footnote(computer.reported ? "No harnesses on \(computer.name) yet." : "\(computer.name) hasn't said which harnesses it has yet. Start it to see them.")
           } else {
             CardGroup {
@@ -404,8 +414,9 @@ struct HarnessPicker: View {
             .disabled(action.busy)
           }
           if !computer.isVM && store.canManage { AddRow(title: "Add a harness", id: "harness-add") { installing = true } }
-        } else if computers.isEmpty || current.nodeId == nil {
-          Footnote("\(current.name) isn't on a computer yet.")
+        } else {
+          only
+          if computers.isEmpty || current.nodeId == nil { Footnote("\(current.name) isn't on a computer yet.") }
         }
         InlineError(error: action.error)
         Footnote("\(current.name) keeps its model, memory, skills and chats when you switch.")
@@ -422,6 +433,11 @@ struct HarnessPicker: View {
       connections = await mine ?? []
       support = (await table)?.support ?? []
     }
+  }
+
+  /** which one it is, when there's nothing to switch to */
+  private var only: some View {
+    CardGroup { PickRow(symbol: ModelWords.harnessSymbol(current.harness), logo: current.harness, title: HarnessChoice.label(current.harness), selected: true, id: "harness-\(current.harness)") {} }
   }
 
   /** The connection it runs on: one of the person's, else someone else's as /models and /context report it. */
@@ -530,7 +546,7 @@ struct ModelPicker: View {
             let all = expanded.contains(g.id) ? g.models : Array(g.models.prefix(shown))
             CardGroup {
               ForEach(all) { m in
-                PickRow(logo: g.connection.provider, title: m.label, selected: onConnection == g.id && current.model == m.id, id: "model-\(m.id)") {
+                PickRow(logo: g.connection.provider, title: AgentModelList.short(m.label), selected: onConnection == g.id && current.model == m.id, id: "model-\(m.id)") {
                   pick(m.id, connection: g.id, efforts: m.efforts ?? g.efforts)
                 }
               }
@@ -548,7 +564,7 @@ struct ModelPicker: View {
               pick("", connection: nil, efforts: device?.catalog?.efforts ?? [])
             }
             ForEach(own) { m in
-              PickRow(logo: current.harness, title: m.label, selected: onConnection == nil && current.model == m.id, id: "model-own-\(m.id)") {
+              PickRow(logo: current.harness, title: AgentModelList.short(m.label), selected: onConnection == nil && current.model == m.id, id: "model-own-\(m.id)") {
                 pick(m.id, connection: nil, efforts: m.efforts ?? device?.catalog?.efforts ?? [])
               }
             }

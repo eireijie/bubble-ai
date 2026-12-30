@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Check, ChevronLeft, Columns2, ListTodo, Maximize2, MessageSquare, Plus, Square, SquareTerminal } from "lucide-react";
 import { api } from "../api.ts";
-import { go, href } from "../router.ts";
+import { BackButton } from "../components/BackButton.tsx";
+import { go, href, parseRoute } from "../router.ts";
 import { agentColor } from "../components/ui.tsx";
 import { TerminalPane, type ShellTarget } from "../components/TerminalPane.tsx";
 import { uuid } from "../uuid.ts";
@@ -324,9 +325,9 @@ export function CodeView({ back }: { back?: string }) {
   const switcherPill = <Switcher agent={task ? talkAgent : undefined} label={task ? (talkAgent?.name ?? task.root.title) : "Shells"} items={switchItems} open={switcher} />;
   const pill = back ? (
     <>
-      <a href={back} className="circle shrink-0" aria-label="Back">
+      <BackButton fallback={parseRoute(back)} className="circle shrink-0">
         <ChevronLeft size={22} aria-hidden />
-      </a>
+      </BackButton>
       {switcherPill}
     </>
   ) : (

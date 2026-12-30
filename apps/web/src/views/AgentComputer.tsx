@@ -5,7 +5,7 @@ import { api } from "../api.ts";
 import { useStore } from "../store.ts";
 import { go } from "../router.ts";
 import { agentReadiness, useDevices, type DeviceInfo } from "../devices.ts";
-import { CARD } from "./AgentSections.tsx";
+import { CARD, Group, ICON, Line, Problem } from "./AgentSections.tsx";
 import { Button, Field, Input, Menu, Modal, Textarea, timeAgo } from "../components/ui.tsx";
 import { MoreOptions } from "../components/MoreOptions.tsx";
 
@@ -61,9 +61,9 @@ export interface RoutineDraft {
   schedule: string | null;
 }
 
-export function RoutinesPanel({ agent, active, start, onStarted }: { agent: Agent; active: boolean; start?: RoutineDraft | null; onStarted?: () => void }) {
+export function RoutinesPanel({ agent, active, canEdit = true, start, onStarted }: { agent: Agent; active: boolean; canEdit?: boolean; start?: RoutineDraft | null; onStarted?: () => void }) {
   const version = useStore((s) => s.routinesVersion);
-  const [routines, setRoutines] = useState<Routine[] | null>(null);
+  const [routines, setRoutines] = useState<(Routine & { lastRunStatus?: string | null })[] | null>(null);
   const waitingFor = routinesWaitingFor(agent, useDevices());
   const [writing, setWriting] = useState<RoutineDraft | false>(false);
   useEffect(() => {
@@ -75,7 +75,12 @@ export function RoutinesPanel({ agent, active, start, onStarted }: { agent: Agen
   const [scheduling, setScheduling] = useState<Routine | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (active) api<Routine[]>("GET", `/api/routines?agent=${agent.id}`).then(setRoutines, () => setRoutines([]));
+    if (!active) return;
+    let live = true;
+    const load = () => api<(Routine & {lastRunStatus?: string | null})[]>("GET", `/api/routines?agent=${agent.id}`).then(value => { if (live) { setRoutines(value); setError(null); } }, () => { if (live) setError("Couldn’t load routines. Retrying…"); });
+    void load();
+    const timer = setInterval(load, 5000);
+    return () => { live = false; clearInterval(timer); };
   }, [active, agent.id, version]);
 
   const run = async (r: Routine) => {
@@ -90,30 +95,22 @@ export function RoutinesPanel({ agent, active, start, onStarted }: { agent: Agen
   };
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap gap-2">
-        <Button onClick={() => setWriting({ result: "", schedule: null })}>
-          <Plus size={15} /> New
-        </Button>
-      </div>
-      {error && <p className="px-1 text-[13px] text-bad">{error}</p>}
-      {routines === null ? (
-        <p className="px-1 text-[13px] text-muted">Loading…</p>
-      ) : routines.length === 0 ? (
-        <p className="px-1 text-[13px] text-muted">None yet</p>
-      ) : (
+    <Group>
+      {routines && (
         <div className={CARD}>
           {routines.map((r) => {
             const next = r.schedule && r.enabled && r.status === "ready" ? nextRun(r.schedule, r.timezone) : null;
             // one line: its state when it isn't simply on, when it runs, and what it is waiting for
-            const when = r.schedule ? `${describeCron(r.schedule)}${r.timezone !== TZ ? ` (${r.timezone})` : ""}` : "When asked";
-            const line = [!r.enabled ? "Paused" : null, when, next && waitingFor ? `waits for ${waitingFor}` : null].filter(Boolean).join(" · ");
+            const when = r.schedule ? `${describeCron(r.schedule)} (${r.timezone})` : "When asked";
+            const state = r.lastRunStatus ? ({ queued: "Queued", running: "Working", done: "Complete", failed: "Failed", canceled: "Canceled", cancelled: "Canceled" }[r.lastRunStatus] ?? r.lastRunStatus) : null;
+            const line = [!r.enabled ? "Paused" : null, state, when, next && waitingFor ? `waits for ${waitingFor}` : null].filter(Boolean).join(" · ");
             const details = [next ? `Next ${next.toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : null, r.lastRunAt ? `last asked ${timeAgo(r.lastRunAt)}` : null, r.lastCompletedAt ? `last done ${timeAgo(r.lastCompletedAt)}` : null].filter(Boolean).join(" · ");
             return (
               <div key={r.id} className="flex min-h-[54px] items-center gap-2 px-3.5 py-1.5 text-[14px]">
                 <button type="button" onClick={() => setScheduling(r)} title={details || undefined} className="min-w-0 flex-1 text-left">
                   <span className="block truncate font-medium">{r.name}</span>
                   <span className="block truncate text-[13px] text-muted">{line}</span>
+                  {details && <span className="block text-xs text-muted">{details}</span>}
                 </button>
                 <Button className="h-8!" disabled={r.status !== "ready"} onClick={() => run(r)}>
                   <Play size={14} /> Run now
@@ -143,11 +140,14 @@ export function RoutinesPanel({ agent, active, start, onStarted }: { agent: Agen
               </div>
             );
           })}
+          {canEdit && <Line icon={<Plus {...ICON} />} label="Create a routine" onClick={() => setWriting({ result: "", schedule: null })} />}
+          {!canEdit && !routines.length && <Line label="No routines yet" />}
         </div>
       )}
+      <Problem text={error} />
       {writing && <WriteRoutine agent={agent} initial={writing} onClose={() => setWriting(false)} />}
       {scheduling && <ScheduleDialog routine={scheduling} onClose={() => setScheduling(null)} />}
-    </div>
+    </Group>
   );
 }
 

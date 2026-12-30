@@ -1,0 +1,28 @@
+{
+  "aps": {
+    "timestamp": 1767323045,
+    "event": "start",
+    "content-state": {
+      "state": "working",
+      "line": "Sort the year's receipts",
+      "startedAt": 1767323045
+    },
+    "attributes-type": "AgentJobAttributes",
+    "attributes": {
+      "sessionId": "agt_1~ch_2~",
+      "agentId": "agt_1",
+      "agentName": "Atlas",
+      "channelId": "ch_2",
+      "look": {
+        "color": "#ff69db",
+        "color2": "#d51c46"
+      }
+    },
+    "input-push-token": 1,
+    "alert": {
+      "title": "Atlas",
+      "body": "Sort the year's receipts"
+    },
+    "stale-date": 1767323045
+  }
+}

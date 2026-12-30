@@ -2,7 +2,7 @@ import { shareOrigin, useAccess } from "../access.ts";
 import { LAYER } from "./layers.ts";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { type Agent } from "@bubble-ai/core";
 import { defaultAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { Ghost, type GhostMood } from "./Ghost.tsx";
@@ -108,7 +108,7 @@ export function Modal({ title, onClose, children, wide, drawer = false, headerle
     <div className={cx(drawer ? "fixed inset-0 win:top-(--wc-h) flex justify-end" : cx(!still && "m-scrim", "fixed inset-0 win:top-(--wc-h) flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-12"), LAYER.modal)} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} role="dialog" aria-modal="true" aria-label={label ?? (typeof title === "string" ? title : undefined)} tabIndex={-1} className={cx(drawer ? "m-drawer w-full max-w-[480px] h-full bg-panel border-l border-line overflow-y-auto safe-bottom" : cx(!still && "m-dialog", "w-full bg-panel border border-line rounded-t-[16px] sm:rounded-[16px] shadow-panel max-h-[calc(92vh-var(--wc-h))] overflow-y-auto safe-bottom"), !drawer && (wide ? "sm:max-w-2xl" : "sm:max-w-md"), className)}>
         {!headerless && <div className="flex items-center justify-between gap-4 px-5 pt-5 pb-3 sm:px-8 sm:pt-7">
-          {typeof title === "string" ? <h2 className="text-base font-semibold">{title}</h2> : <div className="text-base font-semibold">{title}</div>}
+          {typeof title === "string" ? <h2 className="t-title">{title}</h2> : <div className="t-title">{title}</div>}
           <button onClick={onClose} className="ibtn -mr-1.5" aria-label="Close" title="Close (Esc)">
             <X size={17} strokeWidth={1.8} />
           </button>
@@ -167,7 +167,11 @@ export function AgentAvatar({
   pop?: boolean;
 }) {
   const look = agent?.settings?.appearance ?? defaultAppearance(agent?.handle ?? agent?.name ?? "agent");
-  const baseMood = useStore((s) => live ? agentMood(agent, s.approvals, s.computers) : "awake");
+  // grey and sad wherever it shows (lists too), live or not; an idle agent is not grey
+  const baseMood = useStore((s) => {
+    const m = agentMood(agent, s.approvals, s.computers);
+    return live || m === "away" ? m : "awake";
+  });
   // what its agent is doing while it works (the tool it is on), so the bubble shows the look for it
   const activity = useStore((s) => (live && baseMood === "working" ? (Object.values(s.live).find((r) => r.agentId === agent?.id)?.last?.name ?? null) : undefined));
   const writing = useStore((s) => live && baseMood === "working" && Object.values(s.live).some((r) => r.agentId === agent?.id && !!r.text));
@@ -338,7 +342,7 @@ export function timeAgo(iso: string): string {
 }
 
 /** A small dropdown menu. Closes on outside click, Escape, or choosing an item. */
-export function Menu({ trigger, items, align = "left", up = false }: { trigger: (open: boolean, toggle: () => void) => ReactNode; items: ({ label: string; icon?: ReactNode; onSelect: () => void; danger?: boolean } | "divider")[]; align?: "left" | "right"; up?: boolean }) {
+export function Menu({ trigger, items, align = "left", up = false }: { trigger: (open: boolean, toggle: () => void) => ReactNode; items: ({ label: string; /** a few words under it, on what it means */ sub?: string; icon?: ReactNode; onSelect: () => void; danger?: boolean; tone?: "needs"; /** one of a set to pick from: whether it's the one now */ checked?: boolean } | "divider")[]; align?: "left" | "right"; up?: boolean }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<CSSProperties | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -389,14 +393,15 @@ export function Menu({ trigger, items, align = "left", up = false }: { trigger: 
       })}
       {mounted &&
         createPortal(
-          <div ref={menuRef} role="menu" data-closing={closing || undefined} style={pos ?? { position: "fixed", visibility: "hidden", top: 0, left: 0 }} className={cx("m-menu w-max min-w-[168px] p-[5px]", LAYER.menu)}>
+          <div ref={menuRef} role="menu" data-closing={closing || undefined} style={pos ?? { position: "fixed", visibility: "hidden", top: 0, left: 0 }} className={cx("m-menu w-max min-w-[168px] p-1.5", LAYER.menu)}>
             {items.map((it, i) =>
               it === "divider" ? (
-                <div key={i} className="-mx-[5px] my-1 h-px bg-line" />
+                <div key={i} className="-mx-1.5 my-1 h-px bg-line" />
               ) : (
                 <button
                   key={it.label}
-                  role="menuitem"
+                  role={it.checked === undefined ? "menuitem" : "menuitemradio"}
+                  aria-checked={it.checked}
                   aria-label={it.label}
                   onClick={() => {
                     setOpen(false);
@@ -405,7 +410,11 @@ export function Menu({ trigger, items, align = "left", up = false }: { trigger: 
                   className={cx("flex w-full items-center text-left", it.danger && "text-bad")}
                 >
                   {it.icon && <span className={cx("shrink-0", !it.danger && "text-muted")}>{it.icon}</span>}
-                  <span className="min-w-0 break-words">{it.label}</span>
+                  <span className={cx("min-w-0 break-words", it.sub && "py-0.5 font-semibold leading-[18px]", it.tone === "needs" && "text-st-needs")}>
+                    {it.label}
+                    {it.sub && <span className="block text-[12.5px] font-normal leading-[17px] text-muted">{it.sub}</span>}
+                  </span>
+                  {it.checked && <Check size={16} className="ml-auto shrink-0" aria-hidden />}
                 </button>
               ),
             )}

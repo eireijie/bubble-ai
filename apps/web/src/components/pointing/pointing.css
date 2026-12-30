@@ -1,0 +1,109 @@
+/* Pointing at things on an agent's screen (Point and Chat), drawn like the Mac app's overlay. */
+.pointing {
+  position: absolute;
+  inset: 0;
+  /* above the screen, below every bar and panel over it */
+  z-index: 5;
+  outline: none;
+  overflow: hidden;
+  cursor: default;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  /* the violet that says Bubble can see, with a hairline that keeps it visible on any screen */
+  --pt: #7444d4;
+  --pt-halo: rgb(255 255 255 / 0.7);
+}
+:root[data-mode="dark"] .pointing {
+  --pt: #a98bf5;
+  --pt-halo: rgb(0 0 0 / 0.45);
+}
+.pointing[data-secret] { cursor: not-allowed; }
+.pointing[data-drawing] { cursor: crosshair; }
+/* the line you draw: violet, on a halo that keeps it visible on any screen */
+.pointing-ink path { fill: none; stroke: var(--pt-halo); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+.pointing-ink path + path { stroke: var(--pt); stroke-width: 3; }
+
+.pointing-tag {
+  position: absolute;
+  height: 22px;
+  max-width: min(320px, calc(100% - 8px));
+  padding: 0 9px;
+  border-radius: 99px;
+  background: rgb(20 20 22 / 0.9);
+  color: #fff;
+  font-size: 12px;
+  line-height: 22px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.pointing-num {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border-radius: 50%;
+  background: #7d59dd;
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 700;
+  box-shadow: 0 0 0 2px #fff, 0 2px 8px rgb(0 0 0 / 0.35);
+  pointer-events: none;
+}
+.pointing-num[data-pending] { opacity: 0.6; }
+
+.pointing-pill {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 16px);
+  height: 36px;
+  padding: 0 5px 0 16px;
+  border-radius: 99px;
+  background: rgb(20 20 22 / 0.9);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1), 0 6px 24px rgb(0 0 0 / 0.35);
+  color: #f4f4f5;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+  /* only its buttons take the pointer: what's under its words can still be picked */
+  pointer-events: none;
+}
+.pointing-pill > span { overflow: hidden; text-overflow: ellipsis; }
+.pointing-pill button {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  height: 26px;
+  border-radius: 99px;
+  pointer-events: auto;
+  outline: none;
+}
+.pointing-pill button:focus-visible { box-shadow: 0 0 0 2px #a98bf5; }
+.pointing-done { min-width: 54px; padding: 0 12px; background: #f2f2f2; color: #121212; font-size: 12.5px; line-height: 1; font-weight: 600; }
+.pointing-done:hover { background: #fff; }
+.pointing-done:disabled { opacity: 0.7; }
+.pointing-done + .pointing-esc { margin-left: -4px; }
+.pointing-esc { padding: 0 9px; background: rgb(255 255 255 / 0.14); color: #f4f4f5; font-size: 12px; line-height: 1; }
+.pointing-esc:hover { background: rgb(255 255 255 / 0.22); }
+/* under a finger everything you press is at least 44px */
+@media (pointer: coarse) {
+  .pointing-pill { height: 52px; padding-right: 4px; }
+  .pointing-pill button { height: 44px; min-width: 44px; }
+}
+
+/* Point, pressed, on an agent computer's black stage (its hover rule loads later, so this one names hover too) */
+.r11-stage .r11-stage-btn[aria-pressed="true"],
+.r11-stage .r11-stage-btn[aria-pressed="true"]:hover { background: #fff; color: #000; }
+.r11-stage .r11-stage-btn:disabled { opacity: 0.4; }

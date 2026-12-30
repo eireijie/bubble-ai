@@ -2,9 +2,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import WebSocket from "ws";
 import type { HarnessAdapter } from "@bubble-ai/adapters";
+import type { Approval } from "@bubble-ai/core";
 import { WispClient } from "@bubble-ai/sdk";
 import { NodeDaemon } from "../../node/src/daemon.ts";
+import { hashCode } from "../../node/src/screen-lock.ts";
 import { buildHub } from "../src/app.ts";
 import type { Hub } from "../src/hub.ts";
 import { makeRoomFor } from "./room.ts";
@@ -202,6 +205,27 @@ describe("harness settings", () => {
     const plain = await term({});
     expect(plain.session).toContain("hermes-settings");
     expect((hub.terminals as unknown as { tickets: Map<string, any> }).tickets.get(new URL(plain.url, url).searchParams.get("ticket")!).agentId).toBeUndefined();
+  });
+
+  it("asks for the code picked at the device before a setup screen, and for nothing else", async () => {
+    const term = (body: unknown) => owner.request<any>("POST", `/api/nodes/${nodeId}/harness-terminal/hermes`, body);
+    const config = path.join(dir, "node", "node.json");
+    await fs.writeFile(config, JSON.stringify({ ownCommands: true, shareScreen: true, screenCode: hashCode("pin", "482913") }));
+    await waitFor(async () => hub.store.nodeCapabilities(nodeId)?.screen.code === "pin");
+    const { target } = await term({ look: true });
+    expect(target.code).toBe("pin");
+    await expect(term({})).rejects.toThrow(/Enter box's PIN/);
+    // the device is who checks it
+    const r = await term({ code: "000000" });
+    const ws = new WebSocket(url.replace("http", "ws") + r.url);
+    const said = await new Promise<string>((done) => ws.on("message", (raw, binary) => !binary && done(String(raw))));
+    expect(JSON.parse(said)).toMatchObject({ type: "closed", error: expect.stringMatching(/^Wrong PIN/) });
+    // nobody watches that screen any more, so nothing shows as locked, and a yes to an agent using the files there takes no code
+    expect(hub.computers.view(hub.store.computer(target.id)!)).toMatchObject({ kind: "device", code: null });
+    expect(await hub.deviceUse.decide({ agentId: atlasId, device: { nodeId, deviceName: "box", ownerId: "", code: null } } as unknown as Approval, true, undefined)).toMatch(/^Go ahead/);
+    await fs.writeFile(config, "{}");
+    await waitFor(async () => !hub.store.nodeCapabilities(nodeId)?.screen.code);
+    expect((await term({ look: true })).target.code).toBeNull();
   });
 
   it("says how to sign in where it can't from Bubble AI", async () => {

@@ -69,9 +69,9 @@ final class ChatBubbleTests: XCTestCase {
   func testSnippetAndToolLines() {
     XCTAssertEqual(ChatFormat.snippet(msg("a", at: "2026-10-24T21:30:00.000Z", body: "  Plan's   ready:\n3 steps ")), "Plan's ready: 3 steps")
     XCTAssertEqual(ToolLine.of("Read", input: ["file_path": .string("/repo/RELEASE-CHECKLIST.md")]), "Read RELEASE-CHECKLIST.md")
-    let saved = ToolLine.remembered("mcp__wisp__memory_remember", input: ["kind": .string("plan"), "text": .string("Release is Friday")], output: "Saved people/yug.md")
+    let saved = ToolLine.remembered("mcp__wisp__memory_remember", input: ["kind": .string("plan"), "text": .string("Release is Friday")], output: "Saved people/mia.md")
     XCTAssertEqual(saved?.text, "Release is Friday")
-    XCTAssertEqual(saved?.path, "people/yug.md")
+    XCTAssertEqual(saved?.path, "people/mia.md")
     XCTAssertNil(ToolLine.remembered("mcp__wisp__memory_remember", input: ["text": .string("x")], output: "Not saved"))
   }
 

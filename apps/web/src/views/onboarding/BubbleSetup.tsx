@@ -168,7 +168,9 @@ export function helloMessage(name: string, person: string, about: string, brough
   const first = firstName(person);
   const said = about.trim();
   const more = broughtIn ? "I also brought in what my other AI knows about me; it's in your memory." : "";
-  return [`Hi ${name}${first ? `, I'm ${first}` : ""}.`, said, more].filter(Boolean).join(" ").slice(0, 2000);
+  // they already said who they are ("I'm Maya. I run…"): not twice
+  const introduced = !!first && new RegExp(`\\b(i['’]?m|i am|my name is|my name['’]s|it['’]?s|this is|call me)\\s+${first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu").test(said.slice(0, 80));
+  return [`Hi ${name}${first && !introduced ? `, I'm ${first}` : ""}.`, said, more].filter(Boolean).join(" ").slice(0, 2000);
 }
 
 /** What you ask your old AI for: everything it knows about you, as plain notes, nothing secret. */

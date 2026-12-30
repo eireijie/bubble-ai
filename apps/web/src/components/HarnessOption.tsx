@@ -66,7 +66,7 @@ function ValueBox({ option, value, onSet, disabled, className }: { option: Harne
       onChange={(e) => setDraft(e.target.value)}
       onBlur={save}
       onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
-      className={cx(className, option.type === "number" ? "w-24 text-right" : "w-40")}
+      className={cx(className, option.type === "number" ? "w-24 text-right" : "w-44")}
     />
   );
 }

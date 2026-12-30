@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeCron, fitInto, nextRun, parseCron, parseKeys, readTunnelFrame, toScreen, tunnelFrame, x11Combo, cronMatches, zonedParts } from "../src/index.ts";
+import { describeCron, fitInto, nextRun, pageAddress, parseCron, parseKeys, readTunnelFrame, toScreen, tunnelFrame, x11Combo, cronMatches, zonedParts } from "../src/index.ts";
 
 describe("keys", () => {
   it("normalizes combos the way agents write them", () => {
@@ -33,6 +33,16 @@ describe("screen space", () => {
     const f = tunnelFrame("tun_abc", new Uint8Array([1, 2, 3]));
     expect(readTunnelFrame(f)).toEqual({ tunnelId: "tun_abc", payload: new Uint8Array([1, 2, 3]) });
     expect(readTunnelFrame(new Uint8Array([9, 1]))).toBeNull();
+  });
+});
+
+describe("a page's address beside its picture", () => {
+  it("is the site and the path, and never the parts that can hold a sign-in", () => {
+    expect(pageAddress("https://hollismill.example/orders?token=abc#x")).toBe("hollismill.example/orders");
+    expect(pageAddress("https://maya:secret@bank.example/")).toBe("bank.example");
+    expect(pageAddress("http://shop.example:8080/a/b")).toBe("shop.example:8080/a/b");
+    for (const odd of ["about:blank", "javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "", "nope"]) expect(pageAddress(odd), odd).toBeNull();
+    expect(pageAddress(`https://a.example/${"x".repeat(900)}`)!.length).toBe(300);
   });
 });
 

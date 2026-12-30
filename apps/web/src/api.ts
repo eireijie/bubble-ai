@@ -1,4 +1,5 @@
 import type { ClientEvent } from "@bubble-ai/core";
+import { startAfresh } from "./leaving.ts";
 import { heicAsJpeg, photoName } from "./photoName.ts";
 
 const TOKEN_KEY = "wisp.token";
@@ -31,18 +32,33 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * The secret for the work on this computer's screen ("<id>.<key>"), while the Mac app gives this page
+ * one. Every request carries it (x-bubble-work), so only what's sent from this very app can hand an
+ * agent the screen. Never in an address or a log.
+ */
+let carried: string | null = null;
+export const carryWork = (work: string | null) => {
+  carried = work;
+};
+export const carriedWork = () => carried;
+
 /** An error's raw output for Details, when it has one. */
 export const errorDetails = (e: unknown): string | null => (e instanceof ApiError ? e.details : null);
 
-export async function api<T = any>(method: string, path: string, body?: unknown, init: { headers?: Record<string, string>; raw?: BodyInit } = {}): Promise<T> {
+export async function api<T = any>(method: string, path: string, body?: unknown, init: { headers?: Record<string, string>; raw?: BodyInit; keepalive?: boolean } = {}): Promise<T> {
   const token = getToken();
+  const headers: Record<string, string> = {
+    ...(token ? { authorization: `Bearer ${token}` } : {}),
+    ...(body !== undefined ? { "content-type": "application/json" } : {}),
+    ...(carried ? { "x-bubble-work": carried } : {}),
+    ...init.headers,
+  };
+  const sent = headers.authorization?.replace(/^Bearer\s+/i, "") ?? null;
   const res = await fetch(path, {
     method,
-    headers: {
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-      ...(body !== undefined ? { "content-type": "application/json" } : {}),
-      ...init.headers,
-    },
+    ...(init.keepalive ? { keepalive: true } : {}),
+    headers,
     body: init.raw ?? (body !== undefined ? JSON.stringify(body) : undefined),
   });
   const text = await res.text();
@@ -53,21 +69,22 @@ export async function api<T = any>(method: string, path: string, body?: unknown,
     data = { error: text };
   }
   // only sign out when this token is still the one in use: switching organizations revokes the old one while requests may be in flight
-  if (res.status === 401 && token && getToken() === token) {
+  if (res.status === 401 && sent && getToken() === sent) {
     setToken(null);
-    location.reload();
+    startAfresh();
   }
   if (!res.ok) throw new ApiError(data?.error ?? res.statusText, res.status, typeof data?.details === "string" ? data.details : null, !!data?.needsPassword);
   return data as T;
 }
 
-export async function uploadFile(original: File, channelId?: string) {
+/** `private`: only the person and the agents it's handed to can open it, nobody else in the workspace. */
+export async function uploadFile(original: File, channelId?: string, opts: { private?: boolean } = {}) {
   const converted = await heicAsJpeg(original);
   const name = photoName(converted.name, converted.type);
   const file = name === converted.name ? converted : new File([converted], name, { type: converted.type });
   return api<{ id: string; name: string; size: number; mime: string }>("POST", "/api/files", undefined, {
     raw: file,
-    headers: { "content-type": "application/octet-stream", "x-filename": encodeURIComponent(file.name), "x-mime-type": file.type || "application/octet-stream", ...(channelId ? { "x-channel-id": channelId } : {}) },
+    headers: { "content-type": "application/octet-stream", "x-filename": encodeURIComponent(file.name), "x-mime-type": file.type || "application/octet-stream", ...(channelId ? { "x-channel-id": channelId } : {}), ...(opts.private ? { "x-private": "1" } : {}) },
   });
 }
 
@@ -95,6 +112,21 @@ const eventListeners = new Set<(event: ClientEvent) => void>();
 export function observeEvents(listener: (event: ClientEvent) => void): () => void {
   eventListeners.add(listener);
   return () => { eventListeners.delete(listener); };
+}
+
+/** The live connection, once it has signed in. */
+let signedIn: WebSocket | null = null;
+const signIns = new Set<() => void>();
+/** Each time a live connection signs in: what has to be said again on a new one. */
+export function onSignIn(fn: () => void): () => void {
+  signIns.add(fn);
+  return () => void signIns.delete(fn);
+}
+/** Say something to the hub on the live connection. False when it isn't up: say it again after the next connect. */
+export function tellHub(message: object): boolean {
+  if (signedIn?.readyState !== WebSocket.OPEN) return false;
+  signedIn.send(JSON.stringify(message));
+  return true;
 }
 
 /** Realtime events with automatic reconnect. Returns a disposer. */
@@ -126,6 +158,8 @@ export function connectEvents(onEvent: (e: ClientEvent) => void, onStatus: (conn
       }
       if (e.type === "ready") {
         delay = 500;
+        signedIn = ws;
+        signIns.forEach((fn) => fn());
         onStatus(true);
       } else {
         onEvent(e);
@@ -136,6 +170,7 @@ export function connectEvents(onEvent: (e: ClientEvent) => void, onStatus: (conn
       // let go on purpose: the disposer below already said so. Its close arrives later, and by then the
       // next connection may be up, so saying "disconnected" here would leave the app offline while it isn't.
       if (stopped) return;
+      signedIn = null;
       onStatus(false);
       retry = setTimeout(open, delay);
       delay = Math.min(delay * 2, 10_000);
@@ -157,6 +192,7 @@ export function connectEvents(onEvent: (e: ClientEvent) => void, onStatus: (conn
     stopped = true;
     reconnect = null;
     clearTimeout(retry);
+    if (signedIn === ws) signedIn = null;
     ws?.close();
     onStatus(false);
   };

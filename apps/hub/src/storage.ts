@@ -20,6 +20,7 @@ import {
 } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
 import { featureOn } from "./features.ts";
+import { agentMayCopy } from "./file-access.ts";
 import type { Hub } from "./hub.ts";
 import { DROPBOX, DriveProvider, DropboxProvider, GOOGLE, StorageError, WebdavProvider, mimeOf, type DropboxEndpoints, type GoogleEndpoints, type StorageProvider } from "./storage-providers.ts";
 
@@ -248,7 +249,7 @@ export class Storage {
     if (c.loginItemId) {
       signIn = "password-manager";
       const source = this.hub.logins.status(workspaceId);
-      if (!source) throw new StorageError("No password manager is connected. Connect one in Settings → Logins, or use an app password.", 412);
+      if (!source) throw new StorageError("No password manager is connected. Connect one in Passwords, or use an app password.", 412);
       // a login is the call of whoever connected the password manager, or an owner
       if (source.connectedBy !== userId && this.hub.store.role(workspaceId, userId) !== "owner") throw new StorageError("Only whoever connected the password manager, or an owner, can use its logins for storage.", 403);
       username = (await this.hub.logins.credentials(workspaceId, c.loginItemId, null)).username;
@@ -489,7 +490,7 @@ export class Storage {
     let file: ReturnType<Hub["store"]["file"]> | undefined;
     if (action === "put") {
       file = fileId ? this.hub.store.file(fileId) : undefined;
-      if (!file || file.workspaceId !== agent.workspaceId) throw new StorageError("No such Bubble AI file. Upload it with file_upload first.", 404);
+      if (!file || file.workspaceId !== agent.workspaceId || !agentMayCopy(this.hub, agent, file)) throw new StorageError("No such Bubble AI file. Upload it with file_upload first.", 404);
       if (file.size > MAX_FILE_BYTES) throw new StorageError(`That file is over ${MAX_FILE_BYTES / 1024 / 1024} MB.`, 413);
     }
     const there = await this.use(r, (pr) => pr.stat(p));

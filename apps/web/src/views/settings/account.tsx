@@ -9,6 +9,7 @@ import { chime, enableNotifications, permission, setNotifyPrefs, show, useNotify
 import { useOwnPassword } from "../../components/ConfirmPassword.tsx";
 import { Button, Field, IconButton, Input, cx, timeAgo } from "../../components/ui.tsx";
 import { Card, Row, SavedNote, Toggle, useSavedFlash } from "./parts.tsx";
+import { startReset } from "../signin/reset.ts";
 import { Group, SRow, Seg } from "./rows.tsx";
 import { useFeature } from "../../features.ts";
 import { GITHUB_URL } from "@bubble-ai/core";
@@ -527,9 +528,24 @@ export function PasswordForm() {
         }
       }}
     >
-      <Field label="Current password">
-        <Input type="password" autoComplete="current-password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} required />
-      </Field>
+      <div className="relative">
+        <Field label="Current password">
+          <Input type="password" autoComplete="current-password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} required />
+        </Field>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setError(null);
+            await startReset(true);
+            setBusy(false);
+          }}
+          className="absolute right-0 top-0 rounded-[6px] text-[13px] text-muted outline-none hover:text-ink hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 max-md:-top-3 max-md:min-h-11"
+        >
+          Forgot it?
+        </button>
+      </div>
       <Field label="New password" hint="At least 8 characters.">
         <Input type="password" autoComplete="new-password" minLength={8} value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} required />
       </Field>

@@ -53,16 +53,7 @@ struct GhostPalette {
   var bottom: String
 }
 
-enum GhostColor {
-  static func safe(_ hex: String, fallback: String) -> String {
-    hex.count == 7 && hex.first == "#" && hex.dropFirst().allSatisfy(\.isHexDigit) ? hex : fallback
-  }
-
-  static func rgb(_ hex: String) -> [Double] {
-    let n = UInt32(hex.dropFirst(), radix: 16) ?? 0
-    return [Double((n >> 16) & 255), Double((n >> 8) & 255), Double(n & 255)]
-  }
-
+extension GhostColor {
   static func ink(top: String, bottom: String?) -> Color {
     let a = rgb(top), b = bottom.map(rgb) ?? a.map { $0 * 0.8 }
     let linear = zip(a, b).map { x, y in

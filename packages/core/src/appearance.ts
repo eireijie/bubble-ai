@@ -137,6 +137,13 @@ export function newBubbleLook(random: () => number = Math.random): GhostAppearan
   return { shape: "round", color, eyes: "dots", cheeks: false, motion: "float", bubble: "round", parts: true };
 }
 
+/** A new agent's bubble in the colour the fewest of `others` wear, so agents made in a row don't look alike. */
+export function freshBubbleLook(others: readonly { color?: string }[]): GhostAppearance {
+  const worn = (hex: string) => others.filter((o) => o.color?.toLowerCase() === hex).length;
+  const color = BUBBLE_COLORS.reduce((best, c) => (worn(c.hex) < worn(best.hex) ? c : best)).hex;
+  return { ...newBubbleLook(() => 0), color };
+}
+
 /**
  * Shuffle for bubbles: any shape and colour, eyes mostly plain. Never a mouth (the owner's call, 2026-11-25); one can still be picked by hand.
  */

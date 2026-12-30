@@ -153,7 +153,7 @@ final class BubbleLooksTests: XCTestCase {
     XCTAssertEqual(Set(BubbleWork.kindState.keys), Set(BubbleWork.Kind.allCases))
     let want: [BubbleWork.Kind: BubbleState] = [
       .plan: .thinking, .tasks: .working, .find: .searching, .webSearch: .searching, .memoryRead: .searching,
-      .approval: .waiting, .help: .waiting, .command: .working, .edit: .writing, .memoryWrite: .writing, .routine: .writing,
+      .approval: .waiting, .help: .waiting, .command: .working, .edit: .writing, .memoryWrite: .writing, .routine: .working,
       .post: .working, .delegate: .working, .discuss: .working, .read: .reading, .browse: .reading, .computer: .working, .other: .working,
     ]
     XCTAssertEqual(BubbleWork.kindState, want)
@@ -191,10 +191,9 @@ final class BubbleLooksTests: XCTestCase {
   func testTheStateTable() {
     let s = BubbleWork.states
     XCTAssertEqual(s[.thinking]?.morph, .thinking)
-    XCTAssertEqual(s[.searching]?.morph, .searching)
-    XCTAssertEqual(s[.waiting]?.morph, .waiting)
     XCTAssertEqual(s[.writing]?.morph, .writing)
-    for st in [BubbleState.reading, .working] {
+    // the rest keep the face: no rings, no circling dots
+    for st in [BubbleState.reading, .working, .searching, .waiting] {
       XCTAssertNil(s[st]?.morph)
       XCTAssertEqual(s[st]?.clips, ["busyA", "busyB", "busyC", "busyD", "busyE", "busyF"])
     }
@@ -391,10 +390,9 @@ final class BubbleLooksTests: XCTestCase {
     let r = rig()
     r.setState(.thinking)
     run(r, 1)
-    r.setState(.searching)
+    r.setState(.writing)
     XCTAssertGreaterThan(run(r, 0.05).morph?.parts.count ?? 0, 0)
-    let o = run(r, 1)
-    XCTAssertTrue(o.morph!.parts.allSatisfy { if case .ring = $0 { true } else { false } })
+    XCTAssertEqual(run(r, 1).morph!.scale, 17 / BubbleLooks.mark, accuracy: 0.05)
     r.setState(.idle)
     XCTAssertNil(run(r, 2).morph)
     XCTAssertTrue(run(r, 1).resting)
@@ -462,10 +460,10 @@ final class BubbleLooksTests: XCTestCase {
   func testReducedMotionIsTheEndStateWithNoMorphAndNoMotion() {
     let r = BubbleRig(size: 40, still: true)
     r.begin(.rest)
-    r.setState(.searching)
+    r.setState(.thinking)
     let o = r.settle()
-    XCTAssertEqual(o.morph!.scale, 19 / BubbleLooks.mark, accuracy: 0.05)
-    XCTAssertEqual(o.morph?.parts.count, 3)
+    XCTAssertEqual(o.morph!.scale, 22 / BubbleLooks.mark, accuracy: 0.05)
+    XCTAssertGreaterThan(o.morph?.parts.count ?? 0, 0)
     XCTAssertEqual(r.step(1).morph!.scale, o.morph!.scale, accuracy: 1e-6)
     let f = BubbleRig(size: 40, still: true)
     f.begin(.rest)
@@ -551,8 +549,8 @@ final class BubbleLooksTests: XCTestCase {
         XCTAssertEqual(Set(looks), [BubbleWork.lookOf(st)], "\(st)")
         XCTAssertGreaterThanOrEqual(Set(things).count, 3, "\(st)")
       } else {
-        // the others go round every working look
-        XCTAssertEqual(Set(looks), Set(BubbleWork.cycle), "\(st)")
+        // thinking and editing a file lead with their own look and go back to the face in between
+        XCTAssertEqual(Set(looks), Set(BubbleWork.round(st)), "\(st)")
       }
     }
   }
@@ -563,12 +561,24 @@ final class BubbleLooksTests: XCTestCase {
     for _ in 0..<60 { r.step(1.0 / 60) }
     r.setState(.writing)
     XCTAssertEqual(r.step(0).state, .writing)
-    XCTAssertEqual(BubbleWork.nextLook(.writing), .streaming)
-    XCTAssertEqual(BubbleWork.cycle, [.thinking, .searching, .working, .waiting, .writing, .streaming])
+    XCTAssertEqual(BubbleWork.nextLook(.writing, of: .writing), .working)
+    XCTAssertEqual(BubbleWork.round(.writing), [.writing, .working, .streaming])
+    XCTAssertEqual(BubbleWork.round(.thinking), [.thinking, .working, .streaming])
+    XCTAssertEqual(BubbleWork.round(.searching), [.working])
     XCTAssertEqual(BubbleWork.cycleHold, 5)
     XCTAssertEqual(BubbleWork.lookOf(.reading), .working)
     XCTAssertTrue(BubbleWork.isWorking(.reading))
     XCTAssertFalse(BubbleWork.isWorking(.finished))
+  }
+
+  func testTheEyesOnlyGoForTheThinkingDotsAndThePencil() {
+    for kind in BubbleWork.Kind.allCases {
+      for look in BubbleWork.round(BubbleWork.kindState[kind]!) where BubbleWork.look(look).morph != nil {
+        XCTAssertTrue(look == .thinking || look == .writing, "\(kind) shows \(look)")
+      }
+    }
+    // the pencil only while it really writes a file or a note
+    XCTAssertEqual(BubbleWork.Kind.allCases.filter { BubbleWork.kindState[$0] == .writing }, [.memoryWrite, .edit])
   }
 
   func testReadingIsTheWorkingLookAndGoesOnWithTheClipItIsOn() {
@@ -593,14 +603,14 @@ final class BubbleLooksTests: XCTestCase {
     }
     let r = BubbleRig(size: 40, still: true)
     r.begin(.rest)
-    r.setState(.searching)
+    r.setState(.thinking)
     r.settle()
-    for _ in 0..<(60 * 20) { XCTAssertEqual(r.step(1.0 / 60).state, .searching) }
+    for _ in 0..<(60 * 20) { XCTAssertEqual(r.step(1.0 / 60).state, .thinking) }
   }
 
   func testTheMorphBetweenLooksIsTheSpringyOneTheBodyDoesNotJump() {
     let r = rig(seed: 5)
-    r.setState(.searching)
+    r.setState(.thinking)
     var prev = r.step(1.0 / 60).morph?.scale ?? 1
     for _ in 0..<(60 * 12) {
       let s = r.step(1.0 / 60).morph?.scale ?? 1

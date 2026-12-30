@@ -1,6 +1,7 @@
-import { CREDENTIAL_SUPPORT, ConnectionSecret, harnessesFor, keyHint, type ConnectionKind, type ConnectionModel, type HarnessCatalog, type ModelConnection, type ModelProvider, type PlanUsage, type RunCredential } from "@bubble-ai/core";
+import { CREDENTIAL_SUPPORT, ConnectionSecret, harnessesFor, keyHint, planFromWindows, type ConnectionKind, type ConnectionModel, type HarnessCatalog, type ModelConnection, type ModelProvider, type PlanUsage, type PlanWindow, type RunCredential } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
 import type { Db } from "./db.ts";
+import { SecretBox } from "./secret-box.ts";
 
 /**
  * Model connections (models.ts): a person's sign-in or API key for a model provider, kept on the
@@ -55,6 +56,21 @@ function jwtExpiry(token: string): number | null {
   }
 }
 
+/** A ChatGPT plan isn't asked about more often than this. */
+const PLAN_ASK_MS = 5 * 60_000;
+
+/** What's used of a ChatGPT plan, from Codex's usage page (`rate_limit.primary_window` / `secondary_window`). Exported for tests. */
+export function chatgptPlan(data: any): PlanUsage | undefined {
+  const windows: PlanWindow[] = [];
+  for (const w of [data?.rate_limit?.primary_window, data?.rate_limit?.secondary_window]) {
+    if (typeof w?.used_percent !== "number") continue;
+    const hours = Math.round((Number(w.limit_window_seconds) || 0) / 3600);
+    const window = hours === 168 ? "weekly" : hours >= 24 ? `${Math.round(hours / 24)}-day` : hours ? `${hours}-hour` : "limit";
+    windows.push({ window, usedFraction: Math.min(10, Math.max(0, w.used_percent / 100)), resetsAt: typeof w.reset_at === "number" && w.reset_at > 0 ? new Date(w.reset_at * 1000).toISOString() : null });
+  }
+  return planFromWindows(windows, typeof data?.plan_type === "string" ? data.plan_type.slice(0, 40) : undefined);
+}
+
 export class ModelConnections {
   private cache = new Map<string, { at: number; models: ConnectionModel[] }>();
 
@@ -62,14 +78,30 @@ export class ModelConnections {
     readonly db: Db,
     /** for tests: answer providers' model lists without the network */
     private fetchFn: typeof fetch = (...a) => fetch(...a),
+    readonly secrets: SecretBox = new SecretBox(),
   ) {}
+
+  /** Seal legacy rows in place after the hub configures its storage key. */
+  sealSaved(): number {
+    return this.db.transaction(() => {
+      let count = 0;
+      const rows = this.db.prepare("SELECT id, secret_json FROM model_connections").all() as Pick<Row, "id" | "secret_json">[];
+      for (const row of rows) {
+        const sealed = this.secrets.sealPlain(row.secret_json);
+        if (!sealed) continue;
+        this.db.prepare("UPDATE model_connections SET secret_json = ? WHERE id = ?").run(sealed, row.id);
+        count++;
+      }
+      return count;
+    })();
+  }
 
   create(c: { workspaceId: string; userId: string; provider: ModelProvider; kind: ConnectionKind; label: string; secret: ConnectionSecret; account?: string | null; plan?: string | null; sharedNodeId?: string | null }): string {
     const cid = id("mc");
     const t = now();
     this.db
       .prepare("INSERT INTO model_connections (id, workspace_id, user_id, provider, kind, label, account, plan, secret_json, created_at, updated_at, shared_node_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(cid, c.workspaceId, c.userId, c.provider, c.kind, c.label, c.account ?? null, c.plan ?? null, JSON.stringify(ConnectionSecret.parse(c.secret)), t, t, c.sharedNodeId ?? null);
+      .run(cid, c.workspaceId, c.userId, c.provider, c.kind, c.label, c.account ?? null, c.plan ?? null, this.secrets.pack(ConnectionSecret.parse(c.secret)), t, t, c.sharedNodeId ?? null);
     return cid;
   }
 
@@ -82,7 +114,16 @@ export class ModelConnections {
 
   /** Put a fresh copy of the device's sign-in in an existing shared connection (imported again). */
   replaceShared(connectionId: string, secret: ConnectionSecret, account: string | null, plan: string | null) {
-    this.db.prepare("UPDATE model_connections SET secret_json = ?, account = ?, plan = ?, last_error = NULL, updated_at = ? WHERE id = ?").run(JSON.stringify(ConnectionSecret.parse(secret)), account, plan, now(), connectionId);
+    this.db.prepare("UPDATE model_connections SET secret_json = ?, account = ?, plan = ?, last_error = NULL, updated_at = ? WHERE id = ?").run(this.secrets.pack(ConnectionSecret.parse(secret)), account, plan, now(), connectionId);
+  }
+
+  /** Codex's own usage page, asked with a ChatGPT sign-in: the plan and what's used of it. Changes nothing. */
+  private async askChatgpt(auth: Record<string, unknown>): Promise<Response> {
+    const tokens = (auth.tokens ?? {}) as Record<string, unknown>;
+    return this.fetchFn("https://chatgpt.com/backend-api/wham/usage", {
+      headers: { authorization: `Bearer ${tokens.access_token}`, ...(typeof tokens.account_id === "string" ? { "chatgpt-account-id": tokens.account_id } : {}), "user-agent": "wisp" },
+      signal: AbortSignal.timeout(10_000),
+    });
   }
 
   /**
@@ -95,15 +136,39 @@ export class ModelConnections {
     if (!access) throw new KeyRejected("there's no ChatGPT sign-in in it");
     const exp = jwtExpiry(access);
     if (exp !== null && exp < Date.now()) throw new KeyRejected("it has expired. Open Codex on that computer once so it renews, then try again");
-    const res = await this.fetchFn("https://chatgpt.com/backend-api/wham/usage", {
-      headers: { authorization: `Bearer ${access}`, ...(typeof tokens.account_id === "string" ? { "chatgpt-account-id": tokens.account_id } : {}), "user-agent": "wisp" },
-      signal: AbortSignal.timeout(10_000),
-    });
+    const res = await this.askChatgpt(auth);
     if (res.status === 401 || res.status === 403) throw new KeyRejected("ChatGPT didn't accept it. Sign in to Codex on that computer again, or use Sign in here");
     if (!res.ok) throw new Error(`ChatGPT answered ${res.status}`);
     const data = (await res.json().catch(() => ({}))) as { plan_type?: unknown };
     // "plus" → "Plus", as other sign-ins show their plan
     return { plan: typeof data.plan_type === "string" && data.plan_type ? data.plan_type[0].toUpperCase() + data.plan_type.slice(1) : null };
+  }
+
+  /** When each ChatGPT sign-in was last asked how much is left, so a page left open doesn't keep asking. */
+  private asked = new Map<string, number>();
+
+  /**
+   * How much of a ChatGPT plan is used right now, without waiting for an agent's next message (that's
+   * the only time the others say). Quietly does nothing for another provider, an expired sign-in (the
+   * run that uses it renews it), one asked a moment ago, or an answer it can't read. True when it
+   * learned something.
+   */
+  async refreshPlan(connectionId: string, at = Date.now()): Promise<boolean> {
+    const r = this.row(connectionId);
+    if (r?.provider !== "openai" || r.kind !== "oauth" || at - (this.asked.get(connectionId) ?? 0) < PLAN_ASK_MS) return false;
+    const auth = this.secret(connectionId)?.auth as Record<string, any> | undefined;
+    const access = auth?.tokens?.access_token;
+    if (typeof access !== "string" || !access || (jwtExpiry(access) ?? Infinity) < at) return false;
+    this.asked.set(connectionId, at);
+    try {
+      const res = await this.askChatgpt(auth!);
+      const plan = res.ok ? chatgptPlan(await res.json()) : undefined;
+      if (!plan || !this.row(connectionId)) return false;
+      this.setUsage(connectionId, plan);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   row(connectionId: string): Row | undefined {
@@ -117,7 +182,7 @@ export class ModelConnections {
 
   /** As people see it: never the secret (a key's last four characters at most). */
   view(r: Row, viewerId: string, usedBy: ModelConnection["usedBy"]): ModelConnection {
-    const secret = JSON.parse(r.secret_json) as ConnectionSecret;
+    const secret = this.secrets.open<ConnectionSecret>(r.secret_json);
     return {
       id: r.id,
       provider: r.provider,
@@ -125,8 +190,8 @@ export class ModelConnections {
       label: r.label,
       account: r.account,
       plan: r.plan,
-      keyHint: r.kind === "key" && secret.key ? keyHint(secret.key) : null,
-      ...(r.provider === "custom" ? { address: secret.baseUrl ?? null, model: secret.model ?? null } : {}),
+      keyHint: r.kind === "key" && secret?.key ? keyHint(secret.key) : null,
+      ...(r.provider === "custom" ? { address: secret?.baseUrl ?? null, model: secret?.model ?? null } : {}),
       createdAt: r.created_at,
       updatedAt: r.updated_at,
       lastUsedAt: r.last_used_at,
@@ -134,7 +199,7 @@ export class ModelConnections {
       usage: r.usage_json ? JSON.parse(r.usage_json) : null,
       usedBy,
       // Codex speaks only the Responses API to an Other AI
-      harnesses: harnessesFor(r.provider, r.kind).filter((h) => !(h === "codex" && r.provider === "custom" && secret.responses === false)),
+      harnesses: harnessesFor(r.provider, r.kind).filter((h) => !(h === "codex" && r.provider === "custom" && secret?.responses === false)),
       mine: r.user_id === viewerId,
       sharedWith: r.shared_node_id ? { nodeId: r.shared_node_id, name: sharedName(this.db, r.shared_node_id) } : null,
     };
@@ -151,13 +216,14 @@ export class ModelConnections {
 
   secret(connectionId: string): ConnectionSecret | null {
     const r = this.row(connectionId);
-    return r ? (JSON.parse(r.secret_json) as ConnectionSecret) : null;
+    return r ? this.secrets.open<ConnectionSecret>(r.secret_json) : null;
   }
 
   /** What a run carries to its device (RunRequest.credential). */
   credentialFor(connectionId: string): RunCredential | null {
     const r = this.row(connectionId);
-    return r ? { connectionId: r.id, provider: r.provider, kind: r.kind, secret: JSON.parse(r.secret_json) } : null;
+    const secret = this.secret(connectionId);
+    return r && secret ? { connectionId: r.id, provider: r.provider, kind: r.kind, secret } : null;
   }
 
   /**
@@ -168,11 +234,12 @@ export class ModelConnections {
   saveRenewed(connectionId: string, secret: ConnectionSecret) {
     const r = this.row(connectionId);
     if (!r || r.kind !== "oauth") return false;
-    const before = JSON.parse(r.secret_json) as ConnectionSecret;
+    const before = this.secret(connectionId);
+    if (!before) return false;
     const renewedAt = (s: ConnectionSecret) => Date.parse(String((s.auth ?? s.pool)?.last_refresh ?? ""));
     if (renewedAt(before) > renewedAt(secret)) return false;
     const next: ConnectionSecret = { ...before, ...(secret.auth ? { auth: secret.auth } : {}), ...(secret.pool ? { pool: secret.pool } : {}), ...(secret.token ? { token: secret.token } : {}) };
-    this.db.prepare("UPDATE model_connections SET secret_json = ?, updated_at = ?, last_error = NULL WHERE id = ?").run(JSON.stringify(ConnectionSecret.parse(next)), now(), connectionId);
+    this.db.prepare("UPDATE model_connections SET secret_json = ?, updated_at = ?, last_error = NULL WHERE id = ?").run(this.secrets.pack(ConnectionSecret.parse(next)), now(), connectionId);
     return true;
   }
 
@@ -198,7 +265,8 @@ export class ModelConnections {
 
   /** Whether the hub should run one agent at a time on it right now (see renewalDue). */
   oneAtATime(connectionId: string): boolean {
-    return this.rotates(connectionId) && renewalDue(JSON.parse(this.row(connectionId)!.secret_json));
+    const secret = this.secret(connectionId);
+    return !!secret && this.rotates(connectionId) && renewalDue(secret);
   }
 
   /**
@@ -213,12 +281,13 @@ export class ModelConnections {
     const cacheKey = r.kind === "key" ? connectionId : `${connectionId}:${catalog?.harness ?? ""}`;
     const hit = this.cache.get(cacheKey);
     if (hit && !opts.fresh && Date.now() - hit.at < MODELS_TTL_MS) return hit.models;
-    const secret = JSON.parse(r.secret_json) as ConnectionSecret;
+    const secret = this.secrets.open<ConnectionSecret>(r.secret_json);
+    if (!secret) return [];
     let models: ConnectionModel[] | null = null;
     if (r.provider === "custom") models = await otherModels(this.fetchFn, secret).catch(() => (secret.model ? [{ id: secret.model, label: secret.model }] : []));
     else if (r.kind === "key" && secret.key) models = await this.providerModels(r.provider, { key: secret.key });
     else if (r.provider === "anthropic" && secret.token) models = await this.providerModels("anthropic", { oauthToken: secret.token }).catch(() => null);
-    if (!models?.length) models = (catalog?.models ?? []).map((m) => ({ id: m.id, label: m.label, ...(m.description ? { description: m.description } : {}), ...(m.efforts ? { efforts: m.efforts } : {}), ...(m.defaultEffort ? { defaultEffort: m.defaultEffort } : {}), ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}) }));
+    if (!models?.length) models = (catalog?.models ?? []).map((m) => ({ id: m.id, label: m.label, ...(m.description ? { description: m.description } : {}), ...(m.efforts ? { efforts: m.efforts } : {}), ...(m.defaultEffort ? { defaultEffort: m.defaultEffort } : {}), ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}), ...(m.images !== undefined ? { images: m.images } : {}) }));
     if (models.length) this.cache.set(cacheKey, { at: Date.now(), models });
     return models;
   }
@@ -265,6 +334,7 @@ export class ModelConnections {
         ...(m.description ? { description: String(m.description).slice(0, 300) } : {}),
         ...(Array.isArray(m.supported_parameters) && m.supported_parameters.includes("reasoning") ? { efforts: ["low", "medium", "high"] } : {}),
         ...(typeof m.context_length === "number" ? { contextWindow: m.context_length } : {}),
+        ...(Array.isArray(m.architecture?.input_modalities) ? { images: m.architecture.input_modalities.includes("image") } : {}),
       }));
     }
     if (provider === "google") {
@@ -280,7 +350,7 @@ export class ModelConnections {
     }
     if (provider === "mistral") {
       const data = await get("https://api.mistral.ai/v1/models", bearer);
-      return (data.data ?? []).filter((m: any) => m.capabilities?.completion_chat !== false).map((m: any) => ({ id: String(m.id), label: String(m.name ?? m.id) }));
+      return (data.data ?? []).filter((m: any) => m.capabilities?.completion_chat !== false).map((m: any) => ({ id: String(m.id), label: String(m.name ?? m.id), ...(typeof m.capabilities?.vision === "boolean" ? { images: m.capabilities.vision } : {}) }));
     }
     return [];
   }

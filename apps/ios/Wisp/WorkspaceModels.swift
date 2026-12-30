@@ -55,4 +55,22 @@ struct ComputerDefaults: Decodable {
   var orgo: Orgo
 }
 struct ExportInfo: Decodable { var dataDir: String?; var notes: Int?; var messages: Int?; var files: Int?; var agents: Int? }
-struct VoicePreferences: Codable { var listen: String; var speak: String; var openaiKey: String; var elevenlabsKey: String }
+struct VoicePreferences: Codable {
+  var listen: String
+  var speak: String
+  var openaiKey: String
+  var elevenlabsKey: String
+  /** Bubble's own voice in place of the device's: `speak` stays "device", as apps from before it only know those words. Nil: a hub from before it. */
+  var own: Bool? = nil
+  /** who gets OpenAI's live voice: "chatgpt" (agents that run on it), "all" or "off"; nil is off */
+  var live: String? = nil
+
+  /** What speaks: "bubble" or one of `speak`. */
+  var engine: String {
+    get { own == true && speak == "device" ? "bubble" : AgentVoices.known(speak) }
+    set {
+      speak = newValue == "bubble" ? "device" : newValue
+      if own != nil && speak == "device" { own = newValue == "bubble" }
+    }
+  }
+}

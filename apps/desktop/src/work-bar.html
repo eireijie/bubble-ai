@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src data:" />
+<title>Bubble AI</title>
+<link rel="stylesheet" href="work-look.css" />
+<style>
+  /* apps/web/src/voice/WorkPage.tsx draws the same bar on the web: change both together */
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; align-items: center; padding: 12px 0; }
+  /* low on the screen: its question and menu open above it */
+  body.up { flex-direction: column-reverse; justify-content: flex-start; }
+  #bar { flex: none; width: 580px; height: 108px; padding: 10px 12px; border-radius: 24px; --ringbg: var(--float); }
+  .row { display: flex; align-items: center; }
+  .one { gap: 6px; height: 44px; }
+  .two { gap: 8px; height: 34px; margin-top: 8px; }
+  .who { display: grid; place-items: center; flex: none; width: 52px; height: 44px; margin-right: 8px; border-radius: 22px; }
+  #say, #text { flex: 1; min-width: 0; }
+  #say { display: flex; flex-direction: column; justify-content: center; height: 44px; border-radius: 8px; }
+  #say[role="button"] { cursor: text; }
+  #said, #line { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #said { font-size: 12px; line-height: 17px; color: var(--faint); }
+  #line { font-size: 15px; line-height: 21px; font-weight: 500; }
+  #text { height: 34px; padding: 0 14px; border-radius: 99px; background: var(--well); outline: none; user-select: text; -webkit-user-select: text; }
+  #text::placeholder { color: var(--faint); }
+  #stop { margin-left: 4px; }
+  .seg { display: flex; flex: none; gap: 2px; padding: 3px; border-radius: 10px; background: var(--seg); }
+  .seg button { height: 28px; padding: 0 10px; border-radius: 8px; font-size: 13px; line-height: 1; color: var(--muted); white-space: nowrap; }
+  /* the chosen one is bold: each keeps room for that, so nothing shifts */
+  .seg button::after { content: attr(data-label); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
+  .seg button[aria-checked="true"] { background: var(--thumb); color: var(--ink); font-weight: 600; }
+  .spring { flex: 1; }
+  /* a point narrower than other pills: with it, "This Mac" still fits beside the four ways */
+  #next { flex: none; padding: 0 12px; }
+  /* what it sees: violet edge while it sees, solid blue while it acts, grey otherwise */
+  #sees { flex: 0 1 auto; min-width: 0; padding: 0 10px 0 11px; border: 1.5px solid var(--line); font-weight: 500; }
+  #sees[data-kind="sees"] { border-color: var(--sees); }
+  #sees[data-kind="sees"] .mark { color: var(--sees); }
+  #sees[data-kind="acting"] { border-color: var(--acts); background: var(--acts); color: #fff; }
+  #sees:disabled { opacity: 1; }
+  #sees .mark, #sees .more, #sees .ear { display: grid; flex: none; }
+  /* the ear sits close by the eye: the two say what can be seen and heard */
+  #sees .ear { margin-left: -4px; }
+  #sees[data-kind="sees"] .ear { color: var(--sees); }
+  #sees .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 16px; }
+  #sees img { width: 16px; height: 16px; }
+  #smaller { width: 28px; margin-right: -4px; }
+
+  #mini { display: flex; flex: none; align-items: center; gap: 12px; height: 48px; padding: 0 7px 0 12px; border-radius: 24px; --ringbg: var(--float); }
+  #mini-open { display: grid; place-items: center; flex: none; width: 30px; height: 40px; border-radius: 15px; }
+  #mini-line { max-width: 220px; margin-left: 2px; overflow: hidden; border-radius: 6px; font-size: 14px; line-height: 20px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
+  /* over: only why, and close */
+  body.over #mini-line { max-width: 460px; }
+  #sign { display: grid; flex: none; place-items: center; }
+  #sign[data-kind="sees"] { color: var(--sees); }
+  #sign[data-kind="acting"] { width: 24px; height: 24px; border-radius: 50%; background: var(--acts); color: #fff; }
+  #sign[data-kind="own"] { color: var(--muted); }
+  #ear { display: grid; flex: none; place-items: center; margin-left: -6px; color: var(--sees); }
+  /* the small bar keeps its width with the ear in it */
+  #mini:has(#ear:not([hidden])) #mini-line { max-width: 198px; }
+
+  #ask { display: flex; flex: none; align-items: center; gap: 8px; max-width: 580px; min-height: 50px; margin-top: 8px; padding: 7px 7px 7px 20px; border-radius: 26px; }
+  body.up #ask { margin: 0 0 8px; }
+  #summary { display: -webkit-box; min-width: 0; margin-right: 8px; overflow: hidden; overflow-wrap: anywhere; font-weight: 500; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  #hint { flex: none; font-size: 13px; color: var(--muted); }
+
+  #menu { position: absolute; z-index: 2; width: 226px; overflow-y: auto; padding: 6px; border: 1px solid var(--pop-rim); border-radius: 15px; background: var(--pop); box-shadow: var(--shadow-pop); }
+  #menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 0 10px; border-radius: 9px; font-size: 13.5px; line-height: 18px; text-align: left; }
+  #menu button:hover, #menu button:focus-visible { background: var(--hover); outline: none; }
+  #menu .slot { display: grid; flex: none; place-items: center; width: 18px; color: var(--muted); }
+  #menu .slot img { width: 18px; height: 18px; }
+  #menu .name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #menu .rule { height: 1px; margin: 5px 10px; background: var(--line); }
+  #menu button.sound { padding-top: 5px; padding-bottom: 5px; }
+  #menu .words { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+  /* why it can't, under its name: never cut off */
+  #menu .why { font-size: 12px; line-height: 16px; color: var(--faint); }
+  #menu button.blocked :is(.slot, .name) { opacity: 0.45; }
+</style>
+</head>
+<body>
+<section id="bar" class="float hit">
+  <div class="row one">
+    <button type="button" id="open" class="who"></button>
+    <div id="say"><p id="said" hidden></p><p id="line" aria-live="polite"></p></div>
+    <input id="text" autocomplete="off" maxlength="4000" hidden />
+    <button type="button" id="mute" class="rb"></button>
+    <button type="button" id="speaker" class="rb" hidden></button>
+    <button type="button" id="point" class="rb" aria-label="Point at something" title="Point at something"></button>
+    <button type="button" id="pause" class="rb"></button>
+    <button type="button" id="stop" class="rb stop" aria-label="Stop" title="Stop"></button>
+  </div>
+  <div class="row two">
+    <div class="seg" id="ways" role="radiogroup" aria-label="How to work">
+      <button type="button" role="radio" aria-checked="false" data-mode="watch" data-label="Watch">Watch</button>
+      <button type="button" role="radio" aria-checked="false" data-mode="guide" data-label="Show me" tabindex="-1">Show me</button>
+      <button type="button" role="radio" aria-checked="false" data-mode="together" data-label="Together" tabindex="-1">Together</button>
+      <button type="button" role="radio" aria-checked="false" data-mode="own" data-label="On its own" tabindex="-1">On its own</button>
+    </div>
+    <span class="spring"></span>
+    <button type="button" id="next" class="pill main" hidden>Next</button>
+    <button type="button" id="sees" class="pill" aria-haspopup="menu" aria-expanded="false"><span class="mark"></span><span class="ear" hidden></span><span class="name"></span><span class="more"></span></button>
+    <button type="button" id="smaller" class="rb plain" aria-label="Make smaller" title="Make smaller"></button>
+  </div>
+</section>
+<section id="mini" class="float hit" hidden>
+  <button type="button" id="mini-open"></button>
+  <button type="button" id="mini-line"></button>
+  <span id="sign" role="img"></span>
+  <span id="ear" role="img" hidden></span>
+  <button type="button" id="mini-play" class="rb" aria-label="Carry on" title="Carry on" hidden></button>
+  <button type="button" id="mini-stop" class="rb stop" aria-label="Stop" title="Stop"></button>
+</section>
+<div id="ask" class="float hit" role="group" aria-labelledby="summary" hidden>
+  <p id="summary"></p>
+  <span id="hint" hidden>Say yes, or</span>
+  <button type="button" class="ans main" id="yes">Allow</button>
+  <button type="button" class="ans" id="no">Not now</button>
+  <button type="button" class="ans main" id="see">Open</button>
+</div>
+<div id="menu" class="hit" role="menu" aria-label="What it sees" hidden></div>
+<script src="work-look.js"></script>
+<script src="work-bar.js"></script>
+</body>
+</html>

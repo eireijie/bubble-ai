@@ -60,12 +60,12 @@ describe("helperChecklist", () => {
     expect(status(c)).toEqual(["helper:ok", "device:bad", "online:unknown", "harness:unknown"]);
     expect(c[1].to).toEqual({ view: "agents", agentId: "a1", tab: "device" });
   });
-  it("names an offline or paused device and links to Devices", () => {
+  it("names a device that's offline or off for agents, and links to Computers", () => {
     const c = helperChecklist([helper()], [dev({ online: false })]);
     expect(status(c)).toEqual(["helper:ok", "device:ok", "online:bad", "harness:unknown"]);
     expect(c[2].fix).toContain("Turn on my-mac");
     expect(c[2].to).toEqual({ view: "computers", computerId: null });
-    expect(helperChecklist([helper()], [dev({ paused: true })])[2].fix).toContain("paused");
+    expect(helperChecklist([helper()], [dev({ paused: true })])[2].fix).toContain("off for agents");
   });
   it("only calls the AI missing when the device reported what it has", () => {
     expect(helperChecklist([helper()], [dev()])[3].status).toBe("unknown");

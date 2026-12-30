@@ -26,9 +26,9 @@ describe("work moods", () => {
     expect(agentMood({ ...agent, status: "online" }, {}, [])).toBe("awake");
   });
 
-  it("keeps offline and paused agents asleep and ignores other agents' signals", () => {
-    expect(agentMood({ ...agent, status: "offline" }, { approval: pending }, [computer])).toBe("asleep");
-    expect(agentMood(agent, { approval: pending }, [{ ...computer, paused: true }])).toBe("asleep");
+  it("marks offline and paused agents as away and ignores other agents' signals", () => {
+    expect(agentMood({ ...agent, status: "offline" }, { approval: pending }, [computer])).toBe("away");
+    expect(agentMood(agent, { approval: pending }, [{ ...computer, paused: true }])).toBe("away");
     expect(agentMood({ ...agent, id: "other", computerId: null }, { approval: pending }, [computer])).toBe("working");
   });
 
@@ -106,6 +106,15 @@ describe("bubbles (2026-11-25)", () => {
     expect(render({ mood: "asleep" })).toContain("bub-sleep");
     expect(render({ mood: "error" })).toContain("bub-error");
   });
+  it("can't be reached: grey, sad and completely still, whatever was asked of it", () => {
+    const html = render({ mood: "away", interactive: true, ambient: true, seq: "a|c" });
+    expect(html).toContain("bub-away");
+    expect(html).toContain("--bub-c:#8a8a8a");
+    expect(html).not.toContain("bub-move");
+    // an idle one keeps its colour and moves
+    expect(render()).not.toContain("bub-away");
+    expect(render()).toContain("bub-move");
+  });
   it("has two eyes and no mouth", () => {
     const html = render();
     expect(html.match(/bub-e bub-e[12]/g)).toHaveLength(2);
@@ -139,6 +148,13 @@ describe("one loop for every bubble (2026-11-30)", () => {
     expect(html(40)).not.toContain("bub-move");
   });
 
+  it("keeps a big calm one ready to follow the pointer", () => {
+    // a hero that isn't chasing is the calm kind (it rests while nobody is there)
+    const calm = renderToStaticMarkup(createElement(Bubble, { look, seed: "nova", size: 116, hero: true }));
+    expect(calm).toContain("bub-big");
+    expect(calm).toContain("bub-move");
+  });
+
   function fakeNode() {
     const props = new Map<string, string>();
     let writes = 0;
@@ -156,20 +172,22 @@ describe("one loop for every bubble (2026-11-30)", () => {
     const root = fakeNode();
     const body = fakeNode();
     const eyes = [fakeNode(), fakeNode()];
+    const glass = fakeNode();
+    const rim = fakeNode();
     const dots = fakeNode();
     const dot = [fakeNode(), fakeNode(), fakeNode(), fakeNode(), fakeNode(), fakeNode()];
     const el = {
       ...root.node,
       querySelector: (q: string) => (q.endsWith(".bub-w") ? body.node : q.endsWith(".bub-dots") ? dots.node : null),
-      querySelectorAll: (q: string) => (q.endsWith(".bub-e") ? eyes.map((e) => e.node) : q.endsWith(".bub-dot") ? dot.map((d) => d.node) : []),
+      querySelectorAll: (q: string) => (q.endsWith(".bub-e") ? eyes.map((e) => e.node) : q.endsWith(".bub-f") ? [glass.node] : q.endsWith(".bub-r") ? [rim.node] : q.endsWith(".bub-dot") ? dot.map((d) => d.node) : []),
     };
-    const all = () => [root, body, ...eyes, dots, ...dot].reduce((n, x) => n + x.writes(), 0);
-    return { el: el as unknown as HTMLElement, root, body, eyes, dots, all };
+    const all = () => [root, body, ...eyes, glass, rim, dots, ...dot].reduce((n, x) => n + x.writes(), 0);
+    return { el: el as unknown as HTMLElement, root, body, eyes, glass, rim, dots, all };
   }
   const opts = (o: Partial<BubbleOpts> = {}): BubbleOpts => ({ size: 40, big: false, photo: false, bodyRoll: true, shape: "round", eyes: "open", moving: true, follow: true, interactive: true, seq: null, working: false, talking: false, ...o });
   function page() {
     const frames: FrameRequestCallback[] = [];
-    const doc = { hidden: false, addEventListener: () => {} };
+    const doc = { hidden: false, get visibilityState() { return this.hidden ? "hidden" : "visible"; }, addEventListener: () => {} };
     vi.stubGlobal("document", doc);
     vi.stubGlobal("window", { addEventListener: () => {} });
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
@@ -184,7 +202,10 @@ describe("one loop for every bubble (2026-11-30)", () => {
     // facing up and to the right: both eyes are drawn
     expect(b.eyes[0].props.get("d")).toMatch(/^M[\d.]+ [\d.]+L/);
     expect(b.eyes[1].props.get("d")).toMatch(/^M[\d.]+ [\d.]+L/);
-    expect(b.root.props.get("--bub-gx")).not.toBe("50.0%");
+    expect(b.glass.props.get("--bub-gx")).not.toBe("50.0%");
+    // on the glass and the rim themselves: on the bubble, all that's in it would be styled again every frame
+    expect(b.rim.props.get("--bub-ry")).toMatch(/deg$/);
+    expect([...b.root.props.keys()].filter((k) => k.startsWith("--"))).toEqual([]);
     // nothing is waiting: no timer for a glance or a blink, as the reference app's resting bubbles have none
     expect(vi.getTimerCount()).toBe(0);
     // painting it again writes nothing: every style is unchanged
@@ -197,6 +218,24 @@ describe("one loop for every bubble (2026-11-30)", () => {
     expect(vi.getTimerCount()).toBe(0);
     h.unmount();
     expect(loopState().bubbles).toBe(0);
+  });
+
+  it.each(["sad", "sleepy"] as const)("finishes changing its face before it rests again: no trace of the %s one, or of the surprise of waking", (face) => {
+    const { frames } = page();
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const plain = fakeBubble();
+    mountBubble(plain.el, opts({ size: 116 })).unmount();
+    const b = fakeBubble();
+    const h = mountBubble(b.el, opts({ size: 116, moving: false, face }));
+    expect(b.eyes[0].props.get("d")).not.toBe(plain.eyes[0].props.get("d"));
+    h.update(opts({ size: 116 }));
+    for (let i = 0; i < 60 && frames.length; i++) {
+      vi.advanceTimersByTime(90);
+      frames.shift()!(performance.now());
+    }
+    expect(loopState().running).toBe(false);
+    expect(b.eyes[0].props.get("d")).toBe(plain.eyes[0].props.get("d"));
+    h.unmount();
   });
 
   it("runs while a bubble is moving, and stops while the page is hidden", () => {
@@ -223,12 +262,18 @@ describe("one loop for every bubble (2026-11-30)", () => {
     h.unmount();
   });
 
-  it("a big bubble works too", () => {
+  it("a big bubble works too: thinking is the three dots, and searching keeps its eyes", () => {
     page();
     const b = fakeBubble();
-    const h = mountBubble(b.el, opts({ working: true, work: "searching", size: 132, big: true }));
+    const h = mountBubble(b.el, opts({ working: true, work: "thinking", size: 132, big: true }));
     expect(b.dots.props.get("opacity")).toBe("1");
+    expect(b.eyes[0].props.get("d")).toBe("");
     h.unmount();
+    const s = fakeBubble();
+    const looking = mountBubble(s.el, opts({ working: true, work: "searching", size: 132, big: true }));
+    expect(s.dots.props.get("opacity")).toBe("0");
+    for (const eye of s.eyes) expect(eye.props.get("d")).toMatch(/^M[\d.]+ [\d.]+L/);
+    looking.unmount();
   });
 
   it("rests in the approved pose, still, with reduced motion", () => {

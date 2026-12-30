@@ -166,7 +166,7 @@ enum ModelWords {
     return keyHint.map { "Key ····\($0)" } ?? "API key"
   }
 
-  /** Settings → Models row: "Signed in · Claude Max · yug@…" or "API key ····a91f". */
+  /** Settings → Models row: "Signed in · Claude Max · mia@…" or "API key ····a91f". */
   static func connectionDetail(_ c: ModelConnection) -> String {
     if c.isSignIn {
       let plan = c.plan.map { "\(provider(c.provider)) \($0)" }
@@ -183,10 +183,10 @@ enum ModelWords {
     return parts.joined(separator: " · ")
   }
 
-  /** A model id people can read when no list names it: "gpt-6.1-sol" → "gpt-6.1-sol", "anthropic/claude-x" → "claude-x". */
+  /** A model by its short name: as a list calls it, else read from its id ("anthropic/claude-opus-5-5" → "Opus 5.5"). */
   static func modelLabel(_ id: String, in lists: [[(id: String, label: String)]]) -> String {
-    for list in lists { if let hit = list.first(where: { $0.id == id }) { return hit.label } }
-    return id.split(separator: "/").last.map(String.init) ?? id
+    for list in lists { if let hit = list.first(where: { $0.id == id }) { return AgentModelList.short(hit.label) } }
+    return AgentModelList.short(id)
   }
 
   /** How much of the plan is left: 0–100. */

@@ -85,7 +85,7 @@ const legacy = (d: SpecDirs, harness: string): Homes => ({ ...homes({ home: d.ho
 
 /** A harness's usual folder on this device (where its default account lives). */
 export function harnessDir(harness: string, h?: HarnessHomes): string | null {
-  return HARNESS_SPECS[harness] ? homes({ home: h?.home }).dir(harness) : null;
+  return HARNESS_SPECS[harness] ? homes(h).dir(harness) : null;
 }
 
 /** The file Bubble AI reads and changes for a harness, or null for one it doesn't know. */

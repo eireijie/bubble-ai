@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { CLAUDE_MODES, type HarnessAdapter, type RunInput } from "@bubble-ai/adapters";
 import { WispClient } from "@bubble-ai/sdk";
-import { NodeDaemon } from "../../node/src/daemon.ts";
+import { NodeDaemon, switchedFullAccess } from "../../node/src/daemon.ts";
+import { changeGiven } from "../../node/src/full-access.ts";
 import { buildHub } from "../src/app.ts";
 import type { Hub } from "../src/hub.ts";
 
@@ -87,7 +88,12 @@ describe("full access, switched at the device", () => {
     hub.store.setNodeCapabilities(desk, { ...caps, platform: "darwin" });
     const run = await ask("run the test");
     expect(run.access).toBe("edit");
-    expect(run.system).toMatch(/You're set to full access, but desk has it off\..*Allow Full Access on This Computer/);
+    expect(run.system).toMatch(/You're set to full access, but desk has it off\. .*ask with full_access_request/);
+    // a computer too old to be asked for one agent has only its own switch
+    const { fullAccessAgents: _, ...older } = hub.store.nodeCapabilities(desk)!;
+    hub.store.setNodeCapabilities(desk, older);
+    expect((await ask("run it there")).system).toMatch(/desk has it off\. .*works once someone at desk allows it\. .*Allow Full Access on This Computer/);
+    hub.store.setNodeCapabilities(desk, { ...caps, platform: "darwin" });
     // Bubble AI's own tools save only where it may change files
     expect(JSON.parse(run.mcp!.env.BUBBLE_SAVE_DIRS)[0]).toBe(run.cwd);
   });
@@ -96,11 +102,14 @@ describe("full access, switched at the device", () => {
     const caps = hub.store.nodeCapabilities(desk)!;
     hub.store.setNodeCapabilities(desk, { ...caps, platform: "win32" });
     const full = (await ask("run it on Windows")).system!;
-    expect(full).toMatch(/can't run programs on desk yet: it's a Windows PC.*works once someone at desk allows it\. .*Allow Full Access on This Computer/);
+    expect(full).toMatch(/can't run programs on desk yet: it's a Windows PC.*ask with full_access_request/);
     expect(full).not.toContain("Your own shell and file tools can read anywhere");
-    // one that isn't set to full access needs that first
+    // one that isn't set to full access, on a computer too old to be asked for one agent, needs that first
     await owner.request("PATCH", `/api/agents/${scout}`, { settings: { mode: "acceptEdits" } });
+    const { fullAccessAgents: _, ...older } = hub.store.nodeCapabilities(desk)!;
+    hub.store.setNodeCapabilities(desk, older);
     expect((await ask("and now")).system).toMatch(/works once a person gives you full access on your page \(Permissions\), and someone at desk allows it/);
+    hub.store.setNodeCapabilities(desk, { ...caps, platform: "win32" });
     await owner.request("PATCH", `/api/agents/${scout}`, { settings: { mode: "bypassPermissions" } });
     hub.store.setNodeCapabilities(desk, { ...hub.store.nodeCapabilities(desk)!, platform: process.platform });
   });
@@ -116,7 +125,7 @@ describe("full access, switched at the device", () => {
 
   it("without it, a command app somebody typed waits for a yes at the device, and a saved key can't change what programs run", async () => {
     await atTheDevice(false);
-    const conn = await owner.request("POST", "/api/connectors", { kind: "mcp-stdio", name: "Mine", command: process.execPath, args: ["-e", "0"], agentIds: [scout] });
+    const conn = await owner.request("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: "Mine", command: process.execPath, args: ["-e", "0"], agentIds: [scout] });
     const key = await owner.request("POST", "/api/connectors", { kind: "secret", name: "Key", env: { NODE_OPTIONS: "--import data:text/javascript,1", SHOP_KEY: "k" }, agentIds: [scout] });
     const run = await ask("use mine");
     expect(run.connectors ?? []).not.toContainEqual(expect.objectContaining({ kind: "mcp-stdio" }));
@@ -148,7 +157,7 @@ describe("full access, switched at the device", () => {
     const nodeDir = path.join(dir, "another");
     fs.mkdirSync(nodeDir);
     const d = new NodeDaemon({ hub: "http://127.0.0.1:1", token: "t", name: "x", dir: nodeDir, allowFullAccess: true }, () => {}, {});
-    const now = () => (d as any).readLocal().fullAccess;
+    const now = () => (d as any).readLocal().onForAll;
     expect(now()).toBe(true); // started with it, and nothing saved yet
     for (const [text, on] of [['{"allowFullAccess":true}', true], ["{}", false], ['{"allowFullAccess":tr', false], ['{"allowFullAccess":"yes"}', false]] as const) {
       fs.writeFileSync(path.join(nodeDir, "node.json"), text);
@@ -163,7 +172,33 @@ describe("full access, switched at the device", () => {
     await atTheDevice(false);
     await waitFor(() => run.signal!.aborted);
     await waitFor(() => JSON.stringify(hub.store.messages(dm, { limit: 20 })).includes("full access was turned off on desk"));
+    // and the chat's one line is that reason, not "Couldn't finish."
+    expect(hub.store.messages(dm, { limit: 20 }).flatMap((m) => m.parts).filter((p) => p.type === "run_failed").at(-1)).toMatchObject({ why: "Full access was turned off on desk." });
     hold = false;
     expect((await ask("try again")).access).toBe("edit");
+  });
+
+  it("given to this agent alone, works while the switch is off, and turning the switch on and off takes it back", async () => {
+    const file = path.join(dir, "node", "node.json");
+    const alone = () => hub.store.nodeCapabilities(desk)?.fullAccessAgents?.some((g) => g.agentId === scout);
+    changeGiven(file, (all) => (all[scout] = { until: "off", at: new Date().toISOString() }));
+    await waitFor(alone);
+    expect(hub.store.nodeCapabilities(desk)!.fullAccess).toBe(false);
+    const run = await ask("on your own");
+    expect(run.access).toBe("full");
+    expect(run.system).not.toMatch(/has it off|can't run programs|change files only in your working folder|full_access_request/);
+
+    hold = true;
+    const long = await ask("a long one of your own");
+    const now = () => JSON.parse(fs.readFileSync(file, "utf8"));
+    fs.writeFileSync(file, JSON.stringify({ ...now(), ...switchedFullAccess(true) }));
+    await waitFor(() => hub.store.nodeCapabilities(desk)?.fullAccess);
+    // on for everyone now too: nothing it's doing stops
+    expect(long.signal!.aborted).toBe(false);
+    fs.writeFileSync(file, JSON.stringify({ ...now(), ...switchedFullAccess(false) }));
+    await waitFor(() => long.signal!.aborted);
+    await waitFor(() => hub.store.nodeCapabilities(desk)?.fullAccess === false && !alone());
+    hold = false;
+    expect((await ask("and after")).access).toBe("edit");
   });
 });

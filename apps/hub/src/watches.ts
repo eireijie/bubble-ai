@@ -7,6 +7,7 @@ import { featureOn } from "./features.ts";
 import type { Hub } from "./hub.ts";
 import { appState, compare, itemsOf, openApp, readOnlyTool, runnerCall, toolLabel, type AppLink, type ToolAnswer } from "./mcp-watch.ts";
 import { addedLines, lineKey, readPage } from "./page-diff.ts";
+import { repeat } from "./repeat.ts";
 import { WatchError, watcherFor, WATCHERS, type FoundEvent } from "./watchers/index.ts";
 
 /** A check waits this long after the last change, so a burst of edits is one check. */
@@ -200,7 +201,7 @@ const answerText = (a: ToolAnswer) =>
  * is refused unless the person answered.
  */
 export class Watches {
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private halt: (() => void) | null = null;
   private busy = false;
   /** apps listened to for a watch (MCP resource subscriptions), by watch */
   private listening = new Map<string, { link: AppLink; uri: string }>();
@@ -217,12 +218,11 @@ export class Watches {
   constructor(private hub: Hub) {}
 
   start() {
-    this.timer = setInterval(() => void this.tick(), 30_000);
-    this.timer.unref();
+    this.halt = repeat(30_000, () => this.tick());
   }
 
   stop() {
-    if (this.timer) clearInterval(this.timer);
+    this.halt?.();
     for (const l of this.listening.values()) void l.link.close();
     this.listening.clear();
   }

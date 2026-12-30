@@ -46,18 +46,16 @@ export function DesktopUpdates() {
   const check = async () => {
     setError(null);
     try {
-      const next = await updates?.check();
-      if (live.current && next) setU(next);
+      const next = await updates?.check() ?? await updates?.status();
+      if (!live.current) return;
+      if (next) setU(next);
+      else setError("Update status is unavailable. Reopen Bubble AI and try again.");
     } catch (e) {
       if (live.current) setError((e as Error).message);
     }
   };
   useEffect(() => {
     live.current = true;
-    updates?.status().then(
-      (s) => live.current && s && setU(s),
-      () => {},
-    );
     void check();
     return () => {
       live.current = false;

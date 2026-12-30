@@ -42,7 +42,7 @@ describe("the Code workspace's layout", () => {
   });
 
   it("names new shells so they never collide on a computer", () => {
-    expect(newSession("Yug Mac", "c", [pane("yug-1")].map((l) => ({ ...l, session: "yug-1" })))).toBe("yug-2");
+    expect(newSession("Mia Mac", "c", [pane("mia-1")].map((l) => ({ ...l, session: "mia-1" })))).toBe("mia-2");
     expect(newSession("codex", "c", [])).toBe("codex-1");
   });
 

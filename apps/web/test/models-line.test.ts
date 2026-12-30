@@ -19,7 +19,7 @@ const ctx = (over: Partial<AgentContext> = {}): AgentContext => ({
   contextWindow: 258_000,
   lastRunAt: null,
   efforts: ["low", "medium", "high", "max"],
-  connection: { id: "mc1", provider: "anthropic", kind: "oauth", label: "Claude", account: "yug@example.com", plan: "Max" },
+  connection: { id: "mc1", provider: "anthropic", kind: "oauth", label: "Claude", account: "mia@example.com", plan: "Max" },
   plan: null,
   ...over,
 });
@@ -52,8 +52,8 @@ describe("the chat's model line", () => {
   it("keeps a Hermes model's provider out of the harness spot", () => {
     const hermes = ctx({ model: "openai-codex:gpt-5.6-luna", effort: null, connection: null });
     const catalog = { harness: "hermes", version: null, efforts: [], models: [{ id: "openai-codex:gpt-5.6-luna", label: "OpenAI Codex · gpt-5.6-luna" }] };
-    expect(runLine(hermes, models({ models: null, catalog }))).toBe("Hermes · gpt-5.6-luna");
-    expect(modelName(hermes, models({ models: null, catalog }))).toEqual({ name: "gpt-5.6-luna", provider: "OpenAI Codex" });
+    expect(runLine(hermes, models({ models: null, catalog }))).toBe("Hermes · GPT-5.6 Luna");
+    expect(modelName(hermes, models({ models: null, catalog }))).toEqual({ name: "GPT-5.6 Luna", provider: "ChatGPT" });
   });
 
   it("names the model from the computer's catalog, and its provider from the connection or the harness's own sign-in", () => {
@@ -97,8 +97,8 @@ describe("context and plan", () => {
 
 describe("connections", () => {
   it("describes a sign-in and a key", () => {
-    expect(connectionSub(conn({ plan: "Max", account: "yug@example.com" }))).toBe("Signed in · Max · yug@example.com");
-    expect(connectionSub(conn({ plan: "Max", account: "yug@example.com" }), true)).toBe("Signed in · Max");
+    expect(connectionSub(conn({ plan: "Max", account: "mia@example.com" }))).toBe("Signed in · Max · mia@example.com");
+    expect(connectionSub(conn({ plan: "Max", account: "mia@example.com" }), true)).toBe("Signed in · Max");
     expect(connectionSub(conn({ kind: "key", keyHint: "a91f" }))).toBe("Key ····a91f");
   });
 

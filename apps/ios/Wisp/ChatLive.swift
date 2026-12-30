@@ -22,12 +22,24 @@ struct LiveRun: Identifiable, Equatable {
     if type == "text", let new { text += new }
   }
 
-  /** What each working agent's bubble shows (its oldest run's tool, or writing), without any words (Store.liveLooks). */
-  static func looks(_ runs: [String: LiveRun]) -> [String: BubbleState] {
-    Dictionary(grouping: runs.values, by: \.agentId).mapValues { runs in
-      BubbleWork.state(tool: runs.min { $0.id < $1.id }?.tool, writing: runs.contains { !$0.text.isEmpty })
+  /**
+   * What each working agent's bubble shows (its oldest run's tool, or writing), without any words (Store.liveLooks):
+   * once for all it's on, and once for each place it works in, as it can be on two sessions side by side.
+   */
+  static func looks(_ runs: [String: LiveRun]) -> [LiveLook: BubbleState] {
+    let places = runs.values.flatMap { run in
+      [LiveLook(agentId: run.agentId), LiveLook(agentId: run.agentId, spot: RunSpot(channelId: run.channelId, threadId: run.threadId))].map { ($0, run) }
+    }
+    return Dictionary(grouping: places, by: \.0).mapValues { runs in
+      BubbleWork.state(tool: runs.min { $0.1.id < $1.1.id }?.1.tool, writing: runs.contains { !$0.1.text.isEmpty })
     }
   }
+}
+
+/** Whose look, and where: in one chat or session, or (without a place) wherever it works. */
+struct LiveLook: Hashable {
+  var agentId: String
+  var spot: RunSpot? = nil
 }
 
 /** Where a run is writing, without its words (Store.liveSlots). */
@@ -53,6 +65,13 @@ extension Store {
   func clearLive(agent agentId: String, channel channelId: String? = nil) {
     guard liveRuns.values.contains(where: { $0.agentId == agentId && (channelId == nil || $0.channelId == channelId) }) else { return }
     liveRuns = liveRuns.filter { !($0.value.agentId == agentId && (channelId == nil || $0.value.channelId == channelId)) }
+  }
+
+  /** A reply landed in one chat or thread: only that preview goes. */
+  func clearLive(agent agentId: String, channel channelId: String, thread: String?) {
+    let gone = { (r: LiveRun) in r.agentId == agentId && r.channelId == channelId && r.threadId == thread }
+    guard liveRuns.values.contains(where: gone) else { return }
+    liveRuns = liveRuns.filter { !gone($0.value) }
   }
 
   /** What's being written right now in this channel (or thread), oldest first. */

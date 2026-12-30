@@ -14,14 +14,15 @@ vi.mock("../src/components/CommandPalette.tsx", () => ({ CommandPalette: () => n
 vi.mock("../src/views/DashboardView.tsx", () => ({ DashboardView: () => createElement("div", null, "Dashboard fallback") }));
 vi.mock("../src/views/ComputersView.tsx", () => ({ ComputersView: () => createElement("div", null, "Private screen") }));
 vi.mock("../src/views/BuddyView.tsx", () => ({ BuddyView: () => null }));
-vi.mock("../src/desktop.ts", () => ({ useDesktopAgents: () => {} }));
+vi.mock("../src/desktop.ts", () => ({ useDesktopAgents: () => {}, useSettingUp: () => false, isCompactWindow: () => false }));
 vi.mock("../src/hubUpdate.ts", () => ({ useHubUpdated: () => null }));
 
 // pages are files of their own now: the app asks for the one its address needs as it starts (App.tsx), and so does this
-// (the computers page, and the phone's account pages the tests below open)
+// (the computers page, and the phone's settings and Explore the tests below open)
 beforeAll(async () => {
   await preloadRoute({ view: "computers", computerId: "private", teach: "atlas" });
   await preloadRoute({ view: "you" });
+  await preloadRoute({ view: "explore" });
 });
 
 const initial = useStore.getInitialState();
@@ -62,7 +63,7 @@ describe("computer navigation access", () => {
       expect(bar).toContain('aria-label="Places"');
       expect(bar.includes('href="#/computers"')).toBe(role !== "guest");
       expect(bar.includes('href="#/marketplace"')).toBe(role !== "guest");
-      // everyone can reach chats and memory from the bar; there is no More tab (the Profile holds it)
+      // everyone can reach chats and memory from the bar; there is no More tab
       for (const link of ["#/chats", "#/vault"]) expect(bar).toContain(`href="${link}"`);
       expect(bar).not.toContain('href="#/more"');
       expect(bar).toContain('aria-current="page"');
@@ -71,17 +72,23 @@ describe("computer navigation access", () => {
     }
   });
 
-  it.each(["owner", "member", "guest"] as const)("keeps help, what's new and settings one tap away on the phone's Profile, at the old More address too (%s)", (role) => {
+  it.each(["owner", "member", "guest"] as const)("shows settings and nothing else behind the phone's picture, at the old More address too (%s)", (role) => {
     for (const view of ["you", "more"]) {
       const html = render(role, true, { view });
-      expect(html).toContain("Edit profile");
-      expect(html).toContain('href="#/help"');
-      expect(html).toContain('href="#/settings/updates/news"');
-      // the Computers and Marketplace tiles are the Profile's, and guests have neither
-      expect(html.includes('href="#/computers"')).toBe(role !== "guest");
-      expect(html.includes('href="#/marketplace"')).toBe(role !== "guest");
-      expect(html).not.toContain('aria-label="Main"');
+      for (const page of ["profile", "security", "updates", "general"]) expect(html).toContain(`href="#/settings/${page}"`);
+      expect(html.includes('href="#/settings/devices"')).toBe(role !== "guest");
+      expect(html).toContain("Sign out");
+      for (const elsewhere of ["#/help", "#/computers", "#/marketplace", "#/vault", "#/agents", "#/tasks", "#/working", "#/settings/usage"]) expect(html).not.toContain(`href="${elsewhere}"`);
     }
+  });
+
+  it.each(["owner", "member", "guest"] as const)("has every page that isn't a tab in the phone's Explore (%s)", (role) => {
+    const html = render(role, true, { view: "explore" });
+    const has = (label: string) => html.includes(`>${label}<`);
+    for (const label of ["Agents", "Teams", "Help"]) expect(has(label), label).toBe(true);
+    for (const label of ["Needs you", "Working now", "Tasks", "Usage"]) expect(has(label), label).toBe(role !== "guest");
+    // the tabs aren't listed twice, and no setting is here
+    for (const label of ["Vault", "Computers", "Skills and apps", "Settings", "Sign out"]) expect(has(label), label).toBe(false);
   });
 
   it("gives the phone's list of computers the tab bar, not a Back, and one computer its own page without the bar", () => {

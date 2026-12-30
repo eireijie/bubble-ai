@@ -64,15 +64,25 @@ export async function downloadFile(computerId: string, path: string) {
   return saveBlob(await authedBlob(`/api/computers/${computerId}/files/download?path=${encodeURIComponent(path)}`), name);
 }
 
-/** Save what the screen shows right now to this device. */
-export async function saveScreenshot(c: ComputerInfo) {
-  const blob = await authedBlob(`/api/computers/${c.id}/screen?maxAge=1000`);
+/** Save what the screen shows right now to this device; `screenOf`: that agent's own screen on the shared computer. */
+export async function saveScreenshot(c: ComputerInfo, screenOf?: string) {
+  const blob = await authedBlob(`/api/computers/${c.id}/screen?maxAge=1000${screenOf ? `&agent=${encodeURIComponent(screenOf)}` : ""}`);
   const d = new Date();
   const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}.${String(d.getMinutes()).padStart(2, "0")}`;
   return saveBlob(blob, `${c.name} ${stamp}.jpg`);
 }
 
 // --- copy and paste while you're in control ------------------------------------------------------------
+//
+// On the shared computer each agent has a screen, and a clipboard, of its own. `screenOf` is whose is
+// shown (absent: the shared one), so keys and copied text go there and nowhere else.
+
+/** Something done on the computer, on the screen shown. */
+const actOn = <T = unknown>(computerId: string, action: object, screenOf: string | undefined) => api<T>("POST", `/api/computers/${computerId}/act`, { action, ...(screenOf ? { agent: screenOf } : {}) });
+const readClipboard = (computerId: string, screenOf: string | undefined) =>
+  screenOf ? actOn<{ text: string }>(computerId, { action: "clipboard_get" }, screenOf) : api<{ text: string }>("GET", `/api/computers/${computerId}/clipboard`);
+const writeClipboard = (computerId: string, text: string, screenOf: string | undefined) =>
+  screenOf ? actOn(computerId, { action: "clipboard_set", text }, screenOf) : api("PUT", `/api/computers/${computerId}/clipboard`, { text });
 
 const SYNC_KEY = "wisp.clipboardSync";
 
@@ -111,11 +121,11 @@ function localPaste(): Promise<string | null> {
  * device, and ⌘/Ctrl+C or X on the computer puts its copy on this device's clipboard too. The
  * shortcut is sent as the computer's own (⌘ on a Mac, Ctrl elsewhere) whichever device you're on.
  */
-export function useClipboardSync(c: ComputerInfo, active: boolean, platform: RemotePlatform) {
+export function useClipboardSync(c: ComputerInfo, active: boolean, platform: RemotePlatform, screenOf?: string) {
   const [note, setNote] = useState<string | null>(null);
   const noteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** the text we last put on, or saw on, the computer's clipboard */
-  const known = useRef<string | null>(null);
+  /** the text we last put on, or saw on, a screen's clipboard */
+  const known = useRef<{ screen?: string; text: string } | null>(null);
   const flash = (text: string) => {
     setNote(text);
     if (noteTimer.current) clearTimeout(noteTimer.current);
@@ -123,14 +133,15 @@ export function useClipboardSync(c: ComputerInfo, active: boolean, platform: Rem
   };
   useEffect(() => () => void (noteTimer.current && clearTimeout(noteTimer.current)), []);
 
-  const press = (keys: string) => api("POST", `/api/computers/${c.id}/act`, { action: { action: "key", keys } });
+  const press = (keys: string) => actOn(c.id, { action: "key", keys }, screenOf);
+  const isKnown = (text: string) => known.current?.screen === screenOf && known.current?.text === text;
 
   const paste = async (keys: string) => {
     const text = await localPaste();
     try {
-      if (text && text !== known.current) {
-        await api("PUT", `/api/computers/${c.id}/clipboard`, { text });
-        known.current = text;
+      if (text && !isKnown(text)) {
+        await writeClipboard(c.id, text, screenOf);
+        known.current = { screen: screenOf, text };
         flash("Pasted from this device");
       }
       await press(keys);
@@ -143,9 +154,9 @@ export function useClipboardSync(c: ComputerInfo, active: boolean, platform: Rem
     try {
       await press(keys);
       await new Promise((r) => setTimeout(r, 350));
-      const { text } = await api<{ text: string }>("GET", `/api/computers/${c.id}/clipboard`);
-      if (!text || text === known.current) return;
-      known.current = text;
+      const { text } = await readClipboard(c.id, screenOf);
+      if (!text || isKnown(text)) return;
+      known.current = { screen: screenOf, text };
       await copyText(text);
       flash("Copied to this device too");
     } catch {
@@ -187,7 +198,7 @@ function PanelHead({ title, onClose, children }: { title: string; onClose: () =>
 const isUrl = (t: string) => /^https?:\/\/\S+$/i.test(t.trim());
 
 /** The computer's clipboard, next to yours. */
-export function ClipboardPanel({ computer: c, mine, platform, onClose }: { computer: ComputerInfo; mine: boolean; platform: RemotePlatform; onClose: () => void }) {
+export function ClipboardPanel({ computer: c, mine, platform, onClose, screenOf }: { computer: ComputerInfo; mine: boolean; platform: RemotePlatform; onClose: () => void; screenOf?: string }) {
   const [remote, setRemote] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [draft, setDraft] = useState("");
@@ -198,7 +209,7 @@ export function ClipboardPanel({ computer: c, mine, platform, onClose }: { compu
   const load = async () => {
     setLoading(true);
     try {
-      setRemote((await api<{ text: string }>("GET", `/api/computers/${c.id}/clipboard`)).text);
+      setRemote((await readClipboard(c.id, screenOf)).text);
     } catch (e) {
       setMsg({ text: (e as Error).message, bad: true });
     } finally {
@@ -207,7 +218,7 @@ export function ClipboardPanel({ computer: c, mine, platform, onClose }: { compu
   };
   useEffect(() => {
     void load();
-  }, [c.id]);
+  }, [c.id, screenOf]);
 
   const run = async (what: string, fn: () => Promise<string>) => {
     setBusy(what);
@@ -222,20 +233,20 @@ export function ClipboardPanel({ computer: c, mine, platform, onClose }: { compu
   };
   const send = () =>
     run("send", async () => {
-      await api("PUT", `/api/computers/${c.id}/clipboard`, { text: draft });
+      await writeClipboard(c.id, draft, screenOf);
       setRemote(draft);
       return `It's on ${c.name}'s clipboard`;
     });
   const sendAndPaste = () =>
     run("send", async () => {
-      await api("PUT", `/api/computers/${c.id}/clipboard`, { text: draft });
+      await writeClipboard(c.id, draft, screenOf);
       setRemote(draft);
-      await api("POST", `/api/computers/${c.id}/act`, { action: { action: "key", keys: shortcutFor(platform, "v") } });
+      await actOn(c.id, { action: "key", keys: shortcutFor(platform, "v") }, screenOf);
       return `Pasted into ${c.name}`;
     });
   const openLink = () =>
     run("open", async () => {
-      await api("POST", `/api/computers/${c.id}/act`, { action: { action: "open", target: draft.trim() } });
+      await actOn(c.id, { action: "open", target: draft.trim() }, screenOf);
       return `Opened on ${c.name}`;
     });
   const copyHere = () =>
@@ -278,7 +289,14 @@ export function ClipboardPanel({ computer: c, mine, platform, onClose }: { compu
 }
 
 /** Browse the computer's files: download them here, upload from here (or drop them in). */
-export function FilesPanel({ computer: c, onClose, refresh, onSent }: { computer: ComputerInfo; onClose: () => void; refresh?: number; onSent?: (text: string) => void }) {
+type FilesPanelProps = { computer: ComputerInfo; onClose: () => void; refresh?: number; onSent?: (text: string) => void };
+
+export function FilesPanel(props: FilesPanelProps) {
+  if (props.computer.kind === "device") return <p className="text-sm text-muted">File browsing and uploads are no longer available for personal computers.</p>;
+  return <BrowsableFilesPanel {...props} />;
+}
+
+function BrowsableFilesPanel({ computer: c, onClose, refresh, onSent }: FilesPanelProps) {
   const [path, setPath] = useState("~");
   const [listing, setListing] = useState<FolderListing | null>(null);
   const [loading, setLoading] = useState(false);

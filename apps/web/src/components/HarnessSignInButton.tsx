@@ -4,6 +4,7 @@ import { SuggestionBanner } from "./SuggestionBanner.tsx";
 import { Loader2, LogIn } from "lucide-react";
 import { harnessLabel, type AgentSignIn, type HarnessSettings } from "@bubble-ai/core";
 import { api } from "../api.ts";
+import { signingIn } from "../computer/useControl.ts";
 import { go } from "../router.ts";
 import { useStore } from "../store.ts";
 import type { HarnessesResponse, HarnessSignIn as HarnessSignInDialog } from "../views/settings/harnesses.tsx";
@@ -14,7 +15,7 @@ import { cx } from "./ui.tsx";
  * sign-in (link, code, paste box); inside an agent's own computer it starts the sign-in on that
  * computer's screen and takes you there to finish it. Works for any harness and any computer.
  */
-export function HarnessSignInButton({ signIn, agentId, className, children, onOpenChange }: { signIn: AgentSignIn; agentId?: string; className?: string; children?: ReactNode; onOpenChange?: (open: boolean) => void }) {
+export function HarnessSignInButton({ signIn, agentId, className, children, onOpenChange, onDone }: { signIn: AgentSignIn; agentId?: string; className?: string; children?: ReactNode; onOpenChange?: (open: boolean) => void; onDone?: () => void }) {
   const refreshAgents = useStore((s) => s.refreshAgents);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,6 +27,7 @@ export function HarnessSignInButton({ signIn, agentId, className, children, onOp
       if (signIn.computerId) {
         if (!agentId) throw new Error("open the agent's computer to sign in there");
         const r = await api<{ computerId: string }>("POST", `/api/agents/${agentId}/signin`);
+        signingIn(r.computerId);
         go({ view: "computers", computerId: r.computerId });
         return;
       }
@@ -49,7 +51,7 @@ export function HarnessSignInButton({ signIn, agentId, className, children, onOp
         {busy ? <Loader2 size={13} className="animate-spin" /> : <LogIn size={13} />} {children ?? "Sign in"}
       </button>
       {error && <span className="text-xs text-bad">{error}</span>}
-      {open && <open.Dialog device={open.device} settings={open.settings} account={open.account} onClose={() => (setOpen(null), onOpenChange?.(false))} onDone={() => void refreshAgents()} />}
+      {open && <open.Dialog device={open.device} settings={open.settings} account={open.account} onClose={() => (setOpen(null), onOpenChange?.(false))} onDone={() => (void refreshAgents(), onDone?.())} />}
     </>
   );
 }

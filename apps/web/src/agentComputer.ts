@@ -1,3 +1,4 @@
+import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
 import type { NodeInfo } from "./views/AgentSettings.tsx";
 import { api } from "./api.ts";
 import type { ComputerInfo } from "./store.ts";
@@ -19,13 +20,6 @@ export function defaultComputer(
   computers: ComputerInfo[],
 ): ComputerChoice {
   if (node?.role === "headless") return { kind: "headless" };
-  if (node?.role === "screen" && node.mine) {
-    const screen = computers.find(
-      (c) => c.kind === "device" && c.nodeId === node.id,
-    );
-    if (screen) return { kind: "existing", id: screen.id };
-    if (node.capabilities?.screen.ok) return { kind: "screen" };
-  }
   const shared =
     computers.find((c) => c.kind === "vm" && c.nodeId === node?.id) ??
     computers.find((c) => c.kind === "orgo");
@@ -53,13 +47,7 @@ export async function resolveComputer(
         name: `${agentName}'s desk`,
       })
     ).id;
-  if (choice.kind === "screen")
-    return (
-      await api<ComputerInfo>("POST", "/api/computers", {
-        kind: "device",
-        nodeId,
-      })
-    ).id;
+  if (choice.kind === "screen") throw new Error(HOST_CONTROL_REMOVED);
   return null;
 }
 

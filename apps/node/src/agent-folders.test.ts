@@ -27,6 +27,6 @@ describe("folders named at the device", () => {
   });
 
   it("puts package caches in the given folder", () => {
-    expect(cacheEnv("/d/cache")).toEqual({ npm_config_cache: path.join("/d/cache/npm"), PIP_CACHE_DIR: path.join("/d/cache/pip") });
+    expect(cacheEnv("/d/cache")).toEqual({ npm_config_cache: path.join("/d/cache/npm"), PIP_CACHE_DIR: path.join("/d/cache/pip"), UV_CACHE_DIR: path.join("/d/cache/uv") });
   });
 });

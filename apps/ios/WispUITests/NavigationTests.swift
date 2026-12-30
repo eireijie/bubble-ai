@@ -1,7 +1,7 @@
 import XCTest
 
 /**
- * The foundation: four tabs, the avatar's settings sheet, the + menu, search and a chat's top bar,
+ * The foundation: four tabs, the settings sheet, Explore, the + menu, search and a chat's top bar,
  * against WispUITests/Fixtures/hub.py. Set BUBBLE_SHOTS to a folder to also save screenshots there.
  */
 @MainActor
@@ -20,8 +20,8 @@ final class NavigationTests: XCTestCase {
     app.launch()
 
     XCTAssertTrue(app.buttons["tab-chats"].waitForExistence(timeout: 30))
-    for id in ["tab-chats", "tab-computers", "tab-memory", "tab-marketplace", "home-initials"] { XCTAssertTrue(app.buttons[id].exists, id) }
-    XCTAssertFalse(app.buttons["tab-more"].exists, "More moved into the profile")
+    for id in ["tab-chats", "tab-computers", "tab-memory", "tab-marketplace", "home-initials", "home-explore"] { XCTAssertTrue(app.buttons[id].exists, id) }
+    XCTAssertFalse(app.buttons["tab-more"].exists, "More moved into Explore")
     XCTAssertFalse(app.buttons["tab-profile"].exists, "Profile is a sheet from your initials")
     XCTAssertFalse(app.buttons["tab-you"].exists, "The You tab is gone")
     settle(); shot("home")
@@ -36,22 +36,33 @@ final class NavigationTests: XCTestCase {
     settle(); shot("new-chat")
     app.buttons["Close"].firstMatch.tap()
 
-    // your profile from your initials: Agents, Needs you, the workspace
-    app.buttons["home-initials"].tap()
+    // Explore from the compass: Agents, Needs you, Teams
+    app.buttons["home-explore"].tap()
     XCTAssertTrue(app.buttons["profile-agents"].waitForExistence(timeout: 5))
-    settle(); shot("settings")
+    XCTAssertTrue(app.buttons["explore-teams"].exists)
+    XCTAssertTrue(app.buttons["profile-help"].exists)
+    settle(); shot("explore")
     app.buttons["profile-agents"].tap(); settle(); shot("agents")
     XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "agent-tile").firstMatch.exists)
     app.buttons["agents-back"].tap(); settle()
     app.buttons["profile-needs-you"].tap(); settle(); shot("inbox")
-    app.navigationBars.buttons.element(boundBy: 0).firstMatch.tap(); settle()
+    app.buttons["Back"].firstMatch.tap(); settle()
+    app.buttons["you-usage"].tap(); settle(); shot("usage")
+    app.buttons["Back"].firstMatch.tap(); settle()
+    app.buttons["explore-close"].tap(); settle()
+
+    // your settings from your initials: nothing but settings
+    app.buttons["home-initials"].tap()
+    XCTAssertTrue(app.buttons["profile-settings-you"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["profile-agents"].exists, "Agents is in Explore")
+    settle(); shot("settings")
     app.buttons["profile-workspace"].tap()
     XCTAssertTrue(app.buttons["org-join"].waitForExistence(timeout: 5))
     settle(); shot("organizations")
-    app.buttons["settings-back"].firstMatch.tap(); settle()
+    app.buttons["Back"].firstMatch.tap(); settle()
     app.buttons["profile-close"].tap(); settle()
-    app.buttons["tab-computers"].tap(); settle()
-    app.buttons["tab-chats"].tap(); settle()
+    tab("tab-computers"); settle()
+    tab("tab-chats"); settle()
 
     // a chat
     let chat = app.buttons.containing(NSPredicate(format: "label CONTAINS 'general'")).firstMatch
@@ -64,6 +75,9 @@ final class NavigationTests: XCTestCase {
     app.buttons["chat-back"].tap()
     XCTAssertTrue(app.buttons["tab-chats"].waitForExistence(timeout: 5))
   }
+
+  /** a tab you left stays built behind the one in front, and the test sees its bar too */
+  private func tab(_ id: String) { app.buttons.matching(identifier: id).allElementsBoundByIndex.first { $0.isHittable }?.tap() }
 
   private func settle() { Thread.sleep(forTimeInterval: 1.2) }
 

@@ -6,6 +6,7 @@ import { Button, Modal } from "../../components/ui.tsx";
 import { MotionMark } from "../../components/MotionMark.tsx";
 import { DesktopUpdates } from "./DesktopUpdates.tsx";
 import { RemoveWispRow } from "./RemoveWisp.tsx";
+import { DesktopAppRows } from "./thisComputer.tsx";
 import { HubAddress } from "./workspace.tsx";
 import { Card, Row } from "./parts.tsx";
 import { Group, Note, SRow } from "./rows.tsx";
@@ -124,6 +125,7 @@ export function AboutPage() {
         </span>
       </div>
       {desktop && <DesktopUpdates />}
+      <DesktopAppRows />
       <Group>
         <SRow id="version" value={hubShown ? `${version} · ${status}` : version}>
           {hubShown &&
@@ -151,8 +153,9 @@ export function AboutPage() {
       )}
       {u?.state === "idle" && u.message && <Note>{u.message}</Note>}
       {error && <Note bad>{error}</Note>}
-      {/* What's new, Help and the welcome live on the Profile's Help card and the Help page */}
+      {/* Help and the welcome live on the Help page, in Explore */}
       <Group>
+        <SRow id="news" />
         <SRow id="source" to={GITHUB_URL} external value="GitHub" />
         <SRow id="hub" value={<HubAddress />} />
         <RemoveWispRow />
@@ -177,9 +180,19 @@ export function AboutPage() {
 /** What's new: what the next update brings, one line each. */
 export function WhatsNewPage() {
   const [info, setInfo] = useState<UpdateInfo | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
-    api<UpdateInfo>("POST", "/api/updates/check").then(setInfo, () => api<UpdateInfo>("GET", "/api/updates").then(setInfo, () => {}));
+    let live = true;
+    const timer = setTimeout(() => { if (live) { setLoading(false); setProblem("The update check is taking too long. You can keep using Bubble."); } }, 12_000);
+    api<UpdateInfo>("POST", "/api/updates/check")
+      .catch(() => api<UpdateInfo>("GET", "/api/updates"))
+      .then(value => { if (live) { setInfo(value); setProblem(null); } }, () => { if (live) setProblem("Couldn’t load release notes. Try again when your server is connected."); })
+      .finally(() => { clearTimeout(timer); if (live) setLoading(false); });
+    return () => { live = false; clearTimeout(timer); };
   }, []);
   const changes = info?.check?.changes ?? [];
-  return <Card>{changes.length ? changes.map((line) => <Row key={line} label={subject(line)} />) : <Row label={info ? "Nothing new right now" : "Loading…"} />}</Card>;
+  return <div className="space-y-3"><Card>{changes.length ? changes.map((line) => <Row key={line} label={subject(line)} />) : <Row label={loading ? "Loading release notes…" : problem ?? "Nothing new right now"} />}</Card>
+    {problem && <p className="px-1 text-sm text-muted">This installation includes named agents, shared memory, skills and routines. <a className="underline" href={`${GITHUB_URL}/commits/main`} target="_blank" rel="noreferrer">Read the project changelog</a></p>}
+  </div>;
 }

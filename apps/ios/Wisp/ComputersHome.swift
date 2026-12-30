@@ -84,8 +84,10 @@ extension Store {
 
   func isWorking(_ c: Computer) -> Bool {
     guard let a = c.activity else { return false }
-    let recent = Wire.date(a.at).map { Date().timeIntervalSince($0) < 30 } ?? false
-    return recent || c.agentIds.contains { agent($0)?.status == .busy }
+    if c.agentIds.contains(where: { agent($0)?.status == .busy }) { return true }
+    // An agent whose work Bubble AI follows says when it stops; one that joined from outside gets half a minute after its last step.
+    if let by = agent(a.agentId), by.status != .busy, harnessRunsOnDevice(by.harness) { return false }
+    return Wire.date(a.at).map { Date().timeIntervalSince($0) < 30 } ?? false
   }
 
   /** What the agent on it is doing, or why it needs you. */

@@ -1,0 +1,13 @@
+{
+  "format": "bubble-mod",
+  "apiVersion": 1,
+  "id": "community.note-search",
+  "name": "Shared memory finder",
+  "publisher": "Bubble community example",
+  "version": "1.0.1",
+  "description": "Finds notes you can already read. It never changes them.",
+  "capabilities": [
+    "memory.search"
+  ],
+  "code": "(i) => {\n  const query = i.fields.query || \"\";\n  if (i.event === \"search\" && query && !i.results.length) return {requests:[{id:\"search\",method:\"memory.search\",query}]};\n  const found = i.results.length ? i.results[0].data : null;\n  const text = !found ? \"Search the notes you can read.\" : found.length ? found.map((n) => n.title + \"\\n\" + n.snippet.replaceAll(\"**\", \"\")).join(\"\\n\\n\") : \"No notes about that.\";\n  return {title:\"Find a note\",text,fields:[{id:\"query\",label:\"What should I look for?\",value:query}],actions:[{id:\"search\",label:\"Search\"}]};\n}"
+}

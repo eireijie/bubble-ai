@@ -91,7 +91,7 @@ describe("a request made while the device is offline", () => {
     const me = (await owner.request("GET", "/api/me")).user.id as string;
     const internals = hub as unknown as {
       postSystem(near: unknown, text: string): { id: string };
-      dropWaitingNotice(run: { channelId: string; threadId: string | null; triggerMessageId: string }, agent: unknown): void;
+      dropWaitingNotice(run: { channelId: string; threadId: string | null; triggerMessageId: string; extra: { folded?: string[] } }, agent: unknown): void;
     };
     const say = (body: string) => hub.store.insertMessage({ channelId: dm.id, threadId: null, author: { kind: "user", id: me }, body, parts: [], hop: 0 });
     const first = say("first?");
@@ -99,11 +99,18 @@ describe("a request made while the device is offline", () => {
     await new Promise((r) => setTimeout(r, 5));
     const second = say("second?");
     const secondNote = internals.postSystem(second, "@dot is offline. The request is queued until its device reconnects.");
-    internals.dropWaitingNotice({ channelId: dm.id, threadId: null, triggerMessageId: first.id }, agent);
+    internals.dropWaitingNotice({ channelId: dm.id, threadId: null, triggerMessageId: first.id, extra: {} }, agent);
     expect(hub.store.message(firstNote.id)).toBeUndefined();
     expect(hub.store.message(secondNote.id)).toBeDefined();
-    internals.dropWaitingNotice({ channelId: dm.id, threadId: null, triggerMessageId: second.id }, agent);
+    internals.dropWaitingNotice({ channelId: dm.id, threadId: null, triggerMessageId: second.id, extra: {} }, agent);
     expect(hub.store.message(secondNote.id)).toBeUndefined();
+    // a reply that takes in several messages at once was noted under the first of them
+    const third = say("third?");
+    const thirdNote = internals.postSystem(third, "@dot is offline. The request is queued until its device reconnects.");
+    await new Promise((r) => setTimeout(r, 5));
+    const fourth = say("and fourth?");
+    internals.dropWaitingNotice({ channelId: dm.id, threadId: null, triggerMessageId: fourth.id, extra: { folded: [third.id] } }, agent);
+    expect(hub.store.message(thirdNote.id)).toBeUndefined();
   });
 
   it("posts no note at all when the device is already there", async () => {

@@ -1,7 +1,10 @@
 import { atLeast } from "@bubble-ai/core";
-import { noteWords, overlap, unlessChanged } from "@bubble-ai/vault";
+import { VaultError, noteVersion, noteWords, overlap } from "@bubble-ai/vault";
 import { SLOW_DOWN_AT } from "./background.ts";
 import { agentPolicy } from "./policy.ts";
+import { repeat } from "./repeat.ts";
+import { screenKept } from "./screen-content.ts";
+import { screenTool } from "./screen-events.ts";
 import type { Hub } from "./hub.ts";
 
 /**
@@ -44,6 +47,8 @@ const EXCERPT = 600;
 const SAVING = /^(memory_(write|append|remember|forget)|skill_save|routine_save)$/;
 /** Tools that don't count as doing work (Bubble AI's own bookkeeping). */
 const BOOKKEEPING = /^(memory_|skill_|settings_|followup_|chat_|approval_request|next_check|task_update|TodoWrite)/;
+/** A look at a person's screen or at an app there isn't work, and what was on it isn't for memory; a step in an app is. */
+const looking = (tool: string) => !["mac_do", null].includes(screenTool(tool));
 
 /** The person said something lasting about themselves or a decision. */
 const SAID =
@@ -92,7 +97,7 @@ const short = (t: string, n = EXCERPT) => {
 const toolName = (n: string) => n.split(/__|\./).pop() ?? n;
 
 export class AutoMemory {
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private halt: (() => void) | null = null;
   /** passes waiting for the chat to go quiet, by agent and person */
   private pending = new Map<string, Pending>();
   /** notes a run saved, from the memory API (any harness, whatever it calls its tools) */
@@ -103,21 +108,41 @@ export class AutoMemory {
   private passes = new Map<string, Pending>();
   private tidiedAt = new Map<string, number>();
 
-  constructor(private hub: Hub) {}
+  constructor(private hub: Hub) {
+    const row = hub.store.db.prepare("SELECT value_json FROM auto_memory_state WHERE key = 'state'").get() as { value_json: string } | undefined;
+    if (!row) return;
+    try {
+      const state = JSON.parse(row.value_json);
+      this.pending = new Map(state.pending ?? []);
+      this.savedIn = new Map((state.savedIn ?? []).map(([id, paths]: [string, string[]]) => [id, new Set(paths)]));
+      this.passes = new Map(state.passes ?? []);
+      this.merges = new Map(state.merges ?? []);
+      this.tidiedAt = new Map(state.tidiedAt ?? []);
+    } catch {
+      console.warn("[memory] Couldn't restore pending memory work; saved vault notes are unchanged.");
+    }
+  }
+
+  private persist() {
+    this.hub.store.db.prepare("INSERT OR REPLACE INTO auto_memory_state (key, value_json) VALUES ('state', ?)").run(JSON.stringify({
+      pending: [...this.pending], savedIn: [...this.savedIn].map(([id, paths]) => [id, [...paths]]),
+      passes: [...this.passes], merges: [...this.merges], tidiedAt: [...this.tidiedAt],
+    }));
+  }
 
   start() {
-    this.timer = setInterval(() => void this.tick(), 30_000);
-    this.timer.unref();
+    this.halt = repeat(30_000, () => this.tick());
   }
 
   stop() {
-    if (this.timer) clearInterval(this.timer);
+    this.halt?.();
   }
 
   /** An agent saved a note (or skill) during a run. */
   saved(runId: string | undefined, path: string) {
     if (!runId) return;
     this.savedIn.set(runId, (this.savedIn.get(runId) ?? new Set()).add(path));
+    this.persist();
   }
 
   /** The commit message for a save: in a memory pass it says so, so History shows where a save came from. */
@@ -143,6 +168,7 @@ export class AutoMemory {
   ) {
     const saved = this.savedIn.get(run.id);
     this.savedIn.delete(run.id);
+    this.persist();
     if (run.kind) return;
     const { store } = this.hub;
     const agent = store.agent(run.agentId);
@@ -153,7 +179,7 @@ export class AutoMemory {
     const fromPerson = trigger?.author.kind === "user" && trigger.author.id !== "system";
     const asked = trigger?.body ?? "";
     const tools = result.tools.map(toolName);
-    const work = tools.filter((t) => !BOOKKEEPING.test(t));
+    const work = tools.filter((t) => !BOOKKEEPING.test(t) && !looking(t));
     const reasons: Reason[] = [];
     if (run.discussionId) reasons.push("decision");
     if (tools.includes("task_update")) reasons.push("task");
@@ -182,7 +208,8 @@ export class AutoMemory {
         at: at.toISOString(),
         where,
         who: trigger ? this.hub.displayName(trigger.author) : "someone",
-        asked: short(asked),
+        // read later by a pass whose model is only picked then
+        asked: short(trigger ? screenKept(this.hub, trigger, agent, { model: null }).body : ""),
         replied: short(result.reply),
         tools: [...new Set(work)].slice(0, 12),
         reasons: reasons.filter((r) => r !== "repeat" || skill),
@@ -192,6 +219,7 @@ export class AutoMemory {
     p.channelId = run.channelId;
     p.due = Math.min(at.getTime() + SETTLE_MS, p.first + MAX_WAIT_MS);
     this.pending.set(key, p);
+    this.persist();
   }
 
   /** Has the agent done this kind of task before (same tools, a similar ask)? Remembers this one either way. */
@@ -234,21 +262,29 @@ export class AutoMemory {
         p.due = Math.max(at.getTime() + 10 * 60_000, new Date(hold.until).getTime());
         continue;
       }
-      this.pending.delete(key);
       // the same allowance as background checks: past most of it, saving waits for another day
-      if (this.hub.background.allowanceShare(agent.workspaceId, p.userId, at) >= SLOW_DOWN_AT) continue;
-      if (this.passesToday(agent.id, p.userId, at) >= PASSES_PER_DAY) continue;
+      if (this.hub.background.allowanceShare(agent.workspaceId, p.userId, at) >= SLOW_DOWN_AT || this.passesToday(agent.id, p.userId, at) >= PASSES_PER_DAY) {
+        p.due = at.getTime() + 60 * 60_000;
+        continue;
+      }
       if (this.hub.whyNotAllowed(agent, p.userId) || !this.hub.answers(agent, p.userId)) continue;
       const channelId = store.channel(p.channelId) ? p.channelId : store.dmChannel(agent.workspaceId, p.userId, agent.id).id;
-      const runId = store.createRun({ agentId: agent.id, channelId, threadId: null, triggerMessageId: "", hop: 0, requestedBy: p.userId, kind: "memory" });
-      this.passes.set(runId, p);
+      const runId = store.db.transaction(() => {
+        const id = store.createRun({ agentId: agent.id, channelId, threadId: null, triggerMessageId: "", hop: 0, requestedBy: p.userId, kind: "memory" });
+        this.pending.delete(key);
+        this.passes.set(id, p);
+        this.persist();
+        return id;
+      })();
       this.hub.dispatchRun(runId);
     }
+    this.persist();
     for (const ws of store.db.prepare("SELECT id FROM workspaces").all() as { id: string }[]) {
       if ((this.tidiedAt.get(ws.id) ?? 0) + TIDY_EVERY_MS > at.getTime()) continue;
       this.tidiedAt.set(ws.id, at.getTime());
       if (this.on(ws.id)) await this.tidy(ws.id, at).catch(() => undefined);
     }
+    this.persist();
   }
 
   private passRunning(agentId: string) {
@@ -262,11 +298,15 @@ export class AutoMemory {
 
   /** The prompt for a memory pass. */
   prompt(run: { id: string; agentId: string }): string {
-    const { store } = this.hub;
+    const { store, access } = this.hub;
     const agent = store.agent(run.agentId)!;
     const p = this.passes.get(run.id);
-    const merges = this.merges.get(run.agentId) ?? [];
+    // who may open them can have changed since the tidy found them, and the list outlives a restart
+    const may = access.checker(agent.workspaceId, access.agentViewer(agent));
+    const sameReaders = access.sameReaders(agent.workspaceId);
+    const merges = (this.merges.get(run.agentId) ?? []).filter(([a, b]) => [a, b].every((n) => atLeast(may(n).level, "edit")) && sameReaders(a, b) && sameReaders(b, a));
     this.merges.delete(run.agentId);
+    this.persist();
     const items = (p?.items ?? []).map((i, n) =>
       [
         `${n + 1}. ${i.at.slice(0, 16).replace("T", " ")} UTC in ${i.where}. ${i.who} wrote: "${i.asked || "(nothing)"}"`,
@@ -285,7 +325,7 @@ export class AutoMemory {
       `\n## What to do`,
       `- For each item, decide whether anything is worth keeping: a decision, a preference, a result someone will need again, how a connected app or site works, a fact about a project or person. Skip small talk, one-off answers and anything memory already has.`,
       `- Search first (memory_search) and update the note that's already there instead of making another one.`,
-      `- Facts about a person: memory_remember. Everything else: memory_write, following your memory skill (me/skills/memory/SKILL.md): one idea per note, a clear title, and [[links]] to the related notes and the hub note of its project, topic or person (make the hub note if it's missing).`,
+      `- Facts about a person: memory_remember. Everything else: memory_write, following the skill returned by memory_read({path: "me/skills/memory/SKILL.md"}) (this is a virtual vault path, not a local file): one idea per note, a clear title, and [[links]] to the related notes and the hub note of its project, topic or person (make the hub note if it's missing).`,
       `- Things other agents or people should know go in shared/ (or the team's folder); your own working notes in me/.`,
       skillItems.length
         ? `- ${skillItems.length === 1 ? `Item ${skillItems[0]}` : `Items ${skillItems.join(", ")}`}: save how to do it with skill_save (short numbered steps with the specifics that mattered, and where to stop and ask a person).${learned.length ? ` If one of your skills already covers it (${learned.map((s) => `/${s.slug}`).join(", ")}), save under that name to update it.` : ""}`
@@ -302,6 +342,7 @@ export class AutoMemory {
   finished(runId: string) {
     this.passes.delete(runId);
     this.savedIn.delete(runId);
+    this.persist();
   }
 
   /**
@@ -333,7 +374,9 @@ export class AutoMemory {
           // a "Related:" line doesn't change who wrote the note: the tidy is credited to its last writer when that was an agent
           const last = (await vault.history(p, 1).catch(() => []))[0]?.author ?? "";
           const by = /^@[\w-]+$/.test(last) ? { name: last, email: `${last.slice(1)}@agents.wisp` } : { name: "Bubble AI", email: "wisp@localhost" };
-          await vault.write(p, `${note.content.replace(/\s+$/, "")}\n\nRelated: ${links.join(", ")}\n`, by, `Tidy: link ${p} to related notes`, { was: note }).catch(unlessChanged); // somebody is at it: tomorrow, then
+          await vault.write(p, `${note.content.replace(/\s+$/, "")}\n\nRelated: ${links.join(", ")}\n`, by, `Tidy: link ${p} to related notes`, { ifVersion: noteVersion(note.content) }).catch((e) => {
+            if (!(e instanceof VaultError && e.changed)) throw e; // saved, moved or replaced meanwhile: left as it is
+          });
         }
       }
       // the agent that owns the folder merges, and only notes it can edit

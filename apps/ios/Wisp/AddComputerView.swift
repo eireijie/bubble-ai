@@ -1,8 +1,8 @@
 import SwiftUI
 
 /**
- * Give an agent a computer: a VM on one of your devices, your own screen, or an Orgo cloud computer
- * (comp-GiveComputer.dc.html). "Chat only" creates nothing.
+ * Give an agent a computer: a VM on one of your devices, or an Orgo cloud computer
+ * (comp-GiveComputer.dc.html). A person's own screen can't be given. "Chat only" creates nothing.
  */
 struct AddComputerView: View {
   @Environment(Store.self) private var store
@@ -26,8 +26,7 @@ struct AddComputerView: View {
   @State private var more = false
 
   private var usable: [AgentNode] { ComputerAdd.usable(store.nodes) }
-  private var mine: [AgentNode] { store.nodes.filter { $0.mine == true } }
-  private var choices: [AgentNode] { kind == .device ? mine : usable }
+  private var choices: [AgentNode] { usable }
   private var device: AgentNode? { choices.first { $0.id == nodeId } }
   private var picked: Agent? { store.agent(agentId) }
 
@@ -52,13 +51,12 @@ struct AddComputerView: View {
           }
 
           CardCaption("What should it be able to do?")
-          Picker("What should it be able to do?", selection: Binding(get: { chatOnly ? 0 : kind == .device ? 2 : 1 }, set: { v in
+          Picker("What should it be able to do?", selection: Binding(get: { chatOnly ? 0 : 1 }, set: { v in
             chatOnly = v == 0
-            if v == 1 { kind = .vm } else if v == 2 { kind = .device }
+            if v == 1 { kind = .vm }
           })) {
             Text("Chat only").tag(0)
             Text("Computer").tag(1)
-            if !mine.isEmpty { Text("Own device").tag(2) }
           }.pickerStyle(.segmented)
 
           if chatOnly {
@@ -141,15 +139,9 @@ struct AddComputerView: View {
     return !nodeId.isEmpty
   }
 
-  /** What the picked device says about running a VM or sharing its screen; the Bool is whether it's fine. */
+  /** What the picked device says about running a VM; the Bool is whether it's fine. */
   private var deviceNote: (String, Bool)? {
-    guard let caps = device?.capabilities else { return nil }
-    if kind == .device {
-      if caps.screen?.off == true { return ("\(device?.name ?? "That device")'s screen is off. Turn it on at that computer: Bubble AI in the menu bar (the system tray on Windows) → Let Me Use This Screen from Bubble AI.", false) }
-      guard let s = caps.screen, let detail = s.detail, !detail.isEmpty else { return nil }
-      return (detail, s.ok)
-    }
-    guard let v = caps.vm, let detail = v.detail, !detail.isEmpty else { return nil }
+    guard let v = device?.capabilities?.vm, let detail = v.detail, !detail.isEmpty else { return nil }
     return (detail, v.ok)
   }
 

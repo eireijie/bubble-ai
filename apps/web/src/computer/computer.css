@@ -1,0 +1,70 @@
+/* An agent's computer in a view: the bar, the screen's frame and what it says when it can't show (boards ComputerInChat, ComputerFloating, ComputerFull). Nothing here moves. */
+.cv-bar { display: flex; align-items: center; gap: 10px; flex: none; min-width: 0; height: 52px; padding: 0 10px 0 16px; color: var(--ink); }
+.cv-words { flex: 1; min-width: 0; }
+.cv-title { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 19px; font-weight: 600; }
+.cv-title.is-needs { color: var(--st-needs); }
+.cv-sub { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 17px; color: var(--faint); }
+.cv-acts { display: flex; align-items: center; flex: none; gap: 6px; }
+.cv-pair { display: flex; gap: 6px; margin-left: 8px; }
+.cv-acts > .cv-pill { margin-left: 8px; }
+
+.cv-round { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--cv-well, var(--selected)); color: var(--ink); cursor: pointer; outline: none; }
+.cv-round svg { width: 16px; height: 16px; stroke-width: 1.8; }
+.cv-round:hover:not(:disabled), .cv-round.is-open { background: color-mix(in srgb, var(--ink) 12%, var(--cv-well, var(--selected))); }
+.cv-round[aria-pressed="true"], .cv-round[aria-pressed="true"]:hover:not(:disabled) { background: var(--ink); color: var(--cv-paper, var(--panel)); }
+.cv-round:disabled { opacity: 0.4; cursor: default; }
+.cv-pill { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; height: 32px; padding: 0 14px; border: 0; border-radius: 99px; background: var(--cv-well, var(--selected)); color: var(--ink); font-size: 13px; line-height: 1; font-weight: 600; white-space: nowrap; cursor: pointer; outline: none; }
+/* the same width for both of its words, so nothing beside it moves as you press it */
+.cv-pill.is-control { min-width: 106px; }
+.is-small .cv-pill.is-control { min-width: 95px; }
+.cv-pill:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 12%, var(--cv-well, var(--selected))); }
+.cv-pill.is-main { background: var(--ink); color: var(--cv-paper, var(--panel)); }
+.cv-pill.is-main:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 88%, var(--cv-paper, var(--panel))); }
+.cv-pill:disabled { opacity: 0.5; cursor: default; }
+.cv-round:focus-visible, .cv-pill:focus-visible { box-shadow: 0 0 0 2px var(--cv-paper, var(--panel)), 0 0 0 4px var(--ring); }
+
+/* the floating window, and a side panel */
+.cv-bar.is-small { gap: 8px; height: 46px; padding: 0 8px 0 10px; }
+.is-small .cv-title { font-size: 13px; line-height: 17px; }
+.is-small .cv-sub { font-size: 11px; line-height: 14px; }
+.is-small .cv-acts, .is-small .cv-pair { gap: 4px; }
+.is-small .cv-round { width: 28px; height: 28px; }
+.is-small .cv-round svg { width: 14px; height: 14px; }
+.is-small .cv-pill { height: 30px; padding: 0 10px; font-size: 12.5px; }
+
+.cv-note { flex: none; margin: 0; padding: 0 16px 10px; font-size: 12.5px; line-height: 17px; color: var(--muted); overflow-wrap: anywhere; }
+.cv-note.is-bad { color: var(--st-problem); }
+
+/* the screen: as large as fits, in the screen's own shape, so there's nothing beside the picture to click on */
+.cv-area { position: relative; container-type: size; display: grid; place-items: center; min-width: 0; min-height: 0; background: #000; }
+.cv-fit { position: relative; overflow: hidden; background: #000; }
+/* you have control: ink, never blue (blue is an agent acting on your own Mac). The thin line inside it keeps it plain on a screen of its own colour */
+.cv-frame { position: absolute; inset: 0; z-index: 10; border: 2px solid var(--ink); border-radius: inherit; box-shadow: inset 0 0 0 1px var(--panel); pointer-events: none; }
+.cv-off { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; text-align: center; font-size: 14px; line-height: 20px; color: #b8b8b8; }
+.cv-off > p { margin: 0; max-width: 36ch; }
+.cv-off .cv-pill { --ink: #f2f2f2; --cv-well: #2c2c2c; }
+.cv-drop { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; border: 2px dashed #f2f2f2; background: rgb(0 0 0 / 0.55); color: #f2f2f2; font-size: 14px; line-height: 20px; font-weight: 600; pointer-events: none; }
+
+/* black, light or dark: its bar is the dark one always */
+.cv-dark { --ink: #f2f2f2; --muted: #b8b8b8; --faint: #8c8c8c; --selected: #2a2a2a; --cv-well: #2c2c2c; --cv-paper: #000; --panel: #121212; --line: #333; --line2: #333; --hover: #1f1f1f; --st-needs: oklch(0.8 0.16 70); --st-problem: #ff453a; background: #000; color: #f2f2f2; }
+
+/* the full view: 2 px of black around the picture always, so the frame never covers it */
+.cv-full { position: fixed; inset: var(--wc-h) 0 0; z-index: 50; display: flex; flex-direction: column; }
+.cv-full .cv-bar { gap: 10px; padding: 0 max(12px, calc((100vw - (100dvh - 60px) * 1.6) / 2)); }
+.cv-full .cv-title { font-size: 15px; line-height: 20px; }
+.cv-full .cv-acts > .cv-pill, .cv-full .cv-pair { margin-left: 14px; }
+.cv-full .cv-area { flex: 1; margin: 4px 12px; }
+.cv-full .cv-fit { border-radius: 8px; }
+.cv-full .cv-fit[data-control] { outline: 2px solid var(--ink); }
+.cv-full .cv-frame { display: none; }
+
+@media (max-width: 767px), (pointer: coarse) {
+  .cv-bar { height: 60px; padding: 0 8px 0 12px; }
+  .cv-round { width: 44px; height: 44px; }
+  .cv-pill { height: 44px; padding: 0 14px; font-size: 14px; }
+  .cv-pill.is-control { min-width: 113px; }
+  .cv-acts { gap: 4px; }
+  .cv-acts > .cv-pill { margin-left: 2px; }
+  .cv-full .cv-bar { padding: 0 8px 0 12px; }
+  .cv-full .cv-area { margin: 0; }
+}

@@ -2,15 +2,18 @@ import SwiftUI
 import AVFoundation
 
 /**
- * How an agent sounds (agent-Voice.dc.html): pick On device, OpenAI or ElevenLabs, search and
- * narrow by language, listen to a voice with its play button, and pick it. Device voices come
- * from this phone. More options holds a custom ElevenLabs voice id.
+ * How an agent sounds: pick Bubble's own voices, On device, OpenAI or ElevenLabs, listen to a voice
+ * with its play button, and pick it. Device voices come from this phone, with a search and languages.
+ * More options holds a custom ElevenLabs voice id.
  */
 struct AgentVoicePicker: View {
   @Environment(Store.self) private var store
   var agent: Agent
   @Binding var voice: AgentVoice
-  @State private var engine = "device"
+  /** nil until it's known what speaks */
+  @State private var engine: String?
+  /** a hub from before Bubble's own voices has none to offer */
+  @State private var own = false
   @State private var voices: [DeviceVoice] = []
   @State private var preview = VoicePreview()
   @State private var query = ""
@@ -18,7 +21,11 @@ struct AgentVoicePicker: View {
   @State private var customOpen = false
 
   private let language = Locale.preferredLanguages.first ?? "en"
-  private var selected: String { voice[engine] ?? "" }
+  /** A voice picked on another device shows as the matching one here. */
+  private func selected(_ engine: String) -> String {
+    let saved = voice[engine] ?? ""
+    return engine == "device" ? AgentVoices.find(voices, saved: saved)?.id ?? saved : saved
+  }
   private var activeLang: String { lang ?? "" }
   private var recommended: [DeviceVoice] { AgentVoices.recommend(voices, language: language) }
   private var languages: [String] {
@@ -29,43 +36,52 @@ struct AgentVoicePicker: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      Segments(options: [("device", "On device"), ("openai", "OpenAI"), ("elevenlabs", "ElevenLabs")], selection: $engine, id: "voice-engine")
-        .disabled(preview.playing != nil)
-      if engine != "device" { CardCaption("Uses your own \(engine == "openai" ? "OpenAI" : "ElevenLabs") key from Voice settings.") }
-      if engine == "device" { search }
-      list(choices)
-      if engine == "device", voices.isEmpty { CardCaption("This phone hasn't listed any voices yet.") }
-      if engine == "device", showingSearch, choices.count == 1 { CardCaption("No voices match. Clear the search or choose another language.") }
-      if engine == "elevenlabs" {
-        CardGroup {
-          Button { customOpen.toggle() } label: {
-            RowLabel(title: "More options", chevron: false) {
-              EmptyView()
-            }
-            .overlay(alignment: .trailing) {
-              Image(systemName: customOpen ? "chevron.up" : "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.faint).padding(.trailing, 18)
-            }
-          }.buttonStyle(.plain).accessibilityIdentifier("voice-more")
-        }
-        if customOpen {
-          FieldCard(label: "ElevenLabs voice id", text: Binding(get: { voice.elevenlabs ?? "" }, set: { voice.elevenlabs = $0.trimmed.isEmpty ? "" : $0.trimmed }), prompt: "e.g. JBFqnCBsd6RMkjVDRZzb", lowercase: true)
-        }
+      if let engine {
+        // never locked while a sample plays: changing it stops the sample, and one that never ends can't stick it
+        Segments(options: (own ? [("bubble", "Bubble")] : []) + [("device", "On device"), ("openai", "OpenAI"), ("elevenlabs", "ElevenLabs")], selection: Binding(get: { engine }, set: { self.engine = $0 }), size: own ? 14 : 15, id: "voice-engine")
+        page(engine)
       }
       AgentError(text: preview.error)
     }
     .task {
       loadVoices()
-      if let settings = try? await store.voiceSettings() { engine = settings.speak }
+      let settings = try? await store.voiceSettings()
+      own = settings?.own != nil
+      engine = settings?.engine ?? "device"
     }
     .onChange(of: engine) { preview.stop() }
     .onDisappear { preview.stop() }
   }
 
+  @ViewBuilder private func page(_ engine: String) -> some View {
+    let choices = choices(engine)
+    if engine == "openai" || engine == "elevenlabs" { CardCaption("Uses your own \(engine == "openai" ? "OpenAI" : "ElevenLabs") key from Voice settings.") }
+    if engine == "device" { search }
+    list(choices, engine)
+    if engine == "device", voices.isEmpty { CardCaption("This phone hasn't listed any voices yet.") }
+    if engine == "device", showingSearch, choices.count == 1 { CardCaption("No voices match. Clear the search or choose another language.") }
+    if engine == "elevenlabs" {
+      CardGroup {
+        Button { customOpen.toggle() } label: {
+          RowLabel(title: "More options", chevron: false) {
+            EmptyView()
+          }
+          .overlay(alignment: .trailing) {
+            Image(systemName: customOpen ? "chevron.up" : "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.faint).padding(.trailing, 18)
+          }
+        }.buttonStyle(.plain).accessibilityIdentifier("voice-more")
+      }
+      if customOpen {
+        FieldCard(label: "ElevenLabs voice id", text: Binding(get: { voice.elevenlabs ?? "" }, set: { voice.elevenlabs = $0.trimmed.isEmpty ? "" : $0.trimmed }), prompt: "e.g. JBFqnCBsd6RMkjVDRZzb", lowercase: true)
+      }
+    }
+  }
+
   private var showingSearch: Bool { !query.trimmed.isEmpty || !activeLang.isEmpty }
 
-  private var choices: [VoiceChoice] {
+  private func choices(_ engine: String) -> [VoiceChoice] {
     guard engine == "device", showingSearch else {
-      return AgentVoices.choices(engine: engine, agent: agent, selected: selected, recommended: recommended, all: voices, language: name)
+      return AgentVoices.choices(engine: engine, agent: agent, selected: selected(engine), recommended: recommended, all: voices, language: name)
     }
     let filtered = AgentVoices.filter(voices, query: query, lang: activeLang)
     var result = [VoiceChoice(id: "", label: "Automatic for \(agent.name)", detail: "A voice picked for this agent")]
@@ -95,8 +111,9 @@ struct AgentVoicePicker: View {
     }
   }
 
-  private func list(_ choices: [VoiceChoice]) -> some View {
-    CardGroup {
+  private func list(_ choices: [VoiceChoice], _ engine: String) -> some View {
+    let selected = selected(engine)
+    return CardGroup {
       ForEach(choices) { choice in
         let on = choice.id == selected
         HStack(spacing: 8) {
@@ -114,7 +131,7 @@ struct AgentVoicePicker: View {
           .buttonStyle(.plain)
           .accessibilityAddTraits(on ? .isSelected : [])
           Button {
-            Task { await preview.toggle(id: choice.id, engine: engine, agent: agent, language: language, store: store) }
+            Task { await preview.toggle(id: choice.id, engine: engine, agent: agent, store: store) }
           } label: {
             Image(systemName: preview.playing == choice.id ? "stop.fill" : "play.fill").font(.system(size: 14))
               .foregroundStyle(Palette.text).frame(width: 36, height: 36).background(Circle().fill(Palette.control))
@@ -131,12 +148,5 @@ struct AgentVoicePicker: View {
     Locale.current.localizedString(forIdentifier: tag.replacingOccurrences(of: "_", with: "-")) ?? tag
   }
 
-  private func loadVoices() {
-    let defaultLanguage = AVSpeechSynthesisVoice.currentLanguageCode()
-    voices = AVSpeechSynthesisVoice.speechVoices().map {
-      DeviceVoice(name: $0.name, lang: $0.language, id: $0.identifier,
-                  quality: $0.quality == .premium ? 5 : $0.quality == .enhanced ? 4 : 0,
-                  isDefault: $0.language == defaultLanguage)
-    }.sorted { $0.id < $1.id }
-  }
+  private func loadVoices() { voices = DeviceVoices.installed() }
 }
