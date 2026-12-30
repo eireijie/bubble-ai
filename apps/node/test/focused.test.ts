@@ -136,7 +136,8 @@ describe.skipIf(!CHROME)("the box typing goes to in a VM's Chrome", () => {
       chrome.kill();
       await gone;
     }
-    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+    // Chrome's helpers write in it a moment longer than Chrome itself runs; a leftover temp folder is no failure
+    await fs.promises.rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => {});
   });
 
   it("names a box by its label, never by what's in it", async () => {
