@@ -942,7 +942,9 @@ describe("a note's earlier versions", { timeout: 30_000 }, () => {
     await vault.move("shared/école.md", "shared/École.md", me);
     await fs.rename(path.join(dir, "shared/über"), path.join(dir, "shared/Über"));
     await vault.syncFromDisk();
-    for (const [was, is, how] of [["école", "École", "Move shared/école.md -> shared/École.md"], ["über/a", "Über/a", "Renamed in Obsidian"]]) {
+    // to a disk that tells capitals apart it's a file gone and another come, like any other name
+    const same = await fs.stat(path.join(dir, ".GIT")).then(() => true, () => false);
+    for (const [was, is, how] of [["école", "École", "Move shared/école.md -> shared/École.md"], ["über/a", "Über/a", same ? "Renamed in Obsidian" : "Edited in Obsidian"]]) {
       const h = await vault.history(`shared/${is}.md`, 50, (p) => p.startsWith("shared/"));
       expect(h.map((e) => e.message)).toEqual([how, `Update shared/${was}.md`, `Update shared/${was}.md`]);
       expect(await Promise.all(h.map((e) => vault.readAt(`shared/${is}.md`, e.hash)))).toEqual([`${was} two\n`, `${was} two\n`, `${was} one\n`]);
