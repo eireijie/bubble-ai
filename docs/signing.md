@@ -45,4 +45,4 @@ ASC_KEY_ID=… ASC_ISSUER_ID=… ASC_KEY_PATH=~/private_keys/AuthKey_….p8 apps
 
 Before App Store review, you also need a privacy policy link and a hub the reviewer can sign in to.
 
-Push notifications also need an APNs key on the hub: see [the deploy guide](deploy.md#push-notifications-for-the-ios-app).
+For push notifications, your own build also needs an APNs key on the hub: see [the deploy guide](deploy.md#push-notifications-for-the-ios-app).

@@ -156,8 +156,14 @@ final class Store {
   var openThreads: [String: String] = [:]
   /** where a tapped notification wants to go; the screen that shows it clears it */
   var route: Route?
-  /** whether this hub has an APNs key (push is optional for self-hosters) */
+  /** whether this hub can notify this phone: with its own APNs key, or through Bubble AI's push relay */
   var pushAvailable = false
+  /** who the hub is at the push relay, when it has no key of its own (Push.swift) */
+  @ObservationIgnored var pushRelay: PushRelay?
+  @ObservationIgnored var pushRelayHome = PushRelay.home
+  /** when the relay was last asked for a code, and the last one that reached this phone and wasn't used */
+  @ObservationIgnored var pushAsked: Date?
+  @ObservationIgnored var pushCode: PushCode?
   /** why notifications aren't reaching this person's iPhones, in the server's words; older servers don't say */
   var pushProblem: String?
   /** the short "Get a note when…" explanation that comes before the system's notification prompt */
@@ -223,6 +229,7 @@ final class Store {
   func signOut() {
     let old = api
     Task { try? await old?.post("/api/auth/logout", Empty()) }
+    leavePushRelay(session: old?.session ?? .shared)
     try? persistToken(nil)
     disconnect()
     api = nil
@@ -308,6 +315,7 @@ final class Store {
     openChannel = nil; openThreads = [:]
     noEarlierThreads = []; seenReplies = []; removedReplies = []
     allowance = nil; changes = nil; joinRequests = []; pushAvailable = false; pushProblem = nil; pushRegistrationError = nil
+    pushRelay = nil; pushAsked = nil
     route = nil
     picks.clear()
     taught.clear()

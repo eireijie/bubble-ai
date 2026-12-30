@@ -612,6 +612,8 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["skills", "learned_by", "TEXT"],
   ["skills", "uses", "INTEGER NOT NULL DEFAULT 0"],
   ["skills", "last_used_at", "TEXT"],
+  // "relay": `token` is a handle at Bubble AI's push relay (push-relay.ts), not the phone's Apple token
+  ["push_devices", "via", "TEXT"],
   // whose a workspace is: "personal" or "business" (null until set; the oldest counts as personal)
   ["workspaces", "kind", "TEXT"],
   // what a device is for: "server" | "compute" | "personal" | "thin" (null: worked out from the home device)
@@ -644,6 +646,12 @@ export function openDb(file: string): Database.Database {
     }
     if (added.has("files.closed")) closeOldFiles(db);
   })();
+  // however a phone goes (signed out, removed, its organization deleted), the relay still has to hear about it,
+  // from whoever this workspace was there at the time (push-relay.ts)
+  db.exec(`CREATE TABLE IF NOT EXISTS push_relay_gone (handle TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, server TEXT, at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TRIGGER IF NOT EXISTS push_devices_relay_gone AFTER DELETE ON push_devices WHEN OLD.via = 'relay'
+    BEGIN INSERT OR REPLACE INTO push_relay_gone (handle, workspace_id, server) VALUES (OLD.token, OLD.workspace_id,
+      (SELECT value FROM workspace_settings WHERE workspace_id = OLD.workspace_id AND key = 'push.relay')); END;`);
   db.exec("CREATE INDEX IF NOT EXISTS messages_conversation ON messages(conversation_id, created_at)");
   rememberFileChats(db);
   migrateScreenSessions(db);

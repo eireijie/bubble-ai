@@ -5,7 +5,7 @@ import { CONTACT, REPO } from "../lib/site";
 
 <Legal
   title="Privacy policy"
-  description="Bubble AI is self-hosted. The apps connect to your own Bubble AI. Desktop update checks contact GitHub, and optional cloud setup contacts the cloud provider you pick (DigitalOcean, Hetzner or Vultr). The project collects no analytics."
+  description="Bubble AI is self-hosted. The apps connect to your own Bubble AI. Desktop update checks contact GitHub, and optional cloud setup contacts the cloud provider you pick (DigitalOcean, Hetzner or Vultr). iPhone notifications pass through a relay we run, which doesn't store their text. The project collects no analytics."
   current="privacy"
 >
   <div class="note">
@@ -13,7 +13,8 @@ import { CONTACT, REPO } from "../lib/site";
     <ul>
       <li>Bubble AI runs on your own computer or server, which we call your <em>hub</em>. We don't run a Bubble AI cloud.</li>
       <li>The Bubble AI apps connect to your hub. Desktop update checks also contact GitHub, and cloud setup contacts the cloud provider you pick if you use it. Your hub downloads the voice agents speak with once, from Hugging Face; <code>BUBBLE_VOICE_DOWNLOAD=off</code> stops that until a call needs it.</li>
-      <li>The Bubble AI project collects no analytics and no tracking data. The only thing that reaches us is a problem report you choose to send.</li>
+      <li>The Bubble AI project collects no analytics and no tracking data. What you do in Bubble AI doesn't reach us, with two exceptions: iPhone notifications, and a problem report you choose to send.</li>
+      <li>If you turn on iPhone notifications, they pass through a relay we run. It keeps your phone's push token, but never a notification's text.</li>
       <li>Your AI agents send what they work on to the AI services you choose to set up, such as Anthropic or OpenAI.</li>
     </ul>
   </div>
@@ -29,7 +30,8 @@ import { CONTACT, REPO } from "../lib/site";
   <p>
     When you use Bubble AI, everything lives on a hub: a computer or server that you, or someone you trust, runs. Your
     messages, your agents, the memory vault, your files and your account (your name, email address and a scrambled form
-    of your password) are stored on that hub and nowhere else. We can't see any of it, and we have no way to get it.
+    of your password) are stored on that hub and nowhere else. We have no way to get it. The one thing that passes through
+    us is the text of iPhone notifications, if you turn them on (see <a href="#push">Push notifications</a>).
   </p>
   <p>
     If you join a Bubble AI that someone else runs, like your company or a friend, that person runs the hub and decides how
@@ -65,13 +67,19 @@ import { CONTACT, REPO } from "../lib/site";
     </li>
   </ul>
 
-  <h2>Push notifications</h2>
+  <h2 id="push">Push notifications</h2>
   <p>
-    If you turn on notifications in the iPhone or iPad app, your hub sends them through Apple's push service. (The
-    Android app doesn't have notifications yet.) The hub uses push keys that belong to whoever runs the hub, not to us. Your
-    phone gives your hub a push token, which your hub keeps. A notification's text, such as the start of a message,
-    passes through Apple on its way to your phone, under Apple's privacy policy. You can turn notifications
-    off at any time in the app or in your phone's settings.
+    If you turn on notifications in the iPhone or iPad app, your hub sends them through a small relay that we run, because
+    Apple only accepts notifications for our app from us. The relay passes them to Apple's push service. A notification's
+    text, such as the start of a message, passes through the relay and Apple on its way to your phone. The relay
+    doesn't store or log it, and Apple's privacy policy covers Apple's part.
+  </p>
+  <p>
+    To do this, the relay keeps your phone's push token, encrypted, with which app it's for and a random ID for the hub that
+    may notify it. It keeps them until you sign out of the app or open it after turning notifications off, Apple tells us the app
+    was deleted, or the hub hasn't been in touch for half a year. To stop abuse it also counts notifications and sign-ups, with internet addresses scrambled first. A hub
+    contacts the relay, and gets its ID, once someone signs in to it with the iPhone or iPad app. Whoever runs your hub can turn the relay off, or
+    use their own Apple key with their own build of the app; then nothing goes through us. You can turn notifications off at any time in the app or in your phone's settings.
   </p>
 
   <h2>AI services you choose</h2>
@@ -108,7 +116,8 @@ import { CONTACT, REPO } from "../lib/site";
     and delete what's stored on it, including your account. Removing the app alone does not delete a computer's hub
     data or services. For complete deletion on a computer, run <a href={`${REPO}/blob/main/uninstall.sh`}>uninstall.sh</a>
     and confirm the relevant removal steps. Remove the phone app and revoke its sign-in on your hub to disconnect it.
-    Since we don't hold your data, there's nothing for us to hand over or delete, but we're happy to answer questions.
+    The only things we hold are for iPhone notifications: an ID for your hub and, if you turned them on, your phone's push
+    token. Signing out in the app deletes the token. We're happy to answer questions.
   </p>
 
   <h2>Open source</h2>

@@ -344,6 +344,7 @@ final class ManagementTests: XCTestCase {
 
   func testPushUploadFailureRetriesAndKeepsTokenForNextAttempt() async throws {
     let store = try makeStore()
+    store.pushAvailable = true
     reply("POST", "/api/me/push", #"{"error":"Temporarily unavailable"}"#, status: 503)
     store.pushTokenReceived("abc123", retryDelay: .zero)
     await store.pushUploadTask?.value
@@ -358,6 +359,116 @@ final class ManagementTests: XCTestCase {
     XCTAssertEqual(try body(of: request)["token"] as? String, "abc123")
     store.pushRegistrationFailed(API.Failure(status: 0, message: "APNs unavailable"))
     XCTAssertEqual(store.pushRegistrationError, "Couldn't register this phone")
+  }
+
+  func testPushSignsUpWithTheRelayAndKeepsTheTokenFromTheHub() async throws {
+    let store = try makeStore()
+    PushSignUp.saved = nil; PushSignUp.leaving = []
+    defer { PushSignUp.saved = nil; PushSignUp.leaving = [] }
+    store.pushRelayHome = "https://management.test"
+    let sent = { (path: String) in ManagementHTTPStub.requests.withLock { $0.filter { $0.httpMethod == "POST" && $0.url?.path == path } } }
+    let upload = { (store: Store) async in store.pushTokenReceived("abc123", retryDelay: .zero); await store.pushUploadTask?.value }
+    reply("GET", "/api/me/push", #"{"available":true,"devices":0,"relay":{"url":"https://management.test","server":"srv_first"}}"#)
+    reply("POST", "/push/register", #"{"waiting":"wait_1"}"#)
+    reply("POST", "/push/confirm", #"{"handle":"ph_first"}"#)
+    reply("POST", "/push/forget", #"{"ok":true}"#)
+    reply("POST", "/api/me/push", #"{"ok":true,"available":true}"#)
+    await store.loadPushStatus()
+    XCTAssertTrue(store.pushAvailable)
+    await upload(store)
+    XCTAssertEqual(try body(of: XCTUnwrap(sent("/push/register").last))["token"] as? String, "abc123")
+    XCTAssertNil(sent("/push/register").last?.value(forHTTPHeaderField: "Authorization"), "the relay never sees the hub's sign-in")
+    XCTAssertTrue(sent("/api/me/push").isEmpty, "nothing to give the hub before the code")
+
+    // coming back to the app before the code does asks for nothing more
+    await upload(store)
+    XCTAssertEqual(sent("/push/register").count, 1)
+
+    let took = await store.pushCodeReceived(PushCode(waiting: "wait_1", code: "secret"))
+    XCTAssertTrue(took)
+    XCTAssertEqual(try body(of: XCTUnwrap(sent("/push/confirm").last)) as? [String: String], ["waiting": "wait_1", "code": "secret", "token": "abc123", "server": "srv_first"])
+    let told = try body(of: XCTUnwrap(sent("/api/me/push").last))
+    XCTAssertNil(told["token"])
+    XCTAssertEqual(told["relay"] as? [String: String], ["server": "srv_first", "handle": "ph_first"])
+
+    // the next launch shows its handle and needs no code
+    reply("POST", "/push/register", #"{"handle":"ph_first"}"#)
+    await upload(store)
+    XCTAssertEqual(try body(of: XCTUnwrap(sent("/push/register").last))["handle"] as? String, "ph_first")
+    XCTAssertEqual(sent("/push/confirm").count, 1)
+
+    // signing out takes the handle back at the relay itself, and again later when it can't be reached
+    reply("POST", "/push/forget", #"{"error":"failed"}"#, status: 500)
+    let http = try XCTUnwrap(store.api?.session)
+    store.signOut()
+    XCTAssertNil(PushSignUp.saved)
+    for _ in 0..<100 where sent("/push/forget").isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertEqual(try body(of: XCTUnwrap(sent("/push/forget").last)) as? [String: String], ["handle": "ph_first", "token": "abc123"])
+    XCTAssertEqual(PushSignUp.leaving.map(\.handle), ["ph_first"])
+    reply("POST", "/push/forget", #"{"ok":true}"#)
+    await PushSignUp.tellRelay(session: http)
+    XCTAssertTrue(PushSignUp.leaving.isEmpty)
+  }
+
+  func testPushCodeThatNobodyAskedForYetStillCounts() async throws {
+    let store = try makeStore()
+    PushSignUp.saved = nil; PushSignUp.leaving = []
+    defer { PushSignUp.saved = nil; PushSignUp.leaving = [] }
+    store.pushRelayHome = "https://management.test"
+    reply("GET", "/api/me/push", #"{"available":true,"devices":0,"relay":{"url":"https://management.test","server":"srv_first"}}"#)
+    reply("POST", "/push/register", #"{"waiting":"wait_1"}"#)
+    reply("POST", "/push/confirm", #"{"handle":"ph_first"}"#)
+    reply("POST", "/api/me/push", #"{"ok":true,"available":true}"#)
+    await store.loadPushStatus()
+    // it's kept, not answered: this phone isn't signing up at the moment
+    let took = await store.pushCodeReceived(PushCode(waiting: "wait_0", code: "secret"))
+    XCTAssertFalse(took)
+    let count = { (path: String) in ManagementHTTPStub.requests.withLock { $0.filter { $0.url?.path == path }.count } }
+    XCTAssertEqual(count("/push/confirm"), 0)
+    store.pushTokenReceived("abc123", retryDelay: .zero)
+    await store.pushUploadTask?.value
+    XCTAssertNil(store.pushRegistrationError)
+    XCTAssertEqual(PushSignUp.saved?.handle, "ph_first")
+    XCTAssertEqual(count("/push/register"), 0, "a code already here is enough")
+
+    // turned off in iPhone settings: the relay and the hub both hear
+    reply("POST", "/push/forget", #"{"ok":true}"#)
+    reply("DELETE", "/api/me/push", #"{"removed":1}"#)
+    await store.stopPush()
+    XCTAssertNil(PushSignUp.saved)
+    for _ in 0..<100 where !PushSignUp.leaving.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertEqual(count("/push/forget"), 1)
+    XCTAssertEqual(ManagementHTTPStub.requests.withLock { $0.last { $0.url?.path == "/api/me/push" }?.httpMethod }, "DELETE")
+  }
+
+  func testPushAsksForAnotherCodeWhenTheOneItHasIsSpent() async throws {
+    let store = try makeStore()
+    PushSignUp.saved = nil; PushSignUp.leaving = []
+    defer { PushSignUp.saved = nil; PushSignUp.leaving = [] }
+    store.pushRelayHome = "https://management.test"
+    reply("GET", "/api/me/push", #"{"available":true,"devices":0,"relay":{"url":"https://management.test","server":"srv_first"}}"#)
+    reply("POST", "/push/register", #"{"waiting":"wait_1"}"#)
+    reply("POST", "/push/confirm", #"{"error":"unknown_code"}"#, status: 404)
+    await store.loadPushStatus()
+    _ = await store.pushCodeReceived(PushCode(waiting: "wait_0", code: "spent"))
+    store.pushTokenReceived("abc123", retryDelay: .zero)
+    await store.pushUploadTask?.value
+    XCTAssertNil(store.pushRegistrationError)
+    XCTAssertNil(PushSignUp.saved)
+    XCTAssertNotNil(store.pushAsked)
+    XCTAssertEqual(ManagementHTTPStub.requests.withLock { $0.filter { $0.url?.path == "/push/register" }.count }, 1)
+  }
+
+  func testPushTokenNeverGoesToARelayTheHubPicked() async throws {
+    let store = try makeStore()
+    PushSignUp.saved = nil
+    reply("GET", "/api/me/push", #"{"available":true,"devices":0,"relay":{"url":"https://management.test","server":"srv_first"}}"#)
+    await store.loadPushStatus()
+    XCTAssertFalse(store.pushAvailable)
+    store.pushTokenReceived("abc123", retryDelay: .zero)
+    await store.pushUploadTask?.value
+    // nor to a hub that can't use it
+    XCTAssertTrue(ManagementHTTPStub.requests.withLock { $0.filter { $0.httpMethod == "POST" }.isEmpty })
   }
 
   /** What Settings → Notifications says, with a server that says what's wrong and with an older one that doesn't. */

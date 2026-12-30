@@ -2,3 +2,11 @@
 name = "bubble-ai"
 pages_build_output_dir = "dist"
 compatibility_date = "2026-10-01"
+
+# The push relay's database (functions/_push.ts, docs/push-relay.md). Uncomment once it's made, with its id;
+# until then /push/status says the relay isn't available and nothing else changes.
+# [[d1_databases]]
+# binding = "PUSH_DB"
+# database_name = "bubble-ai-push"
+# database_id = ""
+# migrations_dir = "migrations"

@@ -685,6 +685,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (t) {
       revokeToken(db, t);
       hub.disconnectRevokedSessions();
+      void hub.apns.relay.sweep();
     }
     return { ok: true };
   });

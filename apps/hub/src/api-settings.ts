@@ -12,6 +12,7 @@ import type { Hub } from "./hub.ts";
 import type { FileRecord } from "./store.ts";
 import { ASK_BEFORE, agentPolicy } from "./policy.ts";
 import { DEFAULT_TOPIC } from "./apns.ts";
+import { pushRelayUrl } from "./push-relay.ts";
 import { parseServiceAccount } from "./fcm.ts";
 import { dropResets, ownsOne, setNewPassword, whyNotReset } from "./password-reset.ts";
 import { registerHarnessSettingsApi } from "./api-harness-settings.ts";
@@ -157,20 +158,30 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     // `android` is what the Android app starts Firebase with (null when this hub has no Firebase set up)
     const firebase = hub.fcm.client(c.workspaceId);
-    // `problem`: why notifications to your phone aren't arriving (no key, or Apple or Google said no); null when nothing says so
-    const available = !!hub.apns.config(c.workspaceId);
+    // `?relay=1` is an iPhone app that can sign up with Bubble AI's push relay; `relay` is what it needs to
+    const { available, relay } = await hub.apns.reach(c.workspaceId, (req.query as { relay?: string }).relay === "1");
+    // `problem`: why notifications to your phone aren't arriving (no way to send them, or Apple or Google said no); null when nothing says so
     const problem = available ? hub.apns.problem(c.workspaceId, c.actor.id, "ios") : "This server can't send iPhone notifications yet.";
     const androidProblem = firebase ? hub.apns.problem(c.workspaceId, c.actor.id, "android") : "This server can't send Android notifications yet.";
-    return { available, devices: hub.apns.devices(c.actor.id).length, problem, android: { available: !!firebase, firebase, problem: androidProblem } };
+    return { available, devices: hub.apns.devices(c.actor.id).length, problem, ...(relay ? { relay } : {}), android: { available: !!firebase, firebase, problem: androidProblem } };
   });
 
-  /** The iOS app sends its APNs device token here after you allow notifications; the Android app its FCM token (platform "android"). */
+  /**
+   * After you allow notifications, the iOS app sends the handle it got from the push relay (or its APNs
+   * device token, when this hub has its own key) and the Android app its FCM token (platform "android").
+   */
   app.post("/api/me/push", async (req, reply) => {
     const c = need(req, reply, { user: true });
     if (!c) return;
     const body = parse(
       z.discriminatedUnion("platform", [
-        z.object({ platform: z.literal("ios").default("ios"), token: z.string().regex(/^[0-9a-fA-F]{32,200}$/, "an APNs device token in hex"), bundleId: z.string().max(200).nullish(), environment: z.enum(["production", "sandbox"]).nullish() }),
+        z.object({
+          platform: z.literal("ios").default("ios"),
+          token: z.string().regex(/^[0-9a-fA-F]{32,200}$/, "an APNs device token in hex").optional(),
+          relay: z.object({ server: z.string().max(100), handle: z.string().regex(/^ph_[\w-]{20,100}$/, "a handle from the push relay") }).optional(),
+          bundleId: z.string().max(200).nullish(),
+          environment: z.enum(["production", "sandbox"]).nullish(),
+        }),
         z.object({ platform: z.literal("android"), token: z.string().regex(/^[A-Za-z0-9:_-]{20,4096}$/, "an FCM registration token"), bundleId: z.string().max(200).nullish() }),
       ]),
       { platform: "ios", ...(req.body as object) },
@@ -178,8 +189,19 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     );
     if (!body) return;
     if (c.principal.kind !== "session") return reply.code(403).send({ error: "only a signed-in app can get pushes" });
-    hub.apns.register(sha(bearer(req.headers.authorization) ?? ""), c.actor.id, c.workspaceId, body);
-    return { ok: true, available: body.platform === "android" ? !!hub.fcm.config(c.workspaceId) : !!hub.apns.config(c.workspaceId) };
+    const session = sha(bearer(req.headers.authorization) ?? "");
+    if (body.platform === "android") {
+      hub.apns.register(session, c.actor.id, c.workspaceId, body);
+      return { ok: true, available: !!hub.fcm.config(c.workspaceId) };
+    }
+    const { bundleId, environment } = body;
+    if (!body.token === !body.relay) return reply.code(400).send({ error: "send the phone's token, or its handle from the push relay" });
+    const own = !!hub.apns.config(c.workspaceId);
+    // made for another server, or for the one this was before: the app asks GET again and signs up anew
+    if (body.relay && (own || !hub.apns.relay.takes(c.workspaceId, body.relay.server, body.relay.handle))) return reply.code(409).send({ error: "that handle isn't for this server; get the relay's details again" });
+    hub.apns.register(session, c.actor.id, c.workspaceId, body.relay ? { token: body.relay.handle, via: "relay", bundleId, environment } : { token: body.token!, bundleId, environment });
+    void hub.apns.relay.sweep();
+    return { ok: true, available: own || !!body.relay };
   });
 
   /** Stop pushes to this sign-in (or one of its phones). Signing out does this too. */
@@ -187,14 +209,16 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const c = need(req, reply, { user: true });
     if (!c) return;
     const token = (req.query as { token?: string }).token;
-    return { removed: hub.apns.unregister(sha(bearer(req.headers.authorization) ?? ""), token) };
+    const removed = hub.apns.unregister(sha(bearer(req.headers.authorization) ?? ""), token);
+    void hub.apns.relay.sweep();
+    return { removed };
   });
 
   /** Send yourself a test push. */
   app.post("/api/me/push/test", async (req, reply) => {
     const c = need(req, reply, { user: true });
     if (!c) return;
-    if (!hub.apns.config(c.workspaceId) && !hub.fcm.config(c.workspaceId)) return reply.code(409).send({ error: "push isn't set up on this hub; add an APNs key (iPhone) or a Firebase service account (Android) first" });
+    if (!hub.apns.config(c.workspaceId) && !hub.fcm.config(c.workspaceId) && !hub.apns.relay.on(c.workspaceId)) return reply.code(409).send({ error: "push isn't set up on this hub; add an APNs key (iPhone) or a Firebase service account (Android) first" });
     return hub.apns.sendTo(c.workspaceId, c.actor.id, { aps: { alert: { title: "Bubble AI", body: "Notifications work on this phone." } }, wisp: { kind: "test", category: "other" } });
   });
 
@@ -208,6 +232,25 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const c = need(req, reply, { owner: true });
     if (!c) return;
     return pushSettings(c.workspaceId);
+  });
+
+  /** Bubble AI's push relay, which iPhone notifications go through when there's no APNs key here: on unless it's turned off. */
+  const relaySettings = (workspaceId: string) => ({ on: hub.apns.relay.on(workspaceId), url: pushRelayUrl(), used: hub.apns.relay.on(workspaceId) && !hub.apns.config(workspaceId) });
+
+  app.get("/api/settings/push/relay", async (req, reply) => {
+    const c = need(req, reply, { owner: true });
+    if (!c) return;
+    return relaySettings(c.workspaceId);
+  });
+
+  app.put("/api/settings/push/relay", async (req, reply) => {
+    const c = need(req, reply, { owner: true });
+    if (!c) return;
+    const body = parse(z.object({ on: z.boolean() }), req.body, reply);
+    if (!body) return;
+    hub.apns.relay.turn(c.workspaceId, body.on);
+    hub.apns.clearProblems(c.workspaceId, "ios");
+    return relaySettings(c.workspaceId);
   });
 
   app.put("/api/settings/push", async (req, reply) => {

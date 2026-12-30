@@ -282,7 +282,9 @@ On iPhone: open the URL in Safari → Share → **Add to Home Screen**.
 
 ## Push notifications for the iOS app
 
-Bubble AI's iPhone app can tell you about agent replies, @mentions, approval requests and agents that need you on their computer while it's closed. That goes through Apple's push service (APNs), and **you bring your own Apple developer account**: a hub only sends pushes to apps signed by the same team as its key. It's optional; without a key everything else works and the app just doesn't notify while closed.
+Bubble AI's iPhone app can tell you about agent replies, @mentions, approval requests and agents that need you on their computer while it's closed. **With the app from TestFlight or the App Store there's nothing to set up**: they go through [Bubble AI's push relay](../docs/push-relay.md), which passes them to Apple's push service (APNs). `BUBBLE_PUSH_RELAY=off` turns the relay off; the app then doesn't notify while closed.
+
+If you build the app yourself, **you bring your own Apple developer account**: Apple only takes notifications for an app from the team that signed it. A hub with its own key sends straight to Apple and doesn't use the relay.
 
 1. In [Apple Developer → Certificates, IDs & Profiles → Keys](https://developer.apple.com/account/resources/authkeys/list), click **+**, tick **Apple Push Notifications service (APNs)**, and download the `.p8` file (Apple lets you download it once). Note its **Key ID** and your **Team ID** (top right of the page).
 2. Build the app with that team (see [apps/ios/README.md](../apps/ios/README.md)). If you change the bundle ID from `ai.bubbleai.ios`, the app tells the hub its own, so nothing else changes.
@@ -317,6 +319,7 @@ The hub talks to `oauth2.googleapis.com` and `fcm.googleapis.com` over HTTPS, so
 | `BUBBLE_DATA_DIR` | `./data` | Database, vault and files |
 | `BUBBLE_VAULT_DIR` | `<data>/vault` | Folder for the memory vault, e.g. an existing Obsidian vault. Overrides the choice in Settings → Memory. In Docker it must be inside a mounted volume |
 | `BUBBLE_WEB_DIR` | `apps/web/dist` | Built web app to serve |
+| `BUBBLE_PUSH_RELAY` | `https://bubble-ai.pages.dev` | iOS push without an APNs key of your own: the relay it goes through, or `off` |
 | `BUBBLE_VOICE_DOWNLOAD` | on | `off`: the hub doesn't fetch the voice agents speak with (76 MB, once, from Hugging Face) by itself a minute after it starts. The first call that wants it still does |
 | `BUBBLE_APNS_KEY_ID` | | iOS push: your APNs key's 10-character Key ID |
 | `BUBBLE_APNS_TEAM_ID` | | iOS push: your Apple developer Team ID |
