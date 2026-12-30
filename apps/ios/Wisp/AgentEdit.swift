@@ -58,7 +58,7 @@ struct AgentEditSheet: View {
     .task {
       guard !loaded else { return }
       name = current.name; handle = current.handle; loaded = true
-      if let text = try? await store.personality(current.id) { soul = AgentEditText.firstLine(text) }
+      if let written = try? await store.personality(current.id) { soul = AgentEditText.firstLine(written.content) }
     }
   }
 
@@ -70,6 +70,7 @@ struct AgentEditSheet: View {
 
   private var voiceLine: String {
     let voice = current.settings?.voice
+    if let id = voice?.bubble, let picked = AgentVoices.bubble.first(where: { $0.id == id }) { return "\(picked.name) · Bubble" }
     if let id = voice?.elevenlabs, !id.isEmpty { return "Saved voice · ElevenLabs" }
     if let id = voice?.openai, !id.isEmpty { return "\(id.prefix(1).uppercased() + id.dropFirst()) · OpenAI" }
     if let id = voice?.device, !id.isEmpty, let named = AVSpeechSynthesisVoice(identifier: id) { return "\(named.name) · on device" }
@@ -116,6 +117,8 @@ struct AgentPersonalityPage: View {
   var agent: Agent
   @State private var text = ""
   @State private var savedText = ""
+  /** the version `savedText` was read at */
+  @State private var version: Int?
   @State private var preview = false
   @State private var loaded = false
   @State private var loadError: String?
@@ -154,22 +157,24 @@ struct AgentPersonalityPage: View {
       AgentError(text: loadError ?? action.error)
       if store.canManage {
         PillButton(title: "Save", busy: action.busy, id: "personality-save") {
-          action.run { try await store.savePersonality(current, content: text); savedText = text; dismiss() }
+          action.run { try await store.savePersonality(current, content: text, version: version); savedText = text; dismiss() }
         }.disabled(!loaded || action.busy || text == savedText)
       }
     }
     .task { await load() }
     .task(id: store.memoryVersion) {
       guard loaded, text == savedText else { return }
-      if let fresh = try? await store.personality(agent.id) { text = fresh; savedText = fresh }
+      if let fresh = try? await store.personality(agent.id) { show(fresh) }
     }
   }
 
   private func load() async {
     guard !loaded else { return }
-    do { text = try await store.personality(current.id); savedText = text; loaded = true; loadError = nil }
+    do { show(try await store.personality(current.id)); loaded = true; loadError = nil }
     catch { loadError = error.localizedDescription }
   }
+
+  private func show(_ read: Store.Personality) { text = read.content; savedText = read.content; version = read.version }
 }
 
 // MARK: instructions

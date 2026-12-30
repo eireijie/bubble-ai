@@ -3,6 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { RotateCw, X } from "lucide-react";
+import { OWN_COMMANDS_OFF } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { cx } from "./ui.tsx";
 import { PasswordInput } from "./PasswordInput.tsx";
@@ -244,6 +245,14 @@ export function TerminalPane({
     setAttempt((n) => n + 1);
   };
 
+  // commands are off on that computer: the yes is given there, so it's offered only where this app runs on it
+  const [here, setHere] = useState(false);
+  const off = status.state === "lost" && status.text.includes(OWN_COMMANDS_OFF);
+  useEffect(() => {
+    if (off) void window.wispDesktop?.info().then((i) => setHere(!!i.nodeId && i.nodeId === target.nodeId), () => {});
+  }, [off, target.nodeId]);
+  const allow = off && here && window.wispDesktop?.allowCommands ? { label: "Allow…", onClick: () => void window.wispDesktop!.allowCommands!().then((yes) => yes && setAttempt((n) => n + 1), () => {}) } : null;
+
   const dot = status.state === "live" ? "var(--st-online)" : status.state === "connecting" || (status.state === "lost" && status.retry) ? "var(--st-needs)" : "#6b6b75";
 
   return (
@@ -275,7 +284,7 @@ export function TerminalPane({
       )}
       <div className="relative min-h-0 flex-1 px-2 pt-1.5">
         <div ref={holder} className="h-full w-full" />
-        {status.state !== "live" && <Overlay status={status} target={target} onCode={submitCode} fixes={fixes} onRetry={() => setAttempt((n) => n + 1)} />}
+        {status.state !== "live" && <Overlay status={status} target={target} onCode={submitCode} fixes={allow ? [allow] : fixes} onRetry={() => setAttempt((n) => n + 1)} />}
       </div>
     </section>
   );

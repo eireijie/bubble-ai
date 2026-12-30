@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api.ts";
-import { aboutMeLine, loadAnswers, rememberGoals, saveGoals, skipGoals, turnOnFor } from "./onboardingV3.ts";
+import { aboutMeLine, firstRunOpen, loadAnswers, rememberGoals, resumeAt, saveAnswers, saveGoals, skipGoals, turnOnFor } from "./onboardingV3.ts";
 
 vi.mock("./api.ts", () => ({ api: vi.fn() }));
 
@@ -17,6 +17,21 @@ describe("onboarding v3 goals", () => {
     const t = turnOnFor(["code", "research"]);
     expect(t.map((x) => x.label)).toEqual(["Shared computer", "GitHub", "Code", "Memory notes"]);
     expect(turnOnFor(["email"])).toContainEqual({ kind: "routine", title: "Inbox check", time: "08:00", every: "day", label: "Inbox check, 8:00 daily" });
+  });
+
+  it("a first run left halfway goes on where it was, until it ends", () => {
+    expect(firstRunOpen("w1")).toBe(false);
+    expect(resumeAt(loadAnswers("w1"))).toBeNull();
+    saveAnswers("w1", { setupScreen: "ai" });
+    expect(firstRunOpen("w1")).toBe(true);
+    expect(firstRunOpen("w2")).toBe(false);
+    expect(resumeAt(loadAnswers("w1"))).toBe("ai");
+    // about this computer: from the page before them, since it isn't connected yet right after opening
+    for (const s of ["where", "device", "access", "apple"] as const) expect(resumeAt({ setupScreen: s })).toBe("start");
+    for (const s of ["agent", "start", "can", "away", "goals", "apps"] as const) expect(resumeAt({ setupScreen: s })).toBe(s);
+    saveAnswers("w1", { firstRunComplete: true });
+    expect(firstRunOpen("w1")).toBe(false);
+    expect(resumeAt(loadAnswers("w1"))).toBeNull();
   });
 
   it("saves per workspace and drops unknown ids", () => {

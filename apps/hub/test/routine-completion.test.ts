@@ -84,12 +84,14 @@ describe("routine completion", () => {
     const asked = await routine(r.id);
     expect(asked.lastRunAt).toBeTruthy();
     expect(asked.lastCompletedAt).toBeNull();
+    expect(asked.lastRunStatus).toBe("queued");
 
     await deviceOnline();
     const done = await waitFor(async () => {
       const x = await routine(r.id);
       return x.lastCompletedAt ? x : undefined;
     });
+    expect(done.lastRunStatus).toBe("done");
     expect(new Date(done.lastCompletedAt).getTime()).toBeGreaterThanOrEqual(new Date(done.lastRunAt).getTime());
   });
 
@@ -99,5 +101,6 @@ describe("routine completion", () => {
     await api("POST", `/api/routines/${r.id}/run`);
     await waitFor(async () => ((await api<any[]>("GET", `/api/agents/${agentId}/runs`)).find((x) => x.status === "failed") ? true : undefined));
     expect((await routine(r.id)).lastCompletedAt).toBeNull();
+    expect((await routine(r.id)).lastRunStatus).toBe("failed");
   });
 });

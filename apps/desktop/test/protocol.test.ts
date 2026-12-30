@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 const { isPairingLink, registerProtocols } = createRequire(import.meta.url)("../src/protocol.cjs");
 
@@ -13,6 +14,6 @@ describe("desktop pairing protocol compatibility", () => {
     expect(app.setAsDefaultProtocolClient.mock.calls).toEqual([["wisp"], ["warren"]]);
     app.setAsDefaultProtocolClient.mockClear();
     registerProtocols(app, { defaultApp: true, executable: "/electron", entry: "/source/app" });
-    expect(app.setAsDefaultProtocolClient.mock.calls).toEqual([["wisp", "/electron", ["/source/app"]], ["warren", "/electron", ["/source/app"]]]);
+    expect(app.setAsDefaultProtocolClient.mock.calls).toEqual([["wisp", "/electron", [path.resolve("/source/app")]], ["warren", "/electron", [path.resolve("/source/app")]]]);
   });
 });

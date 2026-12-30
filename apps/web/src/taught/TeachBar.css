@@ -1,0 +1,63 @@
+/* The recording bar on an agent's computer: the Mac bar's twin (board Recording). No motion. */
+.teach-row { container-type: inline-size; position: relative; z-index: 20; display: flex; flex: none; justify-content: center; padding: 6px 12px; }
+.teach-bar { display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 48px; padding: 6px 10px 6px 16px; border: 1px solid var(--line2); border-radius: 24px; background: var(--float); color: var(--ink); box-shadow: var(--shadow); }
+
+/* the line keeps a fixed width, so the buttons don't move as the words change; wide enough for the first one */
+.teach-line { display: flex; align-items: center; gap: 12px; width: 220px; min-width: 0; margin-right: 4px; }
+.teach-line.is-wide { width: auto; }
+.teach-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--st-problem); box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-problem) 22%, transparent); }
+.teach-dot.is-paused { background: var(--faint); box-shadow: none; }
+.teach-words { min-width: 0; flex: 1; }
+.teach-count { color: var(--faint); font-size: 12px; line-height: 15px; font-variant-numeric: tabular-nums; }
+.teach-said { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 19px; font-weight: 500; }
+.teach-said.is-bad { color: var(--st-problem); }
+.teach-said.is-long { overflow: visible; white-space: normal; font-size: 13px; line-height: 17px; }
+.teach-link { display: block; color: var(--muted); font-size: 13px; line-height: 17px; text-decoration: underline; text-underline-offset: 2px; }
+
+.teach-tools { display: flex; align-items: center; gap: 6px; }
+.teach-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--line2); }
+.teach-round, .teach-x { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; color: var(--ink); cursor: pointer; outline: none; }
+.teach-round { background: var(--selected); }
+.teach-round[aria-pressed="false"] { color: var(--faint); }
+.teach-x { width: 28px; height: 28px; background: transparent; color: var(--faint); }
+.teach-x:hover { background: var(--selected); color: var(--ink); }
+.teach-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; height: 32px; padding: 0 10px; border: 1px solid transparent; border-radius: 99px; background: transparent; color: var(--ink); font-size: 13px; line-height: 1; white-space: nowrap; cursor: pointer; outline: none; }
+.teach-btn:hover:not(:disabled), .teach-btn.is-open { background: var(--selected); }
+.teach-btn.is-open { border-color: var(--line2); }
+.teach-btn .is-marked { color: var(--st-needs); }
+.teach-done { flex: none; height: 34px; margin-left: 4px; padding: 0 16px; border: 0; border-radius: 99px; background: var(--ink); color: var(--panel); font-size: 13px; line-height: 1; font-weight: 600; cursor: pointer; outline: none; }
+.teach-round:disabled, .teach-btn:disabled, .teach-done:disabled { opacity: 0.4; cursor: default; }
+.teach-round:focus-visible, .teach-x:focus-visible, .teach-btn:focus-visible, .teach-done:focus-visible, .teach-pill:focus-visible { box-shadow: 0 0 0 2px var(--float), 0 0 0 4px var(--ring); }
+
+/* one line under the bar: a note, or the question before throwing it away */
+.teach-under { position: absolute; top: calc(100% + 2px); left: 50%; transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: 8px; width: min(420px, calc(100cqw - 24px)); min-height: 40px; padding: 4px 6px 4px 16px; border: 1px solid var(--line2); border-radius: 20px; background: var(--float); color: var(--ink); box-shadow: var(--shadow-float); font-size: 14px; }
+.teach-under > svg { flex: none; color: var(--faint); }
+.teach-under > input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink); font: inherit; outline: none; }
+.teach-under > input::placeholder { color: var(--faint); }
+.teach-under > span { flex: 1; min-width: 0; }
+.teach-under.is-wide { flex-wrap: wrap; }
+.teach-under > p { flex: 1 0 100%; margin: 0 0 4px 0; color: var(--st-problem); font-size: 12.5px; line-height: 17px; }
+.teach-pill { flex: none; height: 30px; padding: 0 12px; border: 0; border-radius: 99px; background: var(--selected); color: var(--ink); font-size: 13px; line-height: 1; font-weight: 600; cursor: pointer; outline: none; }
+.teach-pill.is-main { background: var(--ink); color: var(--panel); }
+
+/* tight: icons without their words */
+@container (max-width: 780px) {
+  .teach-word { display: none; }
+  .teach-btn { width: 32px; padding: 0; }
+}
+/* a phone: the line with its x, and the buttons under it */
+@container (max-width: 560px) {
+  .teach-bar { flex-wrap: wrap; width: 100%; padding: 8px 8px 8px 14px; border-radius: 22px; }
+  .teach-line { flex: 1 1 0; width: auto; margin: 0; }
+  .teach-x { order: 1; }
+  .teach-tools { order: 2; flex: 1 0 100%; justify-content: space-between; gap: 2px; }
+  .teach-sep { display: none; }
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .teach-round, .teach-x { width: 44px; height: 44px; }
+  .teach-btn { min-width: 44px; height: 44px; }
+  .teach-done { min-width: 62px; height: 44px; font-size: 14px; }
+  .teach-pill { height: 44px; padding: 0 16px; font-size: 14px; }
+  .teach-under { min-height: 52px; }
+  .teach-under > input { font-size: 16px; }
+}

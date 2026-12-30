@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import Database from "better-sqlite3";
-import { splitConversations, type ChatPoint } from "@bubble-ai/core";
+import { atLeast, pathKey, splitConversations, type ChatPoint, type MemoryLevel } from "@bubble-ai/core";
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS sections (
 );
 CREATE TABLE IF NOT EXISTS computers (
   id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-  name TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('device','vm','orgo')),
+  name TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('device','vm','window','orgo')),
   node_id TEXT REFERENCES nodes(id) ON DELETE CASCADE, config_json TEXT NOT NULL DEFAULT '{}',
   status TEXT NOT NULL DEFAULT 'ready', status_text TEXT NOT NULL DEFAULT '',
   help_json TEXT, created_at TEXT NOT NULL
@@ -163,6 +163,18 @@ CREATE TABLE IF NOT EXISTS invites (
   created_by TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
   used_by TEXT, used_at TEXT, revoked INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS passkeys (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  public_key BLOB NOT NULL, counter INTEGER NOT NULL DEFAULT 0, transports_json TEXT NOT NULL DEFAULT '[]',
+  rp_id TEXT NOT NULL, name TEXT NOT NULL, synced INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, last_used TEXT
+);
+CREATE INDEX IF NOT EXISTS passkeys_by_user ON passkeys(user_id);
+-- codes that let someone choose a new password (password-reset.ts); one per person
+CREATE TABLE IF NOT EXISTS password_resets (
+  hash TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  workspace_id TEXT, created_by TEXT, expires_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS computer_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, computer_id TEXT NOT NULL REFERENCES computers(id) ON DELETE CASCADE,
   actor_kind TEXT NOT NULL, actor_id TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL
@@ -173,6 +185,24 @@ CREATE TABLE IF NOT EXISTS files (
   sha256 TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL,
   uploader_kind TEXT NOT NULL, uploader_id TEXT NOT NULL, channel_id TEXT, created_at TEXT NOT NULL
 );
+-- the drive (drive.ts): folders and files; bytes live under <data>/drive, named by their hash
+CREATE TABLE IF NOT EXISTS drive_items (
+  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  path TEXT NOT NULL, path_key TEXT NOT NULL, parent_key TEXT NOT NULL, name TEXT NOT NULL, name_key TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('file','folder')), mime TEXT, size INTEGER, sha256 TEXT, version INTEGER,
+  updated_by_kind TEXT NOT NULL, updated_by_id TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  trashed_at TEXT, trash_id TEXT, trashed_by_kind TEXT, trashed_by_id TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS drive_items_live ON drive_items(workspace_id, path_key) WHERE trashed_at IS NULL;
+CREATE INDEX IF NOT EXISTS drive_items_parent ON drive_items(workspace_id, parent_key);
+CREATE INDEX IF NOT EXISTS drive_items_trash ON drive_items(workspace_id, trash_id);
+CREATE TABLE IF NOT EXISTS drive_versions (
+  item_id TEXT NOT NULL REFERENCES drive_items(id) ON DELETE CASCADE, version INTEGER NOT NULL,
+  sha256 TEXT NOT NULL, size INTEGER NOT NULL, mime TEXT NOT NULL, by_kind TEXT NOT NULL, by_id TEXT NOT NULL,
+  at TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', kept INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (item_id, version)
+);
+CREATE INDEX IF NOT EXISTS drive_versions_blob ON drive_versions(sha256);
 CREATE TABLE IF NOT EXISTS connectors (
   id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   name TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('mcp-stdio','mcp-http','secret')), catalog_id TEXT,
@@ -272,6 +302,27 @@ CREATE TABLE IF NOT EXISTS changes (
 );
 CREATE INDEX IF NOT EXISTS changes_by_user ON changes(workspace_id, user_id, created_at);
 -- what each chat run was asked and which tools it used, so the hub sees an agent doing the same kind of task again
+CREATE TABLE IF NOT EXISTS community_mods (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, id TEXT NOT NULL,
+  package_json TEXT NOT NULL, hash TEXT NOT NULL, grants_json TEXT NOT NULL, agents_json TEXT NOT NULL,
+  published INTEGER NOT NULL DEFAULT 0, installed_at TEXT NOT NULL, PRIMARY KEY(workspace_id,id)
+);
+-- A share code for an agent: only its hash, with the package as it was when the code was made.
+CREATE TABLE IF NOT EXISTS agent_share_codes (
+  id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  package_json TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL, revoked_at TEXT, uses INTEGER NOT NULL DEFAULT 0
+);
+-- State survives uninstall/reinstall; removing executable code never deletes a person's work.
+CREATE TABLE IF NOT EXISTS community_mod_state (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, mod_id TEXT NOT NULL,
+  actor TEXT NOT NULL, state_json TEXT NOT NULL, PRIMARY KEY(workspace_id,mod_id,actor)
+);
+CREATE TABLE IF NOT EXISTS auto_memory_state (
+  key TEXT PRIMARY KEY, value_json TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS task_shapes (
   run_id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
   words TEXT NOT NULL, tools TEXT NOT NULL, created_at TEXT NOT NULL
@@ -327,6 +378,52 @@ CREATE TABLE IF NOT EXISTS chat_placements (
   handoff_pending INTEGER NOT NULL DEFAULT 0, moved_from TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
   PRIMARY KEY (agent_id, channel_id)
 );
+-- whose screen the session an agent's app keeps for a chat was shown, and what that session is called (screen-sessions.ts)
+CREATE TABLE IF NOT EXISTS screen_sessions (
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  thread_id TEXT NOT NULL DEFAULT '', base TEXT NOT NULL, stamp TEXT NOT NULL DEFAULT '', seen_json TEXT NOT NULL DEFAULT '[]',
+  used_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (agent_id, channel_id, thread_id, base)
+);
+-- a task someone showed an agent once (core taught.ts): what was recorded, the plan made from it, and where it was asked
+CREATE TABLE IF NOT EXISTS taught_tasks (
+  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, created_by TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('draft','review','saved')), recording_json TEXT NOT NULL, plan_json TEXT,
+  skill_id TEXT, version INTEGER NOT NULL DEFAULT 0, write_run_id TEXT, channel_id TEXT, thread_id TEXT,
+  -- the message that last asked for the plan, while it hasn't been handed in
+  asked_message_id TEXT,
+  -- plan_rev counts a person's own changes; asked_rev is what it was when the agent was last asked, so its answer never writes over them
+  plan_rev INTEGER NOT NULL DEFAULT 0, asked_rev INTEGER NOT NULL DEFAULT 0,
+  reviewed_version INTEGER, reviewed_at TEXT, reviewed_by TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS taught_tasks_by_agent ON taught_tasks(agent_id, thread_id);
+-- every saved version of a task, so an older one can be brought back and a schedule runs the one its person looked over
+CREATE TABLE IF NOT EXISTS skill_versions (
+  task_id TEXT NOT NULL REFERENCES taught_tasks(id) ON DELETE CASCADE, version INTEGER NOT NULL,
+  plan_json TEXT NOT NULL, skill_md TEXT NOT NULL, by_kind TEXT NOT NULL, by_id TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (task_id, version)
+);
+-- one run-through of a task: which plan (and step) was tried, and how each step went
+CREATE TABLE IF NOT EXISTS taught_tries (
+  id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES taught_tasks(id) ON DELETE CASCADE, version INTEGER NOT NULL,
+  plan_hash TEXT NOT NULL, plan_json TEXT NOT NULL, step_id TEXT, inputs_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL CHECK (status IN ('waiting','running','worked','failed')), steps_json TEXT NOT NULL DEFAULT '[]', note TEXT,
+  run_id TEXT, message_id TEXT, channel_id TEXT, asked_by TEXT NOT NULL, say TEXT, created_at TEXT NOT NULL, ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS taught_tries_by_task ON taught_tries(task_id, created_at);
+CREATE TABLE IF NOT EXISTS agent_workspace_grants (
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  access TEXT NOT NULL CHECK (access IN ('read','edit')), granted_by TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (agent_id, workspace_id)
+);
+CREATE TABLE IF NOT EXISTS visitor_names (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, agent_id TEXT NOT NULL,
+  name TEXT NOT NULL, handle TEXT NOT NULL, appearance_json TEXT, from_workspace_id TEXT NOT NULL, from_workspace_name TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, agent_id)
+);
 CREATE TABLE IF NOT EXISTS vault_items (
   id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   type TEXT NOT NULL CHECK (type IN ('login','credential','note')), name TEXT NOT NULL,
@@ -338,6 +435,12 @@ CREATE TABLE IF NOT EXISTS vault_grants (
   agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, granted_by TEXT, granted_at TEXT NOT NULL, until TEXT,
   PRIMARY KEY (workspace_id, item_ref, agent_id)
 );
+-- an agent a person said "No" to for one item: it can't use it and can't ask
+CREATE TABLE IF NOT EXISTS vault_blocks (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, item_ref TEXT NOT NULL,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, blocked_by TEXT, blocked_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, item_ref, agent_id)
+);
 CREATE TABLE IF NOT EXISTS vault_audit (
   id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   item_ref TEXT NOT NULL, item_name TEXT NOT NULL, action TEXT NOT NULL, agent_id TEXT,
@@ -347,6 +450,25 @@ CREATE INDEX IF NOT EXISTS vault_audit_item ON vault_audit(workspace_id, item_re
 CREATE TABLE IF NOT EXISTS handoff_reads (
   agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, path TEXT NOT NULL, read_at TEXT NOT NULL,
   PRIMARY KEY (agent_id, path)
+);
+-- what a run is doing and the sub-agents its app started (sessions.ts)
+CREATE TABLE IF NOT EXISTS run_activity (
+  run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+  started_at TEXT, last_at TEXT, step TEXT, steps_json TEXT NOT NULL DEFAULT '[]', subagents_json TEXT NOT NULL DEFAULT '[]',
+  steerable INTEGER NOT NULL DEFAULT 0,
+  -- a device that was offline when its run was stopped: it's told when it's back
+  stop_node TEXT
+);
+CREATE INDEX IF NOT EXISTS runs_by_chat ON runs(agent_id, channel_id, thread_id, created_at);
+-- sessions a person paused (sessions.ts); run_id: the run that was interrupted, or the one still waiting to start
+CREATE TABLE IF NOT EXISTS paused_sessions (
+  session_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  paused_by_kind TEXT NOT NULL, paused_by TEXT NOT NULL, paused_at TEXT NOT NULL
+);
+-- when someone last opened a session an agent has besides its main chat (that one is in channel_reads)
+CREATE TABLE IF NOT EXISTS session_reads (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, thread_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  read_at TEXT NOT NULL, PRIMARY KEY (user_id, thread_id)
 );
 `;
 
@@ -368,6 +490,12 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["channels", "private", "INTEGER NOT NULL DEFAULT 0"],
   ["channels", "archived_at", "TEXT"],
   ["channels", "settings_json", "TEXT NOT NULL DEFAULT '{}'"],
+  // not shared with the workspace: for whoever uploaded it, and the people in its chat when it has one
+  ["files", "private", "INTEGER NOT NULL DEFAULT 0"],
+  // it was in a private chat that's gone, or was taken back there: once it's in no chat, it's for whoever sent it and the owners
+  ["files", "closed", "INTEGER NOT NULL DEFAULT 0"],
+  // a picture of its uploader's own screen (screen-content.ts), whatever becomes of the message it came with
+  ["files", "own_screen", "INTEGER NOT NULL DEFAULT 0"],
   ["runs", "usage_json", "TEXT"],
   ["runs", "discussion_id", "TEXT"],
   ["runs", "phase", "TEXT"],
@@ -387,6 +515,7 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["runs", "requested_by", "TEXT"],
   ["tokens", "created_by", "TEXT"],
   ["tokens", "expires_at", "TEXT"],
+  ["tokens", "passkey_at", "TEXT"],
   ["nodes", "role", "TEXT"],
   ["users", "preferred_name", "TEXT"],
   ["users", "timezone", "TEXT"],
@@ -398,6 +527,9 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   // where the agent that handed a task out was working (its chat or thread), so the result comes back there
   ["tasks", "origin_channel_id", "TEXT"],
   ["tasks", "origin_thread_id", "TEXT"],
+  // its chat was deleted, and was open to everyone here. (Every task starts in a chat; where an older version deleted
+  // it, nothing says any more whether it was a private one, so those count as if it was.)
+  ["tasks", "was_open", "INTEGER NOT NULL DEFAULT 0"],
   ["runs", "kind", "TEXT"],
   ["background", "focus", "TEXT NOT NULL DEFAULT ''"],
   ["background", "model", "TEXT"],
@@ -430,12 +562,18 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["approvals", "storage_json", "TEXT"],
   // an agent asking to use a person's own computer for a task
   ["approvals", "device_json", "TEXT"],
+  // an agent asking for full access to the computer it runs on
+  ["approvals", "full_access_json", "TEXT"],
   // an agent asking to send a text or change an event or reminder (the Apple mod)
   ["approvals", "apple_json", "TEXT"],
   // an agent asking to turn on mods that widen its reach (Apple, Storage, ...)
   ["approvals", "mods_json", "TEXT"],
   // an agent asking to move a chat to another device
   ["approvals", "move_json", "TEXT"],
+  // an agent asking to add or update a mod it wrote, with the package itself
+  ["approvals", "mod_json", "TEXT"],
+  // an agent asking to report a problem to Bubble AI's developer, with the report itself
+  ["approvals", "report_json", "TEXT"],
   // last_run_at is when a run was requested; this is when one actually finished
   ["routines", "last_completed_at", "TEXT"],
   ["messages", "edited_at", "TEXT"],
@@ -469,6 +607,18 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["skills", "learned_by", "TEXT"],
   ["skills", "uses", "INTEGER NOT NULL DEFAULT 0"],
   ["skills", "last_used_at", "TEXT"],
+  // whose a workspace is: "personal" or "business" (null until set; the oldest counts as personal)
+  ["workspaces", "kind", "TEXT"],
+  // what a device is for: "server" | "compute" | "personal" | "thin" (null: worked out from the home device)
+  ["nodes", "kind", "TEXT"],
+  // a routine that does a taught task: which one, the version a person looked over (NULL: nobody has), and its blanks
+  ["routines", "taught_id", "TEXT"],
+  ["routines", "taught_version", "INTEGER"],
+  ["routines", "taught_inputs_json", "TEXT"],
+  // shown from an app with no page to read a plan on: saved as the skill once it passes its checks
+  ["taught_tasks", "saves_itself", "INTEGER NOT NULL DEFAULT 0"],
+  // a taught task asking to run on a schedule
+  ["approvals", "taught_json", "TEXT"],
 ];
 
 /** How long a connection token for an agent lasts (POST /api/agents/:id/token). */
@@ -478,25 +628,37 @@ export function openDb(file: string): Database.Database {
   const db = new Database(file);
   db.exec(SCHEMA);
   const added = new Set<string>();
-  for (const [table, column, definition] of ADDED_COLUMNS) {
-    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
-    if (!cols.some((c) => c.name === column)) {
-      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-      added.add(`${table}.${column}`);
+  // in one go, so an update that's cut short closes the old files the next time
+  db.transaction(() => {
+    for (const [table, column, definition] of ADDED_COLUMNS) {
+      const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+      if (!cols.some((c) => c.name === column)) {
+        db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+        added.add(`${table}.${column}`);
+      }
     }
-  }
+    if (added.has("files.closed")) closeOldFiles(db);
+  })();
   db.exec("CREATE INDEX IF NOT EXISTS messages_conversation ON messages(conversation_id, created_at)");
+  rememberFileChats(db);
+  migrateScreenSessions(db);
+  db.exec("CREATE INDEX IF NOT EXISTS tasks_by_giver ON tasks(from_id, to_agent_id)");
   // run again until every top-level message has its chat (an upgrade cut short picks up where it stopped)
   if (db.prepare("SELECT 1 FROM messages WHERE thread_id IS NULL AND conversation_id IS NULL LIMIT 1").get()) migrateConversations(db);
   migrateGrants(db);
+  migrateRuleKeys(db);
   migrateGroups(db);
   migrateNodeOwners(db);
   if (added.has("nodes.role")) migrateNodeRoles(db);
+  if (added.has("workspaces.kind")) migrateWorkspaceKinds(db);
   migrateTaskAssignee(db);
   migrateSkillSources(db);
+  migrateComputerKinds(db);
   migrateLoans(db);
   migrateMentions(db);
   dropOrphanChannelMembers(db);
+  dropTakenBack(db);
+  dropLeftBehind(db);
   expireOldAgentTokens(db);
   reusePrepared(db);
   return db;
@@ -540,6 +702,62 @@ export function migrateMentions(db: Database.Database) {
   })();
 }
 
+/** channel, file, who sends it (kind, id): see Store.sendFile. (What an agent put up in its chat with somebody is theirs to send on.) */
+export const SEND_FILE = `INSERT OR IGNORE INTO file_chats (file_id, channel_id)
+  WITH sent(channel, file, kind, id) AS (VALUES (?, ?, ?, ?))
+  SELECT f.id, c.id FROM sent JOIN files f ON f.id = sent.file JOIN channels c ON c.id = sent.channel AND c.workspace_id = f.workspace_id
+  WHERE f.channel_id IS NOT c.id AND (f.channel_id IS NULL OR (f.uploader_kind = sent.kind AND f.uploader_id = sent.id) OR (f.uploader_kind = 'agent' AND EXISTS (
+    SELECT 1 FROM channels own JOIN channel_members m ON m.channel_id = own.id AND m.member_kind = sent.kind AND m.member_id = sent.id WHERE own.id = f.channel_id AND own.kind = 'dm' AND sent.kind = 'user')))`;
+
+/**
+ * The chats a file was sent in, besides the one it was put up in (files.channel_id): people there may open it. Each start
+ * adds what was sent since the last message that was seen to (Store.filesSentUpto; at first, everything), which are those
+ * an older version saved in between: files in messages, and the screenshots of a task somebody taught, which go with the
+ * chat where they handed it over.
+ */
+function rememberFileChats(db: Database.Database) {
+  db.transaction(() => {
+    db.exec(`CREATE TABLE IF NOT EXISTS file_chats (
+      file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+      PRIMARY KEY (file_id, channel_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS file_chats_channel ON file_chats(channel_id);
+    CREATE TABLE IF NOT EXISTS file_chats_upto (at TEXT NOT NULL);`);
+    const started = new Date().toISOString();
+    const { since } = db.prepare("SELECT COALESCE(MAX(at), '') AS since FROM file_chats_upto").get() as { since: string };
+    db.exec("DELETE FROM file_chats_upto");
+    db.prepare("INSERT INTO file_chats_upto (at) VALUES (?)").run(started);
+    const add = db.prepare(SEND_FILE);
+    const sent: string[][] = [];
+    const lessons: { channel: string; by: string; at: string; type: string }[] = [];
+    // (the first desktop apps handed a taught task over as a routine, in the person's own chat with the agent)
+    const rows = db.prepare(`SELECT channel_id, author_kind, author_id, parts_json, created_at FROM messages WHERE created_at > ? AND (parts_json LIKE '%"type":"file"%' OR parts_json LIKE '%"type":"lesson"%'
+      OR (parts_json LIKE '%"type":"routine"%' AND channel_id IN (SELECT id FROM channels WHERE kind = 'dm'))) ORDER BY created_at`);
+    for (const m of rows.iterate(since) as Iterable<{ channel_id: string; author_kind: string; author_id: string; parts_json: string; created_at: string }>)
+      for (const p of JSON.parse(m.parts_json) as { type: string; fileId?: string }[]) {
+        if (p.type === "file" && p.fileId) sent.push([m.channel_id, p.fileId, m.author_kind, m.author_id]);
+        else if ((p.type === "lesson" || p.type === "routine") && m.author_kind === "user") lessons.push({ channel: m.channel_id, by: m.author_id, at: m.created_at, type: p.type });
+      }
+    for (const s of sent) add.run(...s);
+    // (they're put up one by one, right before the lesson is handed over)
+    const shots = db.prepare("SELECT id, uploader_id AS by, created_at AS at FROM files WHERE created_at > ? AND channel_id IS NULL AND uploader_kind = 'user' AND name GLOB 'step-[0-9]*.jpg'");
+    for (const f of lessons.length ? (shots.all(since) as { id: string; by: string; at: string }[]) : []) {
+      const next = lessons.filter((l) => l.by === f.by && l.at >= f.at && Date.parse(l.at) - Date.parse(f.at) < 30 * 60_000);
+      const lesson = next.find((l) => l.type === "lesson") ?? next[0];
+      if (lesson) add.run(lesson.channel, f.id, "user", f.by);
+    }
+  })();
+}
+
+/**
+ * What agents sent before anybody kept track: one in no chat now may have been in a private one that was deleted, or was
+ * taken back there. Nothing says so any more, so it doesn't open up to the agent's people; nor does one that's still in
+ * another chat, once it leaves that too.
+ */
+function closeOldFiles(db: Database.Database) {
+  db.exec("UPDATE files SET closed = 1 WHERE uploader_kind = 'agent' AND channel_id IS NULL");
+}
+
 /** Messages from before chats split after a quiet break: each top-level run of them is split the same way. */
 function migrateConversations(db: Database.Database) {
   const channels = db.prepare("SELECT DISTINCT channel_id AS id FROM messages WHERE thread_id IS NULL AND conversation_id IS NULL").all() as { id: string }[];
@@ -560,13 +778,43 @@ function expireOldAgentTokens(db: Database.Database) {
   db.prepare("UPDATE tokens SET expires_at = ? WHERE kind = 'agent' AND label = 'mcp' AND expires_at IS NULL").run(new Date(Date.now() + AGENT_TOKEN_TTL_MS).toISOString());
 }
 
-/** Deleted agents and removed people used to stay in channel_members, inflating member counts. */
+const owns = (user: string, workspace: string) => `EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = ${user} AND m.workspace_id = ${workspace} AND m.role = 'owner')`;
+/** Whether a grant (g) that lets an agent into another workspace still stands: whoever gave it owns both. */
+export const GRANT_STANDS = `${owns("g.granted_by", "g.workspace_id")} AND ${owns("g.granted_by", "(SELECT a.workspace_id FROM agents a WHERE a.id = g.agent_id)")}`;
+
+/** What somebody could only give as an owner ends with that: invites and agents let in, left over from before that was so. */
+function dropTakenBack(db: Database.Database) {
+  db.exec(`UPDATE invites SET revoked = 1 WHERE used_by IS NULL AND revoked = 0 AND NOT ${owns("created_by", "invites.workspace_id")}`);
+  db.exec(`DELETE FROM agent_workspace_grants AS g WHERE NOT (${GRANT_STANDS})`);
+}
+
+/**
+ * What runs for somebody, or lets them in, in an organization they aren't in any more: agents' checks and promises, watches
+ * on their apps, keys to its notes. (Somebody who's in no other loses their account, and most of this with it.)
+ */
+export function dropLeftBehind(db: Database.Database) {
+  const gone = (user: string, workspace: string) => `NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = ${user} AND m.workspace_id = ${workspace})`;
+  const home = "(SELECT a.workspace_id FROM agents a WHERE a.id = agent_id)";
+  db.exec(`
+    DELETE FROM background WHERE ${gone("background.user_id", home)};
+    UPDATE followups SET status = 'cancelled' WHERE status = 'pending' AND user_id IS NOT NULL AND ${gone("followups.user_id", home)};
+    DELETE FROM watches WHERE ${gone("watches.user_id", "watches.workspace_id")};
+    DELETE FROM vault_tokens WHERE ${gone("vault_tokens.user_id", "vault_tokens.workspace_id")};
+  `);
+}
+
+/**
+ * Deleted agents and removed people used to stay in channel_members, inflating member counts. And an owner who wrote in
+ * somebody else's chat with an agent became one of its people, for good.
+ */
 function dropOrphanChannelMembers(db: Database.Database) {
   db.exec(`
     DELETE FROM channel_members WHERE member_kind = 'agent' AND NOT EXISTS
       (SELECT 1 FROM agents a JOIN channels c ON c.workspace_id = a.workspace_id WHERE a.id = member_id AND c.id = channel_id);
     DELETE FROM channel_members WHERE member_kind = 'user' AND NOT EXISTS
       (SELECT 1 FROM memberships s JOIN channels c ON c.workspace_id = s.workspace_id WHERE s.user_id = member_id AND c.id = channel_id);
+    DELETE FROM channel_members WHERE member_kind = 'user' AND EXISTS
+      (SELECT 1 FROM channels c WHERE c.id = channel_id AND c.kind = 'dm' AND instr(c.name, 'dm:') = 1 AND instr(c.name, 'dm:' || member_id || ':') != 1);
   `);
 }
 
@@ -601,13 +849,24 @@ function migrateTaskAssignee(db: Database.Database) {
       title TEXT NOT NULL, brief TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('open','in_progress','done','failed')),
       result TEXT, channel_id TEXT, thread_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
       team_id TEXT, branch TEXT, review_of TEXT, merged_at TEXT, parent_id TEXT,
-      origin_channel_id TEXT, origin_thread_id TEXT
+      origin_channel_id TEXT, origin_thread_id TEXT, was_open INTEGER NOT NULL DEFAULT 0
     )`);
     db.exec(`INSERT INTO tasks_new (${columns}) SELECT ${columns} FROM tasks`);
     db.exec("DROP TABLE tasks");
     db.exec("ALTER TABLE tasks_new RENAME TO tasks");
   })();
   db.pragma("foreign_keys = ON");
+}
+
+/** One note for each app's session, not one for each chat: a session left behind on another device is still there to go back to. */
+function migrateScreenSessions(db: Database.Database) {
+  if ((db.prepare("PRAGMA table_info(screen_sessions)").all() as { name: string }[]).some((c) => c.name === "used_at")) return;
+  db.transaction(() => {
+    db.exec(`ALTER TABLE screen_sessions RENAME TO screen_sessions_old;
+      ${/CREATE TABLE IF NOT EXISTS screen_sessions \([\s\S]*?\n\);/.exec(SCHEMA)![0]}
+      INSERT INTO screen_sessions (agent_id, channel_id, thread_id, base, stamp, seen_json) SELECT agent_id, channel_id, thread_id, base, stamp, seen_json FROM screen_sessions_old;
+      DROP TABLE screen_sessions_old;`);
+  })();
 }
 
 /**
@@ -639,9 +898,37 @@ function migrateSkillSources(db: Database.Database) {
   }
 }
 
+/** Agents' own windows are kind 'window', which the first CHECK on computers.kind didn't allow: rebuilt once, like skills above. */
+function migrateComputerKinds(db: Database.Database) {
+  const sql = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'computers'").get() as { sql: string } | undefined)?.sql ?? "";
+  if (sql.includes("'window'")) return;
+  const columns = (db.prepare("PRAGMA table_info(computers)").all() as { name: string }[]).map((c) => c.name).join(", ");
+  db.pragma("foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      // the table as it is, whatever columns it has gained, with the one word added
+      const made = sql.replace(/^CREATE TABLE\s+(IF NOT EXISTS\s+)?["`]?computers["`]?/i, "CREATE TABLE computers_new").replace("'vm','orgo'", "'vm','window','orgo'");
+      if (!made.startsWith("CREATE TABLE computers_new") || !made.includes("'window'")) throw new Error("the computers table isn't in a form this version knows");
+      db.exec(made);
+      db.exec(`INSERT INTO computers_new (${columns}) SELECT ${columns} FROM computers`);
+      db.exec("DROP TABLE computers");
+      db.exec("ALTER TABLE computers_new RENAME TO computers");
+    })();
+  } finally {
+    db.pragma("foreign_keys = ON");
+  }
+}
+
 /** Devices from before they had a role: the ones already running agents' VMs do that. */
 function migrateNodeRoles(db: Database.Database) {
   db.prepare(`UPDATE nodes SET role = 'vms' WHERE role IS NULL AND EXISTS (SELECT 1 FROM computers c WHERE c.node_id = nodes.id AND c.kind = 'vm')`).run();
+}
+
+/** Workspaces from before they had a kind: the oldest is the person's own, the rest are businesses. */
+function migrateWorkspaceKinds(db: Database.Database) {
+  const first = db.prepare("SELECT id FROM workspaces ORDER BY created_at, rowid LIMIT 1").get() as { id: string } | undefined;
+  if (!first) return;
+  db.prepare("UPDATE workspaces SET kind = CASE WHEN id = ? THEN 'personal' ELSE 'business' END WHERE kind IS NULL").run(first.id);
 }
 
 /** Devices from before they had owners belong to the workspace's first owner. */
@@ -678,6 +965,27 @@ function migrateGroups(db: Database.Database) {
   })();
 }
 
+/**
+ * Rules are found by pathKey(), which came to fold more than capitals (accents written apart, ß): older
+ * ones follow. Two that turn out to name one path for the same people or agents become one, the stricter.
+ */
+function migrateRuleKeys(db: Database.Database) {
+  const rules = db.prepare("SELECT id, workspace_id AS ws, path, path_key AS key, subject, level FROM access_rules").all() as { id: string; ws: string; path: string; key: string; subject: string; level: MemoryLevel }[];
+  const older = rules.filter((r) => pathKey(r.path) !== r.key);
+  if (!older.length) return;
+  const drop = db.prepare("DELETE FROM access_rules WHERE id = ?");
+  db.transaction(() => {
+    for (const r of older) {
+      const there = db.prepare("SELECT id, level FROM access_rules WHERE workspace_id = ? AND path_key = ? AND subject = ?").get(r.ws, pathKey(r.path), r.subject) as { id: string; level: MemoryLevel } | undefined;
+      if (there && atLeast(r.level, there.level)) drop.run(r.id);
+      else {
+        if (there) drop.run(there.id);
+        db.prepare("UPDATE access_rules SET path_key = ? WHERE id = ?").run(pathKey(r.path), r.id);
+      }
+    }
+  })();
+}
+
 /** v0.1 shared memory per scope ("grants"); those become access rules on the scope's folder. */
 function migrateGrants(db: Database.Database) {
   const rows = db.prepare("SELECT id, workspace_id, scope_json, grantee_json, perms_json, created_at FROM grants").all() as {
@@ -699,7 +1007,7 @@ function migrateGrants(db: Database.Database) {
       const path = scope.kind === "workspace" ? "shared" : scope.kind === "group" ? `groups/${scope.name}` : `agents/${scope.id}`;
       const subject = grantee.kind === "all_agents" ? "all_agents" : grantee.kind === "group" ? `team:${grantee.name?.toLowerCase()}` : `agent:${grantee.id}`;
       const level = (JSON.parse(r.perms_json) as string[]).includes("write") ? "edit" : "read";
-      insert.run(r.id.replace(/^grt_/, "rule_"), r.workspace_id, path, path.toLowerCase(), subject, level, r.created_at);
+      insert.run(r.id.replace(/^grt_/, "rule_"), r.workspace_id, path, pathKey(path), subject, level, r.created_at);
     }
     db.prepare("DELETE FROM grants").run();
   })();

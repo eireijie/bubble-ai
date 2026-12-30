@@ -129,9 +129,23 @@ export function linkText(path: string, all: { path: string }[], title?: string):
   return shown && shown.toLowerCase() !== name.toLowerCase() ? `${target}|${shown}` : target;
 }
 
+/** A note and everything linked with it, either way, up to `depth` steps out. */
+export function neighbours(links: { source: string; target: string }[], id: string, depth = 1): Set<string> {
+  const keep = new Set([id]);
+  for (let d = 0; d < depth; d++) {
+    // one step at a time: notes found in this step wait for the next one
+    const step = new Set(keep);
+    for (const l of links) {
+      if (step.has(l.source)) keep.add(l.target);
+      if (step.has(l.target)) keep.add(l.source);
+    }
+  }
+  return keep;
+}
+
 // ---- tabs ------------------------------------------------------------------------------------
 
-/** What a tab shows: a note's path, or the graph. */
+/** The graph's old address, from when it was a tab: it opens the page itself now. */
 export const GRAPH_TAB = "@graph";
 export interface Tabs {
   list: string[];

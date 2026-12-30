@@ -1,6 +1,7 @@
-import { channelTeams, chartFromSteps, cleanRulePath, hasSteps, isGraphTeam, migrateTeam, parseSubjectKey, subjectKey, teamOf, type AccessRule, type Actor, type Agent, type AgentSettings, type Approval, type Channel, type ChannelNotify, type ChannelSettings, DEFAULT_CHANNEL_SETTINGS, type Computer, type ComputerConfig, type ComputerKind, type ComputerStatus, type ContextUsage, type DeviceCapabilities, type Discussion, type DiscoveredAgent, type HarnessCatalog, type Team, type HarnessId, type MemoryLevel, type Message, type MessagePart, type Reaction, type Role, type Routine, type Section, type Subject, type User, type UserPrefs, type DeviceRole, type OwnRemoteDesktop, type BackgroundWork, type Followup, type Change, type ChatLoop, conversationFor, CACHED_INPUT_WEIGHT, spentTokens } from "@bubble-ai/core";
+import { channelTeams, chartFromSteps, cleanRulePath, hasSteps, isGraphTeam, migrateTeam, parseSubjectKey, pathKey, subjectKey, teamOf, type AccessRule, type Actor, type Agent, type AgentSettings, type Approval, type Channel, type ChannelNotify, type ChannelSettings, DEFAULT_CHANNEL_SETTINGS, type Computer, type ComputerConfig, type ComputerKind, type ComputerStatus, type ContextUsage, type DeviceCapabilities, type Discussion, type DiscoveredAgent, type HarnessCatalog, type Team, type HarnessId, type MemoryLevel, type Message, type MessagePart, type Reaction, type Role, type Routine, type Section, type Subject, type User, type UserPrefs, type DeviceRole, type DeviceKind, type WorkspaceKind, type AgentWorkspaceGrant, type OwnRemoteDesktop, type BackgroundWork, type Followup, type Change, type ChatLoop, conversationFor, CACHED_INPUT_WEIGHT, pickFiles, spentTokens } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
-import type { Db } from "./db.ts";
+import { GRANT_STANDS, SEND_FILE, dropLeftBehind, type Db } from "./db.ts";
+import { pointedAt } from "./picks.ts";
 
 /** Runs nobody wrote a message for: a background check, or a memory pass after recent work. Both count against the background allowance. */
 /** `greet`: a new agent writing its own first hello (greeting.ts); posted like a reply, as the setup's first message. */
@@ -12,7 +13,9 @@ export type RunKind = "background" | "memory" | "greet" | "triage";
  * came in while the agent was still busy (oldest first), answered together with the trigger;
  * `edited`, messages it answered before that were changed since, with their earlier wording.
  */
-export type RunExtra = { folded?: string[]; edited?: Record<string, string> };
+export type RunExtra = { folded?: string[]; edited?: Record<string, string>; /** carries on after a pause */ resumed?: boolean; /** the run that opens a session of the agent's own (own-work.ts) */ own?: OwnOrigin };
+/** A task an agent took on by itself: where the person asked, so what came of it goes back there once. */
+export type OwnOrigin = { channelId: string; threadId: string | null; conversationId?: string; /** the run that asked */ from: string; reported?: boolean };
 
 export interface PushPrefs {
   dms?: boolean;
@@ -22,9 +25,27 @@ export interface PushPrefs {
   tasks?: boolean;
 }
 
+/** Whether a run (`r`) said what it used, and spentTokens() in SQL: cache reads count at CACHED_INPUT_WEIGHT. */
+const SPENT_SQL = (() => {
+  const input = "COALESCE(json_extract(r.usage_json, '$.inputTokens'), 0)";
+  const cached = `MAX(0, MIN(${input}, COALESCE(json_extract(r.usage_json, '$.cachedInputTokens'), 0)))`;
+  return {
+    tokenSql: "(json_extract(r.usage_json, '$.inputTokens') IS NOT NULL OR json_extract(r.usage_json, '$.outputTokens') IS NOT NULL)",
+    spentSql: `CAST(ROUND(${input} - ${cached} + ${cached} * ${CACHED_INPUT_WEIGHT} + COALESCE(json_extract(r.usage_json, '$.outputTokens'), 0)) AS INTEGER)`,
+  };
+})();
+
 /** Typed data access. Keeps SQL in one place. */
 export class Store {
   constructor(readonly db: Db) {}
+
+  /** told whenever a run is made or moves on, so the session list follows (sessions.ts) */
+  onRunChanged: ((run: { id: string; agentId: string; channelId: string; threadId: string | null }) => void) | null = null;
+
+  private runChanged(runId: string) {
+    const r = this.onRunChanged && this.run(runId);
+    if (r) this.onRunChanged!(r);
+  }
 
   // --- users & workspaces -------------------------------------------------
 
@@ -120,13 +141,19 @@ export class Store {
     return r ? this.invite(r.id) : undefined;
   }
 
-  /** Invites nobody used yet that haven't expired or been revoked. */
+  /** The invite this code opens, as long as it's good: not used, taken back or expired, and made by somebody who's still an owner. */
+  usableInvite(codeHash: string): Invite | undefined {
+    const i = this.inviteByCode(codeHash);
+    return i && !i.usedBy && !i.revoked && i.expiresAt > now() && this.role(i.workspaceId, i.createdBy) === "owner" ? i : undefined;
+  }
+
+  /** Invites nobody used yet that are still good. */
   openInvites(workspaceId: string) {
     return this.db
       .prepare(
-        "SELECT id, workspace_id AS workspaceId, role, created_by AS createdBy, created_at AS createdAt, expires_at AS expiresAt, used_by AS usedBy, used_at AS usedAt, revoked FROM invites WHERE workspace_id = ? AND used_by IS NULL AND revoked = 0 AND expires_at > ? ORDER BY created_at DESC",
+        "SELECT id, workspace_id AS workspaceId, role, created_by AS createdBy, created_at AS createdAt, expires_at AS expiresAt, used_by AS usedBy, used_at AS usedAt, revoked FROM invites WHERE workspace_id = ? AND used_by IS NULL AND revoked = 0 AND expires_at > ? AND created_by IN (SELECT user_id FROM memberships WHERE workspace_id = ? AND role = 'owner') ORDER BY created_at DESC",
       )
-      .all(workspaceId, now()) as Invite[];
+      .all(workspaceId, now(), workspaceId) as Invite[];
   }
 
   useInvite(inviteId: string, userId: string) {
@@ -137,16 +164,105 @@ export class Store {
     this.db.prepare("UPDATE invites SET revoked = 1 WHERE id = ?").run(inviteId);
   }
 
-  createWorkspace(name: string) {
+  /** `kind` left out is stored as unset: the oldest workspace then counts as personal, the rest as business. */
+  createWorkspace(name: string, kind?: WorkspaceKind) {
     const w = { id: id("ws"), name, createdAt: now() };
-    this.db.prepare("INSERT INTO workspaces (id, name, created_at) VALUES (?, ?, ?)").run(w.id, w.name, w.createdAt);
+    this.db.prepare("INSERT INTO workspaces (id, name, created_at, kind) VALUES (?, ?, ?, ?)").run(w.id, w.name, w.createdAt, kind ?? null);
     // a new organization has no agents from before the shared computer to move onto it (shared-computer.ts)
     this.setSetting(w.id, "computers.sharedAdopted", "true");
     return w;
   }
 
+  /** A workspace, with its kind (an unset one is read as personal for the oldest workspace, else business). */
   workspace(wsId: string) {
-    return this.db.prepare("SELECT id, name, created_at AS createdAt FROM workspaces WHERE id = ?").get(wsId) as { id: string; name: string; createdAt: string } | undefined;
+    const r = this.db.prepare("SELECT id, name, created_at AS createdAt, kind FROM workspaces WHERE id = ?").get(wsId) as
+      | { id: string; name: string; createdAt: string; kind: WorkspaceKind | null }
+      | undefined;
+    if (!r) return undefined;
+    return { ...r, kind: r.kind ?? (this.firstWorkspace()?.id === r.id ? "personal" : "business") } as { id: string; name: string; createdAt: string; kind: WorkspaceKind };
+  }
+
+  setWorkspaceKind(wsId: string, kind: WorkspaceKind) {
+    this.db.prepare("UPDATE workspaces SET kind = ? WHERE id = ?").run(kind, wsId);
+  }
+
+  // --- what agents may reach in other workspaces (records and checks only; nothing routes through them yet) ---
+
+  /** Grants into a workspace: which agents from elsewhere may reach it. */
+  agentGrants(workspaceId: string): AgentWorkspaceGrant[] {
+    return this.db
+      .prepare("SELECT agent_id AS agentId, workspace_id AS workspaceId, access, granted_by AS grantedBy, created_at AS createdAt FROM agent_workspace_grants WHERE workspace_id = ? ORDER BY created_at")
+      .all(workspaceId) as AgentWorkspaceGrant[];
+  }
+
+  /** The other workspaces an agent has been let into. */
+  grantsOfAgent(agentId: string): AgentWorkspaceGrant[] {
+    return this.db
+      .prepare("SELECT agent_id AS agentId, workspace_id AS workspaceId, access, granted_by AS grantedBy, created_at AS createdAt FROM agent_workspace_grants WHERE agent_id = ? ORDER BY created_at")
+      .all(agentId) as AgentWorkspaceGrant[];
+  }
+
+  /** Let an agent into another workspace, or change how far (one grant per agent and workspace). */
+  grantAgent(agentId: string, workspaceId: string, access: "read" | "edit", grantedBy: string): AgentWorkspaceGrant {
+    const g = { agentId, workspaceId, access, grantedBy, createdAt: now() };
+    this.db
+      .prepare("INSERT INTO agent_workspace_grants (agent_id, workspace_id, access, granted_by, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (agent_id, workspace_id) DO UPDATE SET access = excluded.access, granted_by = excluded.granted_by")
+      .run(g.agentId, g.workspaceId, g.access, g.grantedBy, g.createdAt);
+    return g;
+  }
+
+  revokeAgentGrant(agentId: string, workspaceId: string) {
+    this.db.prepare("DELETE FROM agent_workspace_grants WHERE agent_id = ? AND workspace_id = ?").run(agentId, workspaceId);
+  }
+
+  /**
+   * Who a visiting agent was, kept for the workspace it visited: its name, handle, look and home
+   * workspace's name, saved when it's let in and each time it posts. A grant taken back (or the agent
+   * deleted) leaves this, so its old messages still say who wrote them; it grants nothing.
+   */
+  rememberVisitor(workspaceId: string, agentId: string) {
+    const a = this.agent(agentId);
+    const from = a && this.workspace(a.workspaceId);
+    if (!a || !from || a.workspaceId === workspaceId) return;
+    this.db
+      .prepare(
+        "INSERT INTO visitor_names (workspace_id, agent_id, name, handle, appearance_json, from_workspace_id, from_workspace_name, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, agent_id) DO UPDATE SET name = excluded.name, handle = excluded.handle, appearance_json = excluded.appearance_json, from_workspace_id = excluded.from_workspace_id, from_workspace_name = excluded.from_workspace_name, updated_at = excluded.updated_at",
+      )
+      .run(workspaceId, a.id, a.name, a.handle, a.settings.appearance ? JSON.stringify(a.settings.appearance) : null, from.id, from.name, now());
+  }
+
+  /** Every agent that ever visited this workspace, as it was last seen (rememberVisitor). */
+  visitorNames(workspaceId: string): { agentId: string; name: string; handle: string; appearance: unknown; fromWorkspace: { id: string; name: string } }[] {
+    const rows = this.db
+      .prepare("SELECT agent_id AS agentId, name, handle, appearance_json AS appearance, from_workspace_id AS fromId, from_workspace_name AS fromName FROM visitor_names WHERE workspace_id = ? ORDER BY updated_at")
+      .all(workspaceId) as { agentId: string; name: string; handle: string; appearance: string | null; fromId: string; fromName: string }[];
+    return rows.map((r) => ({ agentId: r.agentId, name: r.name, handle: r.handle, appearance: r.appearance ? JSON.parse(r.appearance) : null, fromWorkspace: { id: r.fromId, name: r.fromName } }));
+  }
+
+  /**
+   * How far a grant lets this agent into another workspace, or null when there is none (asked fresh on every request, so
+   * taking it back works at once). It lasts as long as whoever gave it owns both workspaces, as they had to then.
+   */
+  agentGrantAccess(agentId: string, workspaceId: string): "read" | "edit" | null {
+    const g = this.db.prepare(`SELECT access FROM agent_workspace_grants g WHERE agent_id = ? AND workspace_id = ? AND ${GRANT_STANDS}`).get(agentId, workspaceId) as { access: "read" | "edit" } | undefined;
+    return g?.access ?? null;
+  }
+
+  /** Take back what this person let agents into, here or from here, now that they don't own both workspaces. Returns the workspaces it was about. */
+  dropAgentGrantsOf(workspaceId: string, userId: string): string[] {
+    const gone = this.db
+      .prepare(`DELETE FROM agent_workspace_grants AS g WHERE granted_by = ? AND (workspace_id = ? OR agent_id IN (SELECT id FROM agents WHERE workspace_id = ?)) AND NOT (${GRANT_STANDS}) RETURNING workspace_id AS id, (SELECT workspace_id FROM agents a WHERE a.id = agent_id) AS home`)
+      .all(userId, workspaceId, workspaceId) as { id: string; home: string | null }[];
+    return [...new Set(gone.flatMap((g) => [g.id, ...(g.home ? [g.home] : [])]))];
+  }
+
+  /** Can this agent reach the workspace as far as `need`? Always its own; another one only through a grant ("edit" covers "read"). */
+  agentCanReachWorkspace(agentId: string, workspaceId: string, need: "read" | "edit"): boolean {
+    const a = this.db.prepare("SELECT workspace_id AS workspaceId FROM agents WHERE id = ?").get(agentId) as { workspaceId: string } | undefined;
+    if (!a) return false;
+    if (a.workspaceId === workspaceId) return true;
+    const access = this.agentGrantAccess(agentId, workspaceId);
+    return !!access && (need === "read" || access === "edit");
   }
 
   /** Delete an organization; nearly everything in it goes with it (ON DELETE CASCADE). */
@@ -174,15 +290,26 @@ export class Store {
   }
 
   addMember(workspaceId: string, userId: string, role: Role) {
+    const was = this.role(workspaceId, userId);
     this.db.prepare("INSERT OR REPLACE INTO memberships (workspace_id, user_id, role) VALUES (?, ?, ?)").run(workspaceId, userId, role);
+    if (was !== "owner" || role !== "owner") this.revokeInvitesOf(workspaceId, userId);
+    // a link to reset an owner takes more to make than one for a member (password-reset.ts): the old one goes
+    if (role === "owner" && was !== "owner") this.db.prepare("DELETE FROM password_resets WHERE user_id = ? AND created_by IS NOT NULL").run(userId);
+  }
+
+  /** Only owners invite: once somebody isn't one any more, the links they made that nobody used stop working. */
+  private revokeInvitesOf(workspaceId: string, userId: string) {
+    this.db.prepare("UPDATE invites SET revoked = 1 WHERE workspace_id = ? AND created_by = ? AND used_by IS NULL").run(workspaceId, userId);
   }
 
   /** Take someone out of a workspace: their sign-ins end, and an account in no other workspace is deleted. */
   removeMember(workspaceId: string, userId: string) {
     this.db.transaction(() => {
       this.db.prepare("DELETE FROM memberships WHERE workspace_id = ? AND user_id = ?").run(workspaceId, userId);
+      this.revokeInvitesOf(workspaceId, userId);
       this.db.prepare("DELETE FROM channel_members WHERE member_kind = 'user' AND member_id = ? AND channel_id IN (SELECT id FROM channels WHERE workspace_id = ?)").run(userId, workspaceId);
       this.db.prepare("DELETE FROM tokens WHERE kind = 'session' AND subject_id = ? AND workspace_id = ?").run(userId, workspaceId);
+      dropLeftBehind(this.db);
       const elsewhere = this.db.prepare("SELECT 1 FROM memberships WHERE user_id = ? LIMIT 1").get(userId);
       if (!elsewhere) this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
     })();
@@ -213,12 +340,13 @@ export class Store {
 
   nodes(workspaceId: string) {
     return (
-      this.db.prepare("SELECT id, name, owner_id AS ownerId, shared, role, last_seen AS lastSeen, created_at AS createdAt FROM nodes WHERE workspace_id = ? ORDER BY name").all(workspaceId) as {
+      this.db.prepare("SELECT id, name, owner_id AS ownerId, shared, role, kind, last_seen AS lastSeen, created_at AS createdAt FROM nodes WHERE workspace_id = ? ORDER BY name").all(workspaceId) as {
         id: string;
         name: string;
         ownerId: string | null;
         shared: number;
         role: DeviceRole | null;
+        kind: DeviceKind | null;
         lastSeen: string | null;
         createdAt: string;
       }[]
@@ -227,8 +355,8 @@ export class Store {
 
   /** A device: `ownerId` is the person who connected it; `shared` lets others in the workspace put agents and VMs on it. */
   node(nodeId: string) {
-    const r = this.db.prepare("SELECT id, workspace_id AS workspaceId, name, owner_id AS ownerId, shared, role FROM nodes WHERE id = ?").get(nodeId) as
-      | { id: string; workspaceId: string; name: string; ownerId: string | null; shared: number; role: DeviceRole | null }
+    const r = this.db.prepare("SELECT id, workspace_id AS workspaceId, name, owner_id AS ownerId, shared, role, kind FROM nodes WHERE id = ?").get(nodeId) as
+      | { id: string; workspaceId: string; name: string; ownerId: string | null; shared: number; role: DeviceRole | null; kind: DeviceKind | null }
       | undefined;
     return r && { ...r, shared: !!r.shared };
   }
@@ -242,14 +370,28 @@ export class Store {
     this.db.prepare("UPDATE nodes SET shared = ? WHERE id = ?").run(shared ? 1 : 0, nodeId);
   }
 
-  /** The remote desktop app the device's owner already uses, or null. */
-  nodeRemoteDesktop(nodeId: string): OwnRemoteDesktop | null {
+  /** The remote desktop apps the device's owner uses to reach it. Rows from when there was only one hold it bare. */
+  nodeRemoteDesktops(nodeId: string): OwnRemoteDesktop[] {
     const r = this.db.prepare("SELECT remote_desktop_json FROM nodes WHERE id = ?").get(nodeId) as { remote_desktop_json: string | null } | undefined;
-    return r?.remote_desktop_json ? JSON.parse(r.remote_desktop_json) : null;
+    const saved: OwnRemoteDesktop | OwnRemoteDesktop[] | null = r?.remote_desktop_json ? JSON.parse(r.remote_desktop_json) : null;
+    return saved ? (Array.isArray(saved) ? saved : [saved]) : [];
   }
 
+  setNodeRemoteDesktops(nodeId: string, list: OwnRemoteDesktop[]) {
+    this.db.prepare("UPDATE nodes SET remote_desktop_json = ? WHERE id = ?").run(list.length ? JSON.stringify(list) : null, nodeId);
+  }
+
+  /** The one app that apps from before there could be several are shown (they don't know RustDesk as one). */
+  nodeRemoteDesktop(nodeId: string): OwnRemoteDesktop | null {
+    const list = this.nodeRemoteDesktops(nodeId);
+    return list.find((r) => r.app !== "rustdesk") ?? list[0] ?? null;
+  }
+
+  /** Their change or removal of that one: the others stay. */
   setNodeRemoteDesktop(nodeId: string, remote: OwnRemoteDesktop | null) {
-    this.db.prepare("UPDATE nodes SET remote_desktop_json = ? WHERE id = ?").run(remote ? JSON.stringify(remote) : null, nodeId);
+    const shown = this.nodeRemoteDesktop(nodeId)?.app;
+    const rest = this.nodeRemoteDesktops(nodeId).filter((r) => r.app !== shown && r.app !== remote?.app);
+    this.setNodeRemoteDesktops(nodeId, remote ? [remote, ...rest] : rest);
   }
 
   setNodeName(nodeId: string, name: string) {
@@ -258,6 +400,15 @@ export class Store {
 
   setNodeRole(nodeId: string, role: DeviceRole | null) {
     this.db.prepare("UPDATE nodes SET role = ? WHERE id = ?").run(role, nodeId);
+  }
+
+  /** What the device is for (server, compute, personal, thin); null goes back to being worked out. */
+  setNodeKind(nodeId: string, kind: DeviceKind | null) {
+    this.db.transaction(() => {
+      this.db.prepare("UPDATE nodes SET kind = ? WHERE id = ?").run(kind, nodeId);
+      // chats moved onto a device that is now thin fall back to their agent's own device (chat-placement nodeFor)
+      if (kind === "thin") this.db.prepare("DELETE FROM chat_placements WHERE node_id = ?").run(nodeId);
+    })();
   }
 
   setNodeCatalog(nodeId: string, catalog: HarnessCatalog[]) {
@@ -317,10 +468,14 @@ export class Store {
     return this.agent(agentId)!;
   }
 
+  /** Told after every change to an agent, with the agent as it was (the hub: agents it made follow). */
+  onAgentChange?: (before: Agent) => void;
+
   /** `settings` is merged key by key, so callers can change one setting at a time. */
   updateAgent(agentId: string, patch: Partial<{ name: string; handle: string; model: string | null; nodeId: string | null; computerId: string | null; instructions: string; harness: HarnessId; settings: AgentSettings }>) {
     const cur = this.agentRow(agentId);
     if (!cur) return undefined;
+    const before = this.onAgentChange && this.agent(agentId);
     this.db
       .prepare("UPDATE agents SET name = ?, handle = ?, model = ?, node_id = ?, computer_id = ?, instructions = ?, harness = ?, settings_json = ? WHERE id = ?")
       .run(
@@ -334,6 +489,7 @@ export class Store {
         JSON.stringify({ ...JSON.parse(cur.settings_json), ...patch.settings }),
         agentId,
       );
+    if (before) this.onAgentChange!(before);
     return this.agent(agentId);
   }
 
@@ -447,12 +603,24 @@ export class Store {
 
   // --- approvals ------------------------------------------------------------
 
-  createApproval(a: { workspaceId: string; agentId: string; channelId: string; threadId: string | null; summary: string; details: string; login?: Approval["login"]; flow?: Approval["flow"]; storage?: Approval["storage"]; device?: Approval["device"]; apple?: Approval["apple"]; mods?: Approval["mods"]; move?: Approval["move"] }): Approval {
+  createApproval(a: { workspaceId: string; agentId: string; channelId: string; threadId: string | null; summary: string; details: string; login?: Approval["login"]; flow?: Approval["flow"]; storage?: Approval["storage"]; device?: Approval["device"]; apple?: Approval["apple"]; mods?: Approval["mods"]; move?: Approval["move"]; mod?: Approval["mod"] & { package: unknown }; fullAccess?: Approval["fullAccess"]; taught?: Approval["taught"]; report?: { title: string } }): Approval {
     const approvalId = id("apr");
     this.db
-      .prepare("INSERT INTO approvals (id, workspace_id, agent_id, channel_id, thread_id, summary, details, status, created_at, login_json, flow_json, storage_json, device_json, apple_json, mods_json, move_json) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(approvalId, a.workspaceId, a.agentId, a.channelId, a.threadId, a.summary, a.details, now(), a.login ? JSON.stringify(a.login) : null, a.flow ? JSON.stringify(a.flow) : null, a.storage ? JSON.stringify(a.storage) : null, a.device ? JSON.stringify(a.device) : null, a.apple ? JSON.stringify(a.apple) : null, a.mods ? JSON.stringify(a.mods) : null, a.move ? JSON.stringify(a.move) : null);
+      .prepare("INSERT INTO approvals (id, workspace_id, agent_id, channel_id, thread_id, summary, details, status, created_at, login_json, flow_json, storage_json, device_json, apple_json, mods_json, move_json, mod_json, full_access_json, taught_json, report_json) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(approvalId, a.workspaceId, a.agentId, a.channelId, a.threadId, a.summary, a.details, now(), a.login ? JSON.stringify(a.login) : null, a.flow ? JSON.stringify(a.flow) : null, a.storage ? JSON.stringify(a.storage) : null, a.device ? JSON.stringify(a.device) : null, a.apple ? JSON.stringify(a.apple) : null, a.mods ? JSON.stringify(a.mods) : null, a.move ? JSON.stringify(a.move) : null, a.mod ? JSON.stringify(a.mod) : null, a.fullAccess ? JSON.stringify(a.fullAccess) : null, a.taught ? JSON.stringify(a.taught) : null, a.report ? JSON.stringify(a.report) : null);
     return this.approval(approvalId)!;
+  }
+
+  /** The package of a mod an agent asked for, as it was when it asked. */
+  approvalModPackage(approvalId: string): unknown {
+    const r = this.db.prepare("SELECT mod_json FROM approvals WHERE id = ?").get(approvalId) as { mod_json: string | null } | undefined;
+    return r?.mod_json ? JSON.parse(r.mod_json).package : null;
+  }
+
+  /** The report an agent asked to send, as the card showed it. */
+  approvalReport(approvalId: string): unknown {
+    const r = this.db.prepare("SELECT report_json FROM approvals WHERE id = ?").get(approvalId) as { report_json: string | null } | undefined;
+    return r?.report_json ? JSON.parse(r.report_json) : null;
   }
 
   approval(approvalId: string): Approval | undefined {
@@ -467,18 +635,30 @@ export class Store {
     return (rows as ApprovalRow[]).map(toApproval);
   }
 
+  /** Someone at the computer said yes to full access: the card says for how long. */
+  settleFullAccess(approvalId: string, userId: string, fullAccess: NonNullable<Approval["fullAccess"]>): Approval {
+    this.db.prepare("UPDATE approvals SET full_access_json = ? WHERE id = ? AND status = 'pending'").run(JSON.stringify(fullAccess), approvalId);
+    return this.decideApproval(approvalId, "approved", userId, "")!;
+  }
+
   decideApproval(approvalId: string, status: "approved" | "denied", userId: string, note: string) {
     this.db.prepare("UPDATE approvals SET status = ?, decided_by = ?, note = ?, decided_at = ? WHERE id = ? AND status = 'pending'").run(status, userId, note, now(), approvalId);
     return this.approval(approvalId);
   }
 
+  /** A taught task's card that nobody has answered, brought up to what was saved since. */
+  updateTaughtCard(approvalId: string, card: { summary: string; details: string; taught: NonNullable<Approval["taught"]> }): Approval | undefined {
+    this.db.prepare("UPDATE approvals SET summary = ?, details = ?, taught_json = ? WHERE id = ? AND status = 'pending'").run(card.summary, card.details, JSON.stringify(card.taught), approvalId);
+    return this.approval(approvalId);
+  }
+
   // --- routines ---------------------------------------------------------------
 
-  createRoutine(r: { workspaceId: string; agentId: string; name: string; notePath: string; schedule: string | null; timezone: string; channelId: string | null; status: Routine["status"]; createdBy: Actor }): Routine {
+  createRoutine(r: { workspaceId: string; agentId: string; name: string; notePath: string; schedule: string | null; timezone: string; channelId: string | null; status: Routine["status"]; createdBy: Actor; enabled?: boolean; taughtId?: string | null; taughtVersion?: number | null; taughtInputs?: Record<string, string> }): Routine {
     const routineId = id("rtn");
     this.db
-      .prepare("INSERT INTO routines (id, workspace_id, agent_id, name, note_path, schedule, timezone, channel_id, enabled, status, created_by_kind, created_by_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)")
-      .run(routineId, r.workspaceId, r.agentId, r.name, r.notePath, r.schedule, r.timezone, r.channelId, r.status, r.createdBy.kind, r.createdBy.id, now());
+      .prepare("INSERT INTO routines (id, workspace_id, agent_id, name, note_path, schedule, timezone, channel_id, enabled, status, created_by_kind, created_by_id, created_at, taught_id, taught_version, taught_inputs_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(routineId, r.workspaceId, r.agentId, r.name, r.notePath, r.schedule, r.timezone, r.channelId, r.enabled === false ? 0 : 1, r.status, r.createdBy.kind, r.createdBy.id, now(), r.taughtId ?? null, r.taughtVersion ?? null, r.taughtInputs ? JSON.stringify(r.taughtInputs) : null);
     return this.routine(routineId)!;
   }
 
@@ -503,13 +683,13 @@ export class Store {
     return (this.db.prepare("SELECT * FROM routines WHERE enabled = 1 AND schedule IS NOT NULL AND status = 'ready'").all() as RoutineRow[]).map(toRoutine);
   }
 
-  updateRoutine(routineId: string, patch: Partial<Pick<Routine, "name" | "notePath" | "schedule" | "timezone" | "channelId" | "enabled" | "status" | "lastRunAt">>) {
+  updateRoutine(routineId: string, patch: Partial<Pick<Routine, "name" | "notePath" | "schedule" | "timezone" | "channelId" | "enabled" | "status" | "lastRunAt" | "createdBy" | "taughtId" | "taughtVersion" | "taughtInputs">>) {
     const cur = this.routine(routineId);
     if (!cur) return undefined;
     const v = { ...cur, ...patch };
     this.db
-      .prepare("UPDATE routines SET name = ?, note_path = ?, schedule = ?, timezone = ?, channel_id = ?, enabled = ?, status = ?, last_run_at = ? WHERE id = ?")
-      .run(v.name, v.notePath, v.schedule, v.timezone, v.channelId, v.enabled ? 1 : 0, v.status, v.lastRunAt, routineId);
+      .prepare("UPDATE routines SET name = ?, note_path = ?, schedule = ?, timezone = ?, channel_id = ?, enabled = ?, status = ?, last_run_at = ?, created_by_kind = ?, created_by_id = ?, taught_id = ?, taught_version = ?, taught_inputs_json = ? WHERE id = ?")
+      .run(v.name, v.notePath, v.schedule, v.timezone, v.channelId, v.enabled ? 1 : 0, v.status, v.lastRunAt, v.createdBy.kind, v.createdBy.id, v.taughtId ?? null, v.taughtVersion ?? null, v.taughtInputs ? JSON.stringify(v.taughtInputs) : null, routineId);
     return this.routine(routineId);
   }
 
@@ -622,7 +802,10 @@ export class Store {
 
   channelByName(workspaceId: string, name: string): Channel | undefined {
     // names keep the case they were typed in ("Release crew"); finding one doesn't care
-    return this.toChannel(this.db.prepare(`SELECT ${Store.CHANNEL_COLS} FROM channels WHERE workspace_id = ? AND lower(name) = lower(?)`).get(workspaceId, name.trim()) as never);
+    const named = this.toChannel(this.db.prepare(`SELECT ${Store.CHANNEL_COLS} FROM channels WHERE workspace_id = ? AND lower(name) = lower(?)`).get(workspaceId, name.trim()) as never);
+    // SQLite only knows the capitals of plain letters, rules about a team go by all of them ("Équipe", "équipe")
+    const key = name.trim().toLowerCase();
+    return named ?? (/^[\x00-\x7f]*$/.test(key) ? undefined : this.channels(workspaceId).find((ch) => ch.name.toLowerCase() === key));
   }
 
   channels(workspaceId: string): Channel[] {
@@ -798,10 +981,10 @@ export class Store {
   /** The newest top-level message in each channel, for the chats list's preview line and its order. */
   lastMessages(channelIds: string[]): Record<string, { at: string; body: string; author: { kind: string; id: string } }> {
     const out: Record<string, { at: string; body: string; author: { kind: string; id: string } }> = {};
-    const stmt = this.db.prepare("SELECT body, parts_json, author_kind, author_id, created_at FROM messages WHERE channel_id = ? AND thread_id IS NULL AND deleted_at IS NULL AND NOT (author_kind = 'user' AND author_id = 'system') AND (body != '' OR parts_json LIKE '%\"file\"%' OR parts_json LIKE '%\"summary\"%') ORDER BY created_at DESC LIMIT 1");
+    const stmt = this.db.prepare("SELECT body, parts_json, author_kind, author_id, created_at FROM messages WHERE channel_id = ? AND thread_id IS NULL AND deleted_at IS NULL AND NOT (author_kind = 'user' AND author_id = 'system') AND (body != '' OR parts_json LIKE '%\"file\"%' OR parts_json LIKE '%\"summary\"%' OR parts_json LIKE '%\"type\":\"screen\"%') ORDER BY created_at DESC LIMIT 1");
     for (const id of channelIds) {
       const r = stmt.get(id) as { body: string; parts_json: string; author_kind: string; author_id: string; created_at: string } | undefined;
-      if (r) out[id] = { at: r.created_at, body: r.parts_json.includes('"summary"') ? "Compacted the conversation" : r.body.slice(0, 400), author: { kind: r.author_kind, id: r.author_id } };
+      if (r) out[id] = { at: r.created_at, body: r.parts_json.includes('"summary"') ? "Compacted the conversation" : (r.body || pointedAt(JSON.parse(r.parts_json))).slice(0, 400), author: { kind: r.author_kind, id: r.author_id } };
     }
     return out;
   }
@@ -853,21 +1036,35 @@ export class Store {
   /**
    * Delete a channel. Its messages, members, read marks, approvals and discussions go with it (FK
    * cascade) and routines posting there lose it (FK set null); tasks and files that point at it
-   * without a foreign key are let go of here, so nothing points at a channel that's gone.
+   * without a foreign key are let go of here, so nothing points at a channel that's gone. Its tasks
+   * stay with everyone only when it was open to everyone. Its files go back to whoever sent them
+   * (file-access.ts), and stay in any other chat they were shared in. One from a private channel is
+   * closed: once it's in no other chat either, whose agent sent it doesn't matter.
    */
   deleteChannel(channelId: string) {
     this.db.transaction(() => {
-      this.db.prepare("UPDATE tasks SET channel_id = NULL, thread_id = NULL WHERE channel_id = ?").run(channelId);
+      this.db.prepare("UPDATE tasks SET channel_id = NULL, thread_id = NULL, was_open = EXISTS (SELECT 1 FROM channels WHERE id = ?1 AND kind <> 'dm' AND NOT private) WHERE channel_id = ?1").run({ 1: channelId });
       this.db.prepare("UPDATE tasks SET origin_channel_id = NULL, origin_thread_id = NULL WHERE origin_channel_id = ?").run(channelId);
+      this.db
+        .prepare(
+          `UPDATE files SET closed = 1 WHERE (channel_id = ?1 OR (channel_id IS NULL AND id IN (SELECT file_id FROM file_chats WHERE channel_id = ?1)))
+           AND (SELECT kind = 'dm' OR private FROM channels WHERE id = ?1)`,
+        )
+        .run({ 1: channelId });
       this.db.prepare("UPDATE files SET channel_id = NULL WHERE channel_id = ?").run(channelId);
       this.db.prepare("DELETE FROM channels WHERE id = ?").run(channelId);
     })();
   }
 
+  /** This person's direct chat with this agent, if there is one yet. */
+  findDm(workspaceId: string, userId: string, agentId: string): Channel | undefined {
+    return this.channelByName(workspaceId, `dm:${userId}:${agentId}`);
+  }
+
   /** Get or create the DM channel between a user and an agent. */
   dmChannel(workspaceId: string, userId: string, agentId: string): Channel {
     const name = `dm:${userId}:${agentId}`;
-    const existing = this.channelByName(workspaceId, name);
+    const existing = this.findDm(workspaceId, userId, agentId);
     if (existing) {
       // someone who was removed and invited back is in their old DM again
       if (this.role(workspaceId, userId)) this.addChannelMember(existing.id, { kind: "user", id: userId });
@@ -882,8 +1079,10 @@ export class Store {
 
   // --- messages -------------------------------------------------------------
 
-  insertMessage(m: { channelId: string; threadId?: string | null; author: Actor; body: string; parts?: MessagePart[]; hop?: number; replyToId?: string | null; conversationId?: string | null; contextId?: string | null; startsChat?: boolean }): Message {
-    const msg: Message = { id: id("msg"), channelId: m.channelId, threadId: m.threadId ?? null, author: m.author, body: m.body, parts: m.parts ?? [], hop: m.hop ?? 0, createdAt: now(), ...(m.replyToId ? { replyToId: m.replyToId } : {}) };
+  /** `opensSession`: it starts a session of its own beside the main chat, a thread whose first message is in it (its threadId is its own id). */
+  insertMessage(m: { /** made earlier, on a call (Hub.startEarly): it keeps its id and time */ as?: { id: string; createdAt: string }; channelId: string; threadId?: string | null; author: Actor; body: string; parts?: MessagePart[]; hop?: number; replyToId?: string | null; conversationId?: string | null; contextId?: string | null; startsChat?: boolean; opensSession?: boolean }): Message {
+    const messageId = m.as?.id ?? id("msg");
+    const msg: Message = { id: messageId, channelId: m.channelId, threadId: m.opensSession ? messageId : (m.threadId ?? null), author: m.author, body: m.body, parts: m.parts ?? [], hop: m.hop ?? 0, createdAt: m.as?.createdAt ?? now(), ...(m.replyToId ? { replyToId: m.replyToId } : {}) };
     // the top of a DM or team splits into chats after a quiet break; threads don't
     let contextId = m.contextId ?? null;
     if (!msg.threadId) {
@@ -903,6 +1102,7 @@ export class Store {
     this.db
       .prepare("INSERT INTO messages (id, channel_id, thread_id, author_kind, author_id, body, parts_json, hop, created_at, reply_to_id, conversation_id, context_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(msg.id, msg.channelId, msg.threadId, msg.author.kind, msg.author.id, msg.body, JSON.stringify(msg.parts), msg.hop, msg.createdAt, msg.replyToId ?? null, msg.conversationId ?? null, contextId);
+    if (msg.author.kind === "user") this.ownScreenFiles(msg.parts.flatMap((p) => (p.type === "screen" ? pickFiles(p.picks.filter((k) => k.on.kind === "mine")) : [])), msg.author.id);
     return this.withReplyQuote(contextId ? { ...msg, contextId } : msg);
   }
 
@@ -910,6 +1110,27 @@ export class Store {
   latestWritten(channelId: string): { id: string; createdAt: string; authorId: string; conversationId: string | null } | undefined {
     const r = this.db.prepare("SELECT id, created_at, author_id, conversation_id FROM messages WHERE channel_id = ? AND thread_id IS NULL AND author_id != 'system' ORDER BY created_at DESC, rowid DESC LIMIT 1").get(channelId) as { id: string; created_at: string; author_id: string; conversation_id: string | null } | undefined;
     return r && { id: r.id, createdAt: r.created_at, authorId: r.author_id, conversationId: r.conversation_id };
+  }
+
+  /** The chat a message written at the top of a channel now would go in, or null when it would start a new one. */
+  chatNow(channelId: string): string | null {
+    const chat = conversationFor(this.latestWritten(channelId), { id: "", createdAt: now() });
+    return chat || null;
+  }
+
+  /** What whoever asked for this run (anyone, when nobody in particular did) wrote since, in the chat or thread it answers in. */
+  saidSince(run: { channelId: string; threadId: string | null; triggerMessageId: string; requestedBy: string | null }): string[] {
+    const rows = this.db
+      .prepare("SELECT body FROM messages WHERE channel_id = ? AND thread_id IS ? AND author_kind = 'user' AND author_id != 'system' AND (? IS NULL OR author_id = ?) AND rowid > (SELECT rowid FROM messages WHERE id = ?)")
+      .all(run.channelId, run.threadId, run.requestedBy, run.requestedBy, run.triggerMessageId) as { body: string }[];
+    return rows.map((r) => r.body);
+  }
+
+  /** Has the agent since been asked, by the same person, for something else where this run answers (or for the same, reworded)? */
+  answeredSince(run: { id: string; agentId: string; channelId: string; threadId: string | null; requestedBy: string | null }): boolean {
+    return !!this.db
+      .prepare("SELECT 1 FROM runs WHERE agent_id = ? AND channel_id = ? AND thread_id IS ? AND requested_by IS ? AND kind IS NULL AND discussion_id IS NULL AND rowid > (SELECT rowid FROM runs WHERE id = ?) LIMIT 1")
+      .get(run.agentId, run.channelId, run.threadId, run.requestedBy, run.id);
   }
 
   /** When a chat started: its first message that's still there (the very first may have been deleted). */
@@ -962,8 +1183,21 @@ export class Store {
 
   /** The message in chat that shows an approval's card (its Approve / Deny), if one was posted. */
   approvalCard(approval: { id: string; channelId: string }): Message | undefined {
-    const rows = this.db.prepare("SELECT * FROM messages WHERE channel_id = ? AND deleted_at IS NULL AND parts_json LIKE ? ORDER BY created_at DESC LIMIT 5").all(approval.channelId, `%${approval.id}%`) as MessageRow[];
+    const rows = this.db.prepare("SELECT * FROM messages WHERE channel_id = ? AND deleted_at IS NULL AND parts_json LIKE ? ORDER BY created_at DESC LIMIT 5").all(approval.channelId, `%"approvalId":"${approval.id}"%`) as MessageRow[];
     return rows.map(toMessage).find((m) => m.parts.some((p) => p.type === "approval" && p.approvalId === approval.id));
+  }
+
+  /** When this agent last said something in this chat (or thread); null if it never has. */
+  lastSpoke(agentId: string, channelId: string, threadId: string | null): string | null {
+    const row = this.db.prepare("SELECT MAX(created_at) AS at FROM messages WHERE channel_id = ? AND thread_id IS ? AND author_kind = 'agent' AND author_id = ? AND deleted_at IS NULL").get(channelId, threadId, agentId) as { at: string | null };
+    return row.at;
+  }
+
+  /** Has this agent answered this person in this chat (or thread) before? */
+  answered(agentId: string, userId: string, channelId: string, threadId: string | null): boolean {
+    return !!this.db
+      .prepare("SELECT 1 FROM runs r JOIN messages m ON m.id = r.trigger_message_id WHERE r.agent_id = ? AND r.channel_id = ? AND r.thread_id IS ? AND r.status = 'done' AND m.author_kind = 'user' AND m.author_id = ? LIMIT 1")
+      .get(agentId, channelId, threadId, userId);
   }
 
   /** Top-level messages of a channel (newest last), or replies in a thread when threadId is given. */
@@ -984,10 +1218,35 @@ export class Store {
     return (this.db.prepare(sql).all(...params) as MessageRow[]).map(toMessage).reverse();
   }
 
+  /** The first words someone wrote in a thread: what its session is called. */
+  openingWords(threadId: string): string {
+    // a session opened beside the main chat is about what opened it, whoever wrote that (an agent's own task too)
+    const opened = this.db.prepare("SELECT body FROM messages WHERE id = ? AND thread_id = id AND deleted_at IS NULL AND body != ''").get(threadId) as { body: string } | undefined;
+    if (opened) return opened.body;
+    const r = this.db.prepare("SELECT body FROM messages WHERE (id = ? OR thread_id = ?) AND author_kind = 'user' AND author_id != 'system' AND deleted_at IS NULL AND body != '' ORDER BY created_at, rowid LIMIT 1").get(threadId, threadId) as { body: string } | undefined;
+    return r?.body ?? "";
+  }
+
+  /** The last thing an agent said in a chat or thread (not the message that opened a session: that's what it was asked). */
+  lastSaid(agentId: string, o: { channelId: string; threadId: string } | { conversationId: string }): { body: string; at: string } | undefined {
+    const by = "threadId" in o ? { sql: "channel_id = ? AND thread_id = ? AND id != thread_id", args: [o.channelId, o.threadId] } : { sql: "conversation_id = ?", args: [o.conversationId] };
+    return this.db.prepare(`SELECT body, created_at AS at FROM messages WHERE ${by.sql} AND author_kind = 'agent' AND author_id = ? AND deleted_at IS NULL AND body != '' ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(...by.args, agentId) as { body: string; at: string } | undefined;
+  }
+
+  /** You opened a session that isn't the main chat (that one is read with its channel, markRead). */
+  readSession(userId: string, threadId: string, at = now()) {
+    this.db.prepare("INSERT INTO session_reads (user_id, thread_id, read_at) VALUES (?, ?, ?) ON CONFLICT (user_id, thread_id) DO UPDATE SET read_at = MAX(read_at, excluded.read_at)").run(userId, threadId, at);
+  }
+
+  sessionReadAt(userId: string, threadId: string): string | null {
+    return (this.db.prepare("SELECT read_at AS at FROM session_reads WHERE user_id = ? AND thread_id = ?").get(userId, threadId) as { at: string } | undefined)?.at ?? null;
+  }
+
   replyCounts(messageIds: string[]): Record<string, number> {
     if (!messageIds.length) return {};
     const rows = this.db
-      .prepare(`SELECT thread_id, COUNT(*) AS n FROM messages WHERE thread_id IN (${messageIds.map(() => "?").join(",")}) GROUP BY thread_id`)
+      // a session's first message is in its own thread, and isn't a reply to itself
+      .prepare(`SELECT thread_id, COUNT(*) AS n FROM messages WHERE thread_id IN (${messageIds.map(() => "?").join(",")}) AND id != thread_id GROUP BY thread_id`)
       .all(...messageIds) as { thread_id: string; n: number }[];
     return Object.fromEntries(rows.map((r) => [r.thread_id, r.n]));
   }
@@ -997,7 +1256,7 @@ export class Store {
     if (!messageIds.length) return {};
     const rows = this.db
       .prepare(
-        `SELECT m.* FROM messages m JOIN (SELECT thread_id, MAX(rowid) AS r FROM messages WHERE thread_id IN (${messageIds.map(() => "?").join(",")}) AND deleted_at IS NULL AND author_id != 'system' GROUP BY thread_id) last ON last.r = m.rowid`,
+        `SELECT m.* FROM messages m JOIN (SELECT thread_id, MAX(rowid) AS r FROM messages WHERE thread_id IN (${messageIds.map(() => "?").join(",")}) AND id != thread_id AND deleted_at IS NULL AND author_id != 'system' GROUP BY thread_id) last ON last.r = m.rowid`,
       )
       .all(...messageIds) as MessageRow[];
     return Object.fromEntries(rows.map((r) => [r.thread_id!, toMessage(r)]));
@@ -1041,7 +1300,8 @@ export class Store {
     const q = this.message(out.replyToId);
     if (!q || q.channelId !== out.channelId) return out;
     const file = q.parts.find((p) => p.type === "file");
-    const text = q.body.replace(/\s+/g, " ").trim() || (file && file.type === "file" ? file.name : "");
+    // only what was pointed at: its own words for it, not the name of one of its pictures
+    const text = q.body.replace(/\s+/g, " ").trim() || pointedAt(q.parts) || (file && file.type === "file" ? file.name : "");
     return { ...out, replyTo: { id: q.id, author: q.author, snippet: q.deletedAt ? "" : text.length > 140 ? `${text.slice(0, 140)}…` : text, ...(q.deletedAt ? { deleted: true } : {}), createdAt: q.createdAt, ...(q.conversationId ? { conversationId: q.conversationId } : {}) } };
   }
 
@@ -1072,6 +1332,7 @@ export class Store {
     this.db
       .prepare("INSERT INTO runs (id, agent_id, channel_id, thread_id, trigger_message_id, status, hop, discussion_id, phase, requested_by, kind, extra_json, created_at) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)")
       .run(runId, r.agentId, r.channelId, r.threadId, r.triggerMessageId, r.hop, r.discussionId ?? null, r.phase ?? null, r.requestedBy ?? null, r.kind ?? null, extra, now());
+    this.runChanged(runId);
     return runId;
   }
 
@@ -1099,9 +1360,18 @@ export class Store {
     return r ? this.run(r.id) : undefined;
   }
 
+  /** Every reply waiting in one chat, newest first: there's more than one where words were kept apart. */
+  waitingReplies(agentId: string, channelId: string, threadId: string | null) {
+    const rows = this.db
+      .prepare("SELECT id FROM runs WHERE agent_id = ? AND channel_id = ? AND thread_id IS ? AND status = 'queued' AND kind IS NULL AND discussion_id IS NULL ORDER BY created_at DESC, rowid DESC")
+      .all(agentId, channelId, threadId) as { id: string }[];
+    return rows.flatMap((r) => this.run(r.id) ?? []);
+  }
+
   /** A waiting reply now answers `triggerMessageId`, with what it answered before folded in. */
   foldIntoRun(runId: string, triggerMessageId: string, extra: RunExtra) {
     this.db.prepare("UPDATE runs SET trigger_message_id = ?, extra_json = ? WHERE id = ? AND status = 'queued'").run(triggerMessageId, extraJson(extra), runId);
+    this.runChanged(runId);
   }
 
   /** Reply runs that took this message in (as their trigger or folded in), newest first. */
@@ -1161,11 +1431,30 @@ export class Store {
   setRunStatus(runId: string, status: "running" | "done" | "failed" | "cancelled", error?: string) {
     const finished = status === "running" ? null : now();
     this.db.prepare("UPDATE runs SET status = ?, error = ?, finished_at = ? WHERE id = ?").run(status, error ?? null, finished, runId);
+    this.runChanged(runId);
   }
 
   /** A run that never reached a device leaves no trace (a background check cancelled before it started). */
   deleteQueuedRun(runId: string) {
-    return this.db.prepare("DELETE FROM runs WHERE id = ? AND status = 'queued'").run(runId).changes > 0;
+    const run = this.run(runId);
+    const gone = this.db.prepare("DELETE FROM runs WHERE id = ? AND status = 'queued'").run(runId).changes > 0;
+    if (gone && run) this.onRunChanged?.(run);
+    return gone;
+  }
+
+  /** Runs handed to a device and not over, as far as the hub knows. `begun`: the device said something about it. */
+  runningRunsForNode(nodeId: string) {
+    return this.db
+      .prepare(
+        "SELECT r.id, a.name AS agentName, act.last_at > act.started_at AS begun FROM runs r JOIN agents a ON a.id = r.agent_id LEFT JOIN run_activity act ON act.run_id = r.id LEFT JOIN chat_placements p ON p.agent_id = r.agent_id AND p.channel_id = r.channel_id AND r.kind IS NULL WHERE COALESCE(p.node_id, a.node_id) = ? AND r.status = 'running' ORDER BY r.created_at",
+      )
+      .all(nodeId) as { id: string; agentName: string; begun: 0 | 1 | null }[];
+  }
+
+  /** A run that never reached its device waits to be sent again. */
+  requeueRun(runId: string) {
+    this.db.prepare("UPDATE runs SET status = 'queued' WHERE id = ? AND status = 'running'").run(runId);
+    this.runChanged(runId);
   }
 
   queuedRunsForNode(nodeId: string) {
@@ -1193,6 +1482,19 @@ export class Store {
          ORDER BY r.created_at DESC LIMIT ?`,
       )
       .all(workspaceId, since, userId, limit) as { id: string; agentId: string; channelId: string; threadId: string | null; triggerMessageId: string; discussionId: string | null; error: string; createdAt: string }[];
+  }
+
+  /** An agent's replies that failed since then and are still the last thing it did in their chat; `tries` counts the ones for the same message. */
+  lastFailures(agentId: string, since: string) {
+    return this.db
+      .prepare(
+        `SELECT r.id, r.error, (SELECT COUNT(*) FROM runs t WHERE t.agent_id = r.agent_id AND t.trigger_message_id = r.trigger_message_id) AS tries
+         FROM runs r JOIN messages m ON m.id = r.trigger_message_id
+         WHERE r.agent_id = ? AND r.status = 'failed' AND r.kind IS NULL AND r.discussion_id IS NULL AND r.created_at > ?
+           AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.agent_id = r.agent_id AND n.channel_id = r.channel_id AND COALESCE(n.thread_id, '') = COALESCE(r.thread_id, '') AND n.kind IS NULL AND n.created_at > r.created_at)
+         ORDER BY r.created_at LIMIT 20`,
+      )
+      .all(agentId, since) as { id: string; error: string | null; tries: number }[];
   }
 
   agentRuns(agentId: string, limit = 20) {
@@ -1277,9 +1579,11 @@ export class Store {
     return r && toTask(r);
   }
 
-  tasks(workspaceId: string, filter: { agentId?: string; status?: string } = {}) {
+  /** The newest 200, or one agent's. One left over from a private chat that was deleted isn't for everyone: `all` is for who checks that (tasksOf in api.ts). */
+  tasks(workspaceId: string, filter: { agentId?: string; status?: string; all?: boolean } = {}) {
     let sql = "SELECT * FROM tasks WHERE workspace_id = ?";
     const params: unknown[] = [workspaceId];
+    if (!filter.all && !filter.agentId) sql += " AND (channel_id IS NOT NULL OR was_open = 1)";
     if (filter.agentId) {
       sql += " AND (to_agent_id = ? OR (from_kind = 'agent' AND from_id = ?))";
       params.push(filter.agentId, filter.agentId);
@@ -1345,19 +1649,23 @@ export class Store {
 
   /** The stored rule for exactly this path and subject, if any. */
   accessRuleAt(workspaceId: string, path: string, subject: Subject): AccessRule | undefined {
-    const r = this.db.prepare("SELECT * FROM access_rules WHERE workspace_id = ? AND path_key = ? AND subject = ?").get(workspaceId, cleanRulePath(path).toLowerCase(), subjectKey(subject)) as RuleRow | undefined;
+    const r = this.db.prepare("SELECT * FROM access_rules WHERE workspace_id = ? AND path_key = ? AND subject = ?").get(workspaceId, pathKey(path), subjectKey(subject)) as RuleRow | undefined;
     return r && toRule(r)[0];
   }
 
-  /** One rule per path and subject: setting it again replaces the level and startup flag. */
+  /**
+   * One rule per path and subject: setting it again replaces the level and startup flag. It gets a new id
+   * each time, so whoever sets a renamed folder's rules on its new name and then removes the old ones by
+   * id doesn't remove these when both names are one path ("plans" and "Plans").
+   */
   setAccessRule(workspaceId: string, r: { path: string; subject: Subject; level: MemoryLevel; startup?: boolean; createdBy: Actor }): AccessRule {
     const path = cleanRulePath(r.path);
     this.db
       .prepare(
         `INSERT INTO access_rules (id, workspace_id, path, path_key, subject, level, startup, created_by_kind, created_by_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (workspace_id, path_key, subject) DO UPDATE SET path = excluded.path, level = excluded.level, startup = excluded.startup, created_by_kind = excluded.created_by_kind, created_by_id = excluded.created_by_id`,
+         ON CONFLICT (workspace_id, path_key, subject) DO UPDATE SET id = excluded.id, path = excluded.path, level = excluded.level, startup = excluded.startup, created_by_kind = excluded.created_by_kind, created_by_id = excluded.created_by_id`,
       )
-      .run(id("rule"), workspaceId, path, path.toLowerCase(), subjectKey(r.subject), r.level, r.startup ? 1 : 0, r.createdBy.kind, r.createdBy.id, now());
+      .run(id("rule"), workspaceId, path, pathKey(path), subjectKey(r.subject), r.level, r.startup ? 1 : 0, r.createdBy.kind, r.createdBy.id, now());
     return this.accessRuleAt(workspaceId, path, r.subject)!;
   }
 
@@ -1381,28 +1689,114 @@ export class Store {
 
   // --- files ----------------------------------------------------------------
 
-  insertFile(f: { workspaceId: string; sha256: string; name: string; mime: string; size: number; uploader: Actor; channelId: string | null }) {
+  insertFile(f: { workspaceId: string; sha256: string; name: string; mime: string; size: number; uploader: Actor; channelId: string | null; private?: boolean }) {
     const fid = id("file");
     this.db
-      .prepare("INSERT INTO files (id, workspace_id, sha256, name, mime, size, uploader_kind, uploader_id, channel_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(fid, f.workspaceId, f.sha256, f.name, f.mime, f.size, f.uploader.kind, f.uploader.id, f.channelId, now());
+      .prepare("INSERT INTO files (id, workspace_id, sha256, name, mime, size, uploader_kind, uploader_id, channel_id, private, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(fid, f.workspaceId, f.sha256, f.name, f.mime, f.size, f.uploader.kind, f.uploader.id, f.channelId, f.private ? 1 : 0, now());
     return this.file(fid)!;
   }
 
-  file(fileId: string) {
-    return this.db
-      .prepare("SELECT id, workspace_id AS workspaceId, sha256, name, mime, size, uploader_kind AS uploaderKind, uploader_id AS uploaderId, channel_id AS channelId, created_at AS createdAt FROM files WHERE id = ?")
-      .get(fileId) as FileRecord | undefined;
+  private fileSql = "SELECT id, workspace_id AS workspaceId, sha256, name, mime, size, uploader_kind AS uploaderKind, uploader_id AS uploaderId, channel_id AS channelId, private, closed, own_screen AS ownScreen, created_at AS createdAt FROM files";
+  private toFile = (r: unknown): FileRecord => ({ ...(r as FileRecord), private: !!(r as FileRecord).private, closed: !!(r as FileRecord).closed, ownScreen: !!(r as FileRecord).ownScreen });
+
+  file(fileId: string): FileRecord | undefined {
+    const r = this.db.prepare(`${this.fileSql} WHERE id = ?`).get(fileId);
+    return r ? this.toFile(r) : undefined;
   }
 
-  files(workspaceId: string, channelId?: string) {
-    let sql = "SELECT id, workspace_id AS workspaceId, sha256, name, mime, size, uploader_kind AS uploaderKind, uploader_id AS uploaderId, channel_id AS channelId, created_at AS createdAt FROM files WHERE workspace_id = ?";
-    const params: unknown[] = [workspaceId];
-    if (channelId) {
-      sql += " AND channel_id = ?";
-      params.push(channelId);
+  /**
+   * A file goes out with a message: people in that chat may open it from now on. One that was put up in another chat
+   * stays between the people there, unless whoever put it up sends it on (or has an agent do it, see Hub.sendFiles).
+   */
+  sendFile(fileId: string, channelId: string, by: Actor) {
+    this.db.prepare(SEND_FILE).run(channelId, fileId, by.kind, by.id);
+  }
+
+  /** What was sent until now is taken care of (rememberFileChats in db.ts adds what comes after, from a version that doesn't do this). */
+  filesSentUpto() {
+    this.db.prepare("UPDATE file_chats_upto SET at = ?").run(now());
+  }
+
+  /**
+   * Somebody deleted this message: the people in its chat don't open the files it carried any more, but for those another
+   * message there has. One that leaves a private chat that way is closed, as when that chat is deleted.
+   */
+  unsendFiles(m: Message) {
+    for (const p of m.parts)
+      if (p.type === "file") {
+        const left = this.db.prepare("DELETE FROM file_chats WHERE file_id = ? AND channel_id = ? AND NOT EXISTS (SELECT 1 FROM messages WHERE channel_id = ? AND deleted_at IS NULL AND instr(parts_json, ?) > 0)").run(p.fileId, m.channelId, m.channelId, `"fileId":"${p.fileId}"`).changes;
+        if (left) this.db.prepare("UPDATE files SET closed = 1 WHERE id = ? AND channel_id IS NULL AND (SELECT kind = 'dm' OR private FROM channels WHERE id = ?)").run(p.fileId, m.channelId);
+      }
+  }
+
+  /** Whether this agent handed out the task that one is answering in that thread. */
+  gaveTask(agentId: string, answer: { agentId: string; channelId: string; threadId: string | null }): boolean {
+    return !!answer.threadId && !!this.db.prepare("SELECT 1 FROM tasks WHERE from_kind = 'agent' AND from_id = ? AND to_agent_id = ? AND channel_id = ? AND thread_id = ? AND status IN ('open', 'in_progress', 'done') LIMIT 1").get(agentId, answer.agentId, answer.channelId, answer.threadId);
+  }
+
+  /**
+   * The files that go with tasks, and the chat each task is in: what this agent was handed with one, and (`back`) what
+   * agents sent back for one it handed out, while they were on it. Whoever did a task is on it until the run it was
+   * finished in is over. That run's reply is saved right after, so of what it says from then on, only files it made in
+   * that run count.
+   */
+  filesOfTasks(agentId: string): { fileId: string; channelId: string; back: boolean }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT m.parts_json AS parts, m.channel_id AS channelId, 0 AS back FROM tasks t JOIN messages m ON m.id = t.thread_id WHERE t.to_agent_id = ? AND m.parts_json LIKE '%"type":"file"%'
+         UNION ALL SELECT m.parts_json, m.channel_id, 1 FROM tasks t JOIN messages m ON m.thread_id = t.thread_id AND m.author_kind = 'agent' AND m.created_at >= t.created_at AND (t.status IN ('open', 'in_progress') OR m.created_at <= t.updated_at) WHERE t.from_kind = 'agent' AND t.from_id = ? AND m.parts_json LIKE '%"type":"file"%'
+         UNION ALL SELECT json_array(json(p.value)), m.channel_id, 1 FROM tasks t
+           JOIN runs r ON r.agent_id = t.to_agent_id AND r.channel_id = t.channel_id AND r.thread_id = t.thread_id AND (r.finished_at IS NULL OR r.finished_at >= t.updated_at)
+           JOIN run_activity a ON a.run_id = r.id AND a.started_at < t.updated_at
+           JOIN messages m ON m.thread_id = t.thread_id AND m.author_kind = 'agent' AND m.author_id = r.agent_id AND m.created_at > t.updated_at AND m.parts_json LIKE '%"type":"file"%'
+           JOIN json_each(m.parts_json) p ON json_extract(p.value, '$.type') = 'file' JOIN files f ON f.id = json_extract(p.value, '$.fileId')
+           WHERE t.from_kind = 'agent' AND t.from_id = ? AND t.status IN ('done', 'failed')
+             AND (r.finished_at IS NULL OR m.created_at <= r.finished_at OR (f.uploader_id = r.agent_id AND f.channel_id = r.channel_id AND f.created_at BETWEEN a.started_at AND r.finished_at))`,
+      )
+      .all(agentId, agentId, agentId) as { parts: string; channelId: string; back: number }[];
+    return rows.flatMap((r) => (JSON.parse(r.parts) as MessagePart[]).flatMap((p) => (p.type === "file" ? [{ fileId: p.fileId, channelId: r.channelId, back: !!r.back }] : [])));
+  }
+
+  /** Forget a file. Files with the same content share their bytes: true when no other file has these. */
+  deleteFile(fileId: string): boolean {
+    const file = this.file(fileId);
+    if (!file) return false;
+    this.db.prepare("DELETE FROM files WHERE id = ?").run(fileId);
+    return !this.db.prepare("SELECT 1 FROM files WHERE sha256 = ? LIMIT 1").get(file.sha256);
+  }
+
+  /** This person's own uploads become part of one chat; `kept`: and nobody else's, nor in any list (pictures of their screen). */
+  filesIntoChat(fileIds: string[], userId: string, channelId: string, kept = false) {
+    const move = this.db.prepare(`UPDATE files SET channel_id = ?${kept ? ", private = 1" : ""} WHERE id = ? AND channel_id IS NULL AND uploader_kind = 'user' AND uploader_id = ?`);
+    this.db.transaction(() => fileIds.forEach((f) => move.run(channelId, f, userId)))();
+  }
+
+  /** These uploads of theirs are pictures of their own screen. Kept with the file: the message that says so can be deleted. */
+  ownScreenFiles(fileIds: string[], userId: string) {
+    const mark = this.db.prepare("UPDATE files SET own_screen = 1 WHERE id = ? AND uploader_kind = 'user' AND uploader_id = ?");
+    for (const id of fileIds) mark.run(id, userId);
+  }
+
+  /** Every chat a file is in: the one it was sent to first, then the ones it was shared in since. */
+  fileChats(file: Pick<FileRecord, "id" | "channelId">): string[] {
+    const shared = (this.db.prepare("SELECT channel_id AS id FROM file_chats WHERE file_id = ?").all(file.id) as { id: string }[]).map((r) => r.id);
+    return file.channelId ? [file.channelId, ...shared.filter((c) => c !== file.channelId)] : shared;
+  }
+
+  /**
+   * The newest 200 files here (or in one chat) this reader is shown, so files that aren't theirs never
+   * push out the ones that are. `shown` is given a page at a time, to answer for all of it at once.
+   */
+  files(workspaceId: string, channelId: string | undefined, shown: (page: FileRecord[]) => FileRecord[]): FileRecord[] {
+    const page = this.db.prepare(`${this.fileSql} WHERE workspace_id = ? AND private = 0${channelId ? " AND (channel_id = ? OR id IN (SELECT file_id FROM file_chats WHERE channel_id = ?))" : ""} ORDER BY created_at DESC, id LIMIT 300 OFFSET ?`);
+    const out: FileRecord[] = [];
+    for (let at = 0; out.length < 200; at += 300) {
+      const rows = page.all(workspaceId, ...(channelId ? [channelId, channelId] : []), at).map(this.toFile);
+      out.push(...shown(rows));
+      if (rows.length < 300) break;
     }
-    return this.db.prepare(sql + " ORDER BY created_at DESC LIMIT 200").all(...params) as FileRecord[];
+    return out.slice(0, 200);
   }
 
   // --- background work and follow-ups ---------------------------------------------------------
@@ -1456,11 +1850,7 @@ export class Store {
    * adds runs nobody is recorded as having asked for (they belong to the workspace owner).
    */
   usageRows(workspaceId: string, userId: string, includeUnattributed: boolean, from: string, to: string, guess: number, sortGuess = guess) {
-    const tokenSql = "(json_extract(r.usage_json, '$.inputTokens') IS NOT NULL OR json_extract(r.usage_json, '$.outputTokens') IS NOT NULL)";
-    // spentTokens() in SQL: cache reads count at CACHED_INPUT_WEIGHT
-    const input = "COALESCE(json_extract(r.usage_json, '$.inputTokens'), 0)";
-    const cached = `MAX(0, MIN(${input}, COALESCE(json_extract(r.usage_json, '$.cachedInputTokens'), 0)))`;
-    const spentSql = `CAST(ROUND(${input} - ${cached} + ${cached} * ${CACHED_INPUT_WEIGHT} + COALESCE(json_extract(r.usage_json, '$.outputTokens'), 0)) AS INTEGER)`;
+    const { tokenSql, spentSql } = SPENT_SQL;
     return this.db
       .prepare(
         `SELECT substr(r.created_at, 1, 14) || printf('%02d', (CAST(substr(r.created_at, 15, 2) AS INTEGER) / 15) * 15) AS slot,
@@ -1474,6 +1864,25 @@ export class Store {
          GROUP BY slot, r.agent_id, background, model`,
       )
       .all(sortGuess, guess, workspaceId, userId, from, to) as { slot: string; agentId: string; background: number; model: string | null; runs: number; failed: number; tokens: number; guessed: number }[];
+  }
+
+  /**
+   * Tokens by agent and by what each run ran on, between `from` and `to`, whoever asked: a model
+   * connection, or (`own`) the app's own sign-in. A run that reported nothing says neither. Counted
+   * like usageRows.
+   */
+  planRows(workspaceId: string, from: string, to: string, guess: number, sortGuess = guess) {
+    const { tokenSql, spentSql } = SPENT_SQL;
+    return this.db
+      .prepare(
+        `SELECT r.agent_id AS agentId, json_extract(r.usage_json, '$.connectionId') AS connectionId,
+                COALESCE(json_type(r.usage_json, '$.connectionId') = 'null', 0) AS own, json_extract(r.usage_json, '$.harness') AS harness,
+                SUM(CASE WHEN ${tokenSql} THEN ${spentSql} WHEN r.kind = 'triage' THEN ? ELSE ? END) AS tokens
+         FROM runs r JOIN agents a ON a.id = r.agent_id
+         WHERE a.workspace_id = ? AND r.status != 'queued' AND r.created_at >= ? AND r.created_at < ?
+         GROUP BY r.agent_id, connectionId, own, harness`,
+      )
+      .all(sortGuess, guess, workspaceId, from, to) as { agentId: string; connectionId: string | null; own: number; harness: string | null; tokens: number }[];
   }
 
   private changeSql = "SELECT id, user_id AS userId, agent_id AS agentId, lines_json AS lines, undo_json AS undo, created_at AS createdAt, undone_at AS undoneAt FROM changes";
@@ -1602,6 +2011,12 @@ export interface FileRecord {
   uploaderKind: string;
   uploaderId: string;
   channelId: string | null;
+  /** kept to whoever uploaded it, and the people in its chat when it has one; never listed (pictures taken while teaching) */
+  private: boolean;
+  /** it was in a private chat that has since been deleted, or was taken back there: in no chat any more, it's for whoever sent it and the owners */
+  closed: boolean;
+  /** a picture of its uploader's own screen: something they pointed at, or taken while they taught a task */
+  ownScreen: boolean;
   createdAt: string;
 }
 
@@ -1667,8 +2082,12 @@ type ApprovalRow = {
   storage_json: string | null;
   apple_json: string | null;
   device_json?: string | null;
+  full_access_json?: string | null;
   mods_json?: string | null;
   move_json?: string | null;
+  mod_json?: string | null;
+  taught_json?: string | null;
+  report_json?: string | null;
 };
 
 function toApproval(r: ApprovalRow): Approval {
@@ -1690,8 +2109,14 @@ function toApproval(r: ApprovalRow): Approval {
     storage: r.storage_json ? JSON.parse(r.storage_json) : null,
     apple: r.apple_json ? JSON.parse(r.apple_json) : null,
     device: r.device_json ? JSON.parse(r.device_json) : null,
+    fullAccess: r.full_access_json ? JSON.parse(r.full_access_json) : null,
     mods: r.mods_json ? JSON.parse(r.mods_json) : null,
     move: r.move_json ? JSON.parse(r.move_json) : null,
+    // the package itself stays out of lists and events: the card's details already show its code
+    mod: r.mod_json ? (({ package: _package, ...rest }) => rest)(JSON.parse(r.mod_json)) : null,
+    taught: r.taught_json ? JSON.parse(r.taught_json) : null,
+    // the card's details already show the whole report
+    report: r.report_json ? { title: JSON.parse(r.report_json).title } : null,
   };
 }
 
@@ -1711,6 +2136,9 @@ type RoutineRow = {
   last_run_at: string | null;
   last_completed_at: string | null;
   created_at: string;
+  taught_id: string | null;
+  taught_version: number | null;
+  taught_inputs_json: string | null;
 };
 
 function toRoutine(r: RoutineRow): Routine {
@@ -1729,6 +2157,7 @@ function toRoutine(r: RoutineRow): Routine {
     lastRunAt: r.last_run_at,
     lastCompletedAt: r.last_completed_at,
     createdAt: r.created_at,
+    ...(r.taught_id ? { taughtId: r.taught_id, taughtVersion: r.taught_version, taughtInputs: r.taught_inputs_json ? (JSON.parse(r.taught_inputs_json) as Record<string, string>) : {} } : {}),
   };
 }
 
@@ -1797,6 +2226,7 @@ type TaskRow = {
   result: string | null;
   channel_id: string | null;
   thread_id: string | null;
+  was_open: number;
   team_id: string | null;
   branch: string | null;
   review_of: string | null;
@@ -1864,6 +2294,8 @@ function toTask(r: TaskRow) {
     result: r.result,
     channelId: r.channel_id,
     threadId: r.thread_id,
+    /** its chat was deleted, and everyone here could open that */
+    wasOpen: !!r.was_open,
     teamId: r.team_id,
     branch: r.branch,
     reviewOf: r.review_of,
@@ -1912,5 +2344,7 @@ function extraJson(extra?: RunExtra): string | null {
   const out: RunExtra = {};
   if (extra.folded?.length) out.folded = extra.folded;
   if (extra.edited && Object.keys(extra.edited).length) out.edited = extra.edited;
+  if (extra.resumed) out.resumed = true;
+  if (extra.own) out.own = extra.own;
   return Object.keys(out).length ? JSON.stringify(out) : null;
 }

@@ -85,6 +85,30 @@ describe("installing a harness from Settings", () => {
     expect(sent).toHaveLength(5);
   });
 
+  it("waits for a computer that was only just added, as in setup, and calls any other offline at once", async () => {
+    const { node } = (await api("POST", "/api/nodes", { name: "new-pc" })).data;
+    let online = false;
+    hub.isNodeOnline = () => online;
+    const sent: string[] = [];
+    hub.computers.nodeRequest = (async (id: string) => {
+      sent.push(id);
+      return { output: "Codex is installed." };
+    }) as typeof hub.computers.nodeRequest;
+    const asked = api("POST", `/api/nodes/${node.id}/install`, { harness: "codex" });
+    // still starting its device program
+    expect(await Promise.race([asked, new Promise((r) => setTimeout(r, 600, "waiting"))])).toBe("waiting");
+    expect(sent).toEqual([]);
+    online = true;
+    expect((await asked).status).toBe(200);
+    expect(sent).toEqual([node.id]);
+    // added a while ago and not connected now: that's offline
+    online = false;
+    hub.store.db.prepare("UPDATE nodes SET created_at = ? WHERE id = ?").run(new Date(Date.now() - 10 * 60_000).toISOString(), node.id);
+    const r = await api("POST", `/api/nodes/${node.id}/install`, { harness: "codex" });
+    expect(r).toEqual({ status: 503, data: { error: "new-pc is offline" } });
+    expect(sent).toHaveLength(1);
+  });
+
   it("offers Install in the chat when Hermes isn't on the device", () => {
     const agent = { harness: "hermes", computerId: null, settings: {} as any, nodeId: "n1" };
     const run = { id: "r1", triggerMessageId: "m1", discussionId: null };

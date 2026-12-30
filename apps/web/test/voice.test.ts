@@ -13,8 +13,10 @@ function fixture(messages: Message[] = [], refresh?: () => Promise<void>) {
   let finish = () => {};
   const speaker = { speak: vi.fn(() => new Promise<void>((resolve) => { finish = resolve; })), cancel: vi.fn(() => finish()) };
   const send = vi.fn(async (_text: string) => {}), update = vi.fn();
-  const call = new VoiceCall({ agentId: "ghost", channelId: "dm", cloudListening: false, listener: (callbacks) => { cb = callbacks; return listener; }, speaker, send, update, messages: () => messages, refresh });
-  return { call, listener, speaker, send, update, cb, messages };
+  /** what was typed and couldn't be sent, kept for them */
+  const unsent = vi.fn(() => true);
+  const call = new VoiceCall({ unsent, agentId: "ghost", channelId: "dm", cloudListening: false, listener: (callbacks) => { cb = callbacks; return listener; }, speaker, send, update, messages: () => messages, refresh });
+  return { call, listener, speaker, send, unsent, update, cb, messages };
 }
 const reply = (id = "reply", body = "Hello there. How can I help?\n\nFull details."): ClientEvent => ({ type: "message", message: { id, channelId: "dm", threadId: null, author: { kind: "agent", id: "ghost" }, body, parts: [], hop: 1, createdAt: new Date().toISOString() } });
 
@@ -29,6 +31,32 @@ describe("spoken excerpts", () => {
     expect(isSpeechEcho("Hello, there", "Hello there. How can I help?")).toBe(true);
     expect(isSpeechEcho("Wait, change the title", "Hello there.")).toBe(false);
     expect(voiceIndex("atlas", 10)).toBe(voiceIndex("atlas", 10));
+  });
+});
+
+describe("what couldn't be sent", () => {
+  const last = (f: ReturnType<typeof fixture>) => f.update.mock.calls.at(-1)![0].error as string;
+  it("keeps typed words for the message box and says so; spoken ones only say what went wrong", async () => {
+    const f = fixture();
+    await f.call.start();
+    f.send.mockRejectedValue(new Error("offline"));
+    expect(f.call.typed("Why is this one higher?")).toBe(true);
+    await vi.waitFor(() => expect(last(f)).toBe("Couldn't send your message, so it's in the chat's message box: offline"));
+    expect(f.unsent.mock.calls).toEqual([["Why is this one higher?"]]);
+    // where they can't be kept, it doesn't say they were
+    f.unsent.mockReturnValueOnce(false);
+    f.call.typed("And this?");
+    await vi.waitFor(() => expect(last(f)).toBe("Couldn't send your message: offline"));
+    // it may not go to this agent: the reason, and where the words are
+    f.send.mockRejectedValue(Object.assign(new Error("Scout's model isn't on your computer."), { status: 403 }));
+    f.call.typed("Look at this");
+    await vi.waitFor(() => expect(last(f)).toBe("Scout's model isn't on your computer. Your words are in the chat's message box."));
+    f.unsent.mockClear();
+    f.send.mockRejectedValue(new Error("offline"));
+    f.cb.final("Said out loud");
+    await vi.waitFor(() => expect(last(f)).toBe("Couldn't send your voice message: offline"));
+    expect(f.unsent).not.toHaveBeenCalled();
+    f.call.stop();
   });
 });
 
@@ -128,7 +156,7 @@ describe("call lifecycle", () => {
     const { call, cb, speaker } = fixture();
     await call.start(); cb.final("Work");
     await vi.advanceTimersByTimeAsync(2500);
-    expect(speaker.speak.mock.calls[0][0]).toBe("On it…");
+    expect(speaker.speak.mock.calls[0][0]).toBe("One sec…");
     await vi.advanceTimersByTimeAsync(17_500);
     expect(speaker.speak.mock.calls[1][0]).toContain("ping you");
     expect(call.state.longWork).toBe(true);
@@ -140,7 +168,7 @@ describe("call lifecycle", () => {
     const { call, cb, speaker } = fixture();
     await call.start(); cb.final("Work");
     await vi.advanceTimersByTimeAsync(2500);
-    expect(speaker.speak.mock.calls[0][0]).toBe("On it…");
+    expect(speaker.speak.mock.calls[0][0]).toBe("One sec…");
     call.event({ type: "run_event", agentId: "ghost", channelId: "dm", threadId: null, runId: "r1", event: { type: "text", text: "Found it in your calendar. Moving" } } as ClientEvent);
     expect(speaker.speak).toHaveBeenCalledTimes(1);
     // the filler finishes on its own
@@ -197,7 +225,8 @@ describe("call lifecycle", () => {
     await call.start();
     expect(call.state.waiting).toBe(false);
     expect(speaker.speak).toHaveBeenCalledTimes(1);
-    cb.final("Another task");
+    // said over the answer being read out, so it takes more than two words to count
+    cb.final("Now another task please");
     messages.push({ ...answer.message, id: "later-person", author: { kind: "user", id: "me" } });
     call.disconnect();
     await call.start();

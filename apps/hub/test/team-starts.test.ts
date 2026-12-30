@@ -4,8 +4,9 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { describeFlow, stepsProblem, type TeamFlow, type TeamStep } from "@bubble-ai/core";
 import { buildHub } from "../src/app.ts";
+import { issueToken } from "../src/auth.ts";
 import type { Hub } from "../src/hub.ts";
-import { hookText } from "../src/team-starts.ts";
+import { hookText, LINK_ENDED } from "../src/team-starts.ts";
 
 let dir: string;
 let hub: Hub;
@@ -64,7 +65,7 @@ afterAll(async () => {
 }, 60_000);
 
 const work = (id: string, handle: string, extra: Partial<TeamStep> = {}): Partial<TeamStep> => ({ id, roleId: "", kind: "do", action: id, agentId: agents[handle].id, next: null, nexts: [], inputs: [], x: 0, y: 0, ...extra });
-const start = (id: string, kind: "hook" | "watch", nexts: string[], extra: Partial<TeamStep> = {}): Partial<TeamStep> => ({ id, roleId: "", kind, action: "", next: nexts[0] ?? null, nexts, inputs: [], x: 0, y: 0, ...extra });
+const start = (id: string, kind: "hook" | "watch" | "schedule", nexts: string[], extra: Partial<TeamStep> = {}): Partial<TeamStep> => ({ id, roleId: "", kind, action: "", next: nexts[0] ?? null, nexts, inputs: [], x: 0, y: 0, ...extra });
 const make = async (name: string, steps: Partial<TeamStep>[]) => {
   const r = await api("POST", "/api/channels", { name, settings: { team: { nodes: [], edges: [], roles: [], steps } } });
   expect(r.status, JSON.stringify(r.data)).toBe(200);
@@ -79,6 +80,84 @@ const save = async (ch: { id: string }, steps: TeamStep[]) => {
 };
 
 describe("web link starts", () => {
+  it("end with whoever made them, and the team hears about it", async () => {
+    const join = async (role: string) => {
+      const { code } = (await api("POST", "/api/invites", { role })).data;
+      const token = (await api("POST", "/api/invites/accept", { code, email: `${Math.random()}@example.com`, name: "Ben", password: "password123" }, "")).data.token as string;
+      return { token, id: (await api("GET", "/api/me", undefined, token)).data.user.id as string };
+    };
+    const calls = async (token: string) => (await api("POST", `/hook/${token}`, { text: "go" }, "")).status;
+    const steps = () => [start("h", "hook", ["a"]), work("a", "scout", { nexts: ["b"], next: "b" }), work("b", "quill", { inputs: ["a"] })];
+    const make = async (who: { token: string }, name: string, more: object = {}) => {
+      const r = await api("POST", "/api/channels", { name, ...more, settings: { team: { nodes: [], edges: [], roles: [], steps: steps() } } }, who.token);
+      expect(r.status, JSON.stringify(r.data)).toBe(200);
+      return r.data as { id: string };
+    };
+    const ended = (ch: { id: string }) => hub.store.messages(ch.id).filter((m) => m.parts.some((p) => p.type === "status" && p.text === LINK_ENDED)).length;
+    const [ben, cleo] = [await join("member"), await join("member")];
+    const [his, hers, mine] = [await make(ben, "bens"), await make(cleo, "cleos"), await make({ token: owner }, "mine")];
+    const secret = await make(ben, "secret", { private: true, members: [{ kind: "user", id: ben.id }, { kind: "user", id: cleo.id }] });
+    // one an agent made for him, and one of his that somebody else switched off and on
+    const [asked, paused] = [await make({ token: issueToken(hub.store.db, "agent", agents.scout.id, ws, "test", ben.id) }, "asked"), await make(ben, "paused")];
+    const turn = (ch: { id: string }, enabled: boolean) => save(ch, hub.store.channel(ch.id)!.settings.team!.steps!.map((s) => (s.id === "h" ? { ...s, enabled } : s)));
+    for (const enabled of [false, true]) await turn(paused, enabled);
+    expect([stepOf(paused, "h").scheduledBy, stepOf(paused, "h").hookBy, stepOf(asked, "h").hookBy]).toEqual([me, ben.id, ben.id]);
+    const [a, b, c, d, e, f] = [his, hers, mine, secret, asked, paused].map((ch) => stepOf(ch, "h").hookToken!);
+    for (const link of [a, b, c, d, e, f]) expect(await calls(link)).toBe(202);
+    // (one that's off already goes without a word)
+    const off = await make(ben, "off");
+    await turn(off, false);
+    // a role changes nothing about a team they can still change
+    for (const role of ["owner", "member"]) await api("PATCH", `/api/members/${ben.id}`, { role });
+    expect([await calls(a), await calls(d), ended(his)]).toEqual([202, 202, 0]);
+    // but a guest can't
+    const dan = await join("member");
+    const dans = await make(dan, "dans");
+    const his2 = stepOf(dans, "h").hookToken!;
+    expect(await calls(his2)).toBe(202);
+    await api("PATCH", `/api/members/${dan.id}`, { role: "guest" });
+    expect([await calls(his2), ended(dans)]).toEqual([404, 1]);
+
+    // one made for nobody isn't Ben's because he switched it off and on
+    const nobodys = await make({ token: issueToken(hub.store.db, "agent", agents.scout.id, ws, "test") }, "nobodys");
+    for (const enabled of [false, true]) {
+      const team = hub.store.channel(nobodys.id)!.settings.team!;
+      expect((await api("PATCH", `/api/channels/${nobodys.id}`, { settings: { team: { ...team, steps: team.steps!.map((s) => (s.id === "h" ? { ...s, enabled } : s)) } } }, ben.token)).status).toBe(200);
+    }
+    expect([stepOf(nobodys, "h").hookBy, stepOf(nobodys, "h").scheduledBy]).toEqual([null, ben.id]);
+
+    // out of the private team
+    expect((await api("DELETE", `/api/channels/${secret.id}/members/user/${ben.id}`)).status).toBe(200);
+    expect([await calls(d), stepOf(secret, "h").hookToken, ended(secret), await calls(a)]).toEqual([404, undefined, 1, 202]);
+    // out of the workspace
+    expect((await api("DELETE", `/api/members/${ben.id}`)).status).toBe(200);
+    expect([await calls(a), ended(his), await calls(b), await calls(c), ended(hers) + ended(mine)]).toEqual([404, 1, 202, 202, 0]);
+    expect([await calls(e), await calls(f), ended(asked), ended(paused)]).toEqual([404, 404, 1, 1]);
+    expect([stepOf(off, "h").hookToken, ended(off)]).toEqual([undefined, 0]);
+    expect([await calls(stepOf(nobodys, "h").hookToken!), ended(nobodys)]).toEqual([202, 0]);
+    expect((await api("GET", `/api/channels/${his.id}/starts`)).data.hooks).toEqual({});
+
+    // an app that still has the old secret can't bring it back, and saving the team makes no new one by itself
+    const saveWith = (hookToken: string | undefined) => save(his, hub.store.channel(his.id)!.settings.team!.steps!.map((s) => (s.id === "h" ? { ...s, hookToken } : s)));
+    for (const old of [a, undefined]) {
+      await saveWith(old);
+      expect([stepOf(his, "h").hookToken, stepOf(his, "h").hookBy, await calls(a)]).toEqual([undefined, undefined, 404]);
+    }
+    // somebody here gets a new link, in either app
+    await saveWith("");
+    const next = stepOf(his, "h");
+    expect([next.hookToken === a, next.hookBy, next.scheduledBy, await calls(a), await calls(next.hookToken!)]).toEqual([false, me, me, 404, 202]);
+    const again = await api("POST", `/api/channels/${secret.id}/starts/h/new-link`, {}, cleo.token);
+    expect([again.status, await calls(again.data.hookToken), await calls(d)]).toEqual([200, 202, 404]);
+
+    // one left over from before ends when the server starts
+    hub.store.db.prepare("DELETE FROM memberships WHERE user_id = ?").run(cleo.id);
+    expect(await calls(b)).toBe(202);
+    hub.starts.stop();
+    hub.starts.start();
+    expect([await calls(b), ended(hers), await calls(c)]).toEqual([404, 1, 202]);
+  });
+
   it("get a secret from the hub, start the team with what's sent, and refuse wrong or blank calls", async () => {
     const ch = await make("hooked", [start("h", "hook", ["a"], { hookToken: "chosen-by-the-app-123" }), work("a", "scout", { nexts: ["b"], next: "b" }), work("b", "quill", { inputs: ["a"] })]);
     const token = stepOf(ch, "h").hookToken!;
@@ -118,6 +197,22 @@ describe("web link starts", () => {
     expect((await api("POST", `/hook/${first}`, { text: "old link" }, "")).status).toBe(404);
     await save(ch, hub.store.channel(ch.id)!.settings.team!.steps!.map((s) => (s.id === "h" ? { ...s, enabled: false } : s)));
     expect((await api("POST", `/hook/${second}`, { text: "off" }, "")).status).toBe(404);
+  });
+
+  it("stay when an agent gives the team other steps or a schedule", async () => {
+    const ch = await make("hooked-6", [start("h", "hook", ["a"]), start("s", "schedule", ["a"], { schedule: "0 9 * * 1", prompt: "Weekly" }), work("a", "scout", { nexts: ["b"], next: "b" }), work("b", "quill", { inputs: ["a"] })]);
+    const secret = stepOf(ch, "h").hookToken!;
+    const put = async (body: object) => {
+      const r = await api("PUT", `/api/channels/${ch.id}/team-steps`, { roles: [], steps: [{ agent: "quill", action: "Look at it" }, { agent: "scout", action: "Report" }], ...body });
+      expect(r.status, JSON.stringify(r.data)).toBe(200);
+      const steps = hub.store.channel(ch.id)!.settings.team!.steps!;
+      expect((await api("POST", `/hook/${secret}`, { text: "go" }, "")).status).toBe(202);
+      return steps.filter((s) => s.kind === "schedule").map((s) => [s.schedule, s.prompt]);
+    };
+    expect(await put({})).toEqual([["0 9 * * 1", "Weekly"]]);
+    expect(await put({ schedules: [{ cron: "0 8 * * *", ask: "Daily" }, { cron: "0 18 * * *", ask: "Evening" }] })).toEqual([["0 8 * * *", "Daily"], ["0 18 * * *", "Evening"]]);
+    expect(await put({ schedules: [] })).toEqual([]);
+    expect(new Set(hub.store.channel(ch.id)!.settings.team!.steps!.map((s) => s.id)).size).toBe(3);
   });
 
   it("New link swaps the secret straight away", async () => {

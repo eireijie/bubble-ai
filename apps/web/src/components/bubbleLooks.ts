@@ -1,12 +1,10 @@
 /*
- * The working looks of a bubble (2026-12-20): the body shrinks into a dot (a springy morph, no turning) and a few small
- * parts show what it is doing. Four looks, with the reference app's numbers, written fresh. Pure: no DOM, no clock
- * (time is passed in, in seconds). The iPhone has the same numbers (BubbleLooks.swift).
+ * The two looks with no face (2026-12-20; rings and circling dots gone 2026-12-22, the eyes always show otherwise): the body
+ * shrinks into a dot (a springy morph, no turning) and a few small parts show what it is doing, with the reference app's
+ * numbers, written fresh. Pure: no DOM, no clock (time is passed in, in seconds).
  *
  *   thinking   the body is the middle of three dots; they pulse in a wave (1.4 s round)
- *   searching  rings go out from the body (1.3 s each, three at a time)
- *   waiting    five small dots circle it
- *   writing    a little pencil scribbles three strokes and takes them back (2.5 s a page)
+ *   writing    a little pencil scribbles three strokes and takes them back (2.5 s a page), while a file is edited
  *
  * Sizes and places are in the reference's own units, where the body's usual radius is `MARK` = 114.27; `toRadii` turns a
  * part into fractions of the body's radius. The body itself takes `core()`: how small it gets, where it sits.
@@ -14,15 +12,15 @@
 
 import { cubic } from "./bubbleExpr.ts";
 
-export type Morph = "thinking" | "searching" | "waiting" | "writing";
-export const MORPHS: readonly Morph[] = ["thinking", "searching", "waiting", "writing"];
+export type Morph = "thinking" | "writing";
+export const MORPHS: readonly Morph[] = ["thinking", "writing"];
 
 /** the body's usual radius in the units below */
 export const MARK = 114.2705;
 
 /** the radius the body shrinks to in each look, and how far the whole group zooms in (small bubbles only) */
-export const DOT_R: Record<Morph, number> = { thinking: 22, searching: 19, waiting: 19, writing: 17 };
-export const ZOOM: Record<Morph, number> = { thinking: 1.5, searching: 1.14, waiting: 1.14, writing: 1.18 };
+export const DOT_R: Record<Morph, number> = { thinking: 22, writing: 17 };
+export const ZOOM: Record<Morph, number> = { thinking: 1.5, writing: 1.18 };
 
 /** spring rates (per s) of the two things that move in a morph: how far in, and which look; both critically damped (no turning: the body just shrinks) */
 export const OMEGA = { amount: 14, swap: 11 } as const;
@@ -37,7 +35,6 @@ export const ROUND_AT = 0.62;
 /** how long the writing look goes round (ms) */
 export const WRITE_MS = 2500;
 export const DOTS_MS = 1400;
-export const RADAR_MS = 1300;
 
 const cl = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const outCubic = (e: number) => 1 - (1 - e) ** 3;
@@ -45,7 +42,6 @@ const outBack = (e: number) => 1 + 2.70158 * (e - 1) ** 3 + 1.70158 * (e - 1) **
 const inOut = (e: number) => (e < 0.5 ? 4 * e * e * e : 1 - (-2 * e + 2) ** 3 / 2);
 const smooth = (e: number) => e * e * (3 - 2 * e);
 const frac = (e: number) => ((e % 1) + 1) % 1;
-const TAU = Math.PI * 2;
 
 /** A critically damped spring: stepped, not solved, so a target can change in the middle of it. */
 export class Spring {
@@ -77,7 +73,6 @@ export class Spring {
 /** a part, in the units above and from the body's middle (y down) */
 export type Part =
   | { type: "disc"; x: number; y: number; r: number; op: number }
-  | { type: "ring"; r: number; w: number; op: number }
   | { type: "pencil"; x: number; y: number; rot: number; op: number }
   | { type: "ink"; pts: [number, number][]; w: number; op: number };
 
@@ -103,26 +98,6 @@ function dots(e: number, t: number, still: boolean): Part[] {
     out.push({ type: "disc", x: (a === 0 ? -62 : 62) * outBack(o), y: -p.lift, r: 22 * outCubic(o) * p.pop * 1.02, op: outCubic(o) * p.tone });
   }
   return out;
-}
-
-function orbit(e: number, t: number, still: boolean): Part[] {
-  const n = outCubic(e);
-  const r = 52 * outBack(e);
-  const i = (still ? 1.1 : t) * 1000 * 0.0017;
-  return Array.from({ length: 5 }, (_, k) => {
-    const a = i + (k * TAU) / 5;
-    const o = Math.cos(a);
-    const s = 0.5 + 0.5 * cl(o);
-    return { type: "disc", x: r * Math.sin(a), y: -r * 0.42 * Math.cos(a), r: Math.max(12 * s * n, 0.3), op: cl((o + 0.4) / 0.6, 0.18, 1) * n } as Part;
-  });
-}
-
-function radar(e: number, t: number, d: number, still: boolean): Part[] {
-  const n = outCubic(e);
-  return Array.from({ length: 3 }, (_, i) => {
-    const a = frac(((still ? 1.5 : t) * 1000) / RADAR_MS + i / 3);
-    return { type: "ring", r: d + (104 - d) * a, w: 3.4 * (1 - a * 0.55), op: n * (1 - a) * 0.9 } as Part;
-  });
 }
 
 /** where the pencil is `ms` into its page: it writes a stroke left to right (68%), wiggling, and swings back */
@@ -174,18 +149,9 @@ function pencil(e: number, t: number, still: boolean): Part[] {
   return out;
 }
 
-/** the parts of one look at weight `e` (0…1), its clock `t` (s since it started), and the dot the body has become (`d`) */
-export function parts(kind: Morph, e: number, t: number, d: number, still = false): Part[] {
-  switch (kind) {
-    case "thinking":
-      return dots(e, t, still);
-    case "waiting":
-      return orbit(e, t, still);
-    case "searching":
-      return radar(e, t, d, still);
-    case "writing":
-      return pencil(e, t, still);
-  }
+/** the parts of one look at weight `e` (0…1), its clock `t` (s since it started) */
+export function parts(kind: Morph, e: number, t: number, still = false): Part[] {
+  return kind === "thinking" ? dots(e, t, still) : pencil(e, t, still);
 }
 
 export interface MorphIn {
@@ -248,7 +214,7 @@ export function core(m: MorphIn, size: number): Core {
   for (const k of [out, kind]) {
     if (!k) continue;
     const wk = w(k);
-    if (wk > 0.004) list.push(...parts(k, wk, clock(k), d, m.still));
+    if (wk > 0.004) list.push(...parts(k, wk, clock(k), m.still));
   }
   return {
     scale,
@@ -264,5 +230,5 @@ export function core(m: MorphIn, size: number): Core {
   };
 }
 
-/** a ring or dot's own ease, for the tests: the reference's body ease for the morph in the face of a spring */
+/** a dot's own ease, for the tests: the reference's body ease for the morph in the face of a spring */
 export const ease = cubic;

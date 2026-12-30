@@ -1,6 +1,7 @@
-import type { Actor, Discussion } from "@bubble-ai/core";
+import type { Actor, Discussion, MessagePart } from "@bubble-ai/core";
 import { id } from "./auth.ts";
 import type { Hub } from "./hub.ts";
+import { keptPointedAt } from "./picks.ts";
 
 export const MAX_ROUNDS = 5;
 /** how many times a channel's leads go back and forth before the plan is written */
@@ -45,9 +46,9 @@ export class Discussions {
    * how they'd go about it, answer each other, and then the first lead writes the plan and hands
    * out the pieces. Nothing is handed out before they've talked.
    */
-  plan(o: { workspaceId: string; request: { id: string; channelId: string; body: string }; leads: string[]; requestedBy: string | null; startedBy: Actor }): Discussion {
+  plan(o: { workspaceId: string; request: { id: string; channelId: string; body: string; parts?: MessagePart[] }; leads: string[]; requestedBy: string | null; startedBy: Actor }): Discussion {
     const { store } = this.hub;
-    const topic = o.request.body.replace(/\s+/g, " ").trim().slice(0, 120) || "A new request";
+    const topic = o.request.body.replace(/\s+/g, " ").trim().slice(0, 120) || keptPointedAt(o.request.parts) || "A new request";
     const d = store.createDiscussion({
       workspaceId: o.workspaceId,
       channelId: o.request.channelId,
@@ -206,6 +207,6 @@ export class Discussions {
 
   broadcast(discussionId: string) {
     const d = this.hub.store.discussion(discussionId);
-    if (d) this.hub.broadcast(d.workspaceId, { type: "discussion", discussion: d });
+    if (d) this.hub.broadcast(d.workspaceId, { type: "discussion", discussion: d }, this.hub.audience(d.channelId));
   }
 }

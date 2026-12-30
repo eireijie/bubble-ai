@@ -10,7 +10,7 @@ final class ModelConnectionTests: XCTestCase {
     return String(decoding: try e.encode(fields), as: UTF8.self)
   }
 
-  private let claudeSignIn = ##"{"id":"mc1","provider":"anthropic","kind":"oauth","label":"Claude","account":"yug@example.com","plan":"Max","keyHint":null,"createdAt":"2026-10-28T00:00:00Z","updatedAt":"2026-10-28T00:00:00Z","lastUsedAt":null,"lastError":null,"usage":{"window":"5-hour","usedFraction":0.74,"resetsAt":"2026-10-29T05:40:00Z","planType":"max","windows":[{"window":"5-hour","usedFraction":0.74,"resetsAt":"2026-10-29T05:40:00Z"},{"window":"weekly","usedFraction":0.2,"resetsAt":null}],"capturedAt":"2026-10-29T01:00:00Z"},"usedBy":[{"id":"a1","handle":"ghosty","name":"Ghosty"}],"harnesses":["claude-code","hermes"],"mine":true}"##
+  private let claudeSignIn = ##"{"id":"mc1","provider":"anthropic","kind":"oauth","label":"Claude","account":"mia@example.com","plan":"Max","keyHint":null,"createdAt":"2026-10-28T00:00:00Z","updatedAt":"2026-10-28T00:00:00Z","lastUsedAt":null,"lastError":null,"usage":{"window":"5-hour","usedFraction":0.74,"resetsAt":"2026-10-29T05:40:00Z","planType":"max","windows":[{"window":"5-hour","usedFraction":0.74,"resetsAt":"2026-10-29T05:40:00Z"},{"window":"weekly","usedFraction":0.2,"resetsAt":null}],"capturedAt":"2026-10-29T01:00:00Z"},"usedBy":[{"id":"a1","handle":"ghosty","name":"Ghosty"}],"harnesses":["claude-code","hermes"],"mine":true}"##
   private let openrouterKey = ##"{"id":"mc2","provider":"openrouter","kind":"key","label":"OpenRouter key","account":null,"plan":null,"keyHint":"a91f","createdAt":"x","updatedAt":"x","lastUsedAt":null,"lastError":null,"usage":null,"usedBy":[],"harnesses":["claude-code","codex","hermes"],"mine":true}"##
 
   func testDecodesAConnectionFromTheHub() throws {
@@ -24,7 +24,7 @@ final class ModelConnectionTests: XCTestCase {
   func testConnectionWords() throws {
     let c = try decode(ModelConnection.self, claudeSignIn)
     let k = try decode(ModelConnection.self, openrouterKey)
-    XCTAssertEqual(ModelWords.connectionDetail(c), "Signed in · Claude Max · yug@example.com")
+    XCTAssertEqual(ModelWords.connectionDetail(c), "Signed in · Claude Max · mia@example.com")
     XCTAssertEqual(ModelWords.connectionDetail(k), "API key ····a91f")
     XCTAssertEqual(ModelWords.connectionCaption(kind: "oauth", plan: "Max", keyHint: nil), "Signed in · Max")
     XCTAssertEqual(ModelWords.connectionCaption(kind: "oauth", plan: nil, keyHint: nil), "Signed in")
@@ -43,7 +43,7 @@ final class ModelConnectionTests: XCTestCase {
     let lists: [[(id: String, label: String)]] = [[("claude-opus-5-5", "Opus 5.5")], [("gpt-6.1", "GPT-6.1")]]
     XCTAssertEqual(ModelWords.modelLabel("claude-opus-5-5", in: lists), "Opus 5.5")
     XCTAssertEqual(ModelWords.modelLabel("gpt-6.1", in: lists), "GPT-6.1")
-    XCTAssertEqual(ModelWords.modelLabel("x-ai/grok-5", in: lists), "grok-5")
+    XCTAssertEqual(ModelWords.modelLabel("x-ai/grok-5", in: lists), "Grok 5")
   }
 
   func testPlanLine() {

@@ -16,7 +16,10 @@ beforeEach(async () => {
   await vault.init();
   await vault.write("shared/topics/cloudflare-pages.md", "# Cloudflare Pages\nWhere the site is hosted.\n", me);
 });
-afterEach(() => fs.rm(dir, { recursive: true, force: true }));
+afterEach(async () => {
+  await vault.drain();
+  await fs.rm(dir, { recursive: true, force: true });
+});
 
 describe("mentions", () => {
   it("lists notes linking a note, with the lines holding the links", async () => {
@@ -85,7 +88,7 @@ describe("linkMention", () => {
     await vault.write("shared/a.md", "---\nnote: cloudflare pages\n---\n# A\n`cloudflare pages` then [[other|cloudflare pages]], then Cloudflare Pages here, and cloudflare pages later.\n", me);
     await vault.linkMention("shared/a.md", "shared/topics/cloudflare-pages.md", { name: "@scout", email: "scout@agents.wisp" });
     expect((await vault.read("shared/a.md")).content).toBe("---\nnote: cloudflare pages\n---\n# A\n`cloudflare pages` then [[other|cloudflare pages]], then [[Cloudflare Pages]] here, and cloudflare pages later.\n");
-    expect(log()).toBe("@scout|Link Cloudflare Pages");
+    expect(log()).toBe('@scout|Make "Cloudflare Pages" a link');
     expect(vault.backlinks("shared/topics/cloudflare-pages.md")).toEqual(["shared/a.md"]);
   });
 

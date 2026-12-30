@@ -63,8 +63,8 @@ const L = (s: string) => fs.appendFileSync(logFile, `${new Date().toISOString()}
 // the harness signs in here through this Mac's keychain (Claude Code) and its real Codex folder
 await fsp.mkdir(path.join(HOME_MAC, "Library"), { recursive: true });
 await fsp.mkdir(path.join(HOME_MAC, ".claude"), { recursive: true });
-for (const [link, to] of [[path.join(HOME_MAC, "Library/Keychains"), "/Users/yugpatel/Library/Keychains"], [path.join(HOME_MAC, ".claude/.credentials.json"), "/Users/yugpatel/.claude/.credentials.json"]]) if (!fs.existsSync(link)) fs.symlinkSync(to, link);
-process.env.CODEX_HOME = "/Users/yugpatel/.codex";
+for (const [link, to] of [[path.join(HOME_MAC, "Library/Keychains"), path.join(os.userInfo().homedir, "Library/Keychains")], [path.join(HOME_MAC, ".claude/.credentials.json"), path.join(os.userInfo().homedir, ".claude/.credentials.json")]]) if (!fs.existsSync(link)) fs.symlinkSync(to, link);
+process.env.CODEX_HOME = path.join(os.userInfo().homedir, ".codex");
 
 let hub: Hub;
 let base = "";

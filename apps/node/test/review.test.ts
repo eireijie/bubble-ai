@@ -2,17 +2,24 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { branchDiff, branchFiles, runChecks } from "../src/review.ts";
+
+// many small git commands, on busy machines
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 /** A repo with main, and a task branch checked out in its own worktree with uncommitted work. */
 let dir: string;
+/** Bubble AI's own folder there, which repos are never in */
+let state: string;
 let repo: string;
 let work: string;
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd, stdio: "pipe" }).toString();
 
 beforeAll(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "wisp-review-"));
+  state = path.join(dir, "state");
+  fs.mkdirSync(state);
   repo = path.join(dir, "shop");
   fs.mkdirSync(repo);
   git(repo, "init", "-q", "-b", "main");
@@ -33,7 +40,7 @@ const w = () => ({ repo, branch: "wisp/harry/discount", base: "main" });
 
 describe("a task branch, read on the device", () => {
   it("shows what the branch changed, uncommitted work included", async () => {
-    const d = await branchDiff(dir, w());
+    const d = await branchDiff(state, w());
     expect(d.ahead).toBe(1);
     expect(d.uncommitted).toBe(true);
     expect(d.files).toEqual(
@@ -47,15 +54,18 @@ describe("a task branch, read on the device", () => {
   });
 
   it("lists its files and reads one, but nothing outside the repo", async () => {
-    const t = await branchFiles(dir, w());
+    const t = await branchFiles(state, w());
     expect("tree" in t && t.tree).toEqual(["cart.js", "discount.js", "package.json"]);
-    const f = await branchFiles(dir, { ...w(), file: "cart.js" });
+    const f = await branchFiles(state, { ...w(), file: "cart.js" });
     expect("text" in f && f.text).toContain("* 2");
-    await expect(branchFiles(dir, { ...w(), file: "../shop/.git/config" })).rejects.toThrow(/isn't in the repo/);
+    await expect(branchFiles(state, { ...w(), file: "../shop/.git/config" })).rejects.toThrow(/isn't in the repo/);
   });
 
   it("runs the package's checks and says which failed", async () => {
-    const r = await runChecks(dir, w());
+    // npm is this computer's, whatever files the branch holds
+    const own = path.join(work, "npm.cmd");
+    fs.writeFileSync(own, "@exit 0\r\n");
+    const r = await runChecks(state, w()).finally(() => fs.rmSync(own));
     expect(r.map((c) => [c.name, c.ok])).toEqual([
       ["lint", false],
       ["test", true],
@@ -64,6 +74,6 @@ describe("a task branch, read on the device", () => {
   }, 60_000);
 
   it("says plainly when a branch isn't there", async () => {
-    await expect(branchDiff(dir, { ...w(), branch: "nope" })).rejects.toThrow(/isn't on this device yet/);
+    await expect(branchDiff(state, { ...w(), branch: "nope" })).rejects.toThrow(/isn't on this device yet/);
   });
 });

@@ -101,6 +101,8 @@ export interface TeamStep {
   watchKinds?: string[];
   /** hook: the secret part of its web link, set by the hub. Send "" to get a new one. */
   hookToken?: string;
+  /** hook: the person that secret was made by, or for, set by the hub: the link ends with them */
+  hookBy?: string | null;
   /** where it sits on the chart */
   x: number;
   y: number;
@@ -907,7 +909,7 @@ export function templateFromTeam(team: Pick<ChannelTeam, "roles" | "steps">, nam
     name,
     blurb,
     roles: (team.roles ?? []).map(({ agentId: _a, ...r }) => r),
-    steps: (team.steps ?? []).map(({ x: _x, y: _y, agentId: _g, handoffTo: _h, scheduledBy: _b, hookToken: _t, ...s }) => ({ ...s, ...(s.kind === "handoff" ? { handoffTo: null } : {}) })),
+    steps: (team.steps ?? []).map(({ x: _x, y: _y, agentId: _g, handoffTo: _h, scheduledBy: _b, hookToken: _t, hookBy: _m, ...s }) => ({ ...s, ...(s.kind === "handoff" ? { handoffTo: null } : {}) })),
   };
 }
 

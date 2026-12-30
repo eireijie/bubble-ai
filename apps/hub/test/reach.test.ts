@@ -25,7 +25,7 @@ function fake(initial: { status: unknown; serve: unknown }, onRun?: (args: strin
     const r = onRun?.(args, s) ?? {};
     return { code: r.code ?? 0, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
   };
-  return { s, calls, reach: new Reach(4747, run, (p) => p.endsWith("tailscale")) };
+  return { s, calls, reach: new Reach(4747, run, (p) => /tailscale(?:\.exe)?$/.test(p)) };
 }
 
 describe("reading Tailscale", () => {
@@ -228,7 +228,7 @@ describe("restatedUpFlags", () => {
     expect(restatedUpFlags(refusal("tailscale up --accept-routes"))).toEqual(["--accept-routes"]);
     // what Tailscale really prints: the flags it was given come back too
     expect(restatedUpFlags(refusal("tailscale up --timeout=15s --accept-routes"))).toEqual(["--accept-routes"]);
-    expect(restatedUpFlags(refusal(`tailscale up --accept-routes --hostname="Yug's Mac" --advertise-tags=tag:home`))).toEqual(["--accept-routes", "--hostname=Yug's Mac", "--advertise-tags=tag:home"]);
+    expect(restatedUpFlags(refusal(`tailscale up --accept-routes --hostname="Mia's Mac" --advertise-tags=tag:home`))).toEqual(["--accept-routes", "--hostname=Mia's Mac", "--advertise-tags=tag:home"]);
   });
   it("leaves every other error alone and never resets", () => {
     expect(restatedUpFlags("failed to connect to local tailscaled")).toBeNull();

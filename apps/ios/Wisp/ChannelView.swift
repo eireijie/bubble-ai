@@ -7,6 +7,8 @@ struct ThreadRef: Hashable {
   var rootId: String
   /** the thread it was opened from, when it's a sub-thread opened from its parent (so "back up" just goes back) */
   var from: String? = nil
+  /** a session picked from its chat's own menu, so going to the chat again just goes back */
+  var fromChat = false
 }
 
 struct ChannelView: View {
@@ -16,7 +18,6 @@ struct ChannelView: View {
   var draft = ""
   @State private var error: String?
   @State private var loadingEarlier = false
-  @State private var call: CallController?
   @State private var showDetails = false
   @State private var showTeam = false
   @State private var noEarlier = false
@@ -27,7 +28,8 @@ struct ChannelView: View {
   /** the message bar has focus: the extras over it step aside, so nothing covers the slash menu or the last message */
   @State private var typing = false
   @State private var jumpTo: String?
-  @State private var screen: String?
+  /** where a row of the message box's + menu leads */
+  @State private var plus: PlusRows.Destination?
   /** what the agent in a DM runs on: the line over the message box and the ring in the header */
   @State private var run = RunInfo()
   @State private var showRun = false
@@ -42,11 +44,16 @@ struct ChannelView: View {
   @State private var jumps = 0
   /** you just sent something: the chat follows it (and the note the hub may post right after it) to the end */
   @State private var justSent = false
+  /** the newest message the list last went to the end for */
+  @State private var followed: String?
   /** keeps the end in view while a reply streams in, throttled (ChatScroll.StreamFollow) */
   @State private var follower = StreamFollower()
   /** the agent's panel (board 10): how far it has slid in, while dragging and once open */
   @State private var drag: CGFloat = 0
   @State private var panelOpen = false
+  @State private var sessionsOpen = false
+  /** where the sessions menu sends you */
+  @State private var goTo: SessionPlace?
   @Environment(\.dismiss) private var dismiss
   @ReduceMotion private var reduceMotion
 
@@ -57,8 +64,6 @@ struct ChannelView: View {
   private var lastIsMine: Bool { list.last?.author == Actor(kind: .user, id: store.me?.id ?? "") }
   /** a new message brings the chat to its end: the first batch always, then only at the end or when it's yours */
   private var followsNewest: Bool { !settled || ChatScroll.follows(away: scrolled.away, mine: lastIsMine || justSent) }
-  /** agents working in some thread here, to show on that thread's row */
-  private var inThreads: [Agent] { store.working(in: channel.id).filter { store.activityThread[$0.id] != nil } }
 
   var body: some View {
     // the messages over the message bar, in a plain stack: a bottom safe-area inset made SwiftUI measure every
@@ -71,29 +76,22 @@ struct ChannelView: View {
     .toolbar(.hidden, for: .navigationBar)
     // one background (round 9): the chat's own, else the default, behind everything on screen
     .background { ChatWallView(background: store.background(of: current)) }
-    .environment(\.hasWall, true)
+    .overWall(store.background(of: current))
     .safeAreaInset(edge: .top, spacing: 0) {
-      VStack(spacing: 6) {
+      VStack(spacing: 0) {
         chrome
-        // it can't answer until its harness is signed in where it runs: say so before anyone writes
-        if current.archivedAt == nil, let agent = store.dmAgent(current), agent.signIn != nil { AgentSignInBar(agent: agent).padding(.bottom, 4) }
-        // its harness isn't on the device it runs on: every reply would fail, so say it and offer Install
-        if current.archivedAt == nil, let agent = store.dmAgent(current), let node = store.missingHarness(agent) { HarnessMissingBar(agent: agent, node: node).padding(.bottom, 4) }
-        // a call shrunk from full screen sits under the top bar
-        if let call, !call.expanded { CallBar(call: call).transition(reduceMotion ? .opacity : .scale(scale: 0.92, anchor: .top).combined(with: .move(edge: .top)).combined(with: .opacity)) }
-      }.animation(Motion.pick(Motion.pop, reduceMotion), value: call?.expanded)
+        // it can't work: say why and what to do before anyone writes
+        if current.archivedAt == nil, let agent = store.dmAgent(current) { ChatTroubleCard(agent: agent) }
+      }
+      .background(alignment: .top) { HeaderBackdrop() }
     }
-    .callLifecycle(call)
     .navigationDestination(isPresented: $showDetails) {
       if let agent = store.dmAgent(current) { AgentPage(agent: agent) } else { TeamInfoPage(channel: current) }
     }
     .navigationDestination(isPresented: $showTeam) { ChannelTeamScreen(channel: current) }
-    .fullScreenCover(isPresented: Binding(get: { call?.expanded == true }, set: { if !$0 { call?.expanded = false } })) {
-      if let call { CallScreen(call: call) }
-    }
     .sheet(item: $tool) { ChatToolSheet(tool: $0, channelId: channel.id) }
     .sheet(isPresented: $searching) { ChatSearchSheet(messages: list) { jumpTo = $0 } }
-    .navigationDestination(item: $screen) { ComputerDetail(computerId: $0) }
+    .plusDestinations($plus, box: PickStore.key(channel: channel.id))
     .sheet(isPresented: $showRun) {
       if let agent = store.dmAgent(current) { RunSheet(agentId: agent.id, channelId: channel.id, info: run) }
     }
@@ -124,6 +122,13 @@ struct ChannelView: View {
     .onDisappear {
       if store.openChannel == channel.id { store.openChannel = nil }
     }
+    .background { if store.dmAgent(current) != nil { SessionRead(channelId: channel.id, thread: nil) } }
+    .navigationDestination(item: $goTo) { SessionDestination(place: $0) }
+    .kitDrop(isOpen: $sessionsOpen, insets: SessionMenu.insets, width: 300, label: "Sessions") {
+      if let agent = store.dmAgent(current) {
+        SessionMenuItems(agentId: agent.id, channelId: channel.id, thread: nil) { choose($0, agent) }
+      }
+    }
     .messageActionsHost()
     .modifier(AgentPanelHost(agent: store.dmAgent(current), drag: $drag, open: $panelOpen) {
       if let agent = store.dmAgent(current) {
@@ -133,11 +138,26 @@ struct ChannelView: View {
     })
   }
 
+  private func choose(_ choice: SessionMenuItems.Choice, _ agent: Agent) {
+    sessionsOpen = false
+    switch choice {
+    case .session(let s):
+      if s.channelId == channel.id && s.threadId == nil { return jumpToNewest() }
+      if s.channelId == channel.id, let root = s.threadId { goTo = .thread(ThreadRef(channelId: channel.id, rootId: root, fromChat: true)) }
+      else { goTo = .of(s) }
+    case .new: goTo = .new(agent.id)
+    case .all: goTo = .all(agent.id)
+    }
+  }
+
   /** The messages, newest at the bottom. */
   private var messages: some View {
     /** this list's number: ↓ makes a new one, and the old one can still report where it was scrolled as it goes */
     let mine = jumps
     return ScrollViewReader { proxy in
+    // who's working in a thread here, to show on that thread's row; changes only when a run starts, moves or ends
+    let threadRuns = store.threadRuns(in: channel.id)
+    let ended = HelperEnd.spots(store.work.ended.filter { $0.channelId == channel.id && $0.threadId == nil }, in: list)
     ScrollView {
       // a plain stack over a window of the newest messages, never a lazy one (see MessageWindow)
       VStack(alignment: .leading, spacing: 0) {
@@ -173,14 +193,18 @@ struct ChannelView: View {
           if chat { ChatDivider(date: m.date, onContinue: continueAction(m.conversationId)) }
           else if stamp { TimeDivider(date: m.date) }
           MessageRow(message: m, compact: !stamp && ChatFormat.groups(prev, m), last: next == nil || ChatFormat.breaks(m, next!) || !ChatFormat.groups(m, next!), replies: store.replyCounts[m.id] ?? 0,
-            thread: ThreadRef(channelId: channel.id, rootId: m.id), working: inThreads.filter { store.activityThread[$0.id] == m.id || (store.activityPath[$0.id] ?? []).contains(m.id) })
+            thread: ThreadRef(channelId: channel.id, rootId: m.id), working: store.agents(of: threadRuns.filter { $0.under(m.id) }))
             .arrival(mine: m.author == Actor(kind: .user, id: store.me?.id ?? ""))
+          ForEach(ended[m.id] ?? [], id: \.self) { EndedHelpers(id: $0) }
         }
         // the live part of the chat (working avatars, replies being written) reads the streamed words in its
         // own child views; this body only sees which runs exist, so a streamed word doesn't rebuild the list above
         if window.reachesEnd {
           WorkingRows(channel: current)
           ForEach(store.streamingIds(in: channel.id, thread: nil), id: \.self) { LiveReplyRow(runId: $0).workingArrival() }
+          SessionCards(channelId: channel.id, thread: nil, isAgentChat: store.dmAgent(current) != nil) {
+            if !scrolled.away { Bottom.follow(proxy) }
+          }
         }
         Color.clear.frame(height: 1).id(Bottom.id)
       }
@@ -221,6 +245,9 @@ struct ChannelView: View {
     }
     // once more after layout, for a row whose height arrives late (a picture, a card that loads)
     .task(id: list.last?.id) {
+      // this also runs on coming back from a file, a note or a thread: with nothing new, the chat stays where it was read
+      if list.last != nil && followed == list.last?.id && scrolled.away { return }
+      followed = list.last?.id
       try? await Task.sleep(for: .milliseconds(300))
       guard !Task.isCancelled else { return }
       let follows = followsNewest
@@ -278,7 +305,8 @@ struct ChannelView: View {
           SetupTourChat(channel: current)
           FirstChatExtras(channel: current)
         }
-        ActivityPill(channel: current)
+        // a chat with one agent has its card among the messages instead; guests and older servers keep the pill
+        if store.dmAgent(current) == nil || store.role == "guest" || !store.work.loaded { ActivityPill(channel: current) }
         // one pill, as on the desktop (round 10); the model is changed from the agent's profile or /model
         composer
       }
@@ -303,12 +331,12 @@ struct ChannelView: View {
   }
 
   private var composer: some View {
-    Composer(placeholder: placeholder, channelId: channel.id, refresh: list.count, draft: draft, attachTrigger: attachTrigger, send: { text, files, replyTo in
+    Composer(placeholder: placeholder, channelId: channel.id, refresh: list.count, draft: draft, attachTrigger: attachTrigger, plus: { plus = $0 }, send: { text, files, replyTo, picks in
             justSent = true
-            do { try await store.send(text, in: channel.id, files: files, replyTo: replyTo) } catch { justSent = false; throw error }
-          }, onModelCommand: store.dmAgent(current).map { _ in { showRun = true } }, callLive: call != nil,
-          onCall: store.dmAgent(current) != nil && canCall && call == nil ? { startCall() } : nil, callName: store.dmAgent(current)?.name,
-          onFocus: { on in withAnimation(Motion.pick(Motion.soft, reduceMotion)) { typing = on } })
+            do { try await store.send(text, in: channel.id, files: files, replyTo: replyTo, picks: picks) } catch { justSent = false; throw error }
+          }, onModelCommand: store.dmAgent(current).map { _ in { showRun = true } },
+          onCall: canCall && store.call == nil ? { startCall() } : nil, callName: store.dmAgent(current)?.name,
+          onFocus: { on in withAnimation(Motion.pick(Motion.soft, reduceMotion)) { typing = on } }, models: true)
     // another chat in this view gets a box of its own: this one's words belong to this one's draft
     .id(channel.id)
     .tourTarget("composer")
@@ -317,17 +345,9 @@ struct ChannelView: View {
     .onDisappear { if TourRun.shared.openChannel == channel.id { TourRun.shared.openChannel = nil } }
   }
 
-  /** only really leaving the chat hangs up; opening a thread, the profile or the full-screen call doesn't */
-  private var hangUpWhenLeaving: some View {
-    LeavingWatcher { if let call { call.end(store: store); self.call = nil } }.frame(width: 0, height: 0)
-  }
-
   private func startCall() {
-    guard let agent = store.dmAgent(current), call == nil else { return }
-    let started = CallController(agent: agent, channel: current)
-    started.onHangUp = { call = nil }
-    call = started
-    Task { await started.begin(store: store) }
+    guard let agent = store.dmAgent(current) else { return }
+    store.startCall(agent: agent, channel: current)
   }
 
   private var placeholder: String {
@@ -343,35 +363,35 @@ struct ChannelView: View {
     current.iconAgents(store.agents)
   }
 
-  /** the top of a chat, with no bar: back on the left, the bubble centred with its name in a small pill under it, call and ... on the right */
-  private var chrome: some View {
-    // the right side is the ... (44) and, in a DM, the context ring (30 + 6 between)
-    // a chat with one agent (board 10): back, then its face over its name, nothing on the right; the rest is in its panel (swipe left)
-    let dm = store.dmAgent(current) != nil
-    return TopBar(inset: 58) {
-      CircleButton(symbol: "chevron.left", label: "Back", id: "chat-back") { dismiss() }
-    } center: {
-      Button { showDetails = true } label: {
-        VStack(spacing: 4) {
-          if let agent = store.dmAgent(current) { AgentAvatar(agent: agent, size: 46, showStatus: false, chat: current.id) }
-          else { TeamGhosts(agents: teamAgents, seed: current.name, size: 40, iconFileId: current.settings?.iconFileId) }
-          HStack(spacing: 3) {
-            Text(store.title(of: current)).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
-            Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Palette.faint)
-          }
-          .padding(.horizontal, 10).frame(height: 24)
-          .fixedSize(horizontal: false, vertical: true)
-          .glassPill(interactive: false)
-          if current.archivedAt != nil { Text("Archived").font(.system(size: 11)).foregroundStyle(Palette.muted) }
-        }
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel(store.dmAgent(current) != nil ? "\(store.title(of: current)), open profile" : "\(current.label), team info")
-      .accessibilityIdentifier("chat-title")
-      .tourTarget(store.dmAgent(current) != nil ? "agent-pill" : "team-pill")
+  /** the top of a chat, with no bar: back on the left, the bubble centred with its name in a pill under it */
+  @ViewBuilder private var chrome: some View {
+    if let agent = store.dmAgent(current) {
+      // the sessions button on the right; the rest is in its panel (swipe left) and its profile
+      AgentChatHeader(agent: agent, channel: current, sessionsOpen: $sessionsOpen) { showDetails = true }
+    } else {
+      TeamChatHeader(channel: current, open: { showDetails = true }, howItWorks: { showTeam = true }, search: { searching = true })
+    }
+  }
+}
+
+/** A team's header: its bubbles, its name and who's working, and its menu. */
+struct TeamChatHeader: View {
+  @Environment(Store.self) private var store
+  @Environment(\.dismiss) private var dismiss
+  var channel: Channel
+  var open: () -> Void
+  var howItWorks: () -> Void
+  var search: () -> Void
+
+  var body: some View {
+    let current = store.channels.first { $0.id == channel.id } ?? channel
+    let ids = Set(store.runPlaces.filter { $0.channelId == channel.id && $0.threadId == nil }.map(\.agentId))
+    let working = store.agents.filter { ids.contains($0.id) && $0.status == .busy }.map(\.name)
+    let line = current.archivedAt != nil ? "Archived" : TeamLine.of(working)
+    ChatHeader(title: store.title(of: current), line: line, tone: current.archivedAt == nil ? .working : .plain,
+               label: "\(current.label)\(line.map { ", \($0)" } ?? ""), team info", tour: "team-pill", back: { dismiss() }, open: open) {
+      TeamGhosts(agents: current.iconAgents(store.agents), seed: current.name, size: 56, iconFileId: current.settings?.iconFileId)
     } trailing: {
-      if !dm {
       Menu {
         Group {
           Menu("Notify me", systemImage: "bell") {
@@ -381,8 +401,8 @@ struct ChannelView: View {
               Text("Mute").tag("mute")
             }
           }
-          Button("How the team works", systemImage: "point.3.connected.trianglepath.dotted") { showTeam = true }
-          Button("Search in chat", systemImage: "magnifyingglass") { searching = true }
+          Button("How the team works", systemImage: "point.3.connected.trianglepath.dotted", action: howItWorks)
+          Button("Search in chat", systemImage: "magnifyingglass", action: search)
           Button((current.starred ?? false) ? "Unpin from the top" : "Pin to the top", systemImage: "pin") {
             Task { try? await store.setChannelPrefs(channel.id, ["starred": AnyEncodable(!(current.starred ?? false))]) }
           }
@@ -390,11 +410,13 @@ struct ChannelView: View {
       } label: { CircleLabel(symbol: "ellipsis") }
         .accessibilityLabel("More").accessibilityIdentifier("chat-more")
         .tourTarget("chat-more")
-      }
     }
-    .background(alignment: .top) { HeaderBackdrop() }
-    .background { hangUpWhenLeaving }
   }
+}
+
+/** Where the sessions menu drops: under the button, in from the right edge. */
+enum SessionMenu {
+  static let insets = EdgeInsets(top: 58, leading: 16, bottom: 16, trailing: 16)
 }
 
 /** Where the message bar would be, in an archived team. */
@@ -427,14 +449,54 @@ struct ArchivedBar: View {
 }
 
 /**
- * A thread. Any reply in it can start a thread of its own (a sub-thread), which shows its reply
+ * A thread, or a session with one agent (a thread in its chat). Picking another session from the menu
+ * changes what's here in place, so Back still returns to where you came from.
+ */
+struct ThreadView: View {
+  private var start: SessionPlace
+  @State private var shown: SessionPlace?
+  private var fromChat: Bool
+
+  init(ref: ThreadRef) {
+    start = .thread(ref)
+    fromChat = ref.fromChat
+  }
+
+  /** An empty one with this agent, which starts when you say what to do. */
+  init(newSessionWith agentId: String) {
+    start = .new(agentId)
+    fromChat = false
+  }
+
+  var body: some View {
+    switch shown ?? start {
+    case .new(let agentId):
+      NewSessionScreen(agentId: agentId) { shown = $0 }.id(agentId)
+    case .thread(let ref):
+      ThreadScreen(ref: ref, fromChat: fromChat) { shown = $0 }.id(ref.rootId)
+    case let other:
+      SessionDestination(place: other)
+    }
+  }
+}
+
+/**
+ * One thread on screen. Any reply in it can start a thread of its own (a sub-thread), which shows its reply
  * count and who's working in it; a sub-thread links back up to the thread it came from. A step
  * Bubble AI handed out opens as its own thread, headed "Handed to Pappy".
  */
-struct ThreadView: View {
+struct ThreadScreen: View {
   @Environment(Store.self) private var store
   @Environment(\.dismiss) private var dismiss
   var ref: ThreadRef
+  var fromChat = false
+  /** another session, shown where this one is */
+  var show: (SessionPlace) -> Void = { _ in }
+  @State private var sessionsOpen = false
+  @State private var goTo: SessionPlace?
+  /** where a row of the message box's + menu leads */
+  @State private var plus: PlusRows.Destination?
+  @State private var showProfile = false
   @State private var loading = false
   @State private var loadingEarlier = false
   @State private var earlierFailed = false
@@ -461,8 +523,12 @@ struct ThreadView: View {
     return n == 1 ? "1 reply" : "\(n) replies"
   }
   /** the thread this one branched off from */
-  private var parent: String? { root?.threadId }
-  private var below: [Agent] { store.working(in: ref.channelId, thread: ref.rootId).filter { store.activityThread[$0.id] != ref.rootId } }
+  private var parent: String? { root?.threadId.flatMap { $0 == ref.rootId ? nil : $0 } }
+  /** runs further down, in sub-threads of this one */
+  private var below: [RunPlace] { store.threadRuns(in: ref.channelId).filter { $0.under(ref.rootId) && $0.threadId != ref.rootId } }
+  /** the agent this is a session with: a thread in your chat with it, not a step handed to it */
+  private var sessionAgent: Agent? { handoffTask == nil ? dmAgent : nil }
+  private var session: AgentSession? { store.work.one(ref.channelId, thread: ref.rootId, agent: sessionAgent?.id) }
   private var channel: Channel? { store.channels.first { $0.id == ref.channelId } }
   private var handoffTask: String? {
     guard let root, root.author.id == "system" else { return nil }
@@ -477,9 +543,24 @@ struct ThreadView: View {
     }
     .toolbar(.hidden, for: .tabBar)
     .toolbar(.hidden, for: .navigationBar)
-    .background { ChatWallView(background: store.background(of: store.channels.first { $0.id == ref.channelId })) }
-    .environment(\.hasWall, true)
-    .safeAreaInset(edge: .top, spacing: 0) { chrome.background(alignment: .top) { HeaderBackdrop() } }
+    .background { ChatWallView(background: store.background(of: channel)) }
+    .overWall(store.background(of: channel))
+    .safeAreaInset(edge: .top, spacing: 0) {
+      VStack(spacing: 0) {
+        chrome
+        if let agent = sessionAgent, channel?.archivedAt == nil { ChatTroubleCard(agent: agent) }
+      }
+      .background(alignment: .top) { HeaderBackdrop() }
+    }
+    .background { if sessionAgent != nil { SessionRead(channelId: ref.channelId, thread: ref.rootId) } }
+    .navigationDestination(item: $goTo) { SessionDestination(place: $0) }
+    .navigationDestination(isPresented: $showProfile) { if let agent = sessionAgent { AgentPage(agent: agent) } }
+    .plusDestinations($plus, box: PickStore.key(channel: ref.channelId, thread: ref.rootId))
+    .kitDrop(isOpen: $sessionsOpen, insets: SessionMenu.insets, width: 300, label: "Sessions") {
+      if let agent = sessionAgent {
+        SessionMenuItems(agentId: agent.id, channelId: ref.channelId, thread: ref.rootId) { choose($0, agent) }
+      }
+    }
     .onChange(of: ref) { window.release(); place.reset() }
     .task(id: ref) {
       settled = false
@@ -499,10 +580,28 @@ struct ThreadView: View {
     .messageActionsHost()
   }
 
+  private func choose(_ choice: SessionMenuItems.Choice, _ agent: Agent) {
+    sessionsOpen = false
+    switch choice {
+    case .session(let s):
+      if s.channelId == ref.channelId, let root = s.threadId {
+        if root != ref.rootId { show(.thread(ThreadRef(channelId: s.channelId, rootId: root, fromChat: fromChat))) }
+      } else if s.channelId == ref.channelId && fromChat {
+        dismiss()
+      } else {
+        goTo = .of(s)
+      }
+    case .new: show(.new(agent.id))
+    case .all: goTo = .all(agent.id)
+    }
+  }
+
   /** The thread's root and its replies, newest at the bottom. */
   private var messages: some View {
     let mine = jumps
     return ScrollViewReader { proxy in
+    let ended = HelperEnd.spots(store.work.ended.filter { $0.channelId == ref.channelId && $0.threadId == ref.rootId }, in: (root.map { [$0] } ?? []) + replies)
+    let below = below
     ScrollView {
       // a plain stack over a window of the newest replies, never a lazy one (see MessageWindow)
       VStack(alignment: .leading, spacing: 0) {
@@ -526,13 +625,19 @@ struct ThreadView: View {
           .padding(.vertical, 10)
         }
         if let root {
-          if let task = handoffTask { HandoffBrief(message: root, taskId: task) } else { ThreadRoot(message: root) }
-          HStack {
-            Text(threadCountLine).font(.system(size: 13)).foregroundStyle(Palette.muted)
-            VStack { Rectangle().fill(Palette.separator).frame(height: 1) }
+          // a session reads as a chat from its first message on
+          if sessionAgent != nil && root.deletedAt == nil {
+            MessageRow(message: root, compact: false, replies: 0, thread: nil, composerThread: ref.rootId)
+            ForEach(ended[root.id] ?? [], id: \.self) { EndedHelpers(id: $0) }
+          } else {
+            if let task = handoffTask { HandoffBrief(message: root, taskId: task) } else { ThreadRoot(message: root) }
+            HStack {
+              Text(threadCountLine).font(.system(size: 13)).foregroundStyle(Palette.muted)
+              VStack { Rectangle().fill(Palette.separator).frame(height: 1) }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 8)
           }
-          .padding(.horizontal, 18)
-          .padding(.vertical, 8)
         }
         ForEach(Array(replies.enumerated())[window.range(replies)], id: \.element.id) { i, m in
           let prev = i > 0 ? replies[i - 1] : nil
@@ -541,12 +646,16 @@ struct ThreadView: View {
           if stamp { TimeDivider(date: m.date) }
           MessageRow(message: m, compact: !stamp && ChatFormat.groups(prev, m), last: next == nil || ChatFormat.breaks(m, next!) || !ChatFormat.groups(m, next!), replies: store.replyCounts[m.id] ?? 0,
             thread: ThreadRef(channelId: ref.channelId, rootId: m.id, from: ref.rootId),
-            working: below.filter { store.activityThread[$0.id] == m.id || (store.activityPath[$0.id] ?? []).contains(m.id) },
+            working: store.agents(of: below.filter { $0.under(m.id) }),
             composerThread: ref.rootId)
             .arrival(mine: m.author == Actor(kind: .user, id: store.me?.id ?? ""))
+          ForEach(ended[m.id] ?? [], id: \.self) { EndedHelpers(id: $0) }
         }
         if window.reachesEnd {
           ForEach(store.streamingIds(in: ref.channelId, thread: ref.rootId), id: \.self) { LiveReplyRow(runId: $0).workingArrival() }
+          SessionCards(channelId: ref.channelId, thread: ref.rootId, isSession: sessionAgent != nil) {
+            if !follower.state.away { Bottom.follow(proxy) }
+          }
         }
         Color.clear.frame(height: 1).id(Bottom.id)
       }
@@ -597,11 +706,12 @@ struct ThreadView: View {
       ArchivedBar(channel: channel)
     } else {
       VStack(spacing: 6) {
-        if let ch = channel { ActivityPill(channel: ch, thread: ref.rootId) }
+        if let ch = channel, sessionAgent == nil || store.role == "guest" || !store.work.loaded { ActivityPill(channel: ch, thread: ref.rootId) }
         VStack(alignment: .leading, spacing: 0) {
-          Composer(placeholder: handoffAgent.map { "Reply to \($0.name)" } ?? "Reply…", channelId: ref.channelId, thread: ref.rootId, refresh: replies.count) { text, files, replyTo in
-            try await store.send(text, in: ref.channelId, thread: ref.rootId, files: files, replyTo: replyTo)
-          }
+          Composer(placeholder: handoffAgent.map { "Reply to \($0.name)" } ?? sessionAgent.map { "Message \($0.name)" } ?? "Reply…", channelId: ref.channelId, thread: ref.rootId, refresh: replies.count,
+                   agentId: sessionAgent?.id ?? handoffAgent?.id, plus: { plus = $0 }, send: { text, files, replyTo, picks in
+            try await store.send(text, in: ref.channelId, thread: ref.rootId, files: files, replyTo: replyTo, picks: picks)
+          }, models: sessionAgent != nil)
           .id(ref)
         }
       }
@@ -620,7 +730,12 @@ struct ThreadView: View {
     handoffTask.flatMap { id in store.tasks.first { $0.id == id } }.flatMap { store.agent($0.toAgentId ?? "") }
   }
 
-  private var chrome: some View {
+  @ViewBuilder private var chrome: some View {
+    if let agent = sessionAgent, let channel {
+      let name = session?.name ?? ThreadTitle.of(root)
+      AgentChatHeader(agent: agent, channel: channel, session: name, thread: ref.rootId, sessionTone: session?.going == false ? .plain : .working, plays: false,
+                      sessionsOpen: $sessionsOpen) { showProfile = true }
+    } else {
     TopBar {
       CircleButton(symbol: "chevron.left", label: "Back") { dismiss() }
     } center: {
@@ -643,8 +758,9 @@ struct ThreadView: View {
       }
     } trailing: {
       if handoffTask != nil, let agent = handoffAgent, agent.status == .busy, store.role != "guest" {
-        CircleButton(symbol: "stop.fill", label: "Stop \(agent.name)") { Task { try? await store.stopAgent(agent.id) } }
+        CircleButton(symbol: "stop.fill", label: "Stop \(agent.name)") { Task { try? await store.stopAgent(agent.id, in: ref.channelId, thread: ref.rootId) } }
       }
+    }
     }
   }
 
@@ -707,7 +823,7 @@ struct ThreadRoot: View {
       if message.deletedAt != nil {
         Text("This message was deleted.").italic().foregroundStyle(Palette.muted)
       } else {
-        if !message.body.isEmpty { MarkdownText(message.body, edited: message.editedAt != nil) }
+        if !message.body.isEmpty { MarkdownText(MessageLink.body(message), edited: message.editedAt != nil).modifier(MessageLinks(channelId: message.channelId, author: message.author, files: message.files.map { .init(id: $0.id, name: $0.name) })) }
         ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in PartView(part: part, message: message) }
       }
     }
@@ -1124,16 +1240,23 @@ struct Composer: View {
   var draft = ""
   /** bump to open the file picker (the intro's "Add files") */
   var attachTrigger = 0
-  var send: (String, [String], String?) async throws -> Void
+  /** the agent a session's thread or a new session is with, for the + menu; elsewhere the chat says */
+  var agentId: String? = nil
+  /** a row of the + menu that leaves the chat: the screen holding this box opens it */
+  var plus: (PlusRows.Destination) -> Void
+  /** words, file ids, the message replied to, and what was pointed at */
+  var send: (String, [String], String?, [DraftPick]) async throws -> Void
   /** a plain "/model" opens the model sheet after it's sent */
   var onModelCommand: (() -> Void)? = nil
   /** a call is on: dictating would take the microphone and speaker away from it */
-  var callLive = false
+  private var callLive: Bool { store.call != nil }
   /** a 1:1 chat: with the field empty, the round button calls the agent instead of sending */
   var onCall: (() -> Void)? = nil
   var callName: String? = nil
   /** told when the field gains or loses focus (the chat tucks its extras away while you type) */
   var onFocus: (Bool) -> Void = { _ in }
+  /** its agent's model sits in the box, to change here (an agent's own chat) */
+  var models = false
   @State private var dictation = Dictation()
   @State private var dictationBase = ""
   @State private var text = ""
@@ -1154,14 +1277,25 @@ struct Composer: View {
   @State private var photos: [PhotosPickerItem] = []
   @State private var slash = SlashMenuModel()
   @State private var focused = false
+  /** pictures of what was pointed at, open large */
+  @State private var viewing: PickViewing?
+  /** the pick being renamed, and its new name */
+  @State private var renaming: DraftPick?
+  @State private var newName = ""
   @Environment(\.scenePhase) private var scenePhase
   @ReduceMotion private var reduceMotion
 
   struct Pending: Identifiable, Equatable { var id = UUID(); var name: String }
 
-  private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty }
-  private var blocked: Bool { empty || sending || !uploading.isEmpty }
-  private var showsSend: Bool { !empty || sending }
+  /** what's pointed at and waiting in this box (PickStore) */
+  private var picks: [DraftPick] { store.picks.picks(for: draftKey) }
+  private var nothingTyped: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty }
+  /** nothing to send: a message may be only what was pointed at */
+  private var empty: Bool { nothingTyped && picks.isEmpty }
+  /** its message is on its way, sent from here or from this chat opened elsewhere */
+  private var onItsWay: Bool { sending || draftKey.map { store.picks.going.contains($0) } ?? false }
+  private var blocked: Bool { empty || onItsWay || !uploading.isEmpty }
+  private var showsSend: Bool { !empty || onItsWay }
   private var replyTarget: ReplyTarget? { channelId.flatMap { store.replyTarget(channel: $0, thread: thread) } }
 
   /**
@@ -1189,6 +1323,69 @@ struct Composer: View {
 
   private var channel: Channel? { channelId.flatMap { id in store.channels.first { $0.id == id } } }
   private var chatAgent: Agent? { channel.flatMap { store.dmAgent($0) } }
+
+  /** who the + menu's rows are for */
+  private var plusAgent: Agent? {
+    let lead = channel.flatMap { $0.isDM || $0.archivedAt != nil ? nil : $0.settings?.team?.nodes.first(where: \.lead)?.agentId }
+    return PlusRows.chatAgent(given: agentId, dm: channel?.isDM == true, dmAgent: chatAgent?.id, lead: lead, members: channel?.agentIds).flatMap { store.agent($0) }
+  }
+  private var plusRows: [PlusRows.Row] {
+    let agent = plusAgent
+    let computer = agent?.computerId.flatMap { id in store.computers.first { $0.id == id } }
+    return PlusRows.rows(.init(camera: UIImagePickerController.isSourceTypeAvailable(.camera), team: channel.map { !$0.isDM } ?? false,
+                               guest: store.role == "guest", agent: agent != nil, computer: computer?.kind))
+  }
+
+  private func choose(_ id: PlusRows.ID) {
+    switch id {
+    case .camera: takingPhoto = true
+    case .photos: pickingPhotos = true
+    case .attach: pickingFiles = true
+    case .mention: text += (text.isEmpty || text.hasSuffix(" ") ? "@" : " @"); focused = true
+    case .teach, .computer, .device:
+      let agent = plusAgent
+      if let to = PlusRows.destination(id, agentId: agent?.id, computerId: agent?.computerId) { plus(to) }
+    }
+  }
+
+  private var plusMenu: some View {
+    Menu {
+      ForEach(plusRows) { row in
+        if row.lineBefore { Divider() }
+        Button { choose(row.id) } label: {
+          Text(row.label)
+          // a dimmed row says why, under its name
+          if let why = row.why { Text(why) }
+          Image(systemName: row.symbol)
+        }
+        .disabled(row.why != nil)
+      }
+    } label: {
+      Image(systemName: "plus").font(.system(size: 17, weight: .regular)).foregroundStyle(Palette.text)
+        .frame(width: 40, height: 40).background(Circle().fill(Palette.text.opacity(0.07))).contentShape(Rectangle().inset(by: -2))
+    }
+    // the same order from the top wherever the menu opens
+    .menuOrder(.fixed)
+  }
+
+  /** What's pointed at, and what you might ask about it while nothing is typed. */
+  @ViewBuilder private var pointed: some View {
+    if let key = draftKey, !picks.isEmpty {
+      PickChips(picks: picks, busy: onItsWay,
+                preview: { i in viewing = PickViewing(items: picks.map { PickViewer.Item(pick: $0.pick, data: $0.image) }, start: i) },
+                rename: { newName = $0.name; renaming = $0 },
+                move: { text = store.picks.move($0, to: $1, in: key, text: text) },
+                remove: { text = store.picks.remove($0, from: key, text: text) })
+      if text.isEmpty {
+        PickSuggestions(picks: picks, disabled: onItsWay) { idea in
+          text = idea
+          moveCaret(to: idea.count)
+          focused = true
+        }
+      }
+      if store.picks.left.contains(key) { Text(PickText.tooMany).font(.caption).foregroundStyle(Palette.red).padding(.horizontal, 6) }
+    }
+  }
 
   /** the round button wears the agent's own colour in its chat, the accent elsewhere; the icon is white or near-black, whichever reads better */
   private var agentHex: String? {
@@ -1224,30 +1421,27 @@ struct Composer: View {
         }
       }
       if !suggestions.isEmpty { mentionPicker }
-      if let error = error ?? dictation.error { Text(error).font(.caption).foregroundStyle(Palette.red).padding(.horizontal, 6) }
+      if let error = error ?? dictation.error ?? draftKey.flatMap({ store.picks.problems[$0] }) { Text(error).font(.caption).foregroundStyle(Palette.red).padding(.horizontal, 6) }
       if let target = replyTarget { replyBar(target) }
       if !files.isEmpty || !uploading.isEmpty { attachments }
+      pointed
       // one rounded pill holding + · the text · dictate · the round button (the web's composer-box)
       HStack(alignment: .bottom, spacing: 2) {
-        Menu {
-          if UIImagePickerController.isSourceTypeAvailable(.camera) { Button("Camera", systemImage: "camera") { takingPhoto = true } }
-          Button("Photos", systemImage: "photo.on.rectangle") { pickingPhotos = true }
-          Button("Files", systemImage: "folder") { pickingFiles = true }
-          if chatAgent == nil { Button("Mention an agent", systemImage: "at") { text += (text.isEmpty || text.hasSuffix(" ") ? "@" : " @"); focused = true } }
-        } label: {
-          Image(systemName: "plus").font(.system(size: 17, weight: .regular)).foregroundStyle(Palette.text)
-            .frame(width: 34, height: 34).background(Circle().fill(Palette.text.opacity(0.05))).contentShape(Rectangle().inset(by: -5))
-        }
+        plusMenu
           .accessibilityLabel("Attach").accessibilityIdentifier("composer-attach")
           .tourTarget("attach", enabled: channelId != nil && thread == nil)
         // not TextField(axis: .vertical): on iOS 26 that is TextKit 2, which hung the app sizing a long draft (PlainTextBox)
-        PlainTextBox(placeholder: replyTarget.map { "Reply to \($0.name)" } ?? placeholder, text: $text, font: .systemFont(ofSize: 15),
+        PlainTextBox(placeholder: replyTarget.map { "Reply to \($0.name)" } ?? placeholder, text: $text, font: .systemFont(ofSize: 16),
                      lines: 1...8, focused: $focused, caret: $cursor, placeCaret: placeCaret, identifier: "composer-field")
-          .padding(.vertical, 7)
-          .padding(.horizontal, 4)
-          .frame(minHeight: 34)
+          .padding(.vertical, 9)
+          .padding(.horizontal, 6)
+          .frame(minHeight: 40)
           .accessibilityIdentifier("composer-field")
-        if (empty || dictation.active) && !callLive {
+        // your words need the room: it's back once nothing is typed again
+        if models, nothingTyped, !dictation.active, replyTarget == nil, let agent = chatAgent, AgentHold.canEdit(store, agent), !Readiness.runsOutside(agent.harness) {
+          AgentModelChip(agent: agent)
+        }
+        if (nothingTyped || dictation.active) && !callLive {
           Button {
             if !dictation.active { dictationBase = text }
             dictation.toggle { transcript in
@@ -1257,9 +1451,9 @@ struct Composer: View {
             Image(systemName: dictation.active ? "mic.fill" : "mic")
               .font(.system(size: 16, weight: .regular))
               .foregroundStyle(dictation.active ? Palette.mine : Palette.muted)
-              .frame(width: 34, height: 34)
+              .frame(width: 40, height: 40)
               .background(Circle().fill(Palette.text.opacity(0.05)))
-              .contentShape(Rectangle().inset(by: -5))
+              .contentShape(Rectangle().inset(by: -2))
           }
           .buttonStyle(.press)
           .accessibilityLabel(dictation.active ? "Stop dictating" : "Dictate")
@@ -1267,9 +1461,9 @@ struct Composer: View {
         let calls = empty && !sending && uploading.isEmpty && onCall != nil
         Button { if calls { onCall?() } else { submit() } } label: {
           Image(systemName: calls ? "waveform" : sending ? "ellipsis" : "arrow.up")
-            .font(.system(size: 14, weight: .bold))
+            .font(.system(size: 16, weight: .bold))
             .foregroundStyle(roundInk)
-            .frame(width: 34, height: 34)
+            .frame(width: 40, height: 40)
             .background(Circle().fill(roundFill))
             .contentTransition(.symbolEffect(.replace))
         }
@@ -1280,11 +1474,11 @@ struct Composer: View {
         .tourTarget(calls ? "call" : "composer-send")
       }
       .padding(5)
-      .frame(minHeight: 44)
+      .frame(minHeight: 52)
       .background {
         // flat and dark, a hair lighter than the page, with a faint edge (the web's composer-box)
-        RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Palette.control)
-          .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Palette.text.opacity(0.08)))
+        RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Palette.control)
+          .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Palette.text.opacity(0.08)))
       }
     }
     .padding(.horizontal, 12)
@@ -1323,9 +1517,23 @@ struct Composer: View {
       focused = r.focus
     }
     .onChange(of: attachTrigger) { pickingFiles = true }
+    // this chat was opened again while its message was on its way: the words that went leave this box too
+    .onChange(of: draftKey.flatMap { store.picks.went[$0] }) { _, now in
+      guard let now, !sending else { return }
+      let rest = PickStore.rest(text, after: now.words)
+      guard rest != text else { return }
+      text = rest
+      keep(rest)
+    }
     .onChange(of: callLive) { _, live in if live { dictation.stop() } }
     .onChange(of: focused) { _, on in onFocus(on) }
     .onChange(of: store.replying) { _, _ in if replyTarget != nil { focused = true } }
+    .fullScreenCover(item: $viewing) { v in PickViewer(items: v.items, start: v.start) }
+    .alert("Name of \(renaming?.n ?? 1)", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { pick in
+      TextField("Name", text: $newName)
+      Button("Save") { if let draftKey { store.picks.rename(pick.id, in: draftKey, to: newName) } }
+      Button("Cancel", role: .cancel) {}
+    }
     .fullScreenCover(isPresented: $takingPhoto) {
       CameraPicker { image in
         let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false)).replacingOccurrences(of: ":", with: "-")
@@ -1491,9 +1699,40 @@ struct Composer: View {
     current.isEmpty ? failed : current
   }
 
+  /**
+   * With something pointed at, everything stays in the box until it has all gone: a picture or the message can still be
+   * refused. Only what went then leaves it.
+   */
+  private func sendPointed(_ body: String, _ pointed: [DraftPick]) {
+    let typed = text, attached = files, quoted = replyTarget, key = draftKey, store = store
+    let opensModel = body.lowercased() == "/model" && onModelCommand != nil
+    if let key, !store.picks.begin(key) { return }
+    dictation.stop()
+    sending = true
+    error = nil
+    Task {
+      do {
+        try await send(body, attached.map(\.id), quoted?.id, pointed)
+        var rest = PickStore.rest(text, after: typed)
+        if let key { rest = store.picks.sent(Set(pointed.map(\.id)), from: key, text: rest) }
+        text = rest
+        // saved outright, box on screen or not, so a draft that has gone out can't come back
+        kept = rest
+        if let key { ComposerDrafts.save(rest, key: key); store.picks.end(key, words: typed) }
+        files.removeAll { f in attached.contains { $0.id == f.id } }
+        if let channelId, let quoted, store.replyTarget(channel: channelId, thread: thread) == quoted { store.cancelReply(channel: channelId, thread: thread) }
+        if opensModel { onModelCommand?() }
+      } catch {
+        if let key { store.picks.failed(key, error.localizedDescription) } else { self.error = error.localizedDescription }
+      }
+      sending = false
+    }
+  }
+
   private func submit() {
     let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !blocked else { return }
+    if !picks.isEmpty { return sendPointed(body, picks) }
     let attached = files
     let quoted = replyTarget
     let opensModel = body.lowercased() == "/model" && onModelCommand != nil
@@ -1505,7 +1744,7 @@ struct Composer: View {
     if let channelId { store.cancelReply(channel: channelId, thread: thread) }
     Task {
       do {
-        try await send(body, attached.map(\.id), quoted?.id)
+        try await send(body, attached.map(\.id), quoted?.id, [])
         if opensModel { onModelCommand?() }
       } catch {
         self.error = error.localizedDescription
@@ -1515,6 +1754,29 @@ struct Composer: View {
       }
       sending = false
     }
+  }
+}
+
+extension View {
+  /** Where the + menu's rows lead from a chat: the agent's computer, or adding a device. */
+  func plusDestinations(_ to: Binding<PlusRows.Destination?>, box: String?) -> some View { modifier(PlusDestinations(to: to, box: box)) }
+}
+
+private struct PlusDestinations: ViewModifier {
+  @Binding var to: PlusRows.Destination?
+  /** the message box it's from (PickStore): what's pointed at there comes back to it */
+  var box: String?
+
+  func body(content: Content) -> some View {
+    content
+      .navigationDestination(item: Binding(get: { to == .device ? nil : to }, set: { to = $0 })) { d in
+        switch d {
+        case .computer(let computerId, let agentId): ComputerDetail(computerId: computerId, agentId: agentId, box: box)
+        case .teach(let computerId, let agentId): ComputerDetail(computerId: computerId, agentId: agentId, start: .teach, box: box)
+        case .device: EmptyView()
+        }
+      }
+      .sheet(isPresented: Binding(get: { to == .device }, set: { if !$0 { to = nil } })) { AddDeviceSheet() }
   }
 }
 
@@ -1564,21 +1826,3 @@ enum ComposerMentions {
   }
 }
 
-/** Tells when its screen is popped or dismissed, not when something is pushed or presented over it. */
-private struct LeavingWatcher: UIViewControllerRepresentable {
-  var onLeave: () -> Void
-  func makeUIViewController(context: Context) -> Probe { Probe() }
-  func updateUIViewController(_ probe: Probe, context: Context) { probe.onLeave = onLeave }
-
-  final class Probe: UIViewController {
-    var onLeave: () -> Void = {}
-    override func viewDidDisappear(_ animated: Bool) {
-      super.viewDidDisappear(animated)
-      var node: UIViewController? = self
-      while let current = node {
-        if current.isMovingFromParent || current.isBeingDismissed { onLeave(); return }
-        node = current.parent
-      }
-    }
-  }
-}

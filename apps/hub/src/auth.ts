@@ -42,6 +42,23 @@ export function issueToken(db: Db, kind: TokenKind, subjectId: string, workspace
   return token;
 }
 
+/** A sign-in with a password, a passkey or their own invite. */
+export function issueSignIn(db: Db, userId: string, workspaceId: string, label = ""): string {
+  return issueToken(db, "session", userId, workspaceId, label);
+}
+
+/** The organization someone lands in when they sign in: the one they used last, else the first they joined. */
+export function lastWorkspace(db: Db, userId: string): string | null {
+  const row = (db
+    .prepare(
+      `SELECT t.workspace_id FROM tokens t JOIN memberships m ON m.workspace_id = t.workspace_id AND m.user_id = t.subject_id
+       WHERE t.kind = 'session' AND t.subject_id = ? ORDER BY COALESCE(t.last_used, t.created_at) DESC LIMIT 1`,
+    )
+    .get(userId) ??
+    db.prepare("SELECT m.workspace_id FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ? ORDER BY w.created_at LIMIT 1").get(userId)) as { workspace_id: string } | undefined;
+  return row?.workspace_id ?? null;
+}
+
 export function resolveToken(db: Db, token: string | undefined): Principal | null {
   if (!token) return null;
   const row = db.prepare("SELECT kind, subject_id, workspace_id, created_by, expires_at FROM tokens WHERE hash = ?").get(sha(token)) as
@@ -64,7 +81,34 @@ export function revokeSubjectTokens(db: Db, kind: TokenKind, subjectId: string) 
   db.prepare("DELETE FROM tokens WHERE kind = ? AND subject_id = ?").run(kind, subjectId);
 }
 
+/** The keys a computer got for its agents, with the code it had until now. With a new code it asks for new ones by itself. */
+export function revokeHarnessTokens(db: Db, nodeId: string) {
+  db.prepare("DELETE FROM tokens WHERE kind = 'agent' AND label = ?").run(`harness:${nodeId}`);
+}
+
+/**
+ * A computer's key for an agent lasts as long as that agent works there (it lives there, or a chat of its moved there) and
+ * the computer has its code. One the agent is still answering with there (`busy`) goes after that: returns whether there are any.
+ */
+export function sweepHarnessTokens(db: Db, workspaceId: string, busy: (agentId: string, nodeId: string) => boolean): boolean {
+  const stray = db
+    .prepare(
+      `SELECT hash, subject_id AS agent, substr(label, 9) AS node, substr(label, 9) IN (SELECT subject_id FROM tokens WHERE kind = 'node') AS coded
+       FROM tokens WHERE kind = 'agent' AND workspace_id = ? AND label LIKE 'harness:%' AND NOT (
+         coded AND (subject_id, substr(label, 9)) IN (SELECT id, node_id FROM agents WHERE node_id IS NOT NULL UNION SELECT agent_id, node_id FROM chat_placements))`,
+    )
+    .all(workspaceId) as { hash: string; agent: string; node: string; coded: 0 | 1 }[];
+  const over = stray.filter((k) => !k.coded || !busy(k.agent, k.node));
+  for (const k of over) db.prepare("DELETE FROM tokens WHERE hash = ?").run(k.hash);
+  return over.length < stray.length;
+}
+
 export function bearer(header: string | undefined): string | undefined {
   const m = header?.match(/^Bearer\s+(\S+)$/i);
   return m?.[1];
+}
+
+/** Check a stored session hash without extending its activity. */
+export function sessionActive(db: Db, hash: string, userId: string, workspaceId: string): boolean {
+  return !!db.prepare("SELECT 1 FROM tokens WHERE hash = ? AND kind = 'session' AND subject_id = ? AND workspace_id = ? AND (expires_at IS NULL OR expires_at > ?)").get(hash, userId, workspaceId, now());
 }

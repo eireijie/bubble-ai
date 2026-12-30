@@ -295,11 +295,11 @@ final class WavRecorder: @unchecked Sendable {
 
   func clear() { lock.lock(); pcm = Data(); capturing = false; converter = nil; lock.unlock() }
 
-  static func wav(_ pcm: Data) -> Data {
+  static func wav(_ pcm: Data, rate: Int = Int(rate)) -> Data {
     func le<T: FixedWidthInteger>(_ v: T) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
     var out = Data("RIFF".utf8)
     out += le(UInt32(36 + pcm.count)) + Data("WAVEfmt ".utf8) + le(UInt32(16)) + le(UInt16(1)) + le(UInt16(1))
-    out += le(UInt32(rate)) + le(UInt32(rate) * 2) + le(UInt16(2)) + le(UInt16(16))
+    out += le(UInt32(rate)) + le(UInt32(rate * 2)) + le(UInt16(2)) + le(UInt16(16))
     out += Data("data".utf8) + le(UInt32(pcm.count)) + pcm
     return out
   }
@@ -335,6 +335,7 @@ final class CloudListener: CallListener {
   private var generation = 0
   private var chain: Task<Void, Never>?
   private var maxTurn: Task<Void, Never>?
+  private var began = Date()
 
   init(callbacks: ListenCallbacks, hub: VoiceHub) { self.callbacks = callbacks; self.hub = hub }
 
@@ -360,6 +361,7 @@ final class CloudListener: CallListener {
     callbacks.activity(value)
     maxTurn?.cancel()
     if value {
+      began = Date()
       // a very long turn is cut at a minute
       maxTurn = Task { [weak self] in
         try? await Task.sleep(for: .seconds(60))
@@ -371,22 +373,24 @@ final class CloudListener: CallListener {
 
   private func finishSegment() {
     guard active, let wav = recorder.take() else { return }
-    let mine = generation
+    let mine = generation, began = began
     let previous = chain
     chain = Task { [weak self] in
       await previous?.value
-      await self?.transcribe(wav, generation: mine)
+      await self?.transcribe(wav, began: began, generation: mine)
     }
   }
 
-  private func transcribe(_ wav: Data, generation mine: Int) async {
+  private func transcribe(_ wav: Data, began: Date, generation mine: Int) async {
     guard active, mine == generation else { return }
     callbacks.partial("Transcribing…")
     do {
       let text = try await hub.listen(wav: wav)
       guard active, mine == generation else { return }
       callbacks.partial("")
-      if !text.isEmpty { callbacks.final(text) }
+      callbacks.began(began)
+      // an empty one too: it ends the turn the sound began
+      callbacks.final(text)
     } catch {
       guard active, mine == generation else { return }
       stop()
@@ -407,14 +411,20 @@ final class CloudListener: CallListener {
 
 /** The agent's own device voice (`voice.device` on the agent), else one picked from its handle so it keeps the same one. */
 enum DeviceVoices {
+  /** This phone's voices, reduced to what choosing one needs. */
+  static func installed() -> [DeviceVoice] {
+    let own = AVSpeechSynthesisVoice.currentLanguageCode()
+    return AVSpeechSynthesisVoice.speechVoices().map {
+      DeviceVoice(name: $0.name, lang: $0.language, id: $0.identifier,
+                  quality: $0.quality == .premium ? 5 : $0.quality == .enhanced ? 4 : 0,
+                  isDefault: $0.language == own)
+    }.sorted { $0.id < $1.id }
+  }
+
   static func pick(preferred: String?, seed: String) -> AVSpeechSynthesisVoice? {
     if let preferred, let voice = AVSpeechSynthesisVoice(identifier: preferred) { return voice }
-    // com.apple.speech.synthesis.voice.* are the novelty voices (Bells, Zarvox…)
-    let all = AVSpeechSynthesisVoice.speechVoices().filter { !$0.identifier.contains("speech.synthesis.voice") }.sorted { $0.identifier < $1.identifier }
-    let language = Locale.current.language.languageCode?.identifier ?? "en"
-    let local = all.filter { $0.language.hasPrefix(language) }
-    let candidates = local.isEmpty ? all : local
-    return candidates.isEmpty ? nil : candidates[VoiceText.voiceIndex(seed, candidates.count)]
+    let picked = AgentVoices.pick(installed(), language: Locale.preferredLanguages.first ?? "en", seed: seed, saved: preferred ?? "")
+    return picked.flatMap { AVSpeechSynthesisVoice(identifier: $0.id) }
   }
 }
 
@@ -572,23 +582,36 @@ final class CloudSpeaker: NSObject, CallSpeaker, AVAudioPlayerDelegate {
 // MARK: choosing the engines
 
 @MainActor enum CallEngines {
+  #if DEBUG
+  /** Tests: listens in place of the microphone. */
+  static var pretend: ((ListenCallbacks) -> CallListener)?
+  #endif
   static func listener(engine: String, callbacks: ListenCallbacks, hub: VoiceHub) -> CallListener {
-    engine == "openai" ? CloudListener(callbacks: callbacks, hub: hub) : DeviceListener(callbacks: callbacks)
+    #if DEBUG
+    if let pretend { return pretend(callbacks) }
+    #endif
+    return engine == "openai" ? CloudListener(callbacks: callbacks, hub: hub) : DeviceListener(callbacks: callbacks)
   }
 
   static func speaker(engine: String, voice: AgentVoice?, seed: String, hub: VoiceHub) -> CallSpeaker {
+    // "" is saved for Automatic, the same as nothing picked
+    func picked(_ id: String?) -> String? { id.flatMap { $0.isEmpty ? nil : $0 } }
+    let device = DeviceSpeaker(preferred: voice?.device, seed: seed)
     switch engine {
+    case "bubble":
+      guard let maker = try? BubbleVoice.at(hub.api) else { return device }
+      return BubbleSpeaker(voice: AgentVoices.bubbleVoice(voice, handle: seed), maker: maker, other: device)
     case "openai":
-      return CloudSpeaker(provider: "openai", voice: voice?.openai ?? VoiceText.openaiVoices[VoiceText.voiceIndex(seed, VoiceText.openaiVoices.count)], hub: hub)
+      return CloudSpeaker(provider: "openai", voice: picked(voice?.openai) ?? VoiceText.openaiVoices[VoiceText.voiceIndex(seed, VoiceText.openaiVoices.count)], hub: hub)
     case "elevenlabs":
-      return CloudSpeaker(provider: "elevenlabs", voice: voice?.elevenlabs ?? VoiceText.elevenVoices[VoiceText.voiceIndex(seed, VoiceText.elevenVoices.count)], hub: hub)
+      return CloudSpeaker(provider: "elevenlabs", voice: picked(voice?.elevenlabs) ?? VoiceText.elevenVoices[VoiceText.voiceIndex(seed, VoiceText.elevenVoices.count)], hub: hub)
     default:
-      return DeviceSpeaker(preferred: voice?.device, seed: seed)
+      return device
     }
   }
 
   static func engineLabel(_ prefs: VoicePreferences) -> String {
-    let speaking = prefs.speak == "device" ? "On this device" : prefs.speak == "openai" ? "OpenAI voice" : "ElevenLabs voice"
+    let speaking = ["bubble": "Bubble's voice", "openai": "OpenAI voice", "elevenlabs": "ElevenLabs voice"][prefs.engine] ?? "On this device"
     return prefs.listen == "openai" ? "OpenAI listening · \(speaking)" : speaking
   }
 }

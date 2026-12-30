@@ -220,7 +220,7 @@ struct TeamInfoPage: View {
         ForEach(pins) { pin in
           VStack(alignment: .leading, spacing: 8) {
             Text("\(store.name(of: pin.message.author)) · \(pin.message.date.formatted(date: .abbreviated, time: .shortened))").font(.system(size: 13)).foregroundStyle(Palette.muted)
-            Text(pin.message.body.isEmpty ? "Attachment" : pin.message.body).font(.system(size: 15)).lineLimit(4)
+            Text(pin.message.body.isEmpty ? (pin.message.pointed.isEmpty ? "Attachment" : pin.message.pointedText) : pin.message.body).font(.system(size: 15)).lineLimit(4)
             HStack(spacing: 10) {
               NavigationLink(value: ThreadRef(channelId: channel.id, rootId: pin.message.threadId ?? pin.message.id)) {
                 Text("Open thread").font(.system(size: 13, weight: .semibold)).padding(.horizontal, 14).frame(height: 36).background(Capsule().fill(Palette.control))

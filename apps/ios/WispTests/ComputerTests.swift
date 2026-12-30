@@ -259,87 +259,22 @@ final class ComputerTests: XCTestCase {
     XCTAssertEqual(url.pathExtension, "jpg")
   }
 
-  // MARK: teaching
+  // MARK: what's at a place on its screen
 
-  func testRecordingTakesPicturesOnlyForClicksAndEnter() {
-    var r = TeachRecording()
-    r.add(kind: "click", x: 10, y: 20, snapshot: Data([1]))
-    r.add(kind: "type", text: "hello", snapshot: Data([2]))
-    r.add(kind: "key", keys: "Enter", snapshot: Data([3]))
-    r.add(kind: "key", keys: "Tab", snapshot: Data([4]))
-    r.add(kind: "scroll", x: 1, y: 2, direction: "down", snapshot: Data([5]))
-    XCTAssertEqual(r.items.map { $0.snapshot != nil }, [true, false, true, false, false])
-    XCTAssertEqual(r.count, 5)
-    XCTAssertEqual(r.steps[1].text, "hello")
-  }
-
-  func testRecordingStopsTakingPicturesAtTheLimit() {
-    var r = TeachRecording()
-    for _ in 0..<(TeachRecording.maxSnapshots + 5) { r.add(kind: "click", x: 1, y: 1, snapshot: Data([1])) }
-    XCTAssertEqual(r.items.filter { $0.snapshot != nil }.count, TeachRecording.maxSnapshots)
-    XCTAssertEqual(r.count, TeachRecording.maxSnapshots + 5)
-  }
-
-  func testRecordingStopsAtTheHubsStepLimit() {
-    var r = TeachRecording()
-    for _ in 0..<TeachRecording.maxSteps { r.add(kind: "key", keys: "Tab") }
-    XCTAssertNil(r.add(kind: "key", keys: "Tab"))
-    XCTAssertEqual(r.count, TeachRecording.maxSteps)
-  }
-
-  func testStepTimesAndElements() {
-    let start = Date(timeIntervalSince1970: 1000)
-    var r = TeachRecording(started: start)
-    let i = r.add(kind: "click", x: 5, y: 6, now: start.addingTimeInterval(2.5))!
-    XCTAssertEqual(r.steps[i].at, 2500)
-    r.setElement(TaughtElement(url: "https://x.test", title: nil, role: "button", name: "Export", selector: "#go"), at: i)
-    r.setElement(TaughtElement(url: "u", title: nil, role: "r", name: "n", selector: nil), at: 99) // out of range: ignored
-    XCTAssertEqual(r.steps[i].element?.name, "Export")
-    XCTAssertEqual(TeachRecording.clock(65), "1:05")
-  }
-
-  func testOnlyVMClicksAreInspected() {
-    XCTAssertTrue(teachInspects(kind: "click", computerKind: "vm"))
-    XCTAssertFalse(teachInspects(kind: "click", computerKind: "device"))
-    XCTAssertFalse(teachInspects(kind: "scroll", computerKind: "vm"))
-  }
-
-  func testInspectAsksForTheElement() async throws {
+  func testInspectAsksWhatsThereAndReadsAnOlderComputersAnswer() async throws {
     let store = try makeStore()
     reply("POST", "/api/computers/c1/act", #"{"element":{"url":"https://x.test","role":"button","name":"Export"}}"#)
-    let e = try await store.inspect(store.computers[0], x: 10, y: 20, width: 1280, height: 800)
+    let e = try await store.inspect(store.computers[0], x: 10, y: 20, space: ScreenSize(width: 1280, height: 800), agent: "a1").element
     XCTAssertEqual(e?.name, "Export")
+    XCTAssertEqual(sentBody("POST", "/api/computers/c1/act")?["agent"] as? String, "a1")
     let action = sentBody("POST", "/api/computers/c1/act")?["action"] as? [String: Any]
     XCTAssertEqual(action?["action"] as? String, "inspect")
     XCTAssertEqual((action?["space"] as? [String: Int])?["width"], 1280)
-    reply("POST", "/api/computers/c1/act", #"{"element":null}"#)
-    let none = try await store.inspect(store.computers[0], x: 1, y: 1, width: 10, height: 10)
-    XCTAssertNil(none)
-  }
-
-  func testSavingALessonUploadsPicturesThenTeaches() async throws {
-    let store = try makeStore()
-    var r = TeachRecording()
-    r.add(kind: "click", x: 3, y: 4, snapshot: Data([9, 9]))
-    r.add(kind: "type", text: "report")
-    reply("POST", "/api/files", #"{"id":"f1","name":"step-1.jpg"}"#)
-    // the hub answers with the chat the lesson was posted in; the agent saves it as a skill there
-    reply("POST", "/api/routines/teach", #"{"name":"Weekly report","recordingPath":"agents/a1/lessons/weekly-report.md","channelId":"c9","messageId":"m1"}"#)
-    reply("GET", "/api/channels", ##"[{"id":"c9","name":"dm:u1:a1","kind":"dm","topic":"","createdAt":"2026-10-25T10:00:00Z"}]"##)
-    let chat = try await store.saveLesson(agent: store.agents[0], computer: store.computers[0], name: " Weekly report ", recording: r, narration: "  the blue button  ")
-    XCTAssertEqual(sentRequests("POST", "/api/files").count, 1)
-    let body = try XCTUnwrap(sentBody("POST", "/api/routines/teach"))
-    XCTAssertEqual(body["agentId"] as? String, "a1")
-    XCTAssertEqual(body["name"] as? String, "Weekly report")
-    XCTAssertEqual(body["computerId"] as? String, "c1")
-    XCTAssertEqual(body["narration"] as? String, "the blue button")
-    let steps = try XCTUnwrap(body["steps"] as? [[String: Any]])
-    XCTAssertEqual(steps.count, 2)
-    XCTAssertEqual(steps[0]["imageFileId"] as? String, "f1")
-    XCTAssertEqual(steps[0]["kind"] as? String, "click")
-    XCTAssertNil(steps[1]["imageFileId"])
-    XCTAssertEqual(steps[1]["text"] as? String, "report")
-    XCTAssertEqual(chat?.id, "c9")
-    XCTAssertTrue(sentRequests("GET", "/api/routines").isEmpty)
+    XCTAssertNil(action?["up"])
+    reply("POST", "/api/computers/c1/act", #"{"element":null,"secrets":[{"x":1,"y":2,"width":3,"height":4}]}"#)
+    let place = try await store.inspect(store.computers[0], x: 1, y: 1, up: 2, rect: ScreenRect(x: 0, y: 0, width: 9, height: 9), space: ScreenSize(width: 10, height: 10))
+    XCTAssertNil(place.element)
+    XCTAssertEqual(place.secrets, [ScreenRect(x: 1, y: 2, width: 3, height: 4)])
+    XCTAssertEqual((sentBody("POST", "/api/computers/c1/act")?["action"] as? [String: Any])?["up"] as? Int, 2)
   }
 }

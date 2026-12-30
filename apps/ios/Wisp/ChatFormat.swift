@@ -58,6 +58,7 @@ enum ChatFormat {
   static func snippet(_ m: Message) -> String {
     let text = m.body.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     if !text.isEmpty { return text.count > 140 ? String(text.prefix(140)) + "…" : text }
+    if !m.pointed.isEmpty { return m.pointedText }
     return m.files.isEmpty ? "" : "Attachment"
   }
 }

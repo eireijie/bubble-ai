@@ -37,10 +37,37 @@ extension Store {
 
   /** Hand a computer back; an agent that asked for help hears the note. */
   func handBack(_ c: Computer, note: String?) async throws {
-    struct Body: Encodable { var take = false; var note: String? }
     let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines)
-    let updated: Computer = try await fetch { try await $0.post("/api/computers/\(c.id)/control", Body(note: trimmed?.isEmpty == false ? trimmed : nil)) }
-    put(updated)
+    try await control(c, take: false, note: trimmed?.isEmpty == false ? trimmed : nil)
+  }
+
+  // MARK: who gives it back
+
+  func makeControls() -> ControlKeeper {
+    ControlKeeper(
+      request: { [weak self] screen, take, how in
+        guard let self, let c = computers.first(where: { $0.id == screen.computerId }) else { return }
+        try await control(c, ControlAsk(screen, take: take, how: how))
+      },
+      mine: { [weak self] screen in
+        guard let self, let c = computers.first(where: { $0.id == screen.computerId }) else { return false }
+        return c.hasControl(me?.id, agentId: screen.agentId)
+      })
+  }
+
+  /** The app was put away, or is back. Away for a few seconds, a computer you took control of goes back: iOS lets the app run on for that. */
+  func seen(_ on: Bool) {
+    controls.seen(on)
+    guard !on, computers.contains(where: { $0.controller != nil && $0.controller?.id == me?.id }) else { return }
+    let app = UIApplication.shared
+    var task = UIBackgroundTaskIdentifier.invalid
+    let end = { if task != .invalid { app.endBackgroundTask(task); task = .invalid } }
+    task = app.beginBackgroundTask(withName: "Hand back") { end() }
+    Task {
+      try? await Task.sleep(for: .seconds(ControlKeeper.unseen + 0.3))
+      for t in controls.returning { await t.value }
+      end()
+    }
   }
 
   func computerLog(_ c: Computer) async throws -> [ComputerLogEntry] {
@@ -60,8 +87,8 @@ extension Store {
   }
 
   /** The screen right now as a picture file named like "Research desk 2026-10-25 14.05.jpg", for the share sheet. */
-  func screenshotFile(_ c: Computer) async throws -> URL {
-    let f = try await screen(c, maxAge: 1000)
+  func screenshotFile(_ c: Computer, agent: String? = nil) async throws -> URL {
+    let f = try await screen(c, maxAge: 1000, agent: agent)
     return try scratchFile(named: "\(c.name) \(Self.stamp(Date())).jpg", data: f.image)
   }
 
@@ -122,52 +149,38 @@ extension Store {
 
   // MARK: open a link there
 
-  func openOnComputer(_ c: Computer, target: String) async throws {
-    try await act(c, ["action": AnyEncodable("open"), "target": AnyEncodable(target)])
+  func openOnComputer(_ c: Computer, target: String, agent: String? = nil) async throws {
+    try await act(c, ["action": AnyEncodable("open"), "target": AnyEncodable(target)], agent: agent)
   }
 
-  // MARK: teaching
+  // MARK: what's at a place on its screen
 
-  /** Which page element a click landed on, when it was in a web page on a VM. */
-  func inspect(_ c: Computer, x: Int, y: Int, width: Int, height: Int) async throws -> TaughtElement? {
-    struct Body: Encodable { var action: [String: AnyEncodable] }
-    struct Result: Decodable { var element: TaughtElement? }
-    let action: [String: AnyEncodable] = ["action": AnyEncodable("inspect"), "x": AnyEncodable(x), "y": AnyEncodable(y), "space": AnyEncodable(["width": width, "height": height])]
-    let r: Result = try await fetch { try await $0.post("/api/computers/\(c.id)/act", Body(action: action)) }
-    return r.element
+  /** What's at a point of its screen, in that screen's pixels. `up`: what holds it, that many times; `rect`: a place dragged over, whose middle the point is. */
+  func inspect(_ c: Computer, x: Double, y: Double, up: Int = 0, rect: ScreenRect? = nil, space: ScreenSize, agent: String? = nil) async throws -> Inspection {
+    struct Action: Encodable { var action = "inspect"; var x: Double; var y: Double; var space: Space; var up: Int?; var rect: ScreenRect?; var any = true }
+    struct Space: Encodable { var width: Int; var height: Int }
+    struct Body: Encodable { var action: Action; var agent: String? }
+    let body = Body(action: Action(x: x, y: y, space: Space(width: Int(space.width), height: Int(space.height)), up: up > 0 ? up : nil, rect: rect), agent: agent)
+    return try await fetch { try await $0.post("/api/computers/\(c.id)/act", body) }
   }
 
-  /**
-   * Send a lesson to the agent, which saves it as a skill in your chat with it. Pictures go up
-   * first. Returns that chat, to open. Refused while saving skills is off (Settings → Skills).
-   */
-  @discardableResult
-  func saveLesson(agent: Agent, computer c: Computer, name: String, recording: TeachRecording, narration: String) async throws -> Channel? {
-    var steps: [TaughtStep] = []
-    for (n, item) in recording.items.enumerated() {
-      var step = item.step
-      if let shot = item.snapshot { step.imageFileId = try await uploadFile(shot, name: "step-\(n + 1).jpg", mime: "image/jpeg").id }
-      steps.append(step)
-    }
-    let notes = narration.trimmingCharacters(in: .whitespacesAndNewlines)
-    let request = TeachRequest(agentId: agent.id, name: name.trimmingCharacters(in: .whitespacesAndNewlines), computerId: c.id, steps: steps,
-      durationMs: max(0, Int(Date().timeIntervalSince(recording.started) * 1000)), narration: notes.isEmpty ? nil : notes)
-    struct Sent: Decodable { var channelId: String }
-    let sent: Sent = try await fetch { try await $0.post("/api/routines/teach", request) }
-    await refreshChannels()
-    return channels.first { $0.id == sent.channelId }
+  /** The screen photographed now, never one from a moment ago, as a JPEG. `agent`: that agent's own screen. */
+  func photograph(_ c: Computer, agent: String?) async throws -> Data? {
+    struct Body: Encodable { var action = ["action": "screenshot"]; var agent: String? }
+    struct Shot: Decodable { var image: String }
+    let screen = (computers.first { $0.id == c.id } ?? c).screenOf(agent)
+    let shot: Shot = try await fetch { try await $0.post("/api/computers/\(c.id)/act", Body(agent: screen)) }
+    return Data(base64Encoded: shot.image)
   }
-}
 
-extension UIImage {
-  /** The picture as a JPEG no wider than `maxWidth`, the size a lesson's pictures are kept at. */
-  static func lessonJPEG(from data: Data, maxWidth: CGFloat = 1280) -> Data? {
-    guard let image = UIImage(data: data) else { return nil }
-    guard image.size.width > maxWidth else { return image.jpegData(compressionQuality: 0.7) ?? data }
-    let scale = maxWidth / image.size.width
-    let size = CGSize(width: maxWidth, height: (image.size.height * scale).rounded())
-    let format = UIGraphicsImageRendererFormat.default()
-    format.scale = 1
-    return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.7) { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+  /** The box typing goes to on a computer: whether it's a private one, never what's in it. */
+  struct FocusedBox: Decodable, Sendable { var secret: Bool; var role: String; var name: String?; var url: String; var title: String? }
+
+  /** Which box typing goes to now; nil: none, or an older computer that can't say. */
+  func focusedBox(_ c: Computer, agent: String? = nil) async throws -> FocusedBox? {
+    struct Body: Encodable { var action = ["action": "focused"]; var agent: String? }
+    struct Answer: Decodable { var focused: FocusedBox? }
+    let a: Answer = try await fetch { try await $0.post("/api/computers/\(c.id)/act", Body(agent: agent)) }
+    return a.focused
   }
 }

@@ -147,7 +147,7 @@ beforeAll(async () => {
   me = (hub.store.db.prepare("SELECT id FROM users").get() as { id: string }).id;
   agentId = (await owner.request("POST", "/api/agents", { handle: "dot", name: "Dot", harness: "custom", nodeId: node.id })).id;
   ws = hub.store.agent(agentId)!.workspaceId;
-  daemon = new NodeDaemon({ hub: url, token, name: "box", dir: path.join(dir, "node") }, () => {}, { custom: fake });
+  daemon = new NodeDaemon({ hub: url, token, name: "box", dir: path.join(dir, "node"), ownCommands: true }, () => {}, { custom: fake });
   daemon.start();
   await waitFor(async () => (await owner.agents()).find((a) => a.id === agentId && a.status === "online"));
   await owner.send(dm().id, "hello");

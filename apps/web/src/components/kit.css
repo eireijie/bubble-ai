@@ -1,0 +1,58 @@
+/* The December 2026 boards' pieces (kit.tsx). Desktop sizes first; phones get 44px to press. index.css brings it in under the utilities, so a class on one piece can still change it. */
+.kit-top { display: flex; align-items: center; gap: 10px; flex: none; height: 60px; padding: 0 16px 0 20px; }
+.kit-top.in-pop { padding-right: 58px; }
+.kit-top h1 { margin: 0; font-size: 17px; line-height: 24px; font-weight: 650; }
+.kit-label { margin: 0; padding: 0 4px; font-size: 13px; line-height: 18px; font-weight: 400; color: var(--faint); }
+
+.kit-card { margin: 0; padding: 0; list-style: none; border-radius: 14px; background: var(--kit-card); }
+.kit-card > * { position: relative; }
+.kit-card > * + *::before { content: ""; position: absolute; top: 0; left: 16px; right: 16px; height: 1px; background: var(--line); }
+.kit-card > :first-child, .kit-card > :first-child > .kit-row:first-child { border-top-left-radius: 14px; border-top-right-radius: 14px; }
+.kit-card > :last-child, .kit-card > :last-child > .kit-row:last-child { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
+.kit-row { display: flex; align-items: center; gap: 13px; width: 100%; min-height: 50px; padding: 9px 16px; border: 0; background: transparent; color: var(--ink); text-align: left; text-decoration: none; outline: none; }
+.kit-row-icon { display: grid; place-items: center; flex: none; min-width: 18px; color: var(--muted); }
+.kit-row.is-press { cursor: pointer; }
+.kit-row.is-press:hover { background: var(--kit-hover); }
+.kit-row.is-press:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+.kit-row:disabled { opacity: 0.5; cursor: default; }
+
+.kit-switch { flex: none; width: 40px; height: 24px; padding: 2px; border: 0; border-radius: 99px; background: var(--kit-off); outline: none; cursor: pointer; }
+.kit-switch > span { display: block; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); }
+.kit-switch[aria-checked="true"] { background: var(--switch-on); }
+.kit-switch[aria-checked="true"] > span { margin-left: 16px; }
+.kit-switch:disabled { opacity: 0.45; cursor: default; }
+.kit-switch:focus-visible, .kit-pill:focus-visible { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--ring); }
+
+.kit-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--kit-well); }
+.kit-seg.is-fill { display: flex; }
+.kit-seg.is-fill > button { flex: 1; }
+.kit-seg > button { min-width: 0; height: 30px; padding: 0 13px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 13px; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; outline: none; cursor: pointer; }
+.kit-seg > button:hover { color: var(--ink); }
+.kit-seg > button[aria-checked="true"] { background: var(--kit-thumb); color: var(--ink); font-weight: 600; }
+.kit-seg > button:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+.kit-seg > button:disabled { opacity: 0.5; cursor: default; }
+
+.kit-pill { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; height: 32px; padding: 0 14px; border: 0; border-radius: 99px; background: var(--selected); color: var(--ink); font-size: 13px; line-height: 1; font-weight: 600; white-space: nowrap; text-decoration: none; outline: none; cursor: pointer; }
+.kit-pill:hover { background: color-mix(in srgb, var(--selected) 88%, var(--ink)); }
+.kit-pill.is-main { background: var(--ink); color: var(--panel); }
+.kit-pill.is-main:hover { background: color-mix(in srgb, var(--ink) 88%, var(--panel)); }
+.kit-pill:disabled { opacity: 0.45; cursor: default; }
+
+.kit-round { display: inline-grid; place-items: center; flex: none; width: var(--kit-round, 34px); height: var(--kit-round, 34px); padding: 0; border: 1px solid var(--kit-glass-line); border-radius: 50%; background: var(--kit-glass); color: var(--ink); outline: none; cursor: pointer; }
+.kit-round:hover, .kit-round.is-on, .kit-round[aria-expanded="true"] { background: var(--kit-glass-on); }
+.kit-round:focus-visible { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--ring); }
+.kit-round:disabled { opacity: 0.45; cursor: default; }
+
+@media (max-width: 767px), (pointer: coarse) {
+  .kit-row { min-height: 56px; }
+  .kit-pill { height: 44px; padding: 0 18px; font-size: 15px; }
+  .kit-round { width: 44px; height: 44px; }
+  .kit-seg > button { height: 40px; font-size: 14px; }
+  .kit-switch { width: 52px; height: 32px; }
+  .kit-switch > span { width: 28px; height: 28px; }
+  .kit-switch[aria-checked="true"] > span { margin-left: 20px; }
+}
+@media (max-width: 767px) {
+  .kit-top { height: auto; padding: max(0.5rem, env(safe-area-inset-top)) 12px 8px; }
+  .kit-top.in-pop { padding-right: 12px; }
+}

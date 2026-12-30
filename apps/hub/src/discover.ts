@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { looksSecret, parseMemoryAnswer } from "@bubble-ai/core/src/memory-import.ts";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 
 /**
  * Onboarding v3, page 3, "Look around this Mac": with the person's one yes, the hub reads a few
@@ -41,17 +42,18 @@ export function discoverAvailable(platform = process.platform): boolean {
 
 export const computerLabel = (platform = process.platform) => (platform === "darwin" ? "this Mac" : "this computer");
 
-const run = (cmd: string, args: string[]) =>
-  new Promise<string>((resolve) => {
-    execFile(cmd, args, { timeout: PART_TIMEOUT_MS, windowsHide: true }, (err, out) => resolve(err ? "" : String(out).trim()));
-  });
+/** One of the person's own Git settings; nothing when it isn't set, or there's no Git. */
+const gitSetting = (key: string) =>
+  new Promise<string>((resolve, reject) => {
+    execFile(programPath("git"), ["config", "--global", key], { timeout: PART_TIMEOUT_MS, windowsHide: true }, (err, out) => (err ? reject(err) : resolve(String(out).trim())));
+  }).catch(() => "");
 
 const withTimeout = <T>(p: Promise<T>, fallback: T): Promise<T> => Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), PART_TIMEOUT_MS).unref())]);
 
 const clean = (t: string) => t.replace(/\s+/g, " ").trim();
 
 async function gitPart(): Promise<DiscoverResult> {
-  const [name, email] = await Promise.all([run("git", ["config", "--global", "user.name"]), run("git", ["config", "--global", "user.email"])]);
+  const [name, email] = await Promise.all([gitSetting("user.name"), gitSetting("user.email")]);
   const facts: Fact[] = [];
   const n = clean(name).slice(0, 80);
   const e = clean(email).slice(0, 120);

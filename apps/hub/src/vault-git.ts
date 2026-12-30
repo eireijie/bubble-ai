@@ -7,7 +7,8 @@ import { PassThrough, type Readable } from "node:stream";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { accessChecker, atLeast, type Decision, type Viewer } from "@bubble-ai/core";
+import { accessChecker, atLeast, type Viewer } from "@bubble-ai/core";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 import { VaultError, isHiddenPath, trustVaultGit } from "@bubble-ai/vault";
 import type { Hub } from "./hub.ts";
 
@@ -30,7 +31,7 @@ const run = promisify(execFile);
 const ZERO = "0".repeat(40);
 // Git for Windows can't open os.devNull (\\.\nul) as a config file, but maps "/dev/null" itself
 const NO_CONFIG = { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "/dev/null" : os.devNull, GIT_TERMINAL_PROMPT: "0" };
-const git = (cwd: string, args: string[]) => run("git", args, { cwd, env: trustVaultGit({ ...process.env, ...NO_CONFIG }), maxBuffer: 256 * 1024 * 1024 });
+const git = async (cwd: string, args: string[]) => run(programPath("git"), args, { cwd, env: trustVaultGit({ ...process.env, ...NO_CONFIG }), maxBuffer: 256 * 1024 * 1024, windowsHide: true });
 
 export const GIT_PATH = "/git/vault.git";
 
@@ -43,7 +44,7 @@ export const GIT_PATH = "/git/vault.git";
 export async function syncProblem(hub: Hub, workspaceId: string, viewer: Viewer): Promise<string | null> {
   if (viewer.role === "guest") return "Guests can read memory in Bubble AI but can't sync it with Obsidian.";
   if (viewer.role === "owner") return null;
-  const check = hub.access.checker(workspaceId, viewer);
+  const check = hub.access.asNow(workspaceId, viewer);
   const hidden = (await hub.vault(workspaceId).pathsEver()).find((p) => !atLeast(check(p).level, "read"));
   return hidden ? "Syncing hands over all of memory, including notes only some people can see. Ask an owner to sync, or to change who can read those notes." : null;
 }
@@ -86,20 +87,25 @@ export function pushRefusal(caps: string[], refs: string[], reason: string): Buf
 }
 
 /**
- * Check every file the pushed commits changed against what this person may do. Hidden files and
+ * What's wrong with a push, or null: `refuse` is asked about every file it changes. Those are the files each commit
+ * changed, and the ones that end up different from what memory has now: a merge can bring back an older version of a file
+ * without any commit changing it. What a merge only takes over from memory isn't the pusher's doing. Hidden files and
  * folders (like .obsidian), links and submodules never come in from outside.
  */
-export async function pushProblem(repo: string, from: string, to: string, check: (path: string) => Decision): Promise<string | null> {
-  const { stdout } = await git(repo, ["log", "--raw", "--no-abbrev", "--no-renames", "--root", "-m", "-z", "--format=", `${from}..${to}`]);
-  const tokens = stdout.split("\0");
+export async function pushProblem(repo: string, from: string, to: string, refuse: (path: string) => string | null): Promise<string | null> {
+  const raw = ["--raw", "--no-abbrev", "--no-renames", "--root", "-z"];
+  const [commits, whole] = await Promise.all([git(repo, ["log", ...raw, "-c", "--format=", `${from}..${to}`]), git(repo, ["diff-tree", ...raw, "-r", from, to])]);
+  const tokens = `${commits.stdout}\0${whole.stdout}`.split("\0");
   for (let i = 0; i < tokens.length; i++) {
-    const meta = tokens[i].match(/^:(\d+) (\d+) \S+ \S+ (\S+)$/);
-    if (!meta) continue;
+    if (!tokens[i]) continue;
+    // a file's modes (one before, or one per parent of a merge, then the one after), its hashes and what happened to it; then its name
+    const mode = tokens[i].match(/^:+(?:\d{6} )+(\d{6})(?: [0-9a-f]{40})+ [A-Z]+$/)?.[1];
     const file = tokens[++i];
-    if (!file) continue;
+    if (!mode || !file) return "Bubble AI couldn't read what that changes";
     if (isHiddenPath(file)) return `${file} is a hidden file or folder (like .obsidian); those stay on your own computer.`;
-    if (meta[2] === "120000" || meta[2] === "160000") return `${file} is a link or a nested repository; memory only takes plain files.`;
-    if (!atLeast(check(file).level, "edit")) return `you can't edit ${file}`;
+    if (mode === "120000" || mode === "160000") return `${file} is a link or a nested repository; memory only takes plain files.`;
+    const problem = refuse(file);
+    if (problem) return problem;
   }
   return null;
 }
@@ -135,7 +141,7 @@ function backend(root: string, req: { method: string; pathInfo: string; query: s
   if (req.encoding) env.HTTP_CONTENT_ENCODING = req.encoding;
   if (req.protocol) env.HTTP_GIT_PROTOCOL = req.protocol;
   return new Promise((resolve, reject) => {
-    const child = spawn("git", ["http-backend"], { env: trustVaultGit(env), stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(programPath("git"), ["http-backend"], { env: trustVaultGit(env), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     const timer = setTimeout(() => child.kill(), 15 * 60_000);
     child.on("close", () => clearTimeout(timer));
     child.stdin.on("error", () => undefined);
@@ -371,7 +377,14 @@ export function registerVaultGit(app: FastifyInstance, hub: Hub, opts: { dataDir
           if (to === head) return send200(); // git itself said no (not up to date, a bad object, ...)
 
           const rules = hub.access.rules(person.workspaceId);
-          const problem = await pushProblem(repo, head, to, accessChecker(person.viewer, rules));
+          const may = accessChecker(person.viewer, rules);
+          const mayShape = hub.mayShape(person.workspaceId, person.userId);
+          const problem = await pushProblem(repo, head, to, (p) => {
+            // by the name it's pushed under, and by the one it has on disk
+            const names = [p, vault.onDisk(p)];
+            if (!names.every((n) => atLeast(may(n).level, "edit"))) return `you can't edit ${p}`;
+            return names.every(mayShape) ? null : `${p} is for an agent that runs directly on someone's device; only they can change its notes`;
+          });
           if (problem) return refuse(problem);
           try {
             await tx.adopt(repo, branch!, head, to, person.name);

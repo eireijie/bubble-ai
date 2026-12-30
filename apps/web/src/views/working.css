@@ -1,0 +1,26 @@
+/* Working now, at the board's sizes: a card for each agent, its helpers hanging off a line under its face. */
+.wk-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; }
+.wk-card::before { display: none; }
+.wk-row { display: flex; align-items: center; gap: 14px; min-height: 68px; padding: 14px 14px 14px 16px; }
+.wk-name { display: block; font-size: 14.5px; line-height: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wk-line { display: block; font-size: 13px; line-height: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wk-resume { height: 34px; }
+.wk-helpers { position: relative; margin: 0 14px 0 69px; padding: 0 0 14px; list-style: none; }
+/* the line from the agent's face down to its last helper */
+.wk-helpers::before { content: ""; position: absolute; left: -34px; top: -2px; bottom: 14px; right: auto; width: 1px; height: auto; background: var(--line); }
+.wk-helpers > li { display: flex; align-items: center; gap: 12px; height: 40px; }
+.wk-helper-name { flex: none; width: 104px; font-size: 14px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wk-helper-did { flex: 1; min-width: 0; font-size: 13px; line-height: 18px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+@media (max-width: 767px) {
+  .wk-row { flex-wrap: wrap; gap: 12px; row-gap: 10px; padding: 12px; }
+  /* the time and the buttons get a line of their own */
+  .wk-row > .min-w-0 { flex-basis: calc(100% - 60px); }
+  .wk-row > div:last-child { margin-left: auto; }
+  .wk-name { font-size: 16px; line-height: 22px; }
+  .wk-line { font-size: 14px; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .wk-helpers { margin: 0 12px 0 52px; }
+  .wk-helpers::before { left: -21px; }
+  .wk-helper-name { width: auto; max-width: 40%; }
+  .wk-resume { height: 44px; }
+}

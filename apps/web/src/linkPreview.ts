@@ -4,6 +4,8 @@
  * from the link itself: a picture link shows the picture, anything else a plain title and domain.
  * GitHub pull requests and issues keep their own small card, so they're left out here.
  */
+import { decodeOrRaw } from "./decode.ts";
+
 export interface LinkPreview {
   url: string;
   domain: string;
@@ -18,7 +20,7 @@ const GITHUB_ITEM = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/\d
 /** A readable title from the link: the last part of its path, words split out, or the site's name. */
 export function titleFromUrl(u: URL): string {
   const parts = u.pathname.split("/").filter(Boolean);
-  const last = parts.length ? decodeURIComponent(parts[parts.length - 1]).replace(/\.[a-z0-9]{2,5}$/i, "") : "";
+  const last = parts.length ? decodeOrRaw(parts[parts.length - 1]).replace(/\.[a-z0-9]{2,5}$/i, "") : "";
   const words = last.replace(/[-_+]+/g, " ").replace(/\s+/g, " ").trim();
   if (words && !/^\d+$/.test(words) && words.length > 2) return words.charAt(0).toUpperCase() + words.slice(1);
   const host = u.hostname.replace(/^www\./, "");

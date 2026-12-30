@@ -121,7 +121,7 @@ describe("moving Wisp's folders to Bubble AI's", () => {
     expect(JSON.parse(fs.readFileSync(path.join(userData, "desktop.json"), "utf8"))).toEqual({ wispDir: `${f.home}/.bubble-ai/source`, hubUrl: "http://127.0.0.1:4747", mode: "local" });
     const next = path.join(f.home, ".bubble-ai");
     expect(fs.readlinkSync(path.join(f.home, ".wisp"))).toBe(next);
-    expect(JSON.parse(fs.readFileSync(path.join(next, "node.json"), "utf8"))).toEqual({ token: "secret", dir: next, log: `${next}/node.log` });
+    expect(JSON.parse(fs.readFileSync(path.join(next, "node.json"), "utf8"))).toEqual({ token: "secret", dir: `${f.home}/.bubble-ai`, log: `${f.home}/.bubble-ai/node.log` });
     expect(fs.readFileSync(path.join(next, "data/wisp.db"), "utf8")).toBe("database bytes");
     // agents' own files are content, not settings
     expect(fs.readFileSync(path.join(next, "agents/nova/notes.json"), "utf8")).toContain("/.wisp/agents/nova");
@@ -168,7 +168,7 @@ describe("legacy services are migrated by the bundled CLI", () => {
     const pending = f.migration.migrateServices(runtime).then(() => { completed = true; });
     await vi.waitFor(() => expect(f.runner).toHaveBeenCalledOnce());
     expect(completed).toBe(false);
-    expect(f.runner).toHaveBeenCalledWith(runtime.node, ["/bundled/wisp/bin/bubble-ai.mjs", "migrate", "--json"], expect.objectContaining({ cwd: runtime.wispDir, env: expect.objectContaining({ HOME: f.home, ELECTRON_RUN_AS_NODE: "1", BUBBLE_DATA_DIR: "/data" }) }));
+    expect(f.runner).toHaveBeenCalledWith(runtime.node, [path.join("/bundled/wisp", "bin", "bubble-ai.mjs"), "migrate", "--json"], expect.objectContaining({ cwd: runtime.wispDir, env: expect.objectContaining({ HOME: f.home, ELECTRON_RUN_AS_NODE: "1", BUBBLE_DATA_DIR: "/data" }) }));
     fs.rmSync(plist); // what the CLI does after replacing the service
     finish({ stdout: '{"actions":["migrated"]}' });
     await pending;

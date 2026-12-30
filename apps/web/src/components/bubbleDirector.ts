@@ -1,7 +1,8 @@
 import type { Message } from "@bubble-ai/core";
 import { messageTaps, runTaps, useStore } from "../store.ts";
 import { motionReduced } from "../theme.ts";
-import { chatState, land, sendAgain, step, type Seq, type Signals } from "./bubbleSequence.ts";
+import { chatState, seqLookAt, doingAt, forgetDoing, land, note, sendAgain, step, type Seq, type Signals } from "./bubbleSequence.ts";
+import { STUCK_AFTER, workState, type BubbleState } from "./bubbleWork.ts";
 
 /*
  * Which step each agent's bubbles are on, per chat (2026-11-30). One sequence per agent in a chat
@@ -46,6 +47,7 @@ export function hookDirector() {
   hooked = true;
   messageTaps.add(heard);
   runTaps.add((e) => {
+    note(e.runId, e.event, now());
     if (seenRuns.has(e.runId)) return;
     seenRuns.add(e.runId);
     if (seenRuns.size > 500) seenRuns.delete(seenRuns.values().next().value!);
@@ -100,14 +102,43 @@ export function sent(agentId: string, channelId: string) {
   if (next !== s) put(key, next);
 }
 
+/**
+ * What an agent (its id or handle) is doing at `t`, from its live runs and their events: one answer for every bubble of it,
+ * in a chat or not. With several runs, the one heard from last. null: nothing to say (not working, or nobody we know).
+ */
+export function agentState(who: string, t: number): BubbleState | null {
+  if (!who) return null;
+  const s = useStore.getState();
+  const agent = s.agents.find((a) => a.id === who || a.handle === who);
+  if (!agent) return null;
+  let run: (typeof s.live)[string] | null = null;
+  let heardOf: ReturnType<typeof doingAt> = null;
+  for (const r of Object.values(s.live)) {
+    if (r.agentId !== agent.id) continue;
+    const d = doingAt(r.runId, t);
+    if (!run || (d?.at ?? -1) >= (heardOf?.at ?? -1)) [run, heardOf] = [r, d];
+  }
+  // busy with nothing heard yet: thinking
+  if (!run) return agent.status === "busy" ? "thinking" : null;
+  if (heardOf && t - heardOf.at >= STUCK_AFTER) return "drowsy";
+  return workState(heardOf ? heardOf.tool : (run.last?.name ?? null), heardOf ? heardOf.writing : !!run.text);
+}
+
+/** The look a bubble is to show at `t`: its chat's sequence's, else (working) what its agent is doing, else what it was given. */
+export function stateToShow(o: { seq: string | null; who?: string; working: boolean; work?: BubbleState }, t: number): BubbleState {
+  const seq = seqFor(o.seq);
+  if (seq) return seqLookAt(seq, t).state ?? "idle";
+  return o.working ? (agentState(o.who ?? "", t) ?? o.work ?? "working") : "idle";
+}
+
 /** What's really going on for each sequence: a run going (or the agent busy), and writing its reply. */
-function signals(): Map<string, Signals> {
+function signals(t: number): Map<string, Signals> {
   const s = useStore.getState();
   const out = new Map<string, Signals>();
   for (const r of Object.values(s.live)) {
     const key = seqKey(r.agentId, r.channelId);
     const had = out.get(key);
-    // what it is doing: the tool it is on, or writing; and a count of what it has done, to tell a run that sits still
+    // a run going here, and a count of what it has done, to tell a run that sits still
     out.set(key, { working: true, streaming: !!had?.streaming || !!r.text, tool: r.last?.name ?? null, progress: `${r.tools.length}|${r.text.length > 0 ? 1 : 0}|${r.last?.name ?? ""}` });
   }
   // a run that hasn't said anything yet isn't in the store; the agent's status shows it's on it
@@ -117,13 +148,15 @@ function signals(): Map<string, Signals> {
     const busy = s.agents.find((a) => a.id === agentId)?.status === "busy";
     out.set(key, { working: busy, streaming: false, tool: null, progress: "busy" });
   }
+  // what it is doing is the agent's, not the chat's
+  for (const [key, sig] of out) sig.state = agentState(key.slice(0, key.indexOf("|")), t);
   return out;
 }
 
 /** Move every sequence on to now. Returns whether any is still going. */
 export function tick(t = now()): boolean {
   if (!seqs.size) return false;
-  const sig = signals();
+  const sig = signals(t);
   for (const [key, s] of [...seqs]) {
     const next = step(s, t, sig.get(key) ?? { working: false, streaming: false });
     if (next !== s) put(key, next);
@@ -165,6 +198,7 @@ export function subscribeWork(fn: () => void) {
 export function resetDirector() {
   seqs.clear();
   seenRuns.clear();
+  forgetDoing();
   workCache = null;
   changed();
 }

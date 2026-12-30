@@ -33,6 +33,15 @@ describe("a failed reply", () => {
     expect(html).not.toContain("Try again");
   });
 
+  it("offers Try again beside Sign in, for when you signed in somewhere else", () => {
+    const part = { type: "run_failed", runId: "r1", retry: true, reason: "signed_out", why: "Claude Code isn't signed in on box.", fix: "signin" } as const;
+    const html = renderToStaticMarkup(h(RunFailed, { part, agentId: "a1" }));
+    expect(html).toContain("Sign in");
+    expect(html).toContain("Try again");
+    // not when the same request can't be asked again
+    expect(renderToStaticMarkup(h(RunFailed, { part: { ...part, retry: false }, agentId: "a1" }))).not.toContain("Try again");
+  });
+
   it("links Choose device to the agent's device page", () => {
     const html = renderToStaticMarkup(h(RunFailed, { part: { type: "run_failed", runId: "r1", retry: true, reason: "no_device", why: "box can't run it right now.", fix: "device" }, agentId: "a1" }));
     expect(html).toContain('href="#/agents/a1/device"');

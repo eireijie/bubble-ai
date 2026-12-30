@@ -51,12 +51,16 @@ export function saveAgentDefaults(store: Store, workspaceId: string, patch: Part
 export function agentDefaults(store: Store, workspaceId: string): AgentDefaults {
   const saved = savedAgentDefaults(store, workspaceId);
   const nodes = store.nodes(workspaceId);
-  const known = (nodeId: string | null | undefined) => !!nodeId && nodes.some((n) => n.id === nodeId);
+  // a thin device never takes agents: a default saved before it became thin falls back like any device
+  // that's gone. Then the Bubble server's own device: never whichever device the last agent happened to
+  // be made from. Only when the server is a thin device: the first that can run VMs, else the first.
+  const eligible = nodes.filter((n) => n.kind !== "thin");
+  const known = (nodeId: string | null | undefined) => !!nodeId && eligible.some((n) => n.id === nodeId);
+  const canRunVms = (nodeId: string) => !!store.nodeCapabilities(nodeId)?.vm.ok;
+  const home = homeDevice(store, workspaceId);
   const latest = store.agents(workspaceId).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
 
-  // the device an owner picked in Settings, else the Bubble server's own: never whichever device the
-  // last agent happened to be made from
-  const nodeId = known(saved.nodeId) ? saved.nodeId! : homeDevice(store, workspaceId);
+  const nodeId = known(saved.nodeId) ? saved.nodeId! : known(home) ? home : (eligible.find((n) => canRunVms(n.id)) ?? eligible[0])?.id ?? null;
   // a tool that's signed in beats one that would fail its first run; "can't tell" beats "signed out".
   // Its device says first; another device's sign-in counts when its own can't tell.
   const offered = [...(nodeId ? [nodeId] : []), ...nodes.map((n) => n.id)].flatMap((id) => store.nodeCatalog(id));

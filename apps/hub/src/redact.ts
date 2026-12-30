@@ -52,6 +52,11 @@ export class Redactor {
     return text.replace(this.re, HIDDEN);
   }
 
+  /** What redact() would replace in `text`, in order. */
+  matches(text: string): string[] {
+    return (this.re && text && text.match(this.re)) || [];
+  }
+
   /** Whether `text` holds a known secret. */
   has(text: string): boolean {
     if (!this.re || !text) return false;

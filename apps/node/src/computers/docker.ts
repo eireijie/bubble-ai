@@ -3,11 +3,15 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import { Duplex } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { GITHUB_REPO, isTransientError, withRetry, type ComputerSpec, type LoginFillResult, type PageElement, type RunOutput, type VmConfig } from "@bubble-ai/core";
+import { GITHUB_REPO, isTransientError, withRetry, type ComputerSpec, type FocusedBox, type Inspected, type LoginFillResult, type RunOutput, type VmConfig, channel } from "@bubble-ai/core";
 import { FILL_LOGIN_SCRIPT } from "./fill-login.ts";
-import { ActionError, exec, has, must, type Driver } from "./driver.ts";
+import { FOCUSED_SCRIPT } from "./focused.ts";
+import { AT_SPI_INSTALL } from "./at-spi.ts";
+import { LOOK_SCRIPT } from "./look-script.ts";
+import { ActionError, exec, has, must, type Driver, type Look } from "./driver.ts";
 import { X11Driver } from "./x11.ts";
 import { shellFiles, x11Clipboard, type Clipboard, type Files, type ShRunner } from "./transfer.ts";
 import { AGENT_SCREEN_IDLE_MS, AgentScreen, parseScreenInfo, parseScreenList, screenSlug, type AgentScreenInfo } from "./agent-screens.ts";
@@ -31,47 +35,6 @@ export const SIGNED_IN: Record<string, string> = {
   // `kimi login` writes ~/.kimi-code/credentials/<profile>.json; an API key goes in config.toml
   kimi: "ls ~/.kimi-code/credentials/*.json >/dev/null 2>&1 || grep -qs api_key ~/.kimi-code/config.toml",
 };
-
-/**
- * Runs in the VM's Node: asks each page of the visible Chrome (over its debugging port) what
- * element is under a screen point. The page part maps screen to page coordinates from the window's
- * position and its frame, then names the element the way a person would point at it.
- */
-const INSPECT_SCRIPT = String.raw`
-const [X, Y] = process.argv.slice(1).map(Number);
-const inPage = (X, Y) => {
-  if (document.visibilityState !== "visible") return null;
-  const side = (outerWidth - innerWidth) / 2;
-  const top = outerHeight - innerHeight - side;
-  const x = X - screenX - side, y = Y - screenY - top;
-  if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return null;
-  const hit = document.elementFromPoint(x, y);
-  if (!hit) return null;
-  const t = hit.closest("a,button,input,select,textarea,label,summary,[role],[contenteditable]") || hit;
-  const tag = t.tagName.toLowerCase();
-  const type = (t.getAttribute("type") || "").toLowerCase();
-  const role = t.getAttribute("role") || { a: "link", button: "button", select: "combobox", textarea: "textbox", summary: "button", label: "label" }[tag] || (tag === "input" ? (["checkbox", "radio"].includes(type) ? type : ["submit", "button"].includes(type) ? "button" : "textbox") : tag);
-  const by = t.getAttribute("aria-labelledby");
-  const name = (t.getAttribute("aria-label") || (by && document.getElementById(by)?.innerText) || (t.labels && t.labels[0]?.innerText) || t.innerText || t.value || t.getAttribute("placeholder") || t.getAttribute("title") || t.getAttribute("alt") || "").trim().replace(/\s+/g, " ").slice(0, 100);
-  const attr = (n) => t.getAttribute(n);
-  const selector = t.id ? "#" + CSS.escape(t.id) : attr("name") ? tag + '[name="' + attr("name") + '"]' : attr("data-testid") ? '[data-testid="' + attr("data-testid") + '"]' : undefined;
-  return { url: location.href, title: document.title, role, name, selector };
-};
-const ask = (url) => new Promise((resolve) => {
-  const ws = new WebSocket(url);
-  const done = (v) => { try { ws.close(); } catch {} resolve(v); };
-  setTimeout(() => done(null), 3000);
-  ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: "(" + inPage + ")(" + X + "," + Y + ")", returnByValue: true } }));
-  ws.onmessage = (m) => { const r = JSON.parse(m.data); if (r.id === 1) done(r.result?.result?.value ?? null); };
-  ws.onerror = () => done(null);
-});
-const pages = await fetch("http://127.0.0.1:" + (process.env.CDP_PORT || "9222") + "/json/list").then((r) => r.json(), () => []);
-for (const p of pages.filter((p) => p.type === "page" && p.webSocketDebuggerUrl)) {
-  const found = await ask(p.webSocketDebuggerUrl);
-  if (found) { console.log(JSON.stringify(found)); process.exit(0); }
-}
-console.log("null");
-`;
 
 /** How a person signs a harness in, in a terminal on the VM's screen. */
 export const SIGN_IN_COMMAND: Record<string, string> = {
@@ -167,7 +130,7 @@ const relays = new Map<string, Promise<number>>();
 /** Old containers keep their image/user/home; orphaned old home volumes are mounted into new images. */
 export async function existingComputer(engine: Engine, id: string, run: typeof exec = exec) {
   const safe = id.replace(/[^a-zA-Z0-9_.-]/g, "-");
-  const name = `wisp-${safe}`, old = `warren-${safe}`;
+  const name = `${channel().vm}-${safe}`, old = `warren-${safe}`;
   const inspect = (args: string[]) => run(engine.bin, args, { timeoutMs: 15_000 });
   if ((await inspect(["inspect", name])).code === 0) return { name, volume: `${name}-home`, user: "wisp", home: VM_HOME };
   if ((await inspect(["inspect", old])).code === 0) return { name: old, volume: `${old}-home`, user: "warren", home: "/home/warren" };
@@ -401,6 +364,13 @@ export function writeFileScript(vmPath: string, mode: string): string {
 /** $1 is the connections folder; the rest are the connection ids to keep. Exported for tests. */
 export const PRUNE_CONNECTIONS_SCRIPT = `dir="$1"; shift; cd "$dir" 2>/dev/null || exit 0; for d in *; do [ -e "$d" ] || continue; keep=; for k in "$@"; do [ "$d" = "$k" ] && keep=1; done; [ -n "$keep" ] || rm -rf -- "$d"; done`;
 
+/** Files in $1 that have another name somewhere (a copy an older version made shares them with repos on the device) become the folder's own, so giving it over doesn't give those. */
+const OWN_FILES = `find "$1" -type f -links +1 -exec sh -c 'for f; do cp -p -- "$f" "$f.own" && mv -f -- "$f.own" "$f" || exit 1; done' sh {} + && `;
+
+/** The most `pipe` takes from a script in a VM: as text, and into a file (a branch's new commits). */
+const PIPE_TEXT_MAX = 16 * 1024 * 1024;
+const PIPE_FILE_MAX = 4 * 1024 * 1024 * 1024;
+
 export class DockerVm implements Driver {
   readonly label = "Linux VM";
   private desktop: X11Driver;
@@ -425,8 +395,8 @@ export class DockerVm implements Driver {
     private report: (status: "starting" | "ready" | "stopped" | "error", text: string) => void = () => {},
   ) {
     const safe = spec.id.replace(/[^a-zA-Z0-9_.-]/g, "-");
-    this.name = `wisp-${safe}`;
-    this.volume = `wisp-${safe}-home`;
+    this.name = `${channel().vm}-${safe}`;
+    this.volume = `${this.name}-home`;
     this.filesDir = path.join(nodeDir, "computers", safe, "files");
     this.desktop = new X11Driver(this.label, (argv, opts) => this.inVm(MAIN_DISPLAY, argv, opts), (command, timeoutSec) => this.shell(command, timeoutSec));
     this.clipboard = x11Clipboard(this.sh(MAIN_DISPLAY));
@@ -491,7 +461,8 @@ export class DockerVm implements Driver {
           inVm: (display, argv, opts) => this.inVm(display, argv, opts),
           sh: (display) => this.sh(display),
           shell: (command, timeoutSec, display, secretEnv) => this.shell(command, timeoutSec, display, secretEnv),
-          inspectAt: (x, y, port) => this.inspectAt(x, y, port),
+          inspect: (look, screen) => this.inspect(look, screen),
+          focused: (port) => this.focused(port),
           fillLogin: (login, port) => this.fillLogin(login, port),
           vncPort: (port) => this.vncPort(port),
           files: this.files,
@@ -689,6 +660,8 @@ export class DockerVm implements Driver {
       const r = await exec(this.bin, ["exec", "-u", this.user, "-e", `DISPLAY=:${MAIN_DISPLAY}`, this.name, "xdotool", "getdisplaygeometry"], { timeoutMs: 10_000 });
       if (r.code === 0) {
         await exec(this.bin, ["exec", "-i", "-u", "root", this.name, "sh", "-s", "--", vmHostname(this.spec)], { input: NAME_INSIDE_SCRIPT, timeoutMs: 15_000 }).catch(() => {});
+        // for pointing at things in its apps: detached, so nothing waits on the download
+        void exec(this.bin, ["exec", "-d", "-u", "root", this.name, "sh", "-c", AT_SPI_INSTALL], { timeoutMs: 30_000 }).catch(() => {});
         return;
       }
       await new Promise((res) => setTimeout(res, 1000));
@@ -869,6 +842,57 @@ export class DockerVm implements Driver {
     return r.stdout.toString();
   }
 
+  /**
+   * A folder in the VM its user can write in, made when it isn't there. On Linux the shared folder
+   * belongs to the device's user, who needn't have the same number as the VM's, so its root gives the
+   * folder over (`deep`: with all that's in it). Done in there: a link in the way only leads
+   * somewhere in the VM.
+   */
+  async ownFolder(vmPath: string, deep = false) {
+    const mine = deep ? '[ -w "$1" ] && [ -w "$1/.git" ] && [ -w "$1/.git/objects" ]' : '{ mkdir -p -- "$1" 2> /dev/null || true; } && [ -d "$1" ] && [ -w "$1" ]';
+    if ((await this.pipe(`if ${mine}; then echo yes; fi`, [vmPath])).trim() === "yes") return;
+    await must(this.bin, ["exec", "-u", "root", this.name, "sh", "-c", `mkdir -p -- "$1" && ${deep ? OWN_FILES : ""}chown ${deep ? "-R " : ""}-h "$2": -- "$1"`, "sh", vmPath, this.user], { timeoutMs: 5 * 60_000 });
+  }
+
+  /**
+   * A shell script in the VM (as wisp, in its home), with a file here as its input (`from`) or a new
+   * one for its output (`to`): nothing is held in memory, and neither is a path the VM can see.
+   */
+  async pipe(script: string, args: string[], io: { from?: string; to?: string } = {}, { timeoutMs = 15 * 60_000, max = io.to ? PIPE_FILE_MAX : PIPE_TEXT_MAX } = {}): Promise<string> {
+    await this.ready();
+    const child = spawn(this.bin, ["exec", "-i", "-u", this.user, "-w", this.home, "-e", `HOME=${this.home}`, this.name, "sh", "-c", script, "sh", ...args], { stdio: ["pipe", "pipe", "pipe"] });
+    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+    let out = "", err = "";
+    child.stderr.setEncoding("utf8").on("data", (c: string) => (err = (err + c).slice(-8000)));
+    const code = new Promise<number>((resolve, reject) => child.on("error", reject).on("close", (c) => resolve(c ?? -1)));
+    // what's in the VM is the agent's, git included, and it could answer without end
+    let size = 0;
+    const counted = async function* (source: AsyncIterable<Buffer>) {
+      for await (const chunk of source) {
+        if ((size += chunk.length) > max) {
+          child.kill("SIGKILL");
+          throw new ActionError(`the VM sent more than ${Math.round(max / 1024 / 1024)} MB, so it was stopped`);
+        }
+        yield chunk;
+      }
+    };
+    const text: Buffer[] = [];
+    const read = pipeline(child.stdout, counted, io.to ? fs.createWriteStream(io.to, { flags: "wx", mode: 0o600 }) : async (source: AsyncIterable<Buffer>) => {
+      for await (const chunk of source) text.push(chunk);
+    });
+    // a script that stops early closes its input: its exit code says why
+    const write = io.from ? pipeline(fs.createReadStream(io.from), child.stdin).catch(() => undefined) : void child.stdin.on("error", () => {}).end();
+    try {
+      const [c] = await Promise.all([code, read, write]);
+      out = Buffer.concat(text).toString("utf8");
+      if (c !== 0) throw new ActionError(err.trim().split("\n").pop() || `that failed in the VM (${c})`);
+      return out;
+    } finally {
+      clearTimeout(timer);
+      child.kill("SIGKILL");
+    }
+  }
+
   /** Point `link` at `target` in the VM, when `target` exists and nothing is at `link` yet. */
   async symlink(target: string, link: string) {
     await this.ready();
@@ -888,10 +912,22 @@ export class DockerVm implements Driver {
     return (await exec(this.bin, ["exec", "-u", this.user, "-e", `HOME=${this.home}`, this.name, "sh", "-c", test], { timeoutMs: 15_000 })).code === 0;
   }
 
-  /** The web page element under a screen point, in the Chrome people see. */
-  async inspectAt(x: number, y: number, cdpPort?: number): Promise<PageElement | null> {
+  /** What's at a point or in a place on a screen, the main one or an agent's own (look-script.ts). */
+  async inspect(look: Look, screen?: { display: number; cdpPort: number }): Promise<Inspected> {
     await this.ready();
-    const r = await exec(this.bin, ["exec", "-u", this.user, ...(cdpPort ? ["-e", `CDP_PORT=${cdpPort}`] : []), this.name, "node", "--input-type=module", "-e", INSPECT_SCRIPT, String(Math.round(x)), String(Math.round(y))], { timeoutMs: 15_000 });
+    const env = ["-e", `DISPLAY=:${screen?.display ?? MAIN_DISPLAY}`, ...(screen ? ["-e", `CDP_PORT=${screen.cdpPort}`] : [])];
+    const r = await exec(this.bin, ["exec", "-i", "-u", this.user, ...env, this.name, "node", "--input-type=module", "-", JSON.stringify(look)], { input: LOOK_SCRIPT, timeoutMs: 15_000 });
+    try {
+      if (r.code === 0) return JSON.parse(r.stdout.toString().trim().split("\n").pop() ?? "");
+    } catch {}
+    // it always answers when it runs: a place it didn't look at may hold private boxes
+    return look.rect ? { element: null, unsure: true } : { element: null };
+  }
+
+  /** The box typing goes to in the Chrome people see, or null when it can't tell (focused.ts). */
+  async focused(cdpPort?: number): Promise<FocusedBox | null> {
+    await this.ready();
+    const r = await exec(this.bin, ["exec", "-u", this.user, ...(cdpPort ? ["-e", `CDP_PORT=${cdpPort}`] : []), this.name, "node", "--input-type=module", "-e", FOCUSED_SCRIPT], { timeoutMs: 15_000 });
     if (r.code !== 0) return null;
     try {
       return JSON.parse(r.stdout.toString().trim().split("\n").pop() ?? "null");

@@ -1,0 +1,87 @@
+/* The frame of a compact single-chat window of the desktop app (components/CompactFrame.tsx, which
+   imports this so it's in the main bundle): one header you drag the window by, then the chat or its
+   loading/error screen. The window has no frame of its own on any system. */
+.compact-head {
+  height: 48px; flex-shrink: 0; display: flex; align-items: center; gap: 2px;
+  padding: 0 8px 0 6px; border-bottom: 1px solid var(--line); background: var(--panel);
+  -webkit-app-region: drag; user-select: none;
+}
+/* the open menu closes on a click outside it, which the part you drag the window by would swallow */
+.compact-head:has(.compact-who[aria-expanded="true"]) { -webkit-app-region: no-drag; }
+.compact-title { min-width: 0; padding-left: 8px; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--ink); }
+.compact-gap { flex: 1; }
+.compact-btn {
+  -webkit-app-region: no-drag; width: 28px; height: 28px; flex: none; display: grid; place-items: center;
+  border-radius: 7px; color: var(--muted); background: transparent; border: 0;
+}
+.compact-btn:hover { background: var(--hover); color: var(--ink); }
+.compact-btn.is-on { color: var(--ink); background: var(--selected); }
+.compact-btn:disabled { opacity: 0.4; }
+.compact-btn:focus-visible, .compact-who:focus-visible, .compact-end:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+
+/* the chat's name, which opens every agent */
+.compact-switch { position: relative; display: flex; min-width: 0; }
+.compact-who {
+  -webkit-app-region: no-drag; min-width: 0; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 6px;
+  border: 0; border-radius: 9px; background: transparent; color: var(--ink); font-size: 14px; line-height: 20px; font-weight: 600;
+}
+.compact-who:hover, .compact-who[aria-expanded="true"] { background: var(--selected); }
+.compact-name { margin-right: -4px; }
+.compact-chevron { flex: none; color: var(--muted); }
+.compact-menu { -webkit-app-region: no-drag; position: absolute; top: calc(100% + 4px); left: 2px; z-index: 40; width: 220px; max-height: calc(100vh - 56px); overflow-y: auto; }
+.compact-row { width: 100%; display: flex; align-items: center; border: 0; background: transparent; color: var(--ink); text-align: left; }
+
+/* the call with this chat */
+.compact-call { height: 40px; flex-shrink: 0; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 18px; color: var(--ink); }
+/* what the agent sees, while a screen is shared with this chat: one quiet line */
+.compact-sees { height: 28px; flex-shrink: 0; display: flex; align-items: center; gap: 6px; padding: 0 14px; border-bottom: 1px solid var(--line); font-size: 12px; line-height: 16px; color: var(--faint); }
+.compact-sees span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compact-call-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compact-call-time { flex: none; margin-right: 4px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.compact-end { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border: 0; border-radius: 50%; background: #d93a2e; color: #fff; }
+[data-mode="dark"] .compact-end { background: #ff6b5e; color: #230805; }
+
+/* the chat's own floating header has no place here (the one above stands for it), nor does its room */
+.compact-chat .chat-top { display: none; }
+.compact-chat .chat-walled { --chat-top: 0px; }
+.compact-chat .composer-wrap { padding-inline: 12px; padding-bottom: 12px; }
+/* a short chat rests on the message box (an auto margin, so a long one still scrolls from its top) */
+.compact-chat .chat-scroll { display: flex; flex-direction: column; }
+.compact-chat .chat-scroll > * { margin-top: auto; }
+/* what's going on, in one line just above the message box */
+.compact-activity { display: flex; flex-shrink: 0; min-width: 0; padding: 4px 20px 0; }
+
+.compact-problem { margin: auto; padding: 0 24px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; font-size: 13px; color: var(--muted); }
+.compact-retry { height: 28px; padding: 0 12px; border-radius: 6px; font-size: 13px; font-weight: 500; color: var(--ink); background: var(--hover); }
+.compact-retry:hover { background: var(--side-active); }
+.compact-retry:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.compact-failed { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; font-size: 13px; color: var(--ink); background: var(--hover); }
+
+/* The message box alone, in its own window beside what was pointed at (views/MessageBox.tsx). The window
+   is as tall as the box and clear around it; the Mac draws the shadow. Rows: the picks, the words,
+   suggestions, then the agent (who it goes to), the mic and Send. */
+:root[data-box], :root[data-box] body, :root[data-box] #root { background: transparent; }
+:root[data-box] .pick-viewer { border-radius: 22px; }
+.compact-box { width: 100%; max-width: 440px; margin-inline: auto; }
+.compact-box .msgbox { padding: 10px; border: 1px solid var(--control-line); border-radius: 22px; background: var(--float); }
+.compact-box .msgbox > * { max-width: none; }
+.compact-box .msgbox-wait { display: grid; height: 54px; place-items: center; color: var(--muted); }
+.compact-box .msgbox .pick-chips { max-height: 164px; margin: -6px 0 0; }
+.compact-box .msgbox :is(.pick-chip, .asked-file) { background: color-mix(in srgb, var(--ink) 8%, var(--float)); }
+.compact-box .msgbox .asked-file { height: 34px; }
+.compact-box .msgbox div.composer-box { flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.compact-box .msgbox .composer-box .composer-text { order: 1; flex: 1 0 100%; margin-top: 10px; padding: 0 4px; font-size: 14px; line-height: 22px; }
+.compact-box .msgbox .pick-ideas { order: 2; flex: 1 0 100%; margin: 10px 0 0; }
+.compact-box .msgbox .composer-plus-slot { order: 3; margin: 10px 0 0 2px; }
+.compact-box .msgbox .composer-levels { order: 4; margin-top: 10px; }
+.compact-box .msgbox .composer-gap { display: block; order: 5; flex: 1; }
+.compact-box .msgbox .composer-mic { order: 6; margin-top: 10px; }
+.compact-box .msgbox .composer-round { order: 7; margin-top: 10px; }
+.compact-box .msgbox .composer-btn { width: 32px; height: 32px; }
+/* the box is the colour a disabled button usually is */
+.compact-box .msgbox .composer-round:disabled { background: color-mix(in srgb, var(--ink) 9%, var(--float)); }
+.compact-box .compact-who.is-bubble { width: 32px; height: 32px; justify-content: center; padding: 0; border-radius: 50%; }
+/* lists open downwards: the window grows to hold them, and there's nothing above the box */
+.compact-box .compact-menu { max-height: 240px; }
+.compact-box .m-menu, .compact-box .pop-glass[role="listbox"] { top: calc(100% + 8px); bottom: auto; margin-bottom: 0; }
+.compact-box .m-menu { max-height: 240px !important; }

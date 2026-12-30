@@ -1,13 +1,27 @@
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { Vault } from "@bubble-ai/vault";
+import { Vault, type CommitAuthor } from "@bubble-ai/vault";
 import type { Store } from "./store.ts";
 
 interface Opened {
   vault: Vault;
   db: Database.Database;
   stopWatching: () => void;
+}
+
+/**
+ * The longest to wait for notes being saved: a git that hangs mustn't hold up deleting an organization, or
+ * stopping (the desktop app ends a hub that takes 8 seconds to stop, and Docker one that takes 10).
+ */
+const DRAIN_MS = 5_000;
+
+/** Let what's being saved in these vaults finish, and in the ones still being opened. */
+async function drained(vaults: Vault[], opening: Promise<Vault>[] = []) {
+  let timer: NodeJS.Timeout | undefined;
+  const all = [...vaults.map((v) => v.drain()), ...opening.map((o) => o.then((v) => v.drain(), () => {}))];
+  await Promise.race([Promise.all(all), new Promise((r) => (timer = setTimeout(r, DRAIN_MS)))]);
+  clearTimeout(timer);
 }
 
 /**
@@ -20,6 +34,8 @@ export class Vaults {
   private opening = new Map<string, Promise<Vault>>();
   /** What every note is passed through before it's saved: the hub hides known secrets (Hub.redact). */
   redact: (workspaceId: string, text: string) => string = (_ws, t) => t;
+  /** Called before a note is made (see Vault.making): what an earlier one by its name was opened to (Hub.making). */
+  making: (workspaceId: string, path: string, author: CommitAuthor) => Promise<void> | void = () => {};
 
   constructor(
     private dataDir: string,
@@ -28,6 +44,7 @@ export class Vaults {
     private onChange: (workspaceId: string) => void = () => {},
   ) {
     primary.redact = (t) => this.redact(this.primaryWorkspaceId() ?? "", t);
+    primary.making = (p, author) => this.making(this.primaryWorkspaceId() ?? "", p, author);
   }
 
   /** The organization that owns the original vault: the first one made on this hub. */
@@ -69,6 +86,7 @@ export class Vaults {
         db.pragma("journal_mode = WAL");
         const vault = new Vault(path.join(dir, "vault"), db);
         vault.redact = (t) => this.redact(workspaceId, t);
+        vault.making = (p, author) => this.making(workspaceId, p, author);
         try {
           await vault.init();
         } catch (e) {
@@ -97,17 +115,24 @@ export class Vaults {
     const o = this.others.get(workspaceId);
     if (o) {
       o.stopWatching();
-      o.db.close();
       this.others.delete(workspaceId);
+      await drained([o.vault]);
+      o.db.close();
     }
-    fs.rmSync(this.orgDir(workspaceId), { recursive: true, force: true });
+    // on Windows a virus scanner can hold a file for a moment
+    await fs.promises.rm(this.orgDir(workspaceId), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 
-  close() {
-    for (const o of this.others.values()) {
+  /** Stop watching, let notes being saved finish, then close the indexes. */
+  async close() {
+    for (const o of this.others.values()) o.stopWatching();
+    await drained([this.primary, ...[...this.others.values()].map((o) => o.vault)], [...this.opening.values()]);
+    // with the ones that were still being opened
+    const others = [...this.others.values()];
+    this.others.clear();
+    for (const o of others) {
       o.stopWatching();
       o.db.close();
     }
-    this.others.clear();
   }
 }

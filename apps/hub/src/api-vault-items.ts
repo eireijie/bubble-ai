@@ -49,7 +49,7 @@ export function registerVaultItemsApi(app: FastifyInstance, hub: Hub, h: Helpers
     const logins = hub.logins.status(c.workspaceId) ? await hub.logins.list(c.workspaceId).catch(() => []) : [];
     return {
       items: v.list(c.workspaceId),
-      logins: logins.map((l) => ({ ref: `op:${l.id}`, name: l.title, site: l.site, username: l.username, grants: v.grants(c.workspaceId, `op:${l.id}`) })),
+      logins: logins.map((l) => ({ ref: `op:${l.id}`, name: l.title, site: l.site, username: l.username, grants: v.grants(c.workspaceId, `op:${l.id}`), blocked: v.blockedAgents(c.workspaceId, `op:${l.id}`) })),
       skills: hub.skills.list(c.workspaceId).map((s) => ({ ref: `skill:${s.id}`, name: s.name, agentIds: s.agentIds, allAgents: s.allAgents })),
     };
   });
@@ -115,6 +115,22 @@ export function registerVaultItemsApi(app: FastifyInstance, hub: Hub, h: Helpers
   };
   app.put("/api/vault/grants/:ref/:agentId", grantRoute(true));
   app.delete("/api/vault/grants/:ref/:agentId", grantRoute(false));
+
+  /** "No" for one agent (PUT), or back to asking (DELETE). Skills are attached or not, so they have no "No". */
+  const blockRoute = (on: boolean) => async (req: FastifyRequest, reply: FastifyReply) => {
+    const c = need(req, reply, { owner: true });
+    if (!c) return;
+    const { ref, agentId } = req.params as { ref: string; agentId: string };
+    const agent = hub.store.agent(agentId);
+    if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
+    const name = ref.startsWith("skill:") ? null : await nameOf(c.workspaceId, ref);
+    if (!name) return reply.code(404).send({ error: "no such item" });
+    if (on) v.block(c.workspaceId, ref, name, agentId, { kind: "user", id: c.actor.id });
+    else v.unblock(c.workspaceId, ref, agentId);
+    return { ok: true };
+  };
+  app.put("/api/vault/blocks/:ref/:agentId", blockRoute(true));
+  app.delete("/api/vault/blocks/:ref/:agentId", blockRoute(false));
 
   /** Who did what with the Vault, newest first; `?item=` for one item. Never a value. */
   app.get("/api/vault/audit", async (req, reply) => {

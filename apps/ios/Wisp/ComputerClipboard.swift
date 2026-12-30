@@ -12,6 +12,8 @@ struct ComputerClipboardView: View {
   @Environment(Store.self) private var store
   @Environment(\.dismiss) private var dismiss
   var computerId: String
+  /** where each agent has a screen of its own, whose this is */
+  var agentId: String? = nil
 
   @State private var remote: String?
   @State private var loading = false
@@ -21,7 +23,7 @@ struct ComputerClipboardView: View {
 
   private var computer: Computer? { store.computers.first { $0.id == computerId } }
   /** Pasting and opening links act on the screen, so they need you in control. */
-  private var inControl: Bool { computer?.controller != nil && computer?.controller?.id == store.me?.id }
+  private var inControl: Bool { computer?.hasControl(store.me?.id, agentId: agentId) == true }
 
   var body: some View {
     NavigationStack {
@@ -46,20 +48,20 @@ struct ComputerClipboardView: View {
           Button("Paste from this iPhone", systemImage: "doc.on.clipboard") {
             if let text = UIPasteboard.general.string, !text.isEmpty { draft = text } else { message = ("Nothing copied on this iPhone", true) }
           }
-          Button { run("send") { c in try await store.setClipboard(c, draft); remote = draft; return "It's on \(c.name)'s clipboard" } } label: {
+          Button { run("send") { c in try await store.setClipboard(c, draft, agent: agentId); remote = draft; return "It's on \(c.name)'s clipboard" } } label: {
             Label("Send", systemImage: "paperplane")
           }
           .disabled(draft.isEmpty || busy != nil)
           if inControl {
             Button { run("paste") { c in
-              try await store.setClipboard(c, draft)
+              try await store.setClipboard(c, draft, agent: agentId)
               remote = draft
-              try await store.act(c, ["action": AnyEncodable("key"), "keys": AnyEncodable(await store.pasteKeys(c))])
+              try await store.act(c, ["action": AnyEncodable("key"), "keys": AnyEncodable(await store.pasteKeys(c))], agent: agentId)
               return "Pasted into \(c.name)"
             } } label: { Label("Send and paste", systemImage: "doc.on.clipboard.fill") }
               .disabled(draft.isEmpty || busy != nil)
             if isWebLink(draft) {
-              Button { run("open") { c in try await store.openOnComputer(c, target: draft.trimmingCharacters(in: .whitespacesAndNewlines)); return "Opened on \(c.name)" } } label: {
+              Button { run("open") { c in try await store.openOnComputer(c, target: draft.trimmingCharacters(in: .whitespacesAndNewlines), agent: agentId); return "Opened on \(c.name)" } } label: {
                 Label("Open there", systemImage: "safari")
               }
               .disabled(busy != nil)
@@ -85,7 +87,7 @@ struct ComputerClipboardView: View {
     guard let c = computer else { return }
     loading = true
     defer { loading = false }
-    do { remote = try await store.clipboard(c) } catch is Store.Stale {} catch { message = (error.localizedDescription, true) }
+    do { remote = try await store.clipboard(c, agent: agentId) } catch is Store.Stale {} catch { message = (error.localizedDescription, true) }
   }
 
   private func run(_ what: String, _ work: @escaping (Computer) async throws -> String) {

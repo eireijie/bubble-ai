@@ -47,19 +47,32 @@ extension Store {
    * they can't just be opened in a browser). Kept in the caches folder under its id.
    */
   func localFile(_ id: String, name: String) async throws -> URL {
-    let safe = name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
-    let dir = URL.cachesDirectory.appending(path: "files/\(id)", directoryHint: .isDirectory)
-    let url = dir.appending(path: safe.isEmpty ? "file" : safe)
+    let url = Self.keptAt(id, name: name)
     if FileManager.default.fileExists(atPath: url.path()) { return url }
     // a file is one long request, often over a slower path than chat (a relayed Tailscale link on
     // cellular, say): it gets the same allowance as an upload instead of the 30 seconds a chat call gets
     let data = try await fetch { try await $0.withTimeout(120).raw("GET", "/api/files/\(id)", body: Optional<Empty>.none) }
-    // a file can be a hundred megabytes: written away from the main thread
+    try await Self.write(data, to: url)
+    return url
+  }
+
+  /** Where a shared file is kept once it's on this phone. */
+  nonisolated static func keptAt(_ id: String, name: String) -> URL {
+    let safe = name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+    return URL.cachesDirectory.appending(path: "files/\(id)", directoryHint: .isDirectory).appending(path: safe.isEmpty ? "file" : safe)
+  }
+
+  /** Keeps bytes this phone already has (a picture it just sent), so they aren't fetched back. Not keeping them costs only that. */
+  func keepFile(_ data: Data, id: String, name: String) async {
+    try? await Self.write(data, to: Self.keptAt(id, name: name))
+  }
+
+  /** a file can be a hundred megabytes: written away from the main thread */
+  private nonisolated static func write(_ data: Data, to url: URL) async throws {
     try await Task.detached(priority: .userInitiated) {
-      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
       try data.write(to: url, options: .atomic)
     }.value
-    return url
   }
 
   /** the hub takes files up to this size */

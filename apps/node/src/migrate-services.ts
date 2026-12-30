@@ -1,6 +1,8 @@
+import { channel } from "@bubble-ai/core";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 
 export type ServiceRunner = (command: string, args: string[]) => string;
 export interface ServiceMigrationOptions {
@@ -15,7 +17,7 @@ export interface ServiceMigrationOptions {
   removeOnly?: boolean;
   log?: (line: string) => void;
 }
-export const serviceRunner: ServiceRunner = (command, args) => execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+export const serviceRunner: ServiceRunner = (command, args) => execFileSync(programPath(command), args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 const quote = (s: string) => `'${s.replaceAll("'", "''")}'`;
 
 /** Rewrite only our names/paths; all arguments and environment settings remain in the definition. */
@@ -56,6 +58,7 @@ function preserveHubData(text: string, platform: NodeJS.Platform, io: typeof fs)
 /** Injectable single entry point used by startup, service commands and the desktop's migrate command. */
 export function migrateServices({ platform = process.platform, home, run = serviceRunner, fs: io = fs, uid = process.getuid?.() ?? 0, systemDir = "/etc/systemd/system", system = uid === 0, kinds = ["hub", "node"], removeOnly = false, log = () => {} }: ServiceMigrationOptions): string[] {
   const changed: string[] = [];
+  if (channel().beta) return changed; // services are the released Bubble's
   const moveHome = !(io.existsSync(path.join(home, ".warren")) && !io.existsSync(path.join(home, ".bubble-ai")));
   const rewrite = (text: string, kind: "hub" | "node") => {
     let next = rewriteService(kind === "hub" ? preserveHubData(text, platform, io) : text, moveHome);

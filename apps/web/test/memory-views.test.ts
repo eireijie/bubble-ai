@@ -86,10 +86,8 @@ describe("folders", () => {
       { from: "projects/web/Plan.md", to: "work/web/Plan.md" },
       { from: "projects/Release.md", to: "work/Release.md" },
     ]);
-    expect(plan.rules.map((r) => [r.id, r.path, r.level, r.startup])).toEqual([
-      ["r1", "work", "none", false],
-      ["r2", "work/web/Plan.md", "read", true],
-    ]);
+    // the rule on the note itself goes with it on the server
+    expect([plan.rules.map((r) => [r.path, r.level, r.startup]), plan.opened]).toEqual([[["work", "none", false]], true]);
   });
 
   it("refuses a name another folder already has, and cleans the name typed", () => {
@@ -213,10 +211,10 @@ describe("the Memory page", () => {
     expect(html).toContain("aria-label=\"Only Sam&#x27;s notes\"");
   });
 
-  it("gives each note its folder as the muted line, from the list alone: no request per row", () => {
+  it("gives each note its folder as the muted line (not the default Shared one), from the list alone: no request per row", () => {
     vi.mocked(api).mockClear();
     const html = render();
-    expect(html).toMatch(/>Release<\/span><\/span><span[^>]*>Shared<\/span>/);
+    expect(html).toMatch(/>Release<\/span><\/span><\/button>/); // a Shared note repeats nothing
     expect(html).toMatch(/>Dentist<\/span><\/span><span[^>]*>Juno&#x27;s notes<\/span>/);
     expect(api).not.toHaveBeenCalled();
   });
@@ -237,7 +235,7 @@ describe("the Memory page", () => {
 
   it("drops what the old home carried", () => {
     const html = render();
-    for (const gone of ["What your agents remember", "All activity", "Most linked", "Open the graph", "More in Memory", "View as you", "Search every note"]) expect(html).not.toContain(gone);
+    for (const gone of ["All activity", "Most linked", "Open the graph", "More in Memory", "View as you", "Search every note"]) expect(html).not.toContain(gone);
   });
 
   it("shows whose view of memory it is as a chip with an x and a count", () => {
@@ -260,7 +258,7 @@ describe("the Memory page", () => {
     const html = render({ view: "folders", folder: "shared" });
     expect(html).toContain('aria-label="View: Folders. Change view"');
     expect(html).toContain(">Shared<");
-    expect(html).toContain(">Juno&#x27;s notes<");
+    expect(html).toContain(">Juno<");
     expect(html).toContain('aria-expanded="true"');
     // only the open folder shows its notes and its own menu (Shared is Bubble AI's own: it can be shared, not renamed)
     expect(html).toContain(">Release<");

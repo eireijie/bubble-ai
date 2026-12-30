@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { EventEmitter } from "node:events";
-import type { spawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
+import { spawn, type ChildProcess } from "node:child_process";
 import { Cloudflare, Reach, cloudflaredCandidates } from "../src/reach.ts";
 import { buildHub } from "../src/app.ts";
 import { issueToken } from "../src/auth.ts";
@@ -20,7 +20,8 @@ function fake() {
 }
 const dirs: string[] = [];
 const temp = () => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wisp-cloudflare-")); dirs.push(dir); return dir; };
-afterEach(() => { vi.restoreAllMocks(); for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+// Windows keeps a program's file for a moment after the program has ended
+afterEach(() => { vi.restoreAllMocks(); for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
 
 describe("Cloudflare reach", () => {
   it("finds cloudflared on each supported platform and supports an override", () => {
@@ -58,6 +59,53 @@ describe("Cloudflare reach", () => {
     expect(f.spawnChild).toHaveBeenCalledTimes(2);
     restored.stop(); expect(fs.existsSync(path.join(dir, "cloudflare.json"))).toBe(false);
   });
+  describe.runIf(process.platform === "win32")("on Windows, where Chocolatey starts cloudflared through a program by the same name", () => {
+    const stay = "setInterval(() => {}, 1000)";
+    const runs = (pid: number) => { try { return process.kill(pid, 0); } catch { return false; } };
+    /** Starts a stand-in for that program; `real` is the number of the cloudflared it started. */
+    async function start(dir: string, through: (start: () => ChildProcess) => ChildProcess = (s) => s()) {
+      const exe = path.join(dir, "cloudflared.exe"), file = path.join(dir, "real");
+      fs.copyFileSync(process.execPath, exe);
+      const real = `require("fs").writeFileSync(${JSON.stringify(file)}, String(process.pid)); ${stay}`;
+      // on its own (detached), as Chocolatey's: ending the first doesn't end it
+      const code = `require("child_process").spawn(process.execPath, ["-e", ${JSON.stringify(real)}], { detached: true, stdio: "ignore", windowsHide: true }); ${stay}`;
+      const helper = through(() => spawn(exe, ["-e", code], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true }));
+      return { helper, real: await vi.waitFor(() => Number(fs.readFileSync(file, "utf8") || NaN) || Promise.reject(new Error("not started")), { timeout: 20_000 }) };
+    }
+
+    it("turning the tunnel off ends both", async () => {
+      const dir = temp();
+      let cf!: Cloudflare;
+      const { real } = await start(dir, (run) => {
+        let child!: ChildProcess;
+        cf = new Cloudflare(4747, () => true, { spawn: (() => (child = run())) as unknown as typeof spawn });
+        cf.start(token);
+        return child;
+      });
+      expect(runs(real)).toBe(true);
+      expect((await cf.stop()).state).toBe("stopped");
+      await vi.waitFor(() => expect(runs(real)).toBe(false));
+    });
+
+    it("the next start ends one that was left, and no other program that has the number now", async () => {
+      const dir = temp(), pidFile = path.join(dir, "cloudflared.pid");
+      const { helper, real } = await start(dir);
+      helper.kill();
+      await once(helper, "exit");
+      expect(runs(real)).toBe(true);
+      fs.writeFileSync(pidFile, String(helper.pid));
+      new Cloudflare(4747, () => false).configure(dir);
+      await vi.waitFor(() => expect(runs(real)).toBe(false));
+
+      const other = spawn(process.execPath, ["-e", stay], { stdio: "ignore" });
+      await once(other, "spawn");
+      fs.writeFileSync(pidFile, String(other.pid));
+      new Cloudflare(4747, () => false).configure(dir);
+      await new Promise((r) => setTimeout(r, 1000));
+      expect(runs(other.pid!)).toBe(true);
+      other.kill();
+    });
+  });
   it("reports failures safely, replaces a running process, and validates HTTPS origins", () => {
     const f = fake(), cf = new Cloudflare(4747, () => true, f.options);
     expect(() => cf.start("not valid")).toThrow(/Paste/);
@@ -75,7 +123,7 @@ describe("Cloudflare reach", () => {
   it("exposes the connected Cloudflare origin through the shared reach API, with owner controls", async () => {
     const dir = temp(), built = await buildHub({ dataDir: dir, setupCode: false });
     const f = fake();
-    built.hub.reach = new Reach(4747, async () => ({ code: 1, stdout: "", stderr: "" }), (p) => p.endsWith("cloudflared"), f.options);
+    built.hub.reach = new Reach(4747, async () => ({ code: 1, stdout: "", stderr: "" }), (p) => /cloudflared(?:\.exe)?$/.test(p), f.options);
     built.hub.reach.cloudflare.configure(dir);
     const call = (method: "GET" | "POST", url: string, payload?: any, auth = "") => built.app.inject({ method, url, payload, headers: auth ? { authorization: `Bearer ${auth}` } : {} });
     try {

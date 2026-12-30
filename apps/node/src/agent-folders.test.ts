@@ -15,7 +15,7 @@ describe("folders named at the device", () => {
   });
 
   it("never the whole home folder, a folder holding it, a file or a missing folder", () => {
-    expect(namedFolders(["~", home, path.dirname(home), "/", "~/notes.txt", "~/gone", 42, null], home)).toEqual([]);
+    expect(namedFolders(["~", home, path.dirname(home), path.parse(home).root, "~/notes.txt", "~/gone", 42, null], home)).toEqual([]);
     expect(namedFolders("~/Projects", home)).toEqual([]);
   });
 
@@ -27,6 +27,6 @@ describe("folders named at the device", () => {
   });
 
   it("puts package caches in the given folder", () => {
-    expect(cacheEnv("/d/cache")).toEqual({ npm_config_cache: "/d/cache/npm", PIP_CACHE_DIR: "/d/cache/pip" });
+    expect(cacheEnv("/d/cache")).toEqual({ npm_config_cache: path.join("/d/cache/npm"), PIP_CACHE_DIR: path.join("/d/cache/pip"), UV_CACHE_DIR: path.join("/d/cache/uv") });
   });
 });

@@ -38,14 +38,14 @@ describe("Hermes's pinned installer", () => {
     expect(steps.map((s) => s.stage)).toEqual(["repository", "venv", "python-deps", "path", "config", "complete"]);
     for (const s of steps) {
       expect(s.cmd).toBe("bash");
-      expect(s.args).toEqual(expect.arrayContaining(["--commit", HERMES_PIN.commit, "--non-interactive", "--skip-browser", "--skip-computer-use", "--hermes-home", "/Users/x/.hermes"]));
+      expect(s.args).toEqual(expect.arrayContaining(["--commit", HERMES_PIN.commit, "--non-interactive", "--skip-browser", "--skip-computer-use", "--hermes-home", path.join("/Users/x", ".hermes")]));
     }
     expect(steps.some((s) => s.args.includes("setup") || s.args.includes("gateway") || s.args.includes("prerequisites"))).toBe(false);
     const win = hermesInstallSteps("C:\\t\\install.ps1", "C:\\Users\\x", "win32");
     expect(win.map((s) => s.stage)).toEqual(["uv", "git", "repository", "python", "venv", "dependencies", "path", "config-templates", "bootstrap-marker"]);
     expect(win[0].cmd).toBe("powershell.exe");
     expect(win[0].args).toEqual(expect.arrayContaining(["-Commit", HERMES_PIN.commit, "-NonInteractive", "-SkipComputerUse", "-HermesHome"]));
-    expect(hermesBinDir("/Users/x", "darwin")).toBe("/Users/x/.local/bin");
+    expect(hermesBinDir("/Users/x", "darwin")).toBe(path.join("/Users/x", ".local", "bin"));
   });
 
   it("refuses to run a script that isn't the pinned copy", async () => {

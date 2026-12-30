@@ -1,0 +1,110 @@
+/*
+ * What the Mac app's own floating pages share: colours (from the approved boards, since these pages have no
+ * index.css), buttons, the agent's bubble and its pointer. Dark greys carry no tint; light follows the system.
+ */
+:root {
+  --ink: #f2f2f2; --muted: #b8b8b8; --faint: #8c8c8c; --app: #121212;
+  --float: #1c1c1c; --line: #3a3a3a; --well: #2c2c2c; --seg: #0e0e0e; --thumb: #343434; --card: #1b1b1b;
+  --pop: #262626; --pop-rim: rgb(255 255 255 / 0.14); --hover: rgb(255 255 255 / 0.1);
+  --shadow: 0 10px 34px rgb(0 0 0 / 0.45);
+  --shadow-pop: 0 0 0 0.5px rgb(0 0 0 / 0.5), 0 12px 36px rgb(0 0 0 / 0.42);
+  --sees: #a98bf5; --acts: #0a84ff; --stop: #ff6b5e; --stop-ink: #230805; --problem: #ff453a;
+  --bub-mix: 42%; --bub-core: 56%; --bub-mid: 60%; --bub-edge: 68%; --bub-eye: #141414; --bub-lip: rgb(255 255 255 / 0.28);
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --ink: #110e0c; --muted: #4d4844; --faint: #6b6560; --app: #fefdfc;
+    --float: #fefdfc; --line: #d8d3cd; --well: #eae6e1; --seg: #eae6e1; --thumb: #fefdfc; --card: #f3f0ec;
+    --pop: #fbfaf8; --pop-rim: rgb(255 255 255 / 0.8); --hover: rgb(0 0 0 / 0.06);
+    --shadow: 0 10px 34px rgb(0 0 0 / 0.18);
+    --shadow-pop: 0 0 0 0.5px rgb(0 0 0 / 0.1), 0 10px 32px rgb(0 0 0 / 0.14);
+    --sees: #7444d4; --acts: #0062cc; --stop: #d93a2e; --stop-ink: #fff; --problem: #c9271e;
+    --bub-mix: 0%; --bub-core: 34%; --bub-mid: 42%; --bub-edge: 62%; --bub-eye: #1c1c1c; --bub-lip: rgb(255 255 255 / 0.35);
+    color-scheme: light;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: transparent; overflow: hidden; }
+body { font: 14px/20px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; cursor: default; }
+[hidden] { display: none !important; }
+p, h2 { margin: 0; }
+button, input { font: inherit; color: inherit; margin: 0; padding: 0; border: 0; background: none; }
+button { cursor: default; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+svg.i { display: block; flex: none; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+svg.i.fill { fill: currentColor; }
+
+/* a floating bar or panel */
+.float { background: var(--float); border: 1px solid var(--line); box-shadow: var(--shadow); color: var(--ink); }
+
+/* round buttons */
+.rb { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--well); color: var(--ink); }
+.rb:hover:not(:disabled) { filter: brightness(1.15); }
+@media (prefers-color-scheme: light) { .rb:hover:not(:disabled) { filter: brightness(0.95); } }
+.rb:disabled { opacity: 0.4; }
+.rb.off { color: var(--faint); }
+.rb.stop { background: var(--stop); color: var(--stop-ink); }
+.rb.plain { background: none; color: var(--muted); }
+.rb.plain:hover:not(:disabled) { background: var(--hover); filter: none; }
+
+/* text buttons */
+.pill { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; height: 32px; padding: 0 14px; border-radius: 99px; font-size: 13px; line-height: 1; font-weight: 600; white-space: nowrap; }
+.pill:disabled { opacity: 0.35; }
+.pill.main { background: var(--ink); color: var(--app); }
+.pill.line { border: 1px solid var(--line); font-weight: 500; }
+.pill.line:hover:not(:disabled) { background: var(--hover); }
+
+/* a question's two answers */
+.ans { flex: none; height: 34px; padding: 0 15px; border: 1px solid var(--line); border-radius: 99px; font-size: 14px; line-height: 1; font-weight: 500; white-space: nowrap; }
+.ans.main { border-color: var(--ink); background: var(--ink); color: var(--app); }
+.ans:hover:not(.main) { background: var(--hover); }
+
+/* the agent's bubble: clear glass with a rainbow rim and two eyes */
+.bub { position: relative; display: inline-block; flex: none; vertical-align: middle; width: var(--bub-size); height: var(--bub-size); }
+.bub > i { position: absolute; inset: 0; border-radius: 50%; }
+.bub > svg { position: absolute; overflow: visible; pointer-events: none; }
+.bub-f { --t: color-mix(in srgb, var(--c), white var(--bub-mix)); background: radial-gradient(ellipse 72% 72% at 50% 54%, color-mix(in srgb, var(--t) var(--bub-core), transparent) 0%, color-mix(in srgb, var(--t) var(--bub-mid), transparent) 72%, color-mix(in srgb, var(--t) var(--bub-edge), transparent) 100%); box-shadow: inset 0 0 0 1px var(--bub-lip); }
+.bub.solid { --bub-core: 92%; --bub-mid: 94%; --bub-edge: 96%; }
+.bub-r { background: conic-gradient(from 20deg, #ff7cc4, #7fb0ff, #6fe8c0, #ffe27a, #ff9c80, #bf86ff, #ff7cc4); -webkit-mask: radial-gradient(closest-side, transparent var(--ra), #000 var(--rb)); mask: radial-gradient(closest-side, transparent var(--ra), #000 var(--rb)); }
+.bub-h { background: radial-gradient(ellipse 21% 12% at 34% 23%, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0)), radial-gradient(ellipse 7% 5% at 72% 78%, rgb(255 255 255 / 0.72), rgb(255 255 255 / 0)); }
+.bub-eyes { left: 0; top: 0; width: 100%; height: 100%; }
+.bub-e { fill: var(--bub-eye); transform-box: fill-box; transform-origin: 50% 50%; transition: transform 70ms; }
+.bub.blink .bub-e { transform: scaleY(0.2); }
+/* can't be reached: a plain grey ball with a sad face, still */
+.bub.away .bub-f { background: radial-gradient(circle at 36% 26%, #a0a0a0 0%, #7a7a7a 52%, #666 100%); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.18); }
+.bub.away .bub-r { background: rgb(128 128 128 / 0.55); }
+.bub.away .bub-h { opacity: 0.35; }
+/* rings: they grow with the voice */
+.bub-ring-swell { transform-box: fill-box; transform-origin: 50% 50%; transition: transform 90ms linear; }
+/* the dot in a corner */
+.bub-dot { position: absolute; right: calc(var(--dot-off) * -1); top: calc(var(--dot-off) * -1); display: block; width: var(--dot); height: var(--dot); border-radius: 50%; background: var(--dot-c); box-shadow: 0 0 0 var(--dot-gap) var(--ringbg, var(--float)); }
+.bub-dot.low { top: auto; bottom: calc(var(--dot-off) * -1); }
+.bub-dot > svg { display: block; }
+/* thinking: the three small bubbles it becomes */
+.bub-dots { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10%; }
+.bub-dots > i { position: relative; flex: none; width: 26%; height: 26%; border-radius: 50%; background: radial-gradient(ellipse 72% 72% at 50% 54%, color-mix(in srgb, var(--c) 50%, transparent) 0%, color-mix(in srgb, var(--c) 66%, transparent) 70%, color-mix(in srgb, var(--c) 82%, transparent) 100%); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.3); animation: bub-hop 1.4s ease-in-out infinite; }
+.bub-dots > i:nth-child(2) { animation-delay: 0.18s; }
+.bub-dots > i:nth-child(3) { animation-delay: 0.36s; }
+.bub-dots > i::before, .bub-dots > i::after { content: ""; position: absolute; inset: 0; border-radius: 50%; }
+.bub-dots > i::before { background: conic-gradient(from 20deg, #ff7cc4, #7fb0ff, #6fe8c0, #ffe27a, #ff9c80, #bf86ff, #ff7cc4); -webkit-mask: radial-gradient(closest-side, transparent 62%, #000 88%); mask: radial-gradient(closest-side, transparent 62%, #000 88%); }
+.bub-dots > i::after { background: radial-gradient(ellipse 30% 20% at 34% 26%, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0)); }
+@keyframes bub-hop { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-14%); } }
+
+/* the agent's own pointer, its bubble riding beside the arrow; the tip is at (0, 0) */
+.ptr { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+.ptr-arrow { position: absolute; left: -2px; top: -2px; overflow: visible; filter: drop-shadow(0 2px 4px rgb(0 0 0 / 0.45)); }
+.ptr-arrow path { fill: color-mix(in srgb, var(--c) 72%, #000); stroke: #fff; stroke-width: 2; stroke-linejoin: round; }
+.ptr-bub { position: absolute; left: 18px; top: 20px; filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.4)); }
+.ptr[data-side^="t"] .ptr-bub { top: -32px; }
+.ptr[data-side$="l"] .ptr-bub { left: -34px; }
+
+/* moving from thing to thing; only the pointer does */
+.glide { transition: transform var(--glide, 0ms) cubic-bezier(0.32, 0.72, 0, 1); }
+
+@media (prefers-reduced-motion: reduce) {
+  .glide, .bub-e, .bub-ring-swell { transition: none; }
+  .bub-ring-swell { transform: none !important; }
+  .bub-dots > i { animation: none; }
+}

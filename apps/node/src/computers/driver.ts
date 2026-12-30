@@ -1,12 +1,24 @@
 import { execFile, spawn } from "node:child_process";
 import type { Duplex } from "node:stream";
-import { AGENT_SCREEN, MAX_TRANSFER_BYTES, parseKeys, toScreen, type ComputerAction, type FileData, type KeyCombo, type LoginFillResult, type PageElement, type RunOutput, type Screenshot } from "@bubble-ai/core";
+import { killProcessTree } from "@bubble-ai/adapters";
+import { AGENT_SCREEN, MAX_TRANSFER_BYTES, parseKeys, toScreen, type ComputerAction, type FileData, type KeyCombo, type LoginFillResult, type PageElement, type RunOutput, type Screenshot, type WindowPage, type FocusedBox, type Inspected } from "@bubble-ai/core";
+import { findProgram, programPath } from "@bubble-ai/core/src/programs.ts";
 import type { Clipboard, Files } from "./transfer.ts";
 import type { DeviceFiles } from "./device-files.ts";
 
 export interface Size {
   width: number;
   height: number;
+}
+
+/** What `inspect` asks a computer, in its screen's own pixels (core's `inspect` action). */
+export interface Look {
+  x: number;
+  y: number;
+  up: number;
+  any?: boolean;
+  rect?: { x: number; y: number; width: number; height: number };
+  window?: number;
 }
 
 export type Button = "left" | "right" | "middle";
@@ -50,10 +62,14 @@ export interface Driver {
   signedIn?(harness: string): Promise<boolean | null>;
   /** VMs: open a terminal on the screen that signs a harness in */
   openSignIn?(harness: string): Promise<void>;
-  /** VMs: the web page element under a screen point, in the browser people see */
-  inspectAt?(x: number, y: number): Promise<PageElement | null>;
+  /** VMs and agents' windows: what's under a screen point or in a place of it, and in which window */
+  inspect?(look: Look): Promise<Inspected>;
+  /** VMs and agents' windows: the box typing goes to in the browser (focused.ts); null when it can't tell */
+  focused?(): Promise<FocusedBox | null>;
   /** VMs: put a login into the page open in the browser people see, only if it's on `site` */
   fillLogin?(login: { site: string; username: string; password: string; otp?: string }): Promise<LoginFillResult>;
+  /** an agent's own window: the page in front */
+  page?(): Promise<WindowPage>;
   /** its clipboard, to copy and paste between it and people's devices */
   clipboard?: Clipboard;
   /** its files, to move them between it and people's devices */
@@ -70,7 +86,8 @@ export async function perform(driver: Driver, a: ComputerAction): Promise<unknow
   switch (a.action) {
     case "screenshot": {
       const shot = await driver.screenshot(AGENT_SCREEN);
-      return { image: shot.jpeg.toString("base64"), mime: "image/jpeg", width: shot.width, height: shot.height } satisfies Screenshot;
+      const page = await driver.page?.();
+      return { image: shot.jpeg.toString("base64"), mime: "image/jpeg", width: shot.width, height: shot.height, ...(page ? { page } : {}) } satisfies Screenshot;
     }
     case "click": {
       const p = await at(a.x, a.y, a.space);
@@ -144,10 +161,29 @@ export async function perform(driver: Driver, a: ComputerAction): Promise<unknow
       await driver.openSignIn(a.harness);
       return { ok: true };
     case "inspect": {
-      if (!driver.inspectAt) return { element: null };
-      const p = await at(a.x, a.y, a.space);
-      return { element: await driver.inspectAt(p.x, p.y).catch(() => null) };
+      if (!driver.inspect) return { element: null };
+      // nothing there, no browser or a screen that won't answer: no element, never an error. A place that
+      // couldn't be asked about may hold a private box, so that's said: without it a picture would be taken
+      try {
+        const p = await at(a.x, a.y, a.space);
+        const look: Look = { x: p.x, y: p.y, up: a.up ?? 0 };
+        if (a.any) look.any = true;
+        if (a.window !== undefined) look.window = a.window;
+        if (a.rect) {
+          const corner = await at(a.rect.x, a.rect.y, a.space), size = await at(a.rect.width, a.rect.height, a.space);
+          look.rect = { ...corner, width: size.x, height: size.y };
+        }
+        const found = await driver.inspect(look);
+        // asked the old way, answered the old way
+        const answer = look.any || look.rect || look.window !== undefined ? found : { element: found.element };
+        // where things are, in the same pixels as the question
+        return a.space ? inSpace(answer, a.space, await driver.screenSize()) : answer;
+      } catch {
+        return a.rect ? { element: null, unsure: true } : { element: null };
+      }
     }
+    case "focused":
+      return { focused: driver.focused ? await driver.focused().catch(() => null) : null };
     case "fill_login":
       if (!driver.fillLogin) throw new ActionError(`${driver.label} can't fill logins: only VMs can`);
       return driver.fillLogin({ site: a.site, username: a.username, password: a.password, ...(a.otp ? { otp: a.otp } : {}) });
@@ -190,6 +226,25 @@ export async function perform(driver: Driver, a: ComputerAction): Promise<unknow
   }
 }
 
+type Place = { x: number; y: number; width: number; height: number };
+
+/** An answer's places in the pixels of the picture it was asked in. */
+function inSpace(found: Inspected, space: Size, screen: Size): Inspected {
+  const sx = space.width / screen.width, sy = space.height / screen.height;
+  const scale = (r: Place) => ({ x: Math.round(r.x * sx), y: Math.round(r.y * sy), width: Math.round(r.width * sx), height: Math.round(r.height * sy) });
+  // a private box only ever grows: rounded in, an edge of what it holds could show
+  const cover = (r: Place) => {
+    const x = Math.floor(r.x * sx), y = Math.floor(r.y * sy);
+    return { x, y, width: Math.ceil((r.x + r.width) * sx) - x, height: Math.ceil((r.y + r.height) * sy) - y };
+  };
+  const answer: Inspected = { ...found };
+  if (found.element?.rect) answer.element = { ...found.element, rect: scale(found.element.rect) };
+  if (found.window) answer.window = { ...found.window, rect: scale(found.window.rect) };
+  if (found.things) answer.things = found.things.map((t) => ({ ...t, rect: scale(t.rect) }));
+  if (found.secrets) answer.secrets = found.secrets.map(cover);
+  return answer;
+}
+
 function deviceFilesOf(driver: Driver): DeviceFiles {
   if (!driver.deviceFiles) throw new ActionError(`${driver.label} has no device file tools; use its own shell`);
   return driver.deviceFiles;
@@ -213,12 +268,28 @@ export interface ExecResult {
   stderr: string;
 }
 
+/** The most `exec` holds of what a command prints: far past the biggest file moved to or from a computer. */
+const OUTPUT_MAX = 256 * 1024 * 1024;
+
 /** Run a command to completion and collect its output; never throws for a non-zero exit. */
 /** `signal`: aborting it stops the command (SIGTERM, so a build can wind down); it then ends with code -1. */
-export function exec(cmd: string, args: string[], opts: { input?: string | Buffer; timeoutMs?: number; env?: Record<string, string>; cwd?: string; signal?: AbortSignal } = {}): Promise<ExecResult> {
+export function exec(cmd: string, args: string[], opts: { input?: string | Buffer; timeoutMs?: number; env?: Record<string, string>; cwd?: string; signal?: AbortSignal; /** end what it started too, not only it */ tree?: boolean } = {}): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
     if (opts.signal?.aborted) return resolve({ code: -1, stdout: Buffer.alloc(0), stderr: "(cancelled)" });
-    const child = spawn(cmd, args, { env: { ...process.env, ...opts.env }, cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"] });
+    // a group of its own, so the whole of it can be ended (Windows ends a process's tree by its id)
+    const group = !!opts.tree && process.platform !== "win32";
+    const child = spawn(programPath(cmd), args, { env: { ...process.env, ...opts.env }, cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], detached: group });
+    const kill = (signal: NodeJS.Signals) => {
+      if (opts.tree && !group) return void killProcessTree(child);
+      if (group && child.pid) {
+        try {
+          return void process.kill(-child.pid, signal);
+        } catch {
+          // the group is gone already
+        }
+      }
+      child.kill(signal);
+    };
     const out: Buffer[] = [];
     let err = "";
     let killed = false;
@@ -226,15 +297,21 @@ export function exec(cmd: string, args: string[], opts: { input?: string | Buffe
     const timer = opts.timeoutMs
       ? setTimeout(() => {
           killed = true;
-          child.kill("SIGKILL");
+          kill("SIGKILL");
         }, opts.timeoutMs)
       : null;
     const onAbort = () => {
       cancelled = true;
-      child.kill("SIGTERM");
+      kill(opts.tree ? "SIGKILL" : "SIGTERM");
     };
     opts.signal?.addEventListener("abort", onAbort, { once: true });
-    child.stdout.on("data", (b: Buffer) => out.push(b));
+    // some of this runs in VMs, where an agent could make a command answer without end
+    let size = 0;
+    child.stdout.on("data", (b: Buffer) => {
+      if ((size += b.length) <= OUTPUT_MAX) return void out.push(b);
+      killed = true;
+      kill("SIGKILL");
+    });
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (c: string) => (err = (err + c).slice(-8000)));
     child.on("error", (e) => {
@@ -244,7 +321,7 @@ export function exec(cmd: string, args: string[], opts: { input?: string | Buffe
     child.on("close", (code) => {
       if (timer) clearTimeout(timer);
       opts.signal?.removeEventListener("abort", onAbort);
-      resolve({ code: killed || cancelled ? -1 : (code ?? -1), stdout: Buffer.concat(out), stderr: killed ? `${err}\n(timed out)`.trim() : cancelled ? `${err}\n(cancelled)`.trim() : err });
+      resolve({ code: killed || cancelled ? -1 : (code ?? -1), stdout: Buffer.concat(out), stderr: killed ? `${err}\n(${size > OUTPUT_MAX ? "stopped: too much output" : "timed out"})`.trim() : cancelled ? `${err}\n(cancelled)`.trim() : err });
     });
     child.stdin.on("error", () => {});
     child.stdin.end(opts.input ?? "");
@@ -260,7 +337,8 @@ export async function must(cmd: string, args: string[], opts: Parameters<typeof 
 
 /** Is this binary on PATH? */
 export function has(binary: string): Promise<boolean> {
-  return new Promise((resolve) => execFile(process.platform === "win32" ? "where" : "which", [binary], (err) => resolve(!err)));
+  if (process.platform === "win32") return Promise.resolve(!!findProgram(binary, { scripts: true }));
+  return new Promise((resolve) => execFile("which", [binary], (err) => resolve(!err)));
 }
 
 /** Width and height from a JPEG's frame header. */

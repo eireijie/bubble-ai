@@ -1,4 +1,5 @@
-import { envVar } from "@bubble-ai/core";
+import { envVar, channel } from "@bubble-ai/core";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -54,8 +55,11 @@ export const CONNECTOR_PATHS = ["/mcp", "/.well-known/oauth-protected-resource",
 export const HOOK_PATH = "/hook";
 /** Everything the outside door lets through. */
 export const DOOR_PATHS = [...CONNECTOR_PATHS, HOOK_PATH] as const;
-/** Funnel only allows 443, 8443 and 10000; 443 stays Bubble AI's private address. */
-export const CONNECTOR_PORT = 8443;
+/** Funnel only allows 443, 8443 and 10000; 443 stays Bubble AI's private address. Bubble Beta has its own two (channel.ts). */
+export const CONNECTOR_PORT = channel().tailscale.door;
+export const PRIVATE_PORT = channel().tailscale.private;
+/** The private address: https needs no port on 443. */
+const privateUrl = (dnsName: string) => `https://${dnsName}${PRIVATE_PORT === 443 ? "" : `:${PRIVATE_PORT}`}`;
 
 export type Run = (bin: string, args: string[], timeoutMs: number) => Promise<{ code: number; stdout: string; stderr: string }>;
 
@@ -109,7 +113,7 @@ export function readStatus(status: unknown, serve: unknown, port: number): Omit<
   const dnsName = self.DNSName ? self.DNSName.replace(/\.$/, "") : null;
   // serve config: Web["<host>:443"].Handlers["/"].Proxy = "http://127.0.0.1:<port>", AllowFunnel["<host>:443"] = true
   const cfg = (serve ?? {}) as ServeConfig;
-  const key = dnsName ? `${dnsName}:443` : null;
+  const key = dnsName ? `${dnsName}:${PRIVATE_PORT}` : null;
   const proxy = key ? cfg.Web?.[key]?.Handlers?.["/"]?.Proxy : undefined;
   const serving = !!proxy && new RegExp(`(localhost|127\\.0\\.0\\.1|\\[::1\\]):${port}/?$`).test(proxy);
   const door = dnsName ? `${dnsName}:${CONNECTOR_PORT}` : null;
@@ -251,7 +255,7 @@ export class Reach {
   /** The address to give out, best first: Tailscale's https address when it's serving this hub, Cloudflare's, then the owner's own. */
   async publicUrl(): Promise<string | null> {
     const t = await this.tailscale();
-    return t.state === "running" && t.serving && t.dnsName ? `https://${t.dnsName}` : (this.cloudflare.status().url ?? this.own);
+    return t.state === "running" && t.serving && t.dnsName ? privateUrl(t.dnsName) : (this.cloudflare.status().url ?? this.own);
   }
 
   /** Read the owner's own address (address.json) from the hub's data folder. */
@@ -299,6 +303,14 @@ export class Reach {
     this.lastError = null;
     const target = `http://127.0.0.1:${this.port}`;
     const https = `--https=${CONNECTOR_PORT}`;
+    // on 443 the port needn't be said
+    const own = PRIVATE_PORT === 443 ? [] : [`--https=${PRIVATE_PORT}`];
+    const serve = ["serve", "--bg", "--yes", ...own, target];
+    if (channel().beta && action === "funnel") {
+      // Tailscale only makes three ports public, and two are the released Bubble's
+      this.lastError = "Bubble Beta can't be opened to everyone. Your own devices can reach it through Tailscale.";
+      return { ...(await this.tailscale()), error: this.lastError };
+    }
     const closeDoor = DOOR_PATHS.map((p) => ["funnel", https, `--set-path=${p}`, "off"]);
     if (action === "connectors") {
       // the port may already carry someone's own funnel; never replace it
@@ -316,17 +328,17 @@ export class Reach {
         : action === "up"
           ? [["up", "--timeout=15s"]]
           : action === "serve"
-            ? [["serve", "--bg", "--yes", target]]
+            ? [serve]
             : action === "unserve"
-              ? [...closeDoor, ["funnel", "--https=443", "off"], ["serve", "--https=443", "off"]]
+              ? [...closeDoor, ["funnel", `--https=${PRIVATE_PORT}`, "off"], ["serve", `--https=${PRIVATE_PORT}`, "off"]]
               : action === "funnel"
                 ? [["funnel", "--bg", "--yes", target]]
                 : action === "connectors"
                   ? // the consent page opens on the private address, so it has to be on too
-                    [...(await this.tailscale()).serving ? [] : [["serve", "--bg", "--yes", target]], ...DOOR_PATHS.map((p) => ["funnel", "--bg", "--yes", https, `--set-path=${p}`, `${target}${p}`])]
+                    [...(await this.tailscale()).serving ? [] : [serve], ...DOOR_PATHS.map((p) => ["funnel", "--bg", "--yes", https, `--set-path=${p}`, `${target}${p}`])]
                   : action === "unconnectors"
                     ? closeDoor
-                    : [["funnel", "--https=443", "off"], ["serve", "--bg", "--yes", target]];
+                    : [["funnel", `--https=${PRIVATE_PORT}`, "off"], serve];
     for (const args of steps) {
       let r = await this.run(bin, args, action === "login" ? 12_000 : 20_000);
       // starting it again with the settings it already has, restated (changes nothing)
@@ -351,10 +363,10 @@ export class Reach {
     const stillOpen = action === "unserve" ? after.serving || after.funnel || after.connectors || after.hooks : action === "unfunnel" ? after.funnel : action === "unconnectors" ? after.connectors || after.hooks : false;
     if (stillOpen) {
       this.lastError = action === "unserve"
-        ? "Bubble AI couldn't turn off its Tailscale address. Run: tailscale funnel --https=443 off && tailscale serve --https=443 off"
+        ? `Bubble AI couldn't turn off its Tailscale address. Run: tailscale funnel --https=${PRIVATE_PORT} off && tailscale serve --https=${PRIVATE_PORT} off`
         : action === "unconnectors"
           ? `Bubble AI couldn't close the address for Grok, ChatGPT and Claude. Run: tailscale funnel --https=${CONNECTOR_PORT} off`
-          : "Bubble AI couldn't turn off public access. Run: tailscale funnel --https=443 off";
+          : `Bubble AI couldn't turn off public access. Run: tailscale funnel --https=${PRIVATE_PORT} off`;
       return { ...after, error: this.lastError };
     }
     return after;
@@ -371,6 +383,16 @@ export interface CloudflareStatus {
   url: string | null;
   error: string | null;
 }
+/**
+ * End a cloudflared. On Windows, Chocolatey starts it through a small program by the same name, and ending
+ * that one leaves cloudflared running: everything it started ends with it there.
+ */
+function end(child: ChildProcess) {
+  if (process.platform !== "win32" || !child.pid) return void child.kill();
+  const taskkill = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe");
+  execFile(taskkill, ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, (err) => err && child.kill());
+}
+
 /** Ask a child to exit, then force it; true once it has exited. */
 function endChild(child: ChildProcess | null, waitMs = 5000): Promise<boolean> {
   if (!child || child.exitCode != null || child.signalCode != null) return Promise.resolve(true);
@@ -380,7 +402,7 @@ function endChild(child: ChildProcess | null, waitMs = 5000): Promise<boolean> {
       clearTimeout(timer);
       resolve(true);
     });
-    child.kill();
+    end(child);
     // cloudflared drains connections for up to 30 seconds on SIGTERM; don't wait that long
     timer = setTimeout(() => {
       child.kill("SIGKILL");
@@ -396,8 +418,14 @@ function endLeftover(pidFile: string) {
   let pid = 0;
   try { pid = Number(fs.readFileSync(pidFile, "utf8").trim()); } catch { return; }
   fs.rmSync(pidFile, { force: true });
-  if (!Number.isInteger(pid) || pid <= 1 || process.platform === "win32") return;
+  if (!Number.isInteger(pid) || pid <= 1) return;
   try {
+    if (process.platform === "win32") {
+      // the program it was started through had this number, and is usually gone by now
+      const left = `Get-CimInstance Win32_Process -Filter "Name='cloudflared.exe' AND (ProcessId=${pid} OR ParentProcessId=${pid})"`;
+      execFileSync(programPath("powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", `${left} | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`], { stdio: "ignore", timeout: 20_000, windowsHide: true });
+      return;
+    }
     const name = execFileSync("ps", ["-p", String(pid), "-o", "comm="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     if (/cloudflared$/.test(name)) process.kill(pid, "SIGKILL");
   } catch { /* not running */ }

@@ -34,11 +34,17 @@ describe("Claude Code at Can edit files", () => {
     expect(settingsOf(a)).toMatchObject({ fastMode: true, sandbox: { enabled: true } });
   });
 
+  it("runs no hooks below full access: they'd run outside the sandbox", () => {
+    for (const access of ["edit", "read-only"] as const) expect(settingsOf(claudeArgs({ prompt: "", cwd: "/w", access })).disableAllHooks).toBe(true);
+    // the person's own plugins and hooks, when they turned those on
+    expect(settingsOf(claudeArgs({ prompt: "", cwd: "/w", ownPlugins: true }))).not.toHaveProperty("disableAllHooks");
+  });
+
   it("leaves read-only (plan mode) and full access as they were", () => {
     expect(claudeSandbox({ prompt: "", cwd: "/", access: "read-only" })).toBeNull();
     expect(claudeSandbox({ prompt: "", cwd: "/", access: "full" })).toBeNull();
     const full = claudeArgs({ prompt: "", cwd: "/", access: "full", folders: ["/x"] });
-    expect(full).not.toContain("--settings");
+    expect(settingsOf(full).sandbox).toBeUndefined();
     expect(full).not.toContain("--add-dir");
   });
 

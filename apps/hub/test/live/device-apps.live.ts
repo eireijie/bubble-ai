@@ -67,7 +67,7 @@ if (role === "--device") {
 // --- the orchestrator: a hub here, two devices as their own processes ---------------------------
 const { buildHub } = await import("../../src/app.ts");
 const tsx = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../../node_modules/.bin/tsx");
-const tsxBin = (await exists(tsx)) ? tsx : "/Users/yugpatel/kodi/node_modules/.bin/tsx";
+const tsxBin = (await exists(tsx)) ? tsx : "tsx";
 const built = await buildHub({ dataDir: path.join(dir, "hub"), setupCode: false });
 const { hub } = built;
 await built.app.listen({ port: 0, host: "127.0.0.1" });
@@ -110,7 +110,7 @@ s.registerTool("where_am_i", { description: "Say which computer this runs on, an
 await s.connect(new StdioServerTransport());
 `,
   );
-  const conn = await owner.request<{ id: string; nodeId: string }>("POST", "/api/connectors", { kind: "mcp-stdio", name: "Mac notes", command: process.execPath, args: [serverFile], nodeId: mac.node.id, allAgents: true });
+  const conn = await owner.request<{ id: string; nodeId: string }>("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: "Mac notes", command: process.execPath, args: [serverFile], nodeId: mac.node.id, allAgents: true });
   report.connector = { id: conn.id, nodeId: conn.nodeId, livesOn: "Sam's Mac" };
   await waitFor("the Mac to list the app's tools", () => hub.deviceApps.tools(conn.id).length > 0);
   report.toolsTheMacReported = hub.deviceApps.tools(conn.id).map((t) => t.name);

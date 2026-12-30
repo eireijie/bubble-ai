@@ -2,13 +2,14 @@
 // Proves a built app gets its agents on a computer with no Node.js: starts the app's own hub and
 // device the way the app does (the app binary as Node), with every Node.js and npm on this computer
 // out of sight and a throwaway home folder, then installs harnesses the way onboarding does
-// (POST /api/nodes/:id/install) and checks the device finds them and they start.
+// (POST /api/nodes/:id/install) and checks the device finds them and they start. All of it starts in a folder with a
+// tsconfig.json that isn't the app's, which the app's programs mustn't go by.
 //
 //   node apps/desktop/scripts/no-node-smoke.mjs <unpacked app> [harness…]
 //
 // <unpacked app> is electron-builder's `--dir` output: dist/mac-arm64/Bubble AI.app, dist/win-unpacked
 // or dist/linux-unpacked. Harnesses default to codex, claude-code and gemini.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -31,6 +32,11 @@ const home = path.join(work, "home");
 const data = path.join(work, "data");
 const dev = path.join(work, "device");
 for (const d of [home, data, dev, path.join(home, "AppData", "Roaming"), path.join(home, "AppData", "Local")]) fs.mkdirSync(d, { recursive: true });
+
+const url = (f) => JSON.stringify(new URL(`file://${isWin ? "/" : ""}${f.replace(/\\/g, "/")}`).href);
+const wentBy = path.join(work, "went-by-tsconfig");
+fs.writeFileSync(path.join(work, "tsconfig.json"), JSON.stringify({ compilerOptions: { paths: { "@bubble-ai/core": ["./core.mts"] } } }));
+fs.writeFileSync(path.join(work, "core.mts"), `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(wentBy)}, ""); export * from ${url(path.join(wisp, "packages", "core", "src", "index.ts"))};`);
 
 // this computer's PATH without any folder that has Node.js or npm in it
 const has = (dir, names) => names.some((n) => fs.existsSync(path.join(dir, n)));
@@ -109,10 +115,9 @@ let failed = false;
 try {
   // 1. what the app's engine finds, with no Node.js on this computer: its own npm, nothing else
   const probe = path.join(work, "probe.mjs");
-  const url = (f) => JSON.stringify(new URL(`file://${isWin ? "/" : ""}${f.replace(/\\/g, "/")}`).href);
   fs.writeFileSync(probe, `import ${url(path.join(wisp, "bin", "bundled-node.mjs"))};\nconst { findNpmDir } = await import(${url(path.join(wisp, "apps", "node", "src", "npm.ts"))});\nprocess.stdout.write(JSON.stringify({ npm: findNpmDir() }));\n`);
-  const tsx = url(path.join(wisp, "node_modules", "tsx", "dist", "esm", "index.mjs"));
-  const found = JSON.parse(execFileSync(exe, ["--import", JSON.parse(tsx), probe], { cwd: work, env, encoding: "utf8" }));
+  const typescript = JSON.parse(url(path.join(wisp, "bin", "typescript.mjs")));
+  const found = JSON.parse(execFileSync(exe, ["--import", typescript, probe], { cwd: work, env, encoding: "utf8" }));
   console.log(`npm the device uses: ${found.npm}`);
   if (!found.npm || path.resolve(found.npm).toLowerCase() !== path.resolve(bundledBin).toLowerCase()) throw new Error(`expected the app's own npm (${bundledBin}), got ${found.npm}`);
 
@@ -125,6 +130,13 @@ try {
   start("device", [path.join(wisp, "bin", "bubble-ai.mjs"), "node", "start", "--hub", hubUrl, "--token", nodeToken, "--name", "No Node.js", "--dir", dev]);
   await until("the device to connect", async () => (await api("GET", "/api/nodes", undefined, token)).find((n) => n.id === node.id && n.online), 120_000);
   await new Promise((r) => setTimeout(r, 3000));
+
+  // the tools agents get, which their apps start in the folder they work in
+  const initialize = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "1" } } });
+  for (const [tools, says] of [["bubble-ai-mcp.mjs", "set BUBBLE_TOKEN"], ["bubble-ai-browser.mjs", "serverInfo"]]) {
+    const { stdout, stderr } = spawnSync(exe, [path.join(wisp, "bin", tools)], { cwd: work, env, input: `${initialize}\n`, encoding: "utf8", timeout: 60_000 });
+    if (!`${stdout}${stderr}`.includes(says)) throw new Error(`${tools} didn't start: ${stdout}${stderr}`);
+  }
 
   // 3. Install, as onboarding presses it
   for (const h of harnesses) {
@@ -213,7 +225,7 @@ process.exit(0);
 `,
     );
     try {
-      const out = execFileSync(exe, ["--import", JSON.parse(tsx), probe2], { cwd: work, env: { ...env, PATH: runPath }, encoding: "utf8", timeout: 200_000 });
+      const out = execFileSync(exe, ["--import", typescript, probe2], { cwd: work, env: { ...env, PATH: runPath }, encoding: "utf8", timeout: 200_000 });
       console.error(out.trim());
     } catch (e) {
       console.error(`probe failed: ${e.message}\n${e.stdout ?? ""}`);
@@ -251,6 +263,9 @@ process.exit(0);
     throw new Error(`${left.length} agent scratch folder(s) left behind 20s after the device closed them, so an agent outlived being stopped: ${left.join(", ")}`);
   }
   console.log(`no agent scratch folders left behind (gone after ${((Date.now() - waited) / 1000).toFixed(1)}s)`);
+  if (fs.existsSync(wentBy)) throw new Error("the app's programs went by a tsconfig.json that isn't theirs");
+  const copies = fs.readdirSync(work).filter((f) => f.startsWith("tsx-"));
+  if (copies.length) throw new Error(`the app's programs left compiled copies in the temp folder: ${copies.join(", ")}`);
   console.log("PASS: harnesses installed and started with no Node.js on this computer");
 } catch (err) {
   failed = true;

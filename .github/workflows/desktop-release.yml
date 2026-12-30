@@ -89,6 +89,8 @@ jobs:
         shell: bash
         working-directory: apps/desktop
         env:
+          # a Mac app without its helpers stops here (scripts/after-pack.cjs)
+          BUBBLE_NEED_HELPERS: "1"
           MAC_CERT: ${{ secrets.MAC_CERT_P12_BASE64 }}
           MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
           NOTARY_APPLE_ID: ${{ secrets.APPLE_ID }}

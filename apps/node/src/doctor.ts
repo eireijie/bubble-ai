@@ -5,7 +5,9 @@ import { Reach } from "../../hub/src/reach.ts";
 import { commandExists, type NodeConfig } from "./daemon.ts";
 import { detectEngine } from "./computers/index.ts";
 import { serviceStatus } from "./service.ts";
+import { channel } from "@bubble-ai/core";
 import { joinTarget } from "./join.ts";
+import { appDevice, appName, fromApp } from "./from-app.ts";
 
 export interface DoctorCheck { label: string; ok: boolean; detail?: string; fix?: string }
 export interface DoctorConfig extends Partial<NodeConfig> { nodeId?: string }
@@ -23,16 +25,15 @@ export function readDoctorConfig(dir: string): DoctorConfig {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
 }
 
-/** Latest service connection evidence, without reading an unbounded log into memory. */
-export function connectionLogged(dir: string): boolean {
-  const file = path.join(dir, "node.log");
+/** Latest connection evidence in a device log (the service's unless given), without reading an unbounded log into memory. */
+export function connectionLogged(dir: string, file = path.join(dir, "node.log"), bytes = 64 * 1024): boolean {
   let descriptor: number | undefined;
   try {
     descriptor = fs.openSync(file, "r");
     const size = fs.fstatSync(descriptor).size;
-    const buffer = Buffer.alloc(Math.min(size, 64 * 1024));
+    const buffer = Buffer.alloc(Math.min(size, bytes));
     fs.readSync(descriptor, buffer, 0, buffer.length, Math.max(0, size - buffer.length));
-    const events = buffer.toString("utf8").split("\n").filter((line) => /connected to .+ as|disconnected|unauthorized|rejected/i.test(line));
+    const events = buffer.toString("utf8").split("\n").filter((line) => /connected to .+ as|disconnected|unauthorized|rejected|^--- .* starting node start/i.test(line));
     return /connected to .+ as/.test(events.at(-1) ?? "");
   } catch { return false; }
   finally { if (descriptor !== undefined) fs.closeSync(descriptor); }
@@ -41,10 +42,16 @@ export function connectionLogged(dir: string): boolean {
 /** Independent probes keep a missing app or an unreachable Bubble AI from hiding the remaining fixes. */
 export async function checkDoctor(dir: string, saved: DoctorConfig, overrides: Partial<DoctorDependencies> = {}): Promise<DoctorCheck[]> {
   const localUrl = `http://localhost:${process.env.PORT ?? "4747"}`;
+  // Beside the desktop app, the device may be the app's own run and not a service (Bubble Beta never has one)
+  const service = () => !(fromApp() && channel().beta) && serviceStatus("node", dir).running;
   const deps: DoctorDependencies = {
     fetch,
-    running: () => serviceStatus("node", dir).running,
-    connected: () => connectionLogged(dir),
+    running: () => service() || !!appDevice()?.running,
+    // the app's log holds everything a run says too, so more of it is read to find the connection
+    connected: () => {
+      const app = appDevice();
+      return app && !service() ? connectionLogged(dir, app.log, 4 * 1024 * 1024) : connectionLogged(dir);
+    },
     harnesses: (cfg) => Object.values(deviceAdapters(cfg.harnesses)).filter((a) => commandExists(a.binary)).map((a) => a.label),
     engine: async (cfg) => !!(await detectEngine(cfg.vmEngine)).engine,
     away: async () => {
@@ -88,13 +95,19 @@ export async function checkDoctor(dir: string, saved: DoctorConfig, overrides: P
     if (away.on) awayDetail = tailscale ? "Using Tailscale" : "Using HTTPS";
   }
   else try { away = await deps.away(); } catch {}
-  return [
+  const checks: DoctorCheck[] = [
     { label: "Bubble AI is running", ok: healthy, fix: saved.hub && remote ? "Open Bubble AI on the computer it lives on and check your connection." : "Run: bubble-ai service install hub" },
     { label: "This computer is connected", ok: connected, fix: saved.paused ? "Run: bubble-ai node resume" : saved.token ? running ? "Check your connection, then run: bubble-ai service install node" : "Run: bubble-ai service install node" : saved.local ? `Finish getting ready at ${localUrl}` : "Run: bubble-ai join" },
     { label: "Found agent apps", ok: harnesses.length > 0, detail: harnesses.join(", "), fix: "Open Bubble AI and choose an agent app to install." },
     { label: "VM engine is ready", ok: engine, fix: "Run: bubble-ai setup" },
     { label: "Away from home", ok: away.on, detail: away.on ? awayDetail || "On" : away.found ? "Tailscale found" : "Off", fix: "Open Bubble AI → Settings → Devices → Away from home." },
   ];
+  if (fromApp()) {
+    const open = `Open the ${appName()} app`;
+    if (!(saved.hub && remote)) checks[0].fix = `${open}.`;
+    if (!saved.paused) checks[1].fix = `${open} and turn on this computer in Settings → Devices.`;
+  }
+  return checks;
 }
 
 export async function doctor(dir: string, say: (line: string) => void = console.log): Promise<boolean> {

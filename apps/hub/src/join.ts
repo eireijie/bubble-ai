@@ -1,9 +1,10 @@
+import { channel } from "@bubble-ai/core";
 import crypto from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { JoinRequestView } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
-import { issueToken, revokeToken } from "./auth.ts";
+import { bearer, issueToken, resolveToken, revokeToken } from "./auth.ts";
 import type { Hub } from "./hub.ts";
 import { httpOrigin, isLocalJoinAddress, reachableAddresses } from "./reachable-addresses.ts";
 
@@ -65,7 +66,7 @@ export function registerJoinApi(app: FastifyInstance, hub: Hub, { need, parse }:
     const publicUrl = httpOrigin(await hub.reach.publicUrl().catch(() => null));
     const browserOrigin = httpOrigin(typeof req.headers.origin === "string" ? req.headers.origin : null);
     const own = browserOrigin && new URL(browserOrigin).host === req.host ? browserOrigin : httpOrigin(`${req.protocol}://${req.host}`);
-    return publicUrl ?? reachableAddresses(own, req.socket.localPort ?? Number(process.env.PORT ?? 4747))[0] ?? own;
+    return publicUrl ?? reachableAddresses(own, req.socket.localPort ?? Number(process.env.PORT ?? channel().port))[0] ?? own;
   };
 
   app.post("/api/join/requests", async (req, reply) => {
@@ -138,11 +139,30 @@ export function registerJoinApi(app: FastifyInstance, hub: Hub, { need, parse }:
   });
   // A joined computer that lost its Bubble AI checks a Bubble AI it found on the Wi-Fi is the real one before it sends its credential:
   // only the real Bubble AI holds the credential's hash, so only it can answer the challenge.
+  // `beside` is a computer just approved here: an earlier one is only the same computer again in the workspace
+  // that approved, and the answer repeats it, so the one asking knows that was looked at.
   app.post("/api/join/prove", async (req, reply) => {
-    const body = parse(z.object({ nodeId: z.string().min(1).max(100), nonce: z.string().min(16).max(200) }), req.body, reply);
+    const id = z.string().min(1).max(100);
+    const body = parse(z.object({ nodeId: id, nonce: z.string().min(16).max(200), beside: id.optional() }), req.body, reply);
     if (!body) return;
-    const rows = db.prepare("SELECT hash FROM tokens WHERE kind = 'node' AND subject_id = ?").all(body.nodeId) as { hash: string }[];
-    return { macs: rows.map((r) => relocationProof(r.hash, body.nonce)) };
+    const elsewhere = body.beside !== undefined && store.node(body.nodeId)?.workspaceId !== store.node(body.beside)?.workspaceId;
+    const rows = elsewhere ? [] : (db.prepare("SELECT hash FROM tokens WHERE kind = 'node' AND subject_id = ?").all(body.nodeId) as { hash: string }[]);
+    return { macs: rows.map((r) => relocationProof(r.hash, body.nonce)), ...(body.beside !== undefined ? { beside: body.beside } : {}) };
+  });
+
+  // The computer just approved is one this Bubble AI already has: the new card goes, asked with its own credential
+  // and only while nothing ever used it.
+  app.post("/api/join/unused", async (req, reply) => {
+    const token = bearer(req.headers.authorization);
+    const p = resolveToken(db, token);
+    if (!token || p?.kind !== "node") return reply.code(401).send({ error: "node token required" });
+    const seen = db.prepare("SELECT last_seen AS at FROM nodes WHERE id = ?").get(p.subjectId) as { at: string | null } | undefined;
+    if (!seen || seen.at || hub.isNodeOnline(p.subjectId) || store.agentsOnNode(p.subjectId).length || store.computersOnNode(p.subjectId).length)
+      return reply.code(409).send({ error: "This computer is in use." });
+    revokeToken(db, token);
+    store.deleteNode(p.subjectId);
+    hub.broadcast(p.workspaceId, { type: "agents_changed" });
+    return { ok: true };
   });
 
   app.get("/join/:secret", async (req, reply) => {

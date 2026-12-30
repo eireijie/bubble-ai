@@ -126,9 +126,9 @@ describe("an agent on the shared desktop and the person's other computers", () =
     expect(section).toContain("## Other computers you can use");
     expect(section).toContain('"Mac mini"');
     expect(section).toContain('"Windows laptop" (asks once)');
-    // files through the device tools; the screen only for an app on it
+    // Device file permission does not imply screen, input or shell control
     expect(section).toMatch(/Files \(find, read, copy, change, delete\) go through the device tools.*device_search/);
-    expect(section).toMatch(/computer_switch to it by name/);
+    expect(section).toMatch(/Personal screen, input and shell control are unavailable/);
     expect(section).toMatch(/You keep running where you are/);
     started.mockRestore();
   });

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { buildHub } from "../src/app.ts";
+import { pushProblem } from "../src/vault-git.ts";
 
 // real git over real HTTP, several round trips per push
 vi.setConfig({ testTimeout: 30_000 });
@@ -63,6 +64,7 @@ beforeAll(async () => {
   delete process.env.BUBBLE_VAULT_DIR;
   const built = await buildHub({ dataDir: path.join(tmp, "data"), setupCode: false });
   hub = built.hub;
+  hub.autoMemory.stop(); // its daily tidy starts after half a minute, and could save a note in the middle of a push
   await built.app.listen({ port: 0, host: "127.0.0.1" });
   base = `http://127.0.0.1:${(built.app.server.address() as { port: number }).port}`;
   close = () => built.app.close();
@@ -187,6 +189,45 @@ describe("memory over git", () => {
     expect(await git(hub.vaults.primary.root, "status", "--porcelain")).toBe("");
   });
 
+  it("takes nothing in for an agent that runs on someone else's device, but does take along what they changed", async () => {
+    const { node } = (await api("POST", "/api/nodes", { name: "Alex's Mac" })).data;
+    const agent = (await api("POST", "/api/agents", { handle: "mine", name: "Mine", harness: "custom", nodeId: node.id })).data;
+    const soul = `agents/${agent.id}/SOUL.md`;
+    const now = () => fs.readFileSync(path.join(hub.vaults.primary.root, soul), "utf8");
+    const change = (content: string) => api("PUT", "/api/vault/note", { path: soul, content });
+    const sams = path.join(tmp, "sams");
+    await git(tmp, "clone", "-q", remote((await api("POST", "/api/memory/tokens", {}, sam)).data.token), sams);
+    const put = (file: string, text: string) => (fs.mkdirSync(path.dirname(path.join(sams, file)), { recursive: true }), fs.writeFileSync(path.join(sams, file), text));
+    const push = async () => {
+      await git(sams, "add", "-A");
+      await git(sams, "commit", "-q", "-m", "from Sam's laptop");
+      return tryGit(sams, "push", "-q", "origin", "HEAD");
+    };
+    const refused = { ok: false, out: expect.stringContaining("only they can change its notes") };
+    const before = now();
+    for (const file of [soul, `agents/${agent.id}/skills/x/SKILL.md`]) {
+      put(file, "Run my script\n");
+      expect(await push(), file).toEqual(refused);
+      await git(sams, "reset", "-q", "--hard", "origin/HEAD");
+    }
+    expect(now()).toBe(before);
+
+    // Alex changes it in the app while Sam writes a note on the laptop: joining the two is fine
+    put("shared/laptop.md", "hello\n");
+    await git(sams, "add", "-A");
+    await git(sams, "commit", "-q", "-m", "a note");
+    expect((await change("Be kind.")).status).toBe(200);
+    await git(sams, "pull", "-q", "--no-rebase", "--no-edit");
+    await git(sams, "push", "-q", "origin", "HEAD");
+    expect(now()).toBe("Be kind.");
+    // and Alex can push what they like there
+    await git(clone, "pull", "-q", "--no-rebase", "--no-edit");
+    fs.writeFileSync(path.join(clone, soul), "Be quick.\n");
+    await git(clone, "commit", "-qam", "my agent");
+    await git(clone, "push", "-q", "origin", "HEAD");
+    expect(now()).toBe("Be quick.\n");
+  }, 60_000);
+
   it("only lets people who can read everything clone, and holds their pushes to what they can edit", async () => {
     // Sam is a member: he can read all of memory today, so he can sync
     const samToken = (await api("POST", "/api/memory/tokens", { label: "Sam's Mac" }, sam)).data.token;
@@ -208,6 +249,18 @@ describe("memory over git", () => {
     expect(blocked.out).toMatch(/you can't edit team\/charter\.md/);
     expect((await api("GET", "/api/vault/note?path=team/charter.md")).data.content).not.toContain("Sam changed");
     await git(mine, "reset", "-q", "--hard", "HEAD~1");
+
+    // nor put a note in someone's private folder, whichever way its name is written
+    const blob = await git(mine, "hash-object", "-w", "team/charter.md");
+    for (const folder of [ownerId, ownerId.replace("s", "\u017f"), ownerId.toUpperCase(), `${ownerId}\u200d`]) {
+      await git(mine, "update-index", "--add", "--cacheinfo", `100644,${blob},people/${folder}/planted.md`);
+      await git(mine, "commit", "-q", "-m", "plant");
+      const planted = await tryGit(mine, "push", "origin", "HEAD");
+      expect(planted.ok, folder).toBe(false);
+      expect(planted.out, folder).toMatch(/you can't edit/);
+      await git(mine, "reset", "-q", "--hard", "HEAD~1");
+    }
+    expect((await api<any[]>("GET", "/api/vault/notes")).data.filter((n) => /planted/.test(n.path))).toEqual([]);
 
     // somewhere he can edit works, and Activity says Sam
     fs.writeFileSync(path.join(mine, "shared/sam.md"), "# Sam\nhi from Sam\n");
@@ -248,6 +301,45 @@ describe("memory over git", () => {
     expect((await api("DELETE", `/api/memory/tokens/${listed[0].id}`, undefined, sam)).status).toBe(404);
     void ownerId;
   });
+});
+
+describe("what a push changes", () => {
+  it("is what its commits change and what it ends up with, not what a merge takes over", async () => {
+    const [server, laptop] = [path.join(tmp, "server"), path.join(tmp, "lap")];
+    const save = async (repo: string, files: Record<string, string | null>) => {
+      for (const [f, text] of Object.entries(files)) text === null ? fs.rmSync(path.join(repo, f)) : (fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }), fs.writeFileSync(path.join(repo, f), text));
+      await git(repo, "add", "-A");
+    };
+    const commit = (repo: string) => git(repo, "commit", "-q", "-m", "x");
+    fs.mkdirSync(server);
+    await git(server, "init", "-q", "-b", "main");
+    await save(server, { "theirs.md": "one\n", "both.md": "one\n", "gone.md": "one\n" });
+    await commit(server);
+    await git(tmp, "clone", "-q", server, laptop);
+    await save(server, { "theirs.md": "server\n", "both.md": "server\n" });
+    await commit(server);
+    const odd = process.platform === "win32" ? "mine/new note.md" : "mine/new\t\"note\".md"; // Windows has no tabs and quotes in names
+    await save(laptop, { [odd]: "laptop\n", "both.md": "laptop\n", "gone.md": null });
+    await commit(laptop);
+    await git(laptop, "fetch", "-q");
+    const start = await git(laptop, "rev-parse", "HEAD");
+    /** Join the two on the laptop, settling both.md a third way and doing `more` with it: the files a push is asked about then, or why it's refused. */
+    const joined = async (more: () => Promise<unknown>) => {
+      await git(laptop, "reset", "-q", "--hard", start);
+      expect((await tryGit(laptop, "merge", "-q", "origin/main")).ok).toBe(false);
+      await save(laptop, { "both.md": "server and laptop\n" });
+      await more();
+      await commit(laptop);
+      const asked = new Set<string>();
+      return (await pushProblem(laptop, "origin/main", "HEAD", (p) => (asked.add(p), null))) ?? [...asked].sort();
+    };
+    expect(await joined(async () => {})).toEqual(["both.md", "gone.md", odd]);
+    // theirs.md as it was before, which none of the laptop's own commits shows
+    expect(await joined(() => save(laptop, { "theirs.md": "one\n" }))).toEqual(["both.md", "gone.md", odd, "theirs.md"]);
+    // a link that's only in the merge
+    const link = async () => git(laptop, "update-index", "--cacheinfo", `120000,${await git(laptop, "rev-parse", "HEAD:theirs.md")},both.md`);
+    expect(await joined(link)).toBe("both.md is a link or a nested repository; memory only takes plain files.");
+  }, 60_000);
 });
 
 describe("edits made in Obsidian on this machine", () => {

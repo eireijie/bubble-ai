@@ -7,7 +7,7 @@ Coming from Warren? Updating moves `~/.warren` to `~/.bubble-ai` and replaces ol
 Bubble AI has two parts:
 
 - **The hub:** one always-on server. It holds the workspace (chats, agents, memory, files) and serves the web app. A workspace has exactly one hub.
-- **Devices:** computers that run agents and give them computers (VMs in Docker; a device's own screen only if its owner turns it on there with `bubble-ai node screen on`). Each device connects out to the hub, so it works behind routers. The hub's machine can be a device too.
+- **Devices:** computers that run agents and give them computers (VMs in Docker, never the device's own screen). Each device connects out to the hub, so it works behind routers. The hub's machine can be a device too.
 
 Every machine gets its own git checkout of Bubble AI and runs it from there. Updates later are `bubble-ai update` or a button in the app.
 
@@ -40,9 +40,12 @@ It clones to `~/bubble-ai` (`--dir` to change it; an existing `~/wisp` from befo
 | git | yes | yes |
 | Docker | no | only to offer VMs to agents (Docker Engine, Docker Desktop, OrbStack, Colima, or Podman) |
 | Harnesses | no | at least one agent CLI installed and signed in: `claude`, `codex`, `hermes`, `gemini`, `opencode`, `goose`, … |
+| bubblewrap and socat | no | on Linux: they keep agents to their own folder (below) |
 | Resources | 1 CPU, 1 GB RAM, a few GB of disk | 0.5–2 GB RAM per running agent; about 1 GB per VM |
 
 Install Node 22: Debian/Ubuntu `curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y nodejs`; macOS `brew install node@22` (and put it on `PATH`); Windows `winget install OpenJS.NodeJS.LTS` and Git with `winget install Git.Git`.
+
+**On a Linux device, also `apt-get install -y bubblewrap socat`** (Fedora: `dnf install bubblewrap socat`). An agent without full access is kept to its own folder with them. Without bubblewrap, agents on Hermes, Gemini CLI and other apps don't start there until the person gives them full access. Claude Code needs both to run commands. Codex has its own way, and agents inside a VM need neither. To check, run `bwrap --ro-bind / / true` as the user that runs the device: it prints nothing when it works. On Ubuntu 24.04 and newer, AppArmor can refuse it ("Permission denied"). Letting bubblewrap through is a security setting, so leave it to the person: the profile to add is in [Claude Code's sandboxing guide](https://code.claude.com/docs/en/sandboxing).
 
 ### On a Proxmox host
 
@@ -116,7 +119,7 @@ bubble-ai service install node --hub <hub URL> --token <token> --name "<device n
 The last command saves the hub, token and name to `~/.bubble-ai/node.json`, starts the device at login with the system's service manager, and waits until it says `Connected to … as "<name>"`. If the hub runs on the same machine, `http://127.0.0.1:4747` works as the hub URL. Run it from a terminal where the person's harnesses (`claude`, `codex`…) work: it saves that terminal's `PATH` for the service. `bubble-ai service status` shows whether it's running; the log is `~/.bubble-ai/node.log`. The manual steps are in [docs/deploy.md → Keeping a device connected](docs/deploy.md#keeping-a-device-connected). Two things go wrong most often:
 
 - **New harness later:** run `bubble-ai service install node` again so its folder is on the saved `PATH`.
-- **Screen access:** a device's own screen is off by default. Only if the person wants to use it from Bubble AI (and lend it to agents) do they run `bubble-ai node screen on`, and macOS then needs **Screen Recording** and **Accessibility** for whatever runs `bubble-ai node`. `bubble-ai doctor` prints exactly what to add. Tell the person; don't run it or change it yourself.
+- **Screen access:** nobody can use a device's own screen from Bubble AI somewhere else, and there's no switch for it. On a Mac, its person can start work with an agent in the desktop app there; macOS then asks for **Screen Recording** and **Accessibility** for Bubble AI. Tell the person; don't change it yourself.
 
 **VMs:** agents work on VMs on the device, so `bubble-ai setup` matters. It asks before installing a VM engine: ask the person and pass their answer on (or run `bubble-ai setup --yes` once they've agreed). On a Mac with Apple silicon it installs Apple's `container` with Homebrew; on Linux it prints the commands for Docker or Podman, which need `sudo`, so leave those to the person. It then gets the VM image (a download, or a build of a few minutes). In the app, Welcome's **Where should it work**, or later **Computers → Add a computer**, creates the first one. The image is fetched then, or earlier by `bubble-ai setup` after the person agrees. It is not downloaded just because the device connected.
 

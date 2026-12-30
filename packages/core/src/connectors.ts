@@ -121,6 +121,33 @@ export function fillTemplate(s: string, env: Record<string, string>): string {
   return s.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (m, k: string) => env[k] ?? m);
 }
 
+/**
+ * Is this command one of Bubble AI's own apps that can't touch the computer (CONNECTOR_CATALOG,
+ * `apiOnly`), as it ships it? Its command and arguments exactly, and only the values it asks for: any
+ * other variable (NODE_OPTIONS) could make it run something else. A device starts these without
+ * asking; the rest (files, Git, a browser, whatever somebody typed) take a yes there.
+ */
+export function builtInCommand(spec: Pick<ConnectorSpec, "command" | "args" | "env">): boolean {
+  const env = spec.env ?? {};
+  return CONNECTOR_CATALOG.some(
+    (e) =>
+      e.kind === "mcp-stdio" && !!e.apiOnly && e.command === spec.command && Object.keys(env).every((k) => e.fields?.some((f) => f.key === k)) &&
+      JSON.stringify((e.args ?? []).map((a) => fillTemplate(a, env))) === JSON.stringify(spec.args ?? []),
+  );
+}
+
+/** Variables that change what a program loads or runs when it starts, whatever they're called. */
+const START_VARS = /^(?:NODE|LD|DYLD|BASH|GIT|SSH|NPM_CONFIG|ELECTRON|BUBBLE|WISP|WARREN)_(?!(?:(?:AUTH_)?TOKEN|API_KEY|PAT)$)/i;
+
+/**
+ * Is this the name of a key, and nothing else? Saved keys reach every program an agent's app starts,
+ * and a variable can make one load a library or run something (NODE_OPTIONS, OPENSSL_CONF,
+ * UV_FIND_LINKS…): too many, and new ones all the time, to list. So a device goes by what keys are
+ * called, and by the names Bubble AI's own list asks for; others take a yes there.
+ */
+export const looksLikeKey = (name: string): boolean =>
+  CONNECTOR_CATALOG.some((e) => e.kind === "secret" && e.fields.some((f) => f.key === name)) || /^(?:DATABASE_URL|PGPASSWORD|AWS_DEFAULT_REGION)$/.test(name) || (/(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PAT|DSN|KEY_ID|CLIENT_ID|ACCOUNT_ID|USERNAME)$/i.test(name) && !START_VARS.test(name));
+
 /** How a harness talks to Bubble AI: from the harness list, "acp" for acp:<name> ones, else "mcp". */
 function harnessProtocol(harnessId: string): "native" | "acp" | "mcp" {
   return harnessInfo(harnessId)?.protocol ?? (harnessId.startsWith("acp:") ? "acp" : "mcp");
@@ -185,6 +212,11 @@ export interface CatalogConnector {
   id: string;
   name: string;
   description: string;
+  /**
+   * A command that only talks to its own service or answers from itself: no files, programs or browser
+   * on the computer. A device starts these without asking (builtInCommand); the others take a yes there.
+   */
+  apiOnly?: boolean;
   /** Lucide icon name */
   icon: string;
   category: "Code" | "Chat & docs" | "Work tracking" | "Data" | "Web & browser" | "Payments" | "Utilities" | "Cloud keys";
@@ -284,6 +316,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "sentry",
+    apiOnly: true,
     name: "Sentry",
     description: "Look up errors, issues and releases, and see what broke and where.",
     icon: "Bug",
@@ -300,6 +333,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "slack",
+    apiOnly: true,
     name: "Slack",
     description: "Read channels and threads, post messages and reply, as a Slack bot.",
     icon: "MessageSquare",
@@ -323,6 +357,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "notion",
+    apiOnly: true,
     name: "Notion",
     description: "Search, read and write Notion pages and databases.",
     icon: "NotebookText",
@@ -430,6 +465,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "supabase",
+    apiOnly: true,
     name: "Supabase",
     description: "Manage Supabase projects: tables, SQL, migrations, edge functions and logs.",
     icon: "Zap",
@@ -456,6 +492,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "memory",
+    apiOnly: true,
     name: "Knowledge graph",
     description: "A small graph memory of people, things and how they relate. (Bubble AI's vault is the shared memory; this is extra.)",
     icon: "Network",
@@ -495,6 +532,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "fetch",
+    apiOnly: true,
     name: "Fetch",
     description: "Fetch a web page and get it back as clean markdown.",
     icon: "Download",
@@ -508,6 +546,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "brave-search",
+    apiOnly: true,
     name: "Brave Search",
     description: "Web, news, image and local search through the Brave Search API.",
     icon: "Search",
@@ -521,6 +560,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "stripe",
+    apiOnly: true,
     name: "Stripe",
     description: "Customers, payments, invoices, products and refunds in your Stripe account.",
     icon: "CreditCard",
@@ -534,6 +574,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "time",
+    apiOnly: true,
     name: "Time",
     description: "Current time and conversions between time zones.",
     icon: "Clock",
@@ -547,6 +588,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "sequential-thinking",
+    apiOnly: true,
     name: "Sequential thinking",
     description: "A scratchpad tool for working through hard problems step by step.",
     icon: "ListOrdered",

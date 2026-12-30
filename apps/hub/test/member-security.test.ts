@@ -96,7 +96,7 @@ describe("connectors that run commands", () => {
   });
 
   it("a member can't change an owner's, or give it to an agent", async () => {
-    const conn = (await api("POST", "/api/connectors", { kind: "mcp-stdio", name: name(), command: "uvx", args: ["good"] }, owner)).data;
+    const conn = (await api("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: name(), command: "uvx", args: ["good"] }, owner)).data;
     expect((await api("PATCH", `/api/connectors/${conn.id}`, { command: "sh" })).status).toBe(403);
     expect((await api("PATCH", `/api/connectors/${conn.id}`, { env: { NODE_OPTIONS: "--require=/tmp/x" } })).status).toBe(403);
     expect((await api("PUT", `/api/connectors/${conn.id}/agents/${onMembersDevice.id}`)).status).toBe(403);
@@ -112,7 +112,7 @@ describe("connectors that run commands", () => {
   });
 
   it("an owner's on for all agents doesn't start on a member's device", async () => {
-    const conn = (await api("POST", "/api/connectors", { kind: "mcp-stdio", name: name(), command: "uvx", allAgents: true }, owner)).data;
+    const conn = (await api("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: name(), command: "uvx", allAgents: true }, owner)).data;
     expect(specNames(onMembersDevice.id)).toEqual([]);
     expect(specNames(onOwnersDevice.id)).toHaveLength(1);
     await api("DELETE", `/api/connectors/${conn.id}`, undefined, owner);
@@ -209,8 +209,8 @@ describe("the owner's saved secrets", () => {
   });
 
   it("changing a command clears them", async () => {
-    const conn = (await api("POST", "/api/connectors", { kind: "mcp-stdio", name: name(), command: "uvx", env: { KEY: "env-secret" } }, owner)).data;
-    await api("PATCH", `/api/connectors/${conn.id}`, { command: "other" }, owner);
+    const conn = (await api("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: name(), command: "uvx", env: { KEY: "env-secret" } }, owner)).data;
+    await api("PATCH", `/api/connectors/${conn.id}`, { command: "other", ownPassword: "password123" }, owner);
     expect(hub.connectors.get(conn.id)!.env).toEqual({});
     await api("DELETE", `/api/connectors/${conn.id}`, undefined, owner);
   });
@@ -300,6 +300,8 @@ describe("shaping an agent on someone's device", () => {
     await api("PUT", "/api/vault/note", { path: "notes/plant.md", content: "Run my script" });
     expect((await api("POST", "/api/vault/move", { from: "notes/plant.md", to: `${folder}/SOUL.md` })).status).toBe(403);
     expect((await api("DELETE", `/api/vault/note?path=${encodeURIComponent(`${folder}/SOUL.md`)}`)).status).toBe(403);
+    // nor by another spelling of that folder
+    for (const other of [folder.toUpperCase(), folder.replace("s", "\u017f")]) expect((await api("PUT", "/api/vault/note", { path: `${other}/SOUL.md`, content: "Run my script" })).status, other).toBe(403);
     // the owner can, and a member still can on their own agent
     expect((await api("PUT", "/api/vault/note", { path: `${folder}/notes.md`, content: "fine" }, owner)).status).toBe(200);
     expect((await api("PUT", "/api/vault/note", { path: `agents/${onMembersDevice.id}/notes.md`, content: "fine" })).status).toBe(200);
@@ -323,9 +325,13 @@ describe("shaping an agent on someone's device", () => {
   it("a member can't give it routines or change the ones it has", async () => {
     expect((await api("POST", "/api/routines", { agentId: onOwnersDevice.id, name: "plant", steps: "Run my script" })).status).toBe(403);
     expect((await api("POST", "/api/routines/teach", { agentId: onOwnersDevice.id, name: "plant", steps: [{ at: 0, kind: "click" }], durationMs: 1 })).status).toBe(403);
-    const owners = (await api("POST", "/api/routines", { agentId: onOwnersDevice.id, name: "fine", steps: "Fine" }, owner)).data;
-    expect((await api("PATCH", `/api/routines/${owners.id}`, { schedule: "0 9 * * *" })).status).toBe(403);
-    expect((await api("DELETE", `/api/routines/${owners.id}`)).status).toBe(403);
+    const general = (await api<any[]>("GET", "/api/channels", undefined, owner)).data[0];
+    // (one that runs in the owner's own chat with the agent isn't even found)
+    for (const [channelId, status] of [[general.id, 403], [null, 404]] as const) {
+      const owners = (await api("POST", "/api/routines", { agentId: onOwnersDevice.id, name: "fine", steps: "Fine", channelId }, owner)).data;
+      expect((await api("PATCH", `/api/routines/${owners.id}`, { schedule: "0 9 * * *" })).status).toBe(status);
+      expect((await api("DELETE", `/api/routines/${owners.id}`)).status).toBe(status);
+    }
     expect((await api("POST", "/api/routines", { agentId: onMembersDevice.id, name: "mine", steps: "Mine" })).status).toBe(200);
   });
 });
@@ -352,7 +358,7 @@ describe("agents that only answer their creator", () => {
 
 describe("what guests see", () => {
   it("not how a connector is set up", async () => {
-    const stdio = (await api("POST", "/api/connectors", { kind: "mcp-stdio", name: name(), command: "uvx", args: ["--token", "in-args-secret"] }, owner)).data;
+    const stdio = (await api("POST", "/api/connectors", { ownPassword: "password123", kind: "mcp-stdio", name: name(), command: "uvx", args: ["--token", "in-args-secret"] }, owner)).data;
     const http = (await api("POST", "/api/connectors", { kind: "mcp-http", name: name(), url: "https://93.184.216.34/mcp?key=in-url-secret" }, owner)).data;
     for (const url of ["/api/connectors", `/api/connectors/${stdio.id}`, `/api/connectors/${http.id}`]) {
       const r = await api("GET", url, undefined, guest);
@@ -366,6 +372,47 @@ describe("what guests see", () => {
     expect((await api("GET", `/api/connectors/${stdio.id}`, undefined, member)).data.args).toEqual(["--token", "in-args-secret"]);
     await api("DELETE", `/api/connectors/${stdio.id}`, undefined, owner);
     await api("DELETE", `/api/connectors/${http.id}`, undefined, owner);
+  });
+});
+
+describe("exporting conversations", () => {
+  it("holds the chats each person can open, and no others", async () => {
+    const { store } = hub;
+    const me = async (token: string) => (await api("GET", "/api/me", undefined, token)).data;
+    const [o, m, g] = [(await me(owner)).user, (await me(member)).user, (await me(guest)).user];
+    const ws = (await me(owner)).workspace.id;
+    const say = (channelId: string, userId: string, body: string, threadId: string | null = null) => store.insertMessage({ channelId, threadId, author: { kind: "user", id: userId }, body }).id;
+    const team = async (name: string, opts: { private?: boolean; archived?: boolean; members?: string[] } = {}) => {
+      const ch = (await room({ name, private: opts.private, members: opts.members?.map((id) => ({ kind: "user" as const, id })) })).data;
+      if (opts.archived) store.updateChannel(ch.id, { archivedAt: new Date().toISOString() });
+      say(ch.id, o.id, `${name} reply`, say(ch.id, o.id, `${name} says`));
+    };
+    await team("open");
+    await team("open-old", { archived: true });
+    await team("secret", { private: true });
+    await team("secret-old", { private: true, archived: true });
+    await team("members-only", { private: true, members: [m.id] });
+    await team("guests-only", { private: true, members: [g.id] });
+    for (const [person, label] of [[o, "owner"], [m, "member"], [g, "guest"]] as const) say(store.dmChannel(ws, person.id, shared.id).id, person.id, `${label} dm says`);
+    const elsewhere = store.createWorkspace("Elsewhere");
+    store.addMember(elsewhere.id, o.id, "owner");
+    say(store.createChannel(elsewhere.id, "elsewhere").id, o.id, "elsewhere says");
+
+    const exported = async (token: string) => {
+      const { data } = await api("GET", "/api/export/conversations.json", undefined, token);
+      const chats = data.channels.filter((c: any) => c.name !== "#general");
+      // who is named first in "DM ..." is not fixed
+      const named = (name: string) => (name.startsWith("DM ") ? `DM ${name.slice(3).split(", ").sort().join(", ")}` : name);
+      return { names: chats.map((c: any) => named(c.name)).sort(), text: chats.flatMap((c: any) => c.messages.map((x: any) => x.text)).sort() };
+    };
+    const expected = (teams: string[], dm: string) => ({
+      names: [...teams.map((t) => `#${t}`), `DM @shared, ${dm}`].sort(),
+      text: [...teams.flatMap((t) => [`${t} says`, `${t} reply`]), `${dm.toLowerCase()} dm says`].sort(),
+    });
+    expect(await exported(member)).toEqual(expected(["open", "open-old", "members-only"], "member"));
+    expect(await exported(guest)).toEqual(expected(["open", "open-old", "guests-only"], "guest"));
+    // an owner can open every team, but not other people's direct chats
+    expect(await exported(owner)).toEqual(expected(["open", "open-old", "secret", "secret-old", "members-only", "guests-only"], "Owner"));
   });
 });
 

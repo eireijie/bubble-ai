@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { codex, parseAcpUpdate, parseClaudeLine, type AdapterEvent } from "../src/index.ts";
+import { fakeProgram, printsLines } from "./fake-program.ts";
 
 /**
  * Recorded harness output, shaped like the 2026-11-08 feature test's Codex run: the agent says a
@@ -33,8 +34,7 @@ describe("reply text holds only the agent's words", () => {
       { type: "item.completed", item: { id: "4", type: "agent_message", text: "I can be your GitHub issue coordinator." } },
       { type: "turn.completed", usage: { input_tokens: 10, cached_input_tokens: 0, output_tokens: 5 } },
     ];
-    const bin = path.join(dir, "codex");
-    await fs.writeFile(bin, `#!/bin/sh\ncat > /dev/null\nprintf '%s\\n' ${lines.map((l) => `'${JSON.stringify(l).replace(/'/g, "'\\''")}'`).join(" ")}\n`, { mode: 0o755 });
+    const bin = fakeProgram(dir, "codex", printsLines(lines));
     const events: AdapterEvent[] = [];
     // exec itself (an app server streams instead: codex-app-server.test.ts)
     process.env.BUBBLE_CODEX_EXEC = "1";

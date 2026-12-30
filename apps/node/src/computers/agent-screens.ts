@@ -1,6 +1,6 @@
 import type { Duplex } from "node:stream";
-import type { LoginFillResult, PageElement, RunOutput } from "@bubble-ai/core";
-import type { Driver } from "./driver.ts";
+import type { FocusedBox, Inspected, LoginFillResult, RunOutput } from "@bubble-ai/core";
+import type { Driver, Look } from "./driver.ts";
 import { X11Driver, type Runner } from "./x11.ts";
 import { x11Clipboard, type Clipboard, type Files, type ShRunner } from "./transfer.ts";
 
@@ -50,7 +50,8 @@ export interface ScreenHost {
   inVm(display: number, argv: string[], opts?: { input?: string; timeoutMs?: number; env?: Record<string, string> }): ReturnType<Runner>;
   sh(display: number): ShRunner;
   shell(command: string, timeoutSec: number, display: number, secretEnv?: Record<string, string>): Promise<RunOutput>;
-  inspectAt(x: number, y: number, cdpPort?: number): Promise<PageElement | null>;
+  inspect(look: Look, screen: AgentScreenInfo): Promise<Inspected>;
+  focused(cdpPort?: number): Promise<FocusedBox | null>;
   fillLogin(login: { site: string; username: string; password: string; otp?: string }, cdpPort?: number): Promise<LoginFillResult>;
   vncPort(port: number): Promise<Duplex>;
   files: Files;
@@ -103,7 +104,8 @@ export class AgentScreen implements Driver {
   status = () => this.host.vm.status!();
   signedIn = (h: string) => this.host.vm.signedIn!(h);
   openSignIn = (h: string) => this.host.vm.openSignIn!(h);
-  inspectAt = async (x: number, y: number) => this.host.inspectAt(x, y, (await this.host.screen(this.agentId)).cdpPort);
+  inspect = async (look: Look) => this.host.inspect(look, await this.host.screen(this.agentId));
+  focused = async () => this.host.focused((await this.host.screen(this.agentId)).cdpPort);
   fillLogin = async (login: { site: string; username: string; password: string; otp?: string }) => this.host.fillLogin(login, (await this.host.screen(this.agentId)).cdpPort);
   vnc = async () => this.host.vncPort((await this.host.screen(this.agentId)).vncPort);
 }

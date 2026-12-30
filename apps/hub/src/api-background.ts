@@ -1,15 +1,18 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { aboutKey, FEATURE_INFO, FEATURE_KEYS, MODS_NEED_OK, UNLISTED_FEATURES, type Agent, type Approval, type BackgroundWork, type FeatureKey, type MessagePart } from "@bubble-ai/core";
-import type { Caller } from "./api.ts";
+import { aboutKey, FEATURE_INFO, FEATURE_KEYS, MODS_NEED_OK, UNLISTED_FEATURES, type Agent, type Approval, type BackgroundWork, type FeatureKey, type Followup, type MessagePart } from "@bubble-ai/core";
+import type { Caller, FilesNamed } from "./api.ts";
 import { DEFAULT_DAILY_CAP, DEFAULT_AGENT_DAILY_TOKENS, parseWhen } from "./background.ts";
 import { setWorkspaceFeatures, workspaceFeatures } from "./features.ts";
 import type { Hub } from "./hub.ts";
+import { planUse } from "./plans.ts";
+import type { FileRecord } from "./store.ts";
 
 interface Helpers {
   need(req: FastifyRequest, reply: FastifyReply, opts?: { owner?: boolean; user?: boolean; member?: boolean }): Caller | null;
   parse<S extends z.ZodTypeAny>(schema: S, data: unknown, reply: FastifyReply): z.output<S> | null;
   requesterOf(c: Caller): string | null;
+  filesNamed: FilesNamed;
 }
 
 const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "a time like 22:00");
@@ -95,6 +98,9 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     return agent;
   };
 
+  /** Whether a follow-up is this person's: it's for them, or for nobody in particular and they're an owner. */
+  const isFor = (c: Caller, f: Followup) => (f.userId ? f.userId === c.actor.id : c.viewer.role === "owner");
+
   // --- people: turning it on, and seeing what it's doing ---------------------------------------
 
   app.get("/api/agents/:id/background", async (req, reply) => {
@@ -102,14 +108,17 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     if (!c) return;
     const agent = agentFor(c, (req.params as { id: string }).id, reply);
     if (!agent) return;
+    const check = hub.access.checker(c.workspaceId, c.viewer);
+    const seen = hub.vault(c.workspaceId).list((p) => check(p).level !== "none");
     return {
       background: store.background(agent.id, c.actor.id) ?? null,
-      followups: store.pendingFollowups(agent.id).filter((f) => f.kind === "followup" && (!f.userId || f.userId === c.actor.id)),
+      followups: store.pendingFollowups(agent.id).filter((f) => f.kind === "followup" && isFor(c, f)),
       // chats with it that wait on this person, and whether it checks back when they go quiet
       loops: store.waitingLoops(agent.id, c.actor.id),
       checkback: store.checkbackOn(agent.id, c.actor.id),
       notAllowed: hub.whyNotAllowed(agent, c.actor.id),
-      sources: hub.background.sources(agent.id).filter((s) => c.viewer.role !== "guest" || s.kind !== "computer"),
+      // folders this person can open nothing in stay out of it
+      sources: hub.background.sources(agent.id).filter((s) => (s.kind === "computer" ? c.viewer.role !== "guest" : s.kind !== "memory" || seen.some((n) => n.path.startsWith(s.name)))),
       usage: hub.background.usage(agent.id, c.actor.id),
       defaultDailyCap: DEFAULT_DAILY_CAP,
       defaultDailyTokens: DEFAULT_AGENT_DAILY_TOKENS,
@@ -172,7 +181,7 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     const f = store.followup(followupId);
     const agent = f && store.agent(f.agentId);
     if (!f || !agent || agent.workspaceId !== c.workspaceId) return void reply.code(404).send({ error: "follow-up not found" });
-    if (c.actor.kind === "agent" ? c.actor.id !== f.agentId : f.userId && f.userId !== c.actor.id && c.viewer.role !== "owner") return void reply.code(403).send({ error: "not your follow-up" });
+    if (c.actor.kind === "agent" ? c.actor.id !== f.agentId : f.userId !== c.actor.id && c.viewer.role !== "owner") return void reply.code(403).send({ error: "not your follow-up" });
     return f;
   };
   const followupChanged = (c: Caller, f: { id: string; agentId: string }) => {
@@ -227,7 +236,8 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     if (!c) return;
     const agentId = c.actor.kind === "agent" ? c.actor.id : (req.query as { agent?: string }).agent;
     if (!agentId || store.agent(agentId)?.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "which agent?" });
-    return store.pendingFollowups(agentId);
+    // its note can say anything the agent knows about the person it's for
+    return store.pendingFollowups(agentId).filter((f) => c.actor.kind === "agent" || isFor(c, f));
   });
 
   app.post("/api/followups", async (req, reply) => {
@@ -288,6 +298,8 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     if (!body) return;
     const userId = personFor(c);
     if (!userId) return reply.code(409).send({ error: "nobody to message" });
+    const files = h.filesNamed(c, body.fileIds, reply);
+    if (!files) return;
     const run = hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
     // on its own (a check, not checking back on something it promised), it says what it's about: each thing is raised once
     const own = run?.kind === "background" && !hub.background.carriesFollowups(run.id);
@@ -309,11 +321,10 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     const may = about ? hub.watches.mayRaise(userId, about, body.text) : { ok: true as const, reminder: false };
     if (!may.ok) return reply.code(409).send({ error: may.error });
     const channel = store.dmChannel(c.workspaceId, userId, c.actor.id);
-    const files = body.fileIds.map((f) => store.file(f)).filter((f) => f?.workspaceId === c.workspaceId);
     // written because something came due: the person sees the agent checking back, with its quick replies;
     // not the line where it lets a chat go (that one shows "Closed")
     const checkingBack = run?.kind === "background" && hub.background.carriesFollowups(run.id) && !hub.loops.closing(run.id);
-    const parts: MessagePart[] = files.map((f) => ({ type: "file" as const, fileId: f!.id, name: f!.name }));
+    const parts: MessagePart[] = files.map((f) => ({ type: "file" as const, fileId: f.id, name: f.name }));
     if (checkingBack || body.replies.length) parts.push({ type: "checkback", replies: body.replies });
     // checking back on something brings back the chat it came from, even after a quiet break
     const due = (run?.kind === "background" ? hub.background.followupsOf(run.id) : []).filter((f) => f.channelId === channel.id);
@@ -364,6 +375,19 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     const q = parse(z.object({ range: z.enum(["today", "7d", "30d"]).default("7d") }), req.query, reply);
     if (!q) return;
     return hub.background.usageReport(c.workspaceId, c.actor.id, q.range);
+  });
+
+  /**
+   * Each AI your agents run on (PlanUse): how much of a subscription is left, when it resets, and which
+   * agents used it. ChatGPT is asked again in the background; a newer answer arrives as model_connections_changed.
+   */
+  app.get("/api/usage/plans", async (req, reply) => {
+    const c = need(req, reply, { user: true });
+    if (!c) return;
+    const q = parse(z.object({ range: z.enum(["today", "7d", "30d"]).default("7d") }), req.query, reply);
+    if (!q) return;
+    for (const r of hub.models.mine(c.workspaceId, c.actor.id)) void hub.models.refreshPlan(r.id).then((learned) => learned && hub.connectionsChanged(r.id));
+    return { plans: planUse(hub, c.workspaceId, c.actor.id, q.range) };
   });
 
   app.put("/api/background/allowance", async (req, reply) => {

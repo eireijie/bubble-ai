@@ -94,7 +94,7 @@ describe("memory import", () => {
     const id = await make("ivy", { greet: "later" });
     const r = await owner.request<{ saved: number; notes: string[] }>("POST", `/api/agents/${id}/memory-import`, {
       lines: [
-        { heading: "About me", text: "Name is Yug, works in Toronto" },
+        { heading: "About me", text: "Name is Mia, works in Toronto" },
         { heading: "About me", text: "Likes short answers" },
         { heading: "About me", text: "my api key is sk-ant-abcdefghijklmnop1234" },
         { heading: "Projects", text: "Bubble AI: open-source agents app, lives in ~/kodi" },
@@ -175,14 +175,14 @@ describe("a hello written from what it knows", () => {
 
 describe("asking the AI on a device", () => {
   it("runs the harness once, read-only, in the home folder, with the memory prompt", async () => {
-    onRun = async () => "## About me\n- Name is Yug";
+    onRun = async () => "## About me\n- Name is Mia";
     const before = calls.length;
     const { id } = await owner.request<{ id: string }>("POST", "/api/memory-prompt/ask", { nodeId, harness: "claude-code" });
     const done = await waitFor(async () => {
       const r = await owner.request<{ status: string; answer?: string }>("GET", `/api/memory-prompt/ask/${id}`);
       return r.status !== "running" ? r : undefined;
     });
-    expect(done).toEqual({ status: "done", answer: "## About me\n- Name is Yug" });
+    expect(done).toEqual({ status: "done", answer: "## About me\n- Name is Mia" });
     const input = calls[before];
     expect(input.access).toBe("read-only");
     expect(input.cwd).toBe(home);

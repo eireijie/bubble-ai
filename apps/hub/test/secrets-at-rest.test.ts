@@ -53,7 +53,8 @@ describe("SecretBox", () => {
 
   it("shares the Storage mod's key file (one key, mode 0600)", async () => {
     const st = await fs.stat(path.join(dir, "storage.key"));
-    expect(st.mode & 0o777).toBe(0o600);
+    // Windows has no file modes to look at
+    if (process.platform !== "win32") expect(st.mode & 0o777).toBe(0o600);
   });
 });
 
@@ -116,6 +117,27 @@ describe("connected-app sign-ins", () => {
     } finally {
       await fs.rm(otherDir, { recursive: true, force: true });
     }
+  });
+});
+
+
+describe("provider model connections", () => {
+  it("encrypts new keys and migrates old keys without losing run credentials", () => {
+    const cid = hub.models.create({ workspaceId: ws, userId: ownerId, provider: "openai", kind: "key", label: "Synthetic", secret: { key: TOKEN } });
+    const stored = () => raw("SELECT secret_json FROM model_connections WHERE id = ?", cid).secret_json!;
+    expect(stored()).toMatch(/^v1:/);
+    expect(stored()).not.toContain(TOKEN);
+    expect(hub.models.credentialFor(cid)?.secret).toEqual({ key: TOKEN });
+    hub.store.db.prepare("UPDATE model_connections SET secret_json = ? WHERE id = ?").run(JSON.stringify({ key: TOKEN }), cid);
+    expect(hub.models.sealSaved()).toBe(1);
+    expect(hub.models.sealSaved()).toBe(0);
+    expect(stored()).toMatch(/^v1:/);
+    expect(hub.models.secret(cid)).toEqual({ key: TOKEN });
+    hub.models.replaceShared(cid, { key: "replacement-secret" }, null, null);
+    expect(stored()).not.toContain("replacement-secret");
+    hub.store.db.prepare("UPDATE model_connections SET secret_json = ? WHERE id = ?").run("v1:corrupt", cid);
+    expect(hub.models.credentialFor(cid)).toBeNull();
+    expect(hub.models.view(hub.models.row(cid)!, ownerId, [])).toMatchObject({ keyHint: null });
   });
 });
 

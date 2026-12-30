@@ -6,8 +6,10 @@ import { THEMES, useAppearance, type ModeChoice } from "../../theme.ts";
 import { currentSubscription, disablePush, enablePush, pushSupported } from "../../push.ts";
 import { androidPush, useAndroidPush } from "../../push-android.ts";
 import { chime, enableNotifications, permission, setNotifyPrefs, show, useNotifyPrefs, type NotifyPrefs } from "../../notifications.ts";
+import { useOwnPassword } from "../../components/ConfirmPassword.tsx";
 import { Button, Field, IconButton, Input, cx, timeAgo } from "../../components/ui.tsx";
 import { Card, Row, SavedNote, Toggle, useSavedFlash } from "./parts.tsx";
+import { startReset } from "../signin/reset.ts";
 import { Group, SRow, Seg } from "./rows.tsx";
 import { useFeature } from "../../features.ts";
 import { GITHUB_URL } from "@bubble-ai/core";
@@ -31,16 +33,25 @@ export function ProfileRows() {
   const [f, setF] = useState({ name: me.user.name, email: me.user.email, preferredName: me.user.preferredName ?? "", timezone: me.user.timezone ?? "" });
   const [error, setError] = useState<string | null>(null);
   const [saved, flash] = useSavedFlash();
+  const { withPassword, prompt } = useOwnPassword("Continue");
 
   const save = async (next = f) => {
+    if (prompt) return;
     const dirty = next.name !== me.user.name || next.email !== me.user.email || next.preferredName !== (me.user.preferredName ?? "") || next.timezone !== (me.user.timezone ?? "");
     if (!dirty) return;
     setError(null);
     try {
-      const user = await api<typeof me.user>("PATCH", "/api/me", { name: next.name, email: next.email, preferredName: next.preferredName.trim() || null, timezone: next.timezone || null });
-      useStore.setState((s) => (s.me ? { me: { ...s.me, user } } : {}));
-      useStore.getState().load();
-      flash();
+      const done = await withPassword(async (own) => {
+        const user = await api<typeof me.user>("PATCH", "/api/me", { name: next.name, email: next.email, preferredName: next.preferredName.trim() || null, timezone: next.timezone || null, ...own });
+        useStore.setState((s) => (s.me ? { me: { ...s.me, user } } : {}));
+        useStore.getState().load();
+        flash();
+      });
+      if (done) return;
+      // they closed the question, which is about the email: that stays as it was, the rest is saved
+      const kept = { ...next, email: me.user.email };
+      setF(kept);
+      void save(kept);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -51,6 +62,7 @@ export function ProfileRows() {
   };
   const inline = "h-9 flex-1 min-w-0 max-w-[260px] bg-transparent border-0 outline-none text-right text-body text-muted focus:text-ink placeholder:text-faint";
   return (
+    <>
     <form
       className="relative"
       onSubmit={(e) => {
@@ -99,6 +111,9 @@ export function ProfileRows() {
       )}
       <button type="submit" hidden />
     </form>
+    {/* not inside the form: its own answer would save these fields */}
+    {prompt}
+    </>
   );
 }
 
@@ -514,9 +529,24 @@ export function PasswordForm() {
         }
       }}
     >
-      <Field label="Current password">
-        <Input type="password" autoComplete="current-password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} required />
-      </Field>
+      <div className="relative">
+        <Field label="Current password">
+          <Input type="password" autoComplete="current-password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} required />
+        </Field>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setError(null);
+            await startReset(true);
+            setBusy(false);
+          }}
+          className="absolute right-0 top-0 rounded-[6px] text-[13px] text-muted outline-none hover:text-ink hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 max-md:-top-3 max-md:min-h-11"
+        >
+          Forgot it?
+        </button>
+      </div>
       <Field label="New password" hint="At least 8 characters.">
         <Input type="password" autoComplete="new-password" minLength={8} value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} required />
       </Field>

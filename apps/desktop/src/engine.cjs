@@ -4,12 +4,14 @@ const { envVar } = require("./env.cjs");
 // Bubble AI (scripts/bundle-bubble-ai.mjs) and runs it with the app itself as Node, so it needs nothing
 // else installed; run from source, it uses this repo and the person's own Node.js 22+.
 const { spawn, execFile, execFileSync } = require("node:child_process");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
 const isWin = process.platform === "win32";
-const NODE_DIR = envVar("NODE_DIR", process.env) ?? path.join(os.homedir(), ".bubble-ai");
+const { identity } = require("./identity.cjs");
+const NODE_DIR = envVar("NODE_DIR", process.env) ?? path.join(os.homedir(), identity.stateDir);
 const NODE_CONFIG = path.join(NODE_DIR, "node.json");
 
 /**
@@ -17,21 +19,34 @@ const NODE_CONFIG = path.join(NODE_DIR, "node.json");
  * the device needs it to find `node`, `claude`, `codex` and the VM engine, just as in a terminal.
  */
 let shellPath = null;
+/** What the login shell itself said, once it has: the command in ~/.local/bin asks for it too (commands.cjs). */
+let ownPath = null;
+const ASK_PATH = ["-ilc", 'printf "__BUBBLE_PATH__%s" "$PATH"'];
+const pathIn = (out) => String(out ?? "").match(/__BUBBLE_PATH__(.*)$/m)?.[1] || null;
 function loginPath() {
   if (shellPath !== null) return shellPath;
   shellPath = process.env.PATH || "";
   if (isWin) return shellPath;
   try {
     const shell = process.env.SHELL || "/bin/zsh";
-    const out = execFileSync(shell, ["-ilc", 'printf "__BUBBLE_PATH__%s" "$PATH"'], { encoding: "utf8", timeout: 8000, stdio: ["ignore", "pipe", "ignore"] });
-    const m = out.match(/__BUBBLE_PATH__(.*)$/m);
-    if (m && m[1]) shellPath = m[1];
+    const found = pathIn(execFileSync(shell, ASK_PATH, { encoding: "utf8", timeout: 8000, stdio: ["ignore", "pipe", "ignore"] }));
+    if (found) shellPath = ownPath = found;
   } catch {}
   const extra = ["/opt/homebrew/bin", "/usr/local/bin", path.join(os.homedir(), ".local/bin"), path.join(os.homedir(), ".volta/bin")];
   const parts = shellPath.split(path.delimiter);
   for (const p of extra) if (!parts.includes(p)) parts.push(p);
   shellPath = parts.join(path.delimiter);
   return shellPath;
+}
+
+/** The login shell's PATH as it is, without what loginPath() adds, asked in the background. Null when it can't say. */
+function loginShellPath() {
+  if (isWin || ownPath !== null) return Promise.resolve(ownPath);
+  return new Promise((resolve) => {
+    const shell = process.env.SHELL || "/bin/zsh";
+    const child = execFile(shell, ASK_PATH, { encoding: "utf8", timeout: 8000 }, (_err, out) => resolve((ownPath = pathIn(out))));
+    child?.stdin?.end();
+  });
 }
 
 function env(extra = {}) {
@@ -60,7 +75,8 @@ const isWisp = (dir) => !!dir && fs.existsSync(cliOf(dir)) && fs.existsSync(path
 
 /** The Bubble AI folder a `bubble-ai service install` points at (its LaunchAgent runs <dir>/bin/…). */
 function serviceWisp() {
-  if (process.platform !== "darwin") return [];
+  // services belong to the released Bubble AI
+  if (process.platform !== "darwin" || identity.beta) return [];
   return ["wisp", "warren"].flatMap((brand) => ["hub", "node"].map((kind) => {
     try {
       const plist = fs.readFileSync(path.join(os.homedir(), "Library/LaunchAgents", `ai.${brand}.${kind}.plist`), "utf8");
@@ -86,12 +102,106 @@ function readNodeConfig() {
   }
 }
 
-function writeNodeConfig(patch) {
-  const next = { ...readNodeConfig(), ...patch };
+/** The same server address; this computer by its number or by name is one. */
+function sameOrigin(a, b) {
+  try {
+    const x = new URL(a);
+    const y = new URL(b);
+    const host = (h) => (h === "127.0.0.1" ? "localhost" : h);
+    return x.protocol === y.protocol && host(x.hostname) === host(y.hostname) && x.port === y.port;
+  } catch {
+    return false;
+  }
+}
+
+/** One computer sign-in, as kept for a server this computer left. Nothing a person allowed is part of it. */
+const signInOf = ({ hub, token, nodeId, name, hubId }) => ({ hub, token, nodeId, name, hubId });
+/** node.json's `servers`: the sign-ins of the other servers. */
+const savedSignIns = (cfg) => (Array.isArray(cfg.servers) ? cfg.servers.filter((s) => s?.hub && s.token && s.nodeId) : []);
+/**
+ * The same computer, so the newer sign-in takes the older one's place. Not merely the same address or
+ * hubId: another server can have either, and a sign-in dropped for it can never be had again.
+ */
+const replaces = (a, b) => !!a.nodeId && a.nodeId === b.nodeId;
+
+/**
+ * Another token (or none) is another device: what was allowed on the last one (for one agent, for all, for commands) ends with it.
+ * The sign-in left behind for another server is kept, so this computer is the same one when it comes back there.
+ * Taking the token away forgets it, unless `keep`: a server turned it down, which may not be the one that gave it.
+ */
+function writeNodeConfig(patch, { keep = false } = {}) {
+  const now = readNodeConfig();
+  const other = "token" in patch && patch.token !== now.token;
+  const next = { ...now, ...(other ? { fullAccess: undefined, allowFullAccess: undefined, fullAccessOff: undefined, ownCommands: undefined } : {}), ...patch };
+  // which computer it was on one server says nothing about another
+  if (other && patch.token && !sameOrigin(now.hub, next.hub)) for (const key of ["nodeId", "hubId"]) if (!(key in patch)) next[key] = undefined;
+  let servers = savedSignIns(now);
+  if (patch.token) servers = servers.filter((s) => !replaces(s, next));
+  if (other && now.token && now.hub && now.nodeId && !(patch.token && replaces(now, next))) {
+    servers = servers.filter((s) => !replaces(s, now));
+    if (patch.token || keep) servers = [signInOf(now), ...servers];
+  }
+  next.servers = servers.length ? servers : undefined;
   for (const [k, v] of Object.entries(next)) if (v === undefined) delete next[k];
   fs.mkdirSync(NODE_DIR, { recursive: true });
   fs.writeFileSync(NODE_CONFIG, JSON.stringify(next, null, 2), { mode: 0o600 });
+  // it holds sign-ins: its owner's alone, however it was first made
+  fs.chmodSync(NODE_CONFIG, 0o600);
   return next;
+}
+
+/**
+ * Whether the server at `origin` is the one that gave this sign-in, asked without sending the token:
+ * only that server holds its hash (apps/hub/src/join.ts). `beside`: only when it's in the same workspace as
+ * that computer, which an older server can't say. Throws when it can't be asked right now.
+ */
+async function serverKnows(origin, { nodeId, token }, { beside, fetchImpl = fetch } = {}) {
+  const nonce = crypto.randomBytes(24).toString("base64url");
+  const expected = Buffer.from(crypto.createHmac("sha256", crypto.createHash("sha256").update(token).digest("hex")).update(`wisp-relocate:${nonce}`).digest("hex"));
+  const res = await fetchImpl(new URL("/api/join/prove", origin), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId, nonce, beside }), redirect: "error", signal: AbortSignal.timeout(5000) });
+  if (res.status >= 500 || res.status === 429) throw new Error(`the server said ${res.status}`);
+  const body = res.ok ? await res.json().catch(() => null) : null;
+  if (beside && body?.beside !== beside) return false;
+  return Array.isArray(body?.macs) && body.macs.some((m) => typeof m === "string" && m.length === expected.length && crypto.timingSafeEqual(Buffer.from(m), expected));
+}
+
+/**
+ * Be the same computer again on a server this one was on before: its saved sign-in, once the server
+ * shows it still knows it. What was allowed then takes a new yes. Null when there's none, it was
+ * forgotten there, or `still` says the person has moved on; throws when the server can't be asked.
+ *
+ * Only for the address it was saved for: a server elsewhere that claims the same hubId could pass the
+ * question on to the real one. A server can hold several workspaces, each with this computer as another one:
+ * `beside` (the computer an approval just made) or `among` (asks for the ids of the computers in the workspace
+ * someone here is signed in to) says which is meant. With neither, it's the one it was last.
+ */
+async function restoreSignIn(origin, { hubId, beside, among, still = () => true, fetchImpl = fetch } = {}) {
+  const now = readNodeConfig();
+  let mine = [now, ...savedSignIns(now)].filter((s) => s.hub && s.token && s.nodeId && sameOrigin(s.hub, origin));
+  if (among && mine.length) {
+    const ids = await among();
+    mine = mine.filter((s) => ids.includes(s.nodeId));
+  }
+  const unknown = [];
+  for (const s of mine) {
+    // not known any more where it was last: it mustn't go back to an earlier workspace there by itself, only to
+    // another server that has this address too
+    if (!beside && !among && unknown.some((u) => !u.hubId || !s.hubId || u.hubId === s.hubId)) continue;
+    if (!(await serverKnows(origin, s, { beside, fetchImpl }))) {
+      unknown.push(s);
+      continue;
+    }
+    // a slow answer mustn't undo what was written meanwhile
+    const { token } = readNodeConfig();
+    if (!still() || (token !== now.token && token !== s.token)) return null;
+    return writeNodeConfig({ ...signInOf(s), hub: origin, hubId: hubId ?? s.hubId, fullAccess: undefined, allowFullAccess: undefined, fullAccessOff: undefined, ownCommands: undefined });
+  }
+  return null;
+}
+
+/** The computer an approval just made, when this one turned out to be there already: its unused card goes (one that's left does no harm). */
+async function dropUnused(origin, token, { fetchImpl = fetch } = {}) {
+  await fetchImpl(new URL("/api/join/unused", origin), { method: "POST", headers: { authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(8000) }).catch(() => {});
 }
 
 /** The copy of Bubble AI inside a built app ($BUBBLE_RUNTIME points a source run at a staged one). */
@@ -115,14 +225,18 @@ function runtime(saved) {
   return { node: node.bin, version: node.version, wispDir, bundled: false, env: {} };
 }
 
+/** Where this computer's own server could keep its data: the app's own copy, a source folder, or a service's. */
+function localDataDirs(saved) {
+  const found = runtime(saved);
+  return [envVar("DATA_DIR", process.env), found.env?.BUBBLE_DATA_DIR, found.wispDir && path.join(found.wispDir, "data"), ...serviceWisp().map((d) => d && path.join(d, "data"))].filter(Boolean);
+}
+
 /**
  * The setup code a new Bubble AI on this computer saved in <data>/setup-code (apps/hub/src/setup-code.ts),
  * wherever this computer's hub keeps its data: the app's own copy, a source folder, or a service's.
  */
 function localSetupCode(saved) {
-  const found = runtime(saved);
-  const dirs = [envVar("DATA_DIR", process.env), found.env?.BUBBLE_DATA_DIR, found.wispDir && path.join(found.wispDir, "data"), ...serviceWisp().map((d) => d && path.join(d, "data"))];
-  for (const dir of dirs.filter(Boolean)) {
+  for (const dir of localDataDirs(saved)) {
     try {
       const code = fs.readFileSync(path.join(dir, "setup-code"), "utf8").trim();
       if (/^[\w-]{8,200}$/.test(code)) return code;
@@ -188,6 +302,16 @@ async function deviceConnected(origin, cfg, session, { fetchImpl = fetch } = {})
   }
 }
 
+/** The hub turned this device token down for good (its device was forgotten there). Not when it just can't be reached. */
+async function tokenRejected(origin, token, { fetchImpl = fetch } = {}) {
+  try {
+    const res = await fetchImpl(new URL("/api/node/agents", origin), { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000) });
+    return res.status === 401;
+  } catch {
+    return false;
+  }
+}
+
 /** The latest connection event in the device log, including restarts and rejected tokens. */
 function deviceLogConnected(origin, file = path.join(NODE_DIR, "node.log")) {
   let fd;
@@ -233,7 +357,7 @@ function candidates(input) {
   const https = `https://${u.host}`;
   const http = `http://${u.host}`;
   const list = local ? [http, https] : [https, http];
-  if (!u.port) list.push(`http://${u.hostname}:4747`); // Bubble AI's own port, when it isn't behind a proxy
+  if (!u.port) list.push(`http://${u.hostname}:${identity.port}`); // Bubble AI's own port, when it isn't behind a proxy
   return [...new Set(list)];
 }
 
@@ -298,6 +422,8 @@ function lanAddresses(port) {
 const REJECTED_CODE = 78;
 /** what it exits with when another one with the same token keeps taking its place ($BUBBLE_EXIT_IF_REPLACED) */
 const REPLACED_CODE = 79;
+/** and when someone just forgot this computer in Bubble AI */
+const FORGOTTEN_CODE = 80;
 
 const alive = (pid) => {
   try {
@@ -311,8 +437,9 @@ const alive = (pid) => {
 /** A process's command line, or "" when it can't be read. */
 function commandOf(pid) {
   try {
+    // a busy PC can take seconds to start PowerShell; giving up early would start a second copy beside this one
     if (isWin)
-      return execFileSync("powershell.exe", ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: "utf8", timeout: 5000, windowsHide: true }).trim();
+      return execFileSync("powershell.exe", ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: "utf8", timeout: 20_000, windowsHide: true }).trim();
     return execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: 3000 }).trim();
   } catch {
     return "";
@@ -521,6 +648,10 @@ class Child {
         this.wanted = false;
         return this.set("rejected", "");
       }
+      if (code === FORGOTTEN_CODE) {
+        this.wanted = false;
+        return this.set("forgotten", "");
+      }
       if (code === REPLACED_CODE) {
         // another process runs this device and took its place on the hub: restarting would just fight it
         this.wanted = false;
@@ -566,4 +697,4 @@ class Child {
   }
 }
 
-module.exports = { env, Child, deviceProcesses, otherDevices, stopProcesses, findNode, findWisp, isWisp, cliOf, runtime, localSetupCode, hubUp, deviceConnected, deviceLogConnected, testHub, restartService, candidates, lanAddresses, serviceRunning, readNodeConfig, writeNodeConfig, NODE_CONFIG };
+module.exports = { env, loginShellPath, Child, deviceProcesses, otherDevices, stopProcesses, findNode, findWisp, isWisp, cliOf, runtime, localDataDirs, localSetupCode, hubUp, deviceConnected, tokenRejected, deviceLogConnected, testHub, restartService, sameOrigin, restoreSignIn, dropUnused, candidates, lanAddresses, serviceRunning, readNodeConfig, writeNodeConfig, NODE_CONFIG };

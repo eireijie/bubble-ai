@@ -164,7 +164,7 @@ describe("harness sign-ins", () => {
   it("removes sign-in scratch folders when the device stops", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "wisp-scratch-"));
     const logins = new ModelLogins(() => {}, root);
-    logins.start("ml_1", "anthropic", "claude-code", process.execPath);
+    logins.start("ml_1", "openai", "codex", process.execPath);
     const dirs = logins.scratch;
     expect(dirs).toHaveLength(1);
     expect(fs.existsSync(dirs[0])).toBe(true);
@@ -185,7 +185,7 @@ describe("harness sign-ins", () => {
   it("keeps scratch folders inside its own root, not the shared temp folder", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "wisp-scratch-"));
     const logins = new ModelLogins(() => {}, root);
-    logins.start("ml_2", "anthropic", "claude-code", process.execPath);
+    logins.start("ml_2", "openai", "codex", process.execPath);
     expect(logins.scratch[0].startsWith(root + path.sep)).toBe(true);
     logins.stopAll();
   });

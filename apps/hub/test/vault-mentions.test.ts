@@ -21,6 +21,7 @@ beforeAll(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "wisp-mentions-"));
   const built = await buildHub({ dataDir: dir, setupCode: false });
   hub = built.hub;
+  hub.autoMemory.stop(); // the daily tidy links notes by itself, and on a slow computer that's before these tests look
   await built.app.listen({ port: 0, host: "127.0.0.1" });
   const url = `http://127.0.0.1:${(built.app.server.address() as { port: number }).port}`;
   close = () => built.app.close();
@@ -46,7 +47,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await close();
-  await fs.rm(dir, { recursive: true, force: true });
+  await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 describe("GET /api/vault/mentions", () => {
@@ -73,7 +74,7 @@ describe("POST /api/vault/link-mention", () => {
     expect(r).toEqual({ ok: true, path: "shared/costs.md" });
     expect((await helper.readNote("shared/costs.md")).content).toBe("# Costs\nWe pay nothing for `cloudflare pages`, and [[cloudflare pages]] is free.\n");
     const [last] = await helper.request("GET", "/api/vault/history?path=shared/costs.md");
-    expect(last).toMatchObject({ author: "@helper", message: "Link Cloudflare Pages" });
+    expect(last).toMatchObject({ author: "@helper", message: 'Make "cloudflare pages" a link' });
     expect(await status(helper.request("POST", "/api/vault/link-mention", { path: "shared/costs.md", target: "shared/topics/cloudflare-pages.md" }))).toBe(409);
   });
 

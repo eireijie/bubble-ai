@@ -290,13 +290,15 @@ struct AgentAvatar: View {
   var hero = false
   /** the active avatar under your message: it pops in when it appears */
   var pop = false
+  /** where it's working here, when that's one of several things it's on: its look follows that one */
+  var spot: RunSpot? = nil
 
   var body: some View {
     let current = agent.flatMap { store.agent($0.id) } ?? agent
     let mood = store.mood(for: current)
     GhostView(look: current?.settings?.appearance, seed: current?.handle ?? "agent", size: size,
       mood: mood, interactive: interactive, agentId: current?.id, chat: chat, hero: hero, pop: pop,
-      work: mood == .working ? store.workState(current?.id) : .working)
+      work: mood == .working ? store.workState(current?.id, at: spot ?? chat.map { RunSpot(channelId: $0) }) : .working)
       .overlay(alignment: .bottomTrailing) {
         if showStatus, let s = current?.status, s != .offline {
           StatusDot(status: s).offset(x: 2, y: 1)
@@ -305,14 +307,21 @@ struct AgentAvatar: View {
   }
 }
 
+/** One place an agent works: a chat, or a thread (a session) in it. */
+struct RunSpot: Hashable {
+  var channelId: String
+  var threadId: String? = nil
+}
+
 extension Store {
   /** the look an agent's bubble shows while it works: the tool its run is on, or writing its reply (BubbleWork) */
-  func workState(_ agentId: String?) -> BubbleState {
+  func workState(_ agentId: String?, at spot: RunSpot? = nil) -> BubbleState {
     guard let agentId else { return .working }
     #if DEBUG
     if let w = BubbleWork.debugWork, agent(agentId)?.status == .busy { return w }
     #endif
-    return liveLooks[agentId] ?? BubbleWork.state(tool: nil, writing: false)
+    let looks = liveLooks
+    return (spot.map { looks[LiveLook(agentId: agentId, spot: $0)] } ?? looks[LiveLook(agentId: agentId)]) ?? BubbleWork.state(tool: nil, writing: false)
   }
 }
 
@@ -348,16 +357,6 @@ struct PersonAvatar: View {
     return parts.map { String($0.prefix(1)) }.joined().uppercased()
   }
 }
-
-extension Color {
-  init(hex: String) {
-    var v: UInt64 = 0
-    Scanner(string: hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))).scanHexInt64(&v)
-    self.init(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255)
-  }
-}
-
-
 
 /**
  * An agent's face when its look is a photo (round 11, board 12): the hub file in a circle. Loaded

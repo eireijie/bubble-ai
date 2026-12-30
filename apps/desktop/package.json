@@ -1,14 +1,14 @@
 {
   "name": "@bubble-ai/desktop",
   "productName": "Bubble AI",
-  "version": "0.1.17",
+  "version": "0.1.24",
   "description": "Bubble AI for Mac, Windows and Linux: the workspace in its own window, a hub on this computer, and this computer as a device for agents.",
   "license": "Apache-2.0",
   "private": true,
   "main": "src/main.cjs",
   "scripts": {
     "start": "electron .",
-    "bundle": "node scripts/bundle-bubble-ai.mjs",
+    "bundle": "node scripts/bundle-bubble-ai.mjs && node scripts/build-listen.mjs && node scripts/build-hands.mjs && node scripts/build-eyes.mjs && node scripts/build-sound.mjs",
     "dist": "npm run bundle && electron-builder --dir",
     "dist:mac": "npm run bundle && electron-builder --mac",
     "dist:win": "npm run bundle && electron-builder --win \"-c.extraMetadata.name=Bubble AI\"",
@@ -25,6 +25,7 @@
       "src/**/*",
       "build/icon.png",
       "build/trayTemplate*.png",
+      "build/traySeeing*.png",
       "!**/node_modules/**"
     ],
     "mac": {
@@ -39,8 +40,9 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Bubble AI uses your microphone when you call an agent.",
-        "NSAppleEventsUsageDescription": "Bubble AI uses this to send texts you approve through Messages, and to let your agents work on this Mac's screen when you lend it to them.",
+        "NSMicrophoneUsageDescription": "Bubble AI uses your microphone when you call an agent, and to hear “Hey Bubble” if you turn that on. That listening stays on this Mac.",
+        "NSSpeechRecognitionUsageDescription": "Bubble AI turns what you say on a call, “Hey Bubble” and sound you share into text on this Mac. The audio stays on this Mac.",
+        "NSAppleEventsUsageDescription": "Bubble AI uses this to send texts you approve through Messages.",
         "NSContactsUsageDescription": "Bubble AI lets your agents look people up in Contacts when you turn on the Apple mod.",
         "NSCalendarsFullAccessUsageDescription": "Bubble AI lets your agents read your calendar, and add or move events you approve, when you turn on the Apple mod.",
         "NSCalendarsUsageDescription": "Bubble AI lets your agents read your calendar, and add or move events you approve, when you turn on the Apple mod.",
@@ -49,6 +51,24 @@
         "NSLocalNetworkUsageDescription": "Bubble AI finds and connects to Bubble AI on your other computers over your own network.",
         "NSBonjourServices": [
           "_wisp._tcp"
+        ],
+        "NSServices": [
+          {
+            "NSMenuItem": {
+              "default": "Ask Bubble"
+            },
+            "NSMessage": "askBubble",
+            "NSPortName": "BubbleAIAsk",
+            "NSSendTypes": [
+              "NSStringPboardType",
+              "public.utf8-plain-text"
+            ],
+            "NSSendFileTypes": [
+              "public.data"
+            ],
+            "NSRequiredContext": {},
+            "NSTimeout": "15000"
+          }
         ]
       },
       "artifactName": "Bubble-AI-mac-${arch}.${ext}",
@@ -93,7 +113,12 @@
       "artifactName": "Bubble-AI-linux-x86_64.${ext}"
     },
     "deb": {
-      "artifactName": "Bubble-AI-linux-amd64.${ext}"
+      "artifactName": "Bubble-AI-linux-amd64.${ext}",
+      "recommends": [
+        "libappindicator3-1",
+        "bubblewrap",
+        "socat"
+      ]
     }
   },
   "devDependencies": {

@@ -54,7 +54,7 @@ struct NewNoteSheet: View {
         action.run {
           let heading = noteTitle(path)
           let text = body_.trimmed.isEmpty ? "# \(heading)\n\n" : "# \(heading)\n\n\(body_.trimmed)\n"
-          try await store.saveNote(path: path, content: text, message: "Create \(path)")
+          try await store.saveNote(path: path, content: text, message: "Create \(path)", version: 0)
           dismiss(); onCreated(path)
         }
       }.padding(.vertical, 12)

@@ -10,13 +10,18 @@ import fastifyStatic from "@fastify/static";
 import { REPO_ROOT, RESTART_CODE } from "@bubble-ai/update";
 import { Vault } from "@bubble-ai/vault";
 import { envVar } from "@bubble-ai/core";
+import { programPath } from "@bubble-ai/core/src/programs.ts";
 import { registerApi } from "./api.ts";
+import { copyBeforeUpdate, dropOldCopy } from "./before-update.ts";
 import { openDb } from "./db.ts";
 import { Hub } from "./hub.ts";
 import { registerVaultGit } from "./vault-git.ts";
 import { carryOverVault, rememberVaultDir, resolveVaultLocation } from "./vault-location.ts";
 import { Store } from "./store.ts";
+import { closeOldTaughtPictures, dropUnsentPictures } from "./taught-pictures.ts";
+import { repairPrivateInputs } from "./taught-repair.ts";
 import { Vaults } from "./vaults.ts";
+import { VoiceModel, serveVoiceModel } from "./voice-model.ts";
 import { SetupCode } from "./setup-code.ts";
 
 export interface HubOptions {
@@ -69,6 +74,7 @@ export async function buildHub(opts: HubOptions) {
   fs.mkdirSync(opts.dataDir, { recursive: true, mode: 0o700 });
   adoptWarrenDb(opts.dataDir);
   lockDataDir(opts.dataDir);
+  await copyBeforeUpdate(opts.dataDir);
   const db = openDb(path.join(opts.dataDir, "wisp.db"));
   // memory lives in <data>/vault unless the owner pointed it at another folder (maybe an Obsidian vault)
   const location = resolveVaultLocation(opts.dataDir);
@@ -86,11 +92,15 @@ export async function buildHub(opts: HubOptions) {
   hubRef = hub;
   // memory notes never keep a secret the hub knows about
   vaults.redact = (wsId, text) => hub.redact(wsId, text);
+  // nor is one open to whoever an earlier note by its name was opened to
+  vaults.making = (wsId, p, author) => hub.making(wsId, p, author);
   hub.id = stableHubId(path.resolve(opts.dataDir));
+  hub.voiceModel = new VoiceModel(path.resolve(opts.dataDir));
   hub.reach.cloudflare.configure(path.resolve(opts.dataDir));
   hub.reach.configureOwn(path.resolve(opts.dataDir));
   // tokens and passwords are kept encrypted; ones saved in plain text by earlier versions are sealed now
   hub.secrets.configure(path.resolve(opts.dataDir));
+  hub.models.sealSaved();
   hub.logins.sealSaved();
   hub.connectors.auth.sealSaved();
   hub.connectors.sealSaved();
@@ -100,6 +110,15 @@ export async function buildHub(opts: HubOptions) {
   store.migrateTeamSteps();
   await hub.ensureBuiltinSkills(undefined, true);
   await hub.routines.migrateLearning();
+  await closeOldTaughtPictures(hub);
+  await repairPrivateInputs(hub);
+  const dropUnsent = () => {
+    dropUnsentPictures(hub, path.join(opts.dataDir, "files"));
+    dropOldCopy(opts.dataDir);
+  };
+  dropUnsent();
+  const unsentTimer = setInterval(dropUnsent, 60 * 60_000);
+  unsentTimer.unref();
   hub.routines.start();
   hub.schedules.start();
   hub.starts.start();
@@ -132,6 +151,7 @@ export async function buildHub(opts: HubOptions) {
   await app.register(websocket);
   app.get("/healthz", async () => ({ ok: true }));
   registerInstallers(app);
+  serveVoiceModel(app, hub.voiceModel);
   registerApi(app, hub, {
     filesDir: path.join(opts.dataDir, "files"),
     dataDir: path.resolve(opts.dataDir),
@@ -147,6 +167,7 @@ export async function buildHub(opts: HubOptions) {
     try {
       adoptShared(hub, ws);
       keepDeviceScreens(hub, ws);
+      hub.placements.endStray(ws);
     } catch {}
   }
 
@@ -172,11 +193,12 @@ export async function buildHub(opts: HubOptions) {
 
   app.addHook("preClose", async () => {
     stopWatching();
+    clearInterval(unsentTimer);
     stopLocalDevice();
     await hub.shutdown();
   });
   app.addHook("onClose", async () => {
-    vaults.close();
+    await vaults.close();
     db.close();
   });
   return { app, hub, setupCode };
@@ -193,7 +215,7 @@ function registerInstallers(app: FastifyInstance) {
     if (found !== undefined) return found;
     let origin = "";
     try {
-      origin = execFileSync("git", ["remote", "get-url", "origin"], { cwd: REPO_ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      origin = execFileSync(programPath("git"), ["remote", "get-url", "origin"], { cwd: REPO_ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     } catch {}
     return (found = /^https:\/\/[^@\s]+$/.test(origin) ? origin : "");
   };

@@ -22,7 +22,7 @@ enum AccessLevel: String, CaseIterable, Identifiable {
     }
   }
   /** the extra line for people who see the technical side */
-  var technical: String? { self == .full ? "Needs a device started with --allow-full-access." : nil }
+  var technical: String? { self == .full ? "Someone at the device has to allow it." : nil }
   var symbol: String {
     switch self {
     case .readOnly: "eye"

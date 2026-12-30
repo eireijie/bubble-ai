@@ -13,11 +13,11 @@ export function blockedByComputer(agent: MoodAgent, computer: Computer | undefin
   return computer?.status === "error" && agent.settings?.runIn === "computer" && computer.kind === "vm";
 }
 
-/** Offline wins; requests and failures stay visible until their underlying state clears. */
+/** Not reachable wins (grey and sad, "away"); requests and failures stay visible until their underlying state clears. */
 export function agentMood(agent: MoodAgent | undefined, approvals: Record<string, Approval>, computers: (Computer & { paused?: boolean })[]): GhostMood {
   if (!agent) return "awake";
   const computer = agent.computerId ? computers.find((c) => c.id === agent.computerId) : undefined;
-  if (agent.status === "offline" || computer?.paused) return "asleep";
+  if (agent.status === "offline" || computer?.paused) return "away";
   if (agent.id && Object.values(approvals).some((a) => a.agentId === agent.id && a.status === "pending")) return "waiting";
   if (blockedByComputer(agent, computer)) return "error";
   return agent.status === "busy" ? "working" : "awake";
