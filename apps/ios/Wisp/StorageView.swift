@@ -240,6 +240,8 @@ private struct ConnectNextcloud: View {
   @State private var server = ""
   @State private var waiting = false
   @State private var action = FormAction()
+  /** the sign-in and its approval poll; cancelled when this screen goes away */
+  @State private var signIn: Task<Void, Never>?
 
   var body: some View {
     MarketSheet(title: "Nextcloud", busy: action.busy) {
@@ -254,17 +256,26 @@ private struct ConnectNextcloud: View {
       }
       InlineError(error: action.error)
     }
+    .onDisappear { signIn?.cancel(); signIn = nil }
   }
 
   private func start() {
-    action.run {
-      let (pending, login) = try await store.startNextcloud(server: server.trimmed)
-      if let url = URL(string: login) { openURL(url) }
-      waiting = true
-      defer { waiting = false }
-      while !Task.isCancelled {
-        try await Task.sleep(for: .seconds(2))
-        if try await store.pollNextcloud(pending) != nil { done(); return }
+    guard signIn == nil, !action.busy else { return }
+    action.busy = true
+    action.error = nil
+    signIn = Task {
+      defer { waiting = false; action.busy = false; signIn = nil }
+      do {
+        let (pending, login) = try await store.startNextcloud(server: server.trimmed)
+        try Task.checkCancellation()
+        if let url = URL(string: login) { openURL(url) }
+        waiting = true
+        while true {
+          try await Task.sleep(for: .seconds(2))
+          if try await store.pollNextcloud(pending) != nil { done(); return }
+        }
+      } catch {
+        if !Task.isCancelled { action.error = error.localizedDescription }
       }
     }
   }

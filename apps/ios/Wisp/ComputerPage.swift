@@ -25,6 +25,8 @@ struct ComputerDetail: View {
   @State private var viewing: Viewing?
   private struct Viewing: Equatable { var agentId: String? }
   @State private var picture = LivePicture()
+  /** its tab is shown and the app is in front: the screen streams only then, and keeps the last frame meanwhile */
+  @Environment(\.paneActive) private var paneActive
   @State private var control: ControlKeeper.View?
   @State private var zoom = ScreenZoom()
   @State private var lastTap: CGPoint?
@@ -122,9 +124,11 @@ struct ComputerDetail: View {
     }
     // a swipe right is a finger on the picture then, or would lose what's being shown without asking
     .onChange(of: teach != nil || pointing != nil || zoom.scale > 1, initial: true) { _, ours in BackSwipe.paused = ours }
-    .task(id: Watching(status: c.status, code: c.code, settled: viewing != nil, screen: look.screenOf, shows: look.shown.shows, tries: codeTry, session: store.session)) {
-      guard look.shown.shows, viewing != nil else { return }
-      await picture.run(store, c, agent: look.screenOf)
+    .task(id: Watching(status: c.status, code: c.code, settled: viewing != nil, screen: look.screenOf, shows: look.shown.shows, tries: codeTry, session: store.session, active: paneActive)) {
+      guard paneActive, look.shown.shows, viewing != nil else { return }
+      // the same screen as before the app was left: its last frame stays until a new one comes
+      let same = Watching(status: c.status, code: c.code, settled: true, screen: look.screenOf, shows: true, tries: codeTry, session: store.session)
+      await picture.run(store, c, agent: look.screenOf, resuming: same)
     }
     .task { if store.nodes.isEmpty { try? await store.refreshNodes() } }
     .task(id: store.connected) {
@@ -188,7 +192,7 @@ struct ComputerDetail: View {
   }
 
   /** what the picture is of: anything else here, and it starts over */
-  private struct Watching: Hashable { var status: String; var code: String?; var settled: Bool; var screen: String?; var shows: Bool; var tries: Int; var session: Int }
+  private struct Watching: Hashable { var status: String; var code: String?; var settled: Bool; var screen: String?; var shows: Bool; var tries: Int; var session: Int; var active = true }
 
   // MARK: what it says
 

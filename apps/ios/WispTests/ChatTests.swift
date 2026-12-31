@@ -25,6 +25,18 @@ final class ChatTests: XCTestCase {
     try! Wire.decoder.decode(Message.self, from: Data(message(id, thread: thread, author: author).utf8))
   }
 
+  func testChatFollowsNewMessagesOnlyAtTheEndOrWhenYours() {
+    XCTAssertTrue(ChatScroll.follows(away: false, mine: false), "at the end: an agent's reply comes into view")
+    XCTAssertFalse(ChatScroll.follows(away: true, mine: false), "scrolled up to read: an incoming reply doesn't pull you down")
+    XCTAssertTrue(ChatScroll.follows(away: true, mine: true), "your own message always brings you to the end")
+  }
+
+  func testInlineCodeStillRendersInline() {
+    let s = MarkdownText.attributed("Use `let` and **bold**")
+    XCTAssertEqual(String(s.characters), "Use let and bold")
+    XCTAssertTrue(s.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+  }
+
   func testEditedAndRemovedMessagesUpdateChannelAndThread() {
     let store = makeStore()
     store.messages["c1"] = [msg("m1"), msg("m2")]

@@ -56,7 +56,8 @@ extension Store {
   func createChannel(_ fields: Fields) async throws -> Channel {
     var channel: Channel = try await fetch { try await $0.post("/api/channels", fields) }
     channel.joined = true
-    channels.append(channel)
+    // the hub's channels_changed may have brought it in already while the request was out
+    if let i = channels.firstIndex(where: { $0.id == channel.id }) { channels[i] = channel } else { channels.append(channel) }
     await refreshChannels()
     return channels.first { $0.id == channel.id } ?? channel
   }
