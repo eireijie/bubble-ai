@@ -118,7 +118,7 @@ export function AgentPane({
 }
 
 /** The agent's request for your OK, inside its pane. */
-function Ask({ approval, agent }: { approval: Approval; agent: Agent }) {
+export function Ask({ approval, agent }: { approval: Approval; agent: Agent }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const decide = async (approve: boolean) => {

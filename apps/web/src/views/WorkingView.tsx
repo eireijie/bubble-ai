@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, MessageCircle, MessageSquarePlus, MoreHorizontal, Pause, Play, RotateCcw, Square } from "lucide-react";
+import { MessageCircle, MessageSquarePlus, MoreHorizontal, Pause, Play, RotateCcw, Square } from "lucide-react";
 import { defaultAppearance, type Agent, type Session, type SubAgent } from "@bubble-ai/core";
 import { usePrefs, useStore } from "../store.ts";
 import { go } from "../router.ts";
@@ -8,7 +8,8 @@ import { Elapsed, ran } from "../components/Elapsed.tsx";
 import { sessionTitle } from "../sessions.ts";
 import { chatWords, isActive, openWaiting, pausedLine, splitSessions, useWorking, waitingThing, watchWorking, withStops, type RowNote } from "../working.ts";
 import { AgentAvatar, Menu, clockTime, cx } from "../components/ui.tsx";
-import { Label, PillButton, PopTop, RoundButton } from "../components/kit.tsx";
+import { Label, PillButton, RoundButton } from "../components/kit.tsx";
+import { PlaceTop } from "../components/Places.tsx";
 import { Ghost } from "../components/Ghost.tsx";
 import { helperColor } from "../components/Helpers.tsx";
 import { ConfirmDialog } from "../components/InboxParts.tsx";
@@ -146,6 +147,20 @@ function FinishedRow({ s, ctx, of }: { s: Session; ctx: RowContext; of?: string 
   );
 }
 
+/** Which of an agent's sessions a row is, said only when it has more than one. */
+const whichOf = (rows: Session[]) => (s: Session) => (rows.some((x) => x !== s && x.agentId === s.agentId) ? sessionTitle(s) : undefined);
+
+/** Who is working or waiting now. */
+export function NowList({ now, ctx, of = whichOf(now) }: { now: Session[]; ctx: RowContext; of?: (s: Session) => string | undefined }) {
+  return (
+    <ul aria-label="Working" className="wk-list">
+      {now.map((s) => (
+        <NowRow key={s.id} s={s} ctx={ctx} of={of(s)} />
+      ))}
+    </ul>
+  );
+}
+
 /** The two lists, or the line that says why there is nothing. */
 export function WorkingList({ sessions, error, onReload, ctx }: { sessions: Session[] | null; error: string | null; onReload: () => void; ctx: RowContext }) {
   if (!sessions)
@@ -161,16 +176,11 @@ export function WorkingList({ sessions, error, onReload, ctx }: { sessions: Sess
       </p>
     );
   const { now, finished } = splitSessions(sessions);
-  const rows = [...now, ...finished];
-  const of = (s: Session) => (rows.some((x) => x !== s && x.agentId === s.agentId) ? sessionTitle(s) : undefined);
+  const of = whichOf([...now, ...finished]);
   return (
     <>
       {now.length ? (
-        <ul aria-label="Working" className="wk-list">
-          {now.map((s) => (
-            <NowRow key={s.id} s={s} ctx={ctx} of={of(s)} />
-          ))}
-        </ul>
+        <NowList now={now} ctx={ctx} of={of} />
       ) : (
         <p className="py-2 text-sm text-muted">Nobody's working right now.</p>
       )}
@@ -188,24 +198,15 @@ export function WorkingList({ sessions, error, onReload, ctx }: { sessions: Sess
   );
 }
 
-/** What every agent is doing right now, with Stop. A pop-up on desktops, a page on phones. */
-export function WorkingView({ onBack }: { onBack?: () => void }) {
-  const owner = useStore((s) => s.me?.role === "owner");
+/** What every agent is doing, and what its rows need to show it and act on it. */
+export function useSessionRows() {
   const me = useStore((s) => s.me?.user.id);
   const members = useStore((s) => s.members);
   const agents = useStore((s) => s.agents);
   const approvals = useStore((s) => s.approvals);
   const computers = useStore((s) => s.computers);
-  const connected = useStore((s) => s.connected);
   const { clock } = usePrefs();
   const { sessions, error, stopping, notes, notice, busy } = useWorking();
-  const [asking, setAsking] = useState(false);
-  const stopAllButton = useRef<HTMLButtonElement>(null);
-
-  useEffect(watchWorking, []);
-
-  const shown = sessions && withStops(sessions, stopping);
-  const running = shown?.filter(isActive).length ?? 0;
 
   const ctx: RowContext = {
     agents,
@@ -226,6 +227,21 @@ export function WorkingView({ onBack }: { onBack?: () => void }) {
     onRetry: (s) => void useWorking.getState().retry(s),
     onFresh: (s) => void useWorking.getState().fresh(s),
   };
+  return { ctx, sessions, error, stopping, notice };
+}
+
+/** What every agent is doing right now, with Stop: a tab of Activity. */
+export function WorkingView({ onBack }: { onBack?: () => void }) {
+  const owner = useStore((s) => s.me?.role === "owner");
+  const connected = useStore((s) => s.connected);
+  const { ctx, sessions, error, stopping, notice } = useSessionRows();
+  const [asking, setAsking] = useState(false);
+  const stopAllButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(watchWorking, []);
+
+  const shown = sessions && withStops(sessions, stopping);
+  const running = shown?.filter(isActive).length ?? 0;
   const closeAsk = () => {
     setAsking(false);
     stopAllButton.current?.focus();
@@ -233,13 +249,13 @@ export function WorkingView({ onBack }: { onBack?: () => void }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PopTop title="Working now" back={onBack && <RoundButton className="md:hidden!" icon={<ChevronLeft size={20} aria-hidden />} label="Back" onClick={onBack} />}>
+      <PlaceTop place="activity" on="working" onBack={onBack}>
         {owner && running > 0 && (
           <PillButton ref={stopAllButton} onClick={() => setAsking(true)}>
             Stop all
           </PillButton>
         )}
-      </PopTop>
+      </PlaceTop>
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-1.5 max-md:px-3 max-md:pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         {!connected && (
           <p role="status" className="pb-2 text-[13px] text-muted">

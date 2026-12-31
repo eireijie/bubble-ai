@@ -36,16 +36,23 @@ final class NavigationTests: XCTestCase {
     settle(); shot("new-chat")
     app.buttons["Close"].firstMatch.tap()
 
-    // Explore from the compass: Agents, Needs you, Teams
+    // Explore from the compass: Activity, Agents (and Teams), Usage and Help
     app.buttons["home-explore"].tap()
     XCTAssertTrue(app.buttons["profile-agents"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["explore-teams"].exists)
+    XCTAssertTrue(app.buttons["explore-activity"].exists)
+    XCTAssertTrue(app.buttons["you-usage"].exists)
     XCTAssertTrue(app.buttons["profile-help"].exists)
+    for id in ["profile-needs-you", "profile-working", "profile-tasks", "profile-finish-setup", "explore-teams"] { XCTAssertFalse(app.buttons[id].exists, id) }
     settle(); shot("explore")
     app.buttons["profile-agents"].tap(); settle(); shot("agents")
     XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "agent-tile").firstMatch.exists)
+    app.buttons["explore-teams"].tap(); settle(); shot("teams")
+    XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team-row").firstMatch.exists)
     app.buttons["agents-back"].tap(); settle()
-    app.buttons["profile-needs-you"].tap(); settle(); shot("inbox")
+    app.buttons["explore-activity"].tap(); settle(); shot("activity")
+    app.buttons["activity-working"].tap(); settle(); shot("activity-working")
+    app.buttons["activity-needs"].tap(); settle(); shot("inbox")
+    XCTAssertTrue(app.buttons["inbox-done"].exists)
     app.buttons["Back"].firstMatch.tap(); settle()
     app.buttons["you-usage"].tap(); settle(); shot("usage")
     app.buttons["Back"].firstMatch.tap(); settle()

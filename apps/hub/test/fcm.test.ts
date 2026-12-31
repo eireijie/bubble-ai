@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
@@ -97,7 +97,7 @@ describe("Android push notifications", () => {
   const serviceAccount = () => JSON.stringify({ type: "service_account", project_id: "demo", client_email: "wisp@demo.iam.gserviceaccount.com", private_key: pem, token_uri: tokenUri });
 
   it("is optional: a phone registers before Firebase is set up, and nothing is sent", async () => {
-    expect((await api("GET", "/api/me/push")).data).toEqual({ available: false, devices: 0, problem: null, android: { available: false, firebase: null } });
+    expect((await api("GET", "/api/me/push")).data).toEqual({ available: false, devices: 0, problem: "This server can't send iPhone notifications yet.", android: { available: false, firebase: null, problem: "This server can't send Android notifications yet." } });
     expect((await api("POST", "/api/me/push", { platform: "android", token: "short" })).status).toBe(400);
     // the token keeps its case (FCM tokens are case-sensitive)
     expect((await api("POST", "/api/me/push", { platform: "android", token: PHONE, bundleId: "ai.bubbleai.android" })).data).toEqual({ ok: true, available: false });
@@ -111,7 +111,7 @@ describe("Android push notifications", () => {
     const saved = (await api("PUT", "/api/settings/push/android", { ...client, serviceAccount: serviceAccount() })).data;
     expect(saved).toEqual({ configured: true, source: "settings", projectId: "demo", clientEmail: "wisp@demo.iam.gserviceaccount.com", ...client });
     expect(JSON.stringify((await api("GET", "/api/settings/push/android")).data)).not.toContain("PRIVATE KEY");
-    expect((await api("GET", "/api/me/push")).data.android).toEqual({ available: true, firebase: { projectId: "demo", ...client } });
+    expect((await api("GET", "/api/me/push")).data.android).toEqual({ available: true, firebase: { projectId: "demo", ...client }, problem: null });
   });
 
   it("sends a test push as a data message with an OAuth token minted from the service account", async () => {
@@ -156,6 +156,26 @@ describe("Android push notifications", () => {
     expect((await api("GET", "/api/me/push")).data.devices).toBe(1);
     await api("POST", "/api/auth/logout", {}, phone);
     expect((await api("GET", "/api/me/push")).data.devices).toBe(0);
+  });
+
+  it("says when Google turns the service account down, until the key changes", async () => {
+    const problem = async () => (await api("GET", "/api/me/push")).data.android.problem;
+    const phone = (await api<{ token: string }>("POST", "/api/auth/login", { email: "me@example.com", password: "password123" }, "")).data.token;
+    await api("POST", "/api/me/push", { platform: "android", token: "c".repeat(40) }, phone);
+    const wrong = JSON.stringify({ ...JSON.parse(serviceAccount()), client_email: "other@demo.iam.gserviceaccount.com" });
+    await api("PUT", "/api/settings/push/android", { ...client, serviceAccount: wrong });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect((await api("POST", "/api/me/push/test")).data.sent).toBe(0);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(await problem()).toBe("Google turned down this server's notification key. Its owner needs to check it.");
+    // nothing went to an iPhone, so there is nothing to say about one
+    expect((await api("GET", "/api/me/push")).data.problem).toBe("This server can't send iPhone notifications yet.");
+    await api("PUT", "/api/settings/push/android", { ...client, serviceAccount: serviceAccount() });
+    expect(await problem()).toBeNull();
+    await api("POST", "/api/auth/logout", {}, phone);
   });
 
   it("can be removed again", async () => {

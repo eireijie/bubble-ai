@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The pieces of a conversation that look like Messages: your blue bubbles on the right, everyone else's
+// The pieces of a conversation that look like Messages: your own bubbles on the right (in the agent's color in its chat), everyone else's
 // grey on the left, a quote above a reply, time labels between, and the grey bubble with three pulsing
 // dots while an agent works.
 
@@ -41,6 +41,56 @@ extension EnvironmentValues {
   }
 }
 
+/** What your own bubbles are painted with: the agent's color in a chat with one agent, the app's violet elsewhere. */
+struct MineLook: Equatable {
+  var fill: Color
+  var ink: Color
+
+  static let app = MineLook(fill: Palette.mine, ink: Palette.mineInk)
+
+  /** near-black, for words on a light color */
+  static let dark: UInt32 = 0x121212
+
+  /** Words on `hex`: near-black or white, whichever has the higher contrast (WCAG). nil when it isn't a color. */
+  static func ink(on hex: String) -> UInt32? {
+    let digits = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+    guard digits.count == 6, let n = UInt32(digits, radix: 16) else { return nil }
+    let l = luminance(n)
+    return (l + 0.05) / (luminance(dark) + 0.05) >= 1.05 / (l + 0.05) ? dark : 0xFFFFFF
+  }
+
+  /** WCAG relative luminance of an sRGB color */
+  static func luminance(_ n: UInt32) -> Double {
+    func part(_ shift: UInt32) -> Double {
+      let c = Double((n >> shift) & 255) / 255
+      return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0)
+  }
+
+  /** an agent's look's color as the fill */
+  static func of(_ look: GhostLook) -> MineLook {
+    let hex = look.resolved.color
+    guard let ink = ink(on: hex) else { return app }
+    return MineLook(fill: Color(hex: hex), ink: Color(hex: ink))
+  }
+
+  /** the agent a chat is with; nil (a team, or a chat between people) keeps the violet */
+  static func of(_ agent: Agent?) -> MineLook {
+    guard let agent else { return app }
+    return of(agent.settings?.appearance ?? GhostLook.defaultAppearance(agent.handle))
+  }
+}
+
+private struct MineLookKey: EnvironmentKey { static let defaultValue = MineLook.app }
+extension EnvironmentValues {
+  /** set at a chat's root, so everything that draws your bubbles there agrees */
+  var mineLook: MineLook {
+    get { self[MineLookKey.self] }
+    set { self[MineLookKey.self] = newValue }
+  }
+}
+
 /**
  * A message bubble: 17pt corners, and on the last bubble of a group a small curled tail at the
  * bottom corner, like Messages (bottom right when it is yours, bottom left otherwise).
@@ -64,13 +114,14 @@ struct BubbleShape: Shape {
   }
 }
 
-/** A message's rounded bubble: Bubble AI violet with dark words when it's yours, grey otherwise. */
+/** A message's rounded bubble: the chat's `mineLook` when it's yours, grey otherwise. */
 struct Bubble<Content: View>: View {
   var side: BubbleSide
   /** the last bubble of its group: it gets a tail */
   var tail = false
   @ViewBuilder var content: Content
   @Environment(\.hasWall) private var hasWall
+  @Environment(\.mineLook) private var mine
 
   var body: some View {
     let shape = BubbleShape(mine: side == .mine, tail: tail)
@@ -78,8 +129,8 @@ struct Bubble<Content: View>: View {
       .environment(\.inBubble, true)
       .padding(.horizontal, 12)
       .padding(.vertical, 7)
-      .foregroundStyle(side == .mine ? Palette.mineInk : Palette.text)
-      .tint(side == .mine ? Palette.mineInk : Palette.accent)
+      .foregroundStyle(side == .mine ? mine.ink : Palette.text)
+      .tint(side == .mine ? mine.ink : Palette.accent)
       .background {
         if side == .theirs && hasWall {
           // over a background: near-solid so the words stay readable on anything (92% white; 86% dark), blurred behind, with a faint edge
@@ -90,7 +141,7 @@ struct Bubble<Content: View>: View {
           }
           .shadow(color: Color(light: 0x000000, lightAlpha: 0.06, dark: 0x000000, darkAlpha: 0), radius: 1, y: 1)
         } else {
-          shape.fill(side == .mine ? Palette.mine : Palette.bubble)
+          shape.fill(side == .mine ? mine.fill : Palette.bubble)
         }
       }
   }
@@ -100,6 +151,7 @@ struct Bubble<Content: View>: View {
 struct QuoteBlock: View {
   @Environment(Store.self) private var store
   @Environment(\.scrollToMessage) private var scrollTo
+  @Environment(\.mineLook) private var mine
   var quote: ReplyQuote
   var side: BubbleSide
   /** the chat the reply itself is in: a quote from another chat shows when it was written */
@@ -116,7 +168,7 @@ struct QuoteBlock: View {
   var body: some View {
     Button { scrollTo?(quote.id) } label: {
       HStack(spacing: 8) {
-        Rectangle().fill(side == .mine ? Palette.mineInk.opacity(0.45) : Palette.faint).frame(width: 2)
+        Rectangle().fill(side == .mine ? mine.ink.opacity(0.45) : Palette.faint).frame(width: 2)
         VStack(alignment: .leading, spacing: 1) {
           (Text(author).font(.system(size: 13, weight: .semibold)) + Text(when.map { " · \($0)" } ?? "").font(.system(size: 13)).foregroundStyle(.secondary))
             .lineLimit(1)

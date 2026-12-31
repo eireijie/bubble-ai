@@ -320,6 +320,28 @@ final class ManagementTests: XCTestCase {
     XCTAssertEqual(store.api?.timeout, 30)
   }
 
+  func testAnInstallAskedForAgainIsTheOneAlreadyRunning() async throws {
+    let store = try makeStore()
+    reply("POST", "/api/nodes/n1/install", #"{"ok":true}"#)
+    func asked() -> Int { ManagementHTTPStub.requests.withLock { $0.filter { $0.url?.path == "/api/nodes/n1/install" }.count } }
+    XCTAssertNil(store.installing(on: "n1"))
+    let first = Task { try await store.installHarness("codex", node: "n1") }
+    await Task.yield()
+    XCTAssertEqual(store.installing(on: "n1"), "codex")
+    XCTAssertNil(store.installing(on: "n2"))
+    let again = Task { try await store.installHarness("codex", node: "n1") }
+    let said = try await [first.value, again.value]
+    XCTAssertEqual(said, ["Codex is installed on My Mac.", "Codex is installed on My Mac."])
+    XCTAssertEqual(asked(), 1)
+    XCTAssertNil(store.installing(on: "n1"))
+    // one that failed can be tried again
+    reply("POST", "/api/nodes/n1/install", #"{"ok":false,"output":"npm broke"}"#)
+    for _ in 0..<2 {
+      do { _ = try await store.installHarness("codex", node: "n1"); XCTFail("it failed") } catch { XCTAssertEqual(error.localizedDescription, "npm broke") }
+    }
+    XCTAssertEqual(asked(), 3)
+  }
+
   func testPushUploadFailureRetriesAndKeepsTokenForNextAttempt() async throws {
     let store = try makeStore()
     reply("POST", "/api/me/push", #"{"error":"Temporarily unavailable"}"#, status: 503)
@@ -338,22 +360,31 @@ final class ManagementTests: XCTestCase {
     XCTAssertEqual(store.pushRegistrationError, "Couldn't register this phone")
   }
 
-  func testNotificationStatusIsActiveOnlyWhenTheHubCanSendAndNothingFails() async throws {
-    // iPhone allows notifications, but the hub has no Apple push key: not "Active"
-    XCTAssertEqual(NotificationSettingsView.status(available: false, authorization: .authorized, problem: nil), "Not set up")
-    XCTAssertEqual(NotificationSettingsView.status(available: true, authorization: .authorized, problem: nil), "Active")
-    XCTAssertEqual(NotificationSettingsView.status(available: true, authorization: .authorized, problem: "Apple turned down this Bubble AI's push key."), "Not arriving")
-    XCTAssertEqual(NotificationSettingsView.status(available: true, authorization: .denied, problem: nil), "Blocked")
-    XCTAssertEqual(NotificationSettingsView.status(available: true, authorization: .notDetermined, problem: nil), "Off")
+  /** What Settings → Notifications says, with a server that says what's wrong and with an older one that doesn't. */
+  func testNotificationStatusIsHonest() async throws {
+    let status = NotificationSettingsView.status
+    XCTAssertEqual(status(false, .authorized, nil), "Not set up")
+    XCTAssertEqual(status(true, .authorized, nil), "Active")
+    XCTAssertEqual(status(true, .authorized, "Apple didn't accept the last notification."), "Not arriving")
+    XCTAssertEqual(status(true, .denied, nil), "Blocked")
+    XCTAssertEqual(status(true, .notDetermined, nil), "Off")
 
     let store = try makeStore()
-    reply("GET", "/api/me/push", #"{"available":true,"devices":1,"problem":"Apple turned down this Bubble AI's push key."}"#)
+    reply("GET", "/api/me/push", #"{"available":false,"devices":0,"problem":"This server can't send iPhone notifications yet."}"#)
+    await store.setUpPush()
+    XCTAssertEqual(store.pushProblem, "This server can't send iPhone notifications yet.")
+    reply("GET", "/api/me/push", #"{"available":true,"devices":1}"#)
     await store.setUpPush()
     XCTAssertTrue(store.pushAvailable)
-    XCTAssertEqual(store.pushProblem, "Apple turned down this Bubble AI's push key.")
-    reply("GET", "/api/me/push", #"{"available":true,"devices":1,"problem":null}"#)
-    await store.setUpPush()
     XCTAssertNil(store.pushProblem)
+
+    func test(_ json: String) throws -> PushTest { try Wire.decoder.decode(PushTest.self, from: Data(json.utf8)) }
+    XCTAssertNil(try test(#"{"sent":1,"failed":[]}"#).failure(problem: nil))
+    // an older server: Apple refused it and only the answer to the test says so
+    XCTAssertEqual(try test(#"{"sent":0,"failed":[{"status":403,"reason":"InvalidProviderToken"}]}"#).failure(problem: nil), "Nothing reached this phone.")
+    // another of your phones took it, this iPhone didn't
+    XCTAssertEqual(try test(#"{"sent":1,"failed":[{"status":403}]}"#).failure(problem: "Apple didn't accept the last notification."), "Nothing reached this phone.")
+    XCTAssertEqual(try test(#"{"sent":0,"failed":[]}"#).failure(problem: nil), "Nothing was sent: this phone isn't registered with this server yet. Try again in a moment.")
   }
 
   func testManagementScreensRender() async throws {

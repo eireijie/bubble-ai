@@ -5,6 +5,7 @@ import { computerProblem } from "@bubble-ai/core";
 import { useStore, type ComputerInfo } from "../store.ts";
 import { AddDeviceDialog, type AddStep } from "../components/AddDevice.tsx";
 import { ScreenThumb } from "../components/Screen.tsx";
+import { PlaceTabs } from "../components/Places.tsx";
 import { PillButton, PopTop, RoundButton } from "../components/kit.tsx";
 import { AgentAvatar, Button, agentColor, cx } from "../components/ui.tsx";
 import { useInPopup } from "../components/SettingsDialog.tsx";
@@ -167,6 +168,7 @@ export function ComputersHome({ nodes }: { nodes: NodeInfo[] | null }) {
         {/* when there are none, the empty state's own button is the only way in */}
         {!(nodes && all.length === 0) && <RoundButton icon={<Plus size={16} strokeWidth={1.8} aria-hidden />} label="Add a computer or phone" onClick={() => add.start()} />}
       </PopTop>
+      <PlaceTabs place="computers" on="computers" />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div data-tour="computers-list" className={cx("mx-auto space-y-5 px-5 pb-[max(2rem,env(safe-area-inset-bottom))] pt-1.5", !pop && "max-w-[1120px] md:px-12")}>
           {nodes && <SharedComputers nodes={nodes} />}

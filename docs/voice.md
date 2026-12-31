@@ -247,6 +247,7 @@ anything else          → turn/interrupt + thread/revert, about 0.07 s, then th
 | Words needed to interrupt | 3, or a plain "stop" | `CUTS_IN` in `call.ts` |
 | Sound without words stops counting | after 1.2 s | `WORDS_MS` in `call.ts` |
 | A sound is the caller and not the agent's echo when it begins after the agent stopped, or goes on after it | 80 ms, 500 ms | `BEGINS_MS`, `GOES_ON_MS` in `call.ts` |
+| Agent's words cut from the front of an answer that went on after it stopped | whole sentences, three words or more | `answerAfter` in `text.ts` |
 | Loudness to open the gate, and to keep it open | 20%, 8% of the caller's | `ENTER`, `STAY` in `near.ts` |
 | How long softer sound keeps the gate open | at most 1 s | `LAST` in `near.ts` |
 | Spoken part of one reply | at most 600 letters | `SPOKEN_LIMIT` in `call.ts` |

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import http2 from "node:http2";
@@ -104,28 +104,34 @@ describe("push notifications", () => {
     expect(last.body).toMatchObject({ aps: { alert: { title: "Bubble AI" }, sound: "default", badge: 0 }, wisp: { kind: "test", category: "other" } });
   });
 
-  it("tells the app when Apple refuses the key, instead of staying quiet, until a push gets through", async () => {
-    expect((await api("GET", "/api/me/push")).data.problem).toBeNull();
-    // a key from another Apple team than the app's: APNs says InvalidProviderToken
-    await api("PUT", "/api/settings/push", { keyId: "KEY1234567", teamId: "OTHER12345", key: p8, environment: "sandbox" });
-    const warn = console.warn;
+  it("says what is wrong: no key, or a push Apple refused, until one gets through or the key changes", async () => {
+    const problem = async () => (await api("GET", "/api/me/push")).data.problem;
+    await api("DELETE", "/api/settings/push");
+    expect(await problem()).toBe("This server can't send iPhone notifications yet.");
+
+    // a key from another Apple team than the app's
+    const refused = { keyId: "KEY1234567", teamId: "OTHER12345", key: p8, environment: "sandbox" };
+    await api("PUT", "/api/settings/push", refused);
+    expect(await problem()).toBeNull();
     const warned: string[] = [];
-    console.warn = (...a: unknown[]) => void warned.push(a.join(" "));
+    const warn = vi.spyOn(console, "warn").mockImplementation((...a) => void warned.push(a.join(" ")));
     try {
       expect((await api("POST", "/api/me/push/test")).data).toEqual({ sent: 0, failed: [{ status: 403, reason: "InvalidProviderToken" }] });
       await api("POST", "/api/me/push/test");
     } finally {
-      console.warn = warn;
+      warn.mockRestore();
     }
     // said once in the log, not on every push
     expect(warned).toEqual([expect.stringContaining("InvalidProviderToken")]);
-    const me = (await api("GET", "/api/me/push")).data;
-    expect(me.problem).toMatch(/Apple turned down this Bubble AI's push key/);
-    // the phone is kept: the key is wrong, not the phone
-    expect(me.devices).toBe(1);
-    await api("PUT", "/api/settings/push", { keyId: "KEY1234567", teamId: "TEAM123456", key: p8, environment: "sandbox" });
+    expect(await problem()).toBe("Apple turned down this server's notification key. Its owner needs to check it.");
+    // saving a key starts over
+    await api("PUT", "/api/settings/push", refused);
+    expect(await problem()).toBeNull();
+
+    await api("POST", "/api/me/push/test");
+    await api("PUT", "/api/settings/push", { ...refused, teamId: "TEAM123456" });
     expect((await api("POST", "/api/me/push/test")).data).toEqual({ sent: 1, failed: [] });
-    expect((await api("GET", "/api/me/push")).data.problem).toBeNull();
+    expect(await problem()).toBeNull();
   });
 
   it("pushes an agent's DM and its reply in your thread, with your unread count as the badge", async () => {

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ClientEvent } from "@bubble-ai/core";
 import { ECHO_TAIL_MS, NEW_VOICE, VoiceCall } from "../src/voice/call.ts";
-import { isSpeechEcho, quickAnswer, withoutEcho } from "../src/voice/text.ts";
+import { answerAfter, isSpeechEcho, quickAnswer, withoutEcho } from "../src/voice/text.ts";
 import type { ListenCallbacks } from "../src/voice/providers.ts";
 
 afterEach(() => vi.useRealTimers());
@@ -22,6 +22,20 @@ describe("taking its own words out of what was heard", () => {
     expect(withoutEcho(heard, spoken)).toBe(left);
     expect(isSpeechEcho(heard, spoken)).toBe(!left);
   });
+});
+
+describe("an answer that goes on after it stopped", () => {
+  const ASK = "I wrote the email. Should I send it to Sam?", TWO = "Do you want the short version or the long version?";
+  it.each([
+    ["Send it to Sam tomorrow.", ASK, "Send it to Sam tomorrow."],
+    ["The long version, but make it funny.", TWO, "The long version, but make it funny."],
+    ["The long version.", TWO, "The long version."],
+    ["Should I send it to Sam? Send it to Sam tomorrow.", ASK, "Send it to Sam tomorrow."],
+    ["I wrote the email. Should I send it to Sam? Yes.", ASK, "Yes."],
+    ["what's on your mind the budget", GREETING, "the budget"],
+    ["Should I send it to Sam?", ASK, "Should I send it to Sam?"],
+    ["Friday at 10 works", "Is Friday at ten fine?", "Friday at 10 works"],
+  ])("%s", (heard, spoken, left) => expect(answerAfter(heard, spoken)).toBe(left));
 });
 
 describe("a quick answer that runs into its last words", () => {
@@ -212,6 +226,8 @@ describe("a call hearing itself", () => {
     ["Do you want the short version or the long version?", "The short version."],
     ["Do you want the short version or the long version?", "Long version please."],
     ["Should I book it for Friday at ten?", "Yeah book it for Friday at ten."],
+    ["Should I book it for Friday at ten?", "Book it for Friday at ten and tell Sam."],
+    ["Do you want the short version or the long version?", "The long version, but make it funny."],
   ];
   it("takes an answer in its own words, begun over the end of the question", async () => {
     for (const [body, said] of ANSWERS) {

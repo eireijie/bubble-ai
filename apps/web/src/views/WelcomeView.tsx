@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Agent } from "@bubble-ai/core";
 import { completeSetupStep, featuresForExperience, firstRunEnded, setDismissed, setReadyItem, stepsFinished, welcomeReturn, type StepId } from "../onboarding.ts";
 import { usableDevices, useDevices } from "../devices.ts";
@@ -238,7 +238,11 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   // the first screen goes back to the page it was opened from (the chats list, Settings), when it was opened from one
   const from = welcomeReturn();
   const leave = screen === "agent" && from ? () => (saveAnswers(ws, { firstRunComplete: true }), void (location.hash = from)) : null;
-  const onBack = busy || (screen === "ai" && chatId) ? null : back[screen] ? () => goTo(back[screen]!) : leave;
+  const onBack = busy ? null : back[screen] ? () => goTo(back[screen]!) : leave;
+
+  // a page left stays up while it slides away: nothing it finishes may move the person on from where they went
+  const screenNow = useRef(screen);
+  screenNow.current = screen;
 
   let page;
   if (screen === "mac")
@@ -265,7 +269,9 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
         device={device}
         simple={path === "simple"}
         onBusy={setBusy}
+        onBack={() => goTo(back.ai!)}
         onDone={(channelId) => {
+          if (screenNow.current !== "ai") return;
           setChatId(channelId);
           if (adv) goTo("can");
           else afterAI(channelId);

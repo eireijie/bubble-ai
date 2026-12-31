@@ -85,6 +85,7 @@ export class Fcm {
     if (cfg) parseServiceAccount(JSON.stringify(cfg.serviceAccount));
     this.hub.store.setSetting(workspaceId, SETTING, cfg ? JSON.stringify(cfg) : null);
     this.access = null;
+    this.hub.apns.clearProblems(workspaceId, "android");
   }
 
   /** What the app starts Firebase with; null when this hub can't send to Android. */

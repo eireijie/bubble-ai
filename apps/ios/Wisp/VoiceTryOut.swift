@@ -66,7 +66,7 @@ final class VoiceTryOutModel {
     defer { if run == speakerRun { speakerTesting = false; CallAudio.deactivate() } }
     do {
       try CallAudio.activate()
-      let voice = CallEngines.speaker(engine: engine, voice: nil, seed: "test", hub: hub)
+      let voice = CallEngines.speaker(engine: engine, voice: nil, seed: "test", hub: hub, language: { DeviceVoices.sampleLanguage() })
       speaker = voice
       try await voice.speak("Hello! This is how your agents will sound.", level: { _ in })
       if run == speakerRun { speakerResult = Outcome(ok: true, text: "Did you hear it? If not, check your volume.") }

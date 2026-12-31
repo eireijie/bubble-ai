@@ -11,11 +11,11 @@ extension Route {
 }
 
 /** Pages Explore opens by value. */
-enum ExplorePage: Hashable { case agents }
+enum ExplorePage: Hashable { case activity, agents }
 
 /**
- * Explore, the sheet from the compass at the top of Chats: what needs you, what's working and your
- * tasks; your agents and teams; usage and help. Every page that isn't a tab or a setting is here.
+ * Explore, the sheet from the compass at the top of Chats: Activity (what needs you, what's working and
+ * your tasks), Agents (and teams), then Usage and Help. Every page that isn't a tab or a setting is here.
  */
 struct ExploreSheet: View {
   @Environment(Store.self) private var store
@@ -23,26 +23,8 @@ struct ExploreSheet: View {
   @State private var path = NavigationPath()
   /** the page Show me around opened */
   @State private var tourPage: Tour.Place?
-  @State private var browsing = false
-  @State private var plans: [PlanUse] = []
 
   private var guest: Bool { store.role == "guest" }
-  private var openTasks: Int { store.tasks.filter { !$0.closed }.count }
-  private var finishSetup: Bool {
-    guard !guest, let id = store.workspace?.id else { return false }
-    return ReadyList.showsFinishSetup(id, agentCount: store.agents.count)
-  }
-
-  /** the teams you're in, as the Chats list has them */
-  static func teams(_ channels: [Channel]) -> Int { channels.filter { !$0.isDM && $0.joined == true && $0.archivedAt == nil }.count }
-
-  /** The Usage row's hint: the plan closest to running out; else today's share of the daily limit, or its tokens. */
-  static func usageHint(_ plans: [PlanUse], today a: Allowance?) -> String {
-    if let tight = PlanWords.tightest(plans) { return tight }
-    guard let a else { return "" }
-    guard let limit = a.dailyTokens else { return UsageFormat.compact(a.todayTokens) }
-    return "\(Int(((limit > 0 ? min(1, Double(a.todayTokens) / Double(limit)) : 0) * 100).rounded()))%"
-  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -66,8 +48,7 @@ struct ExploreSheet: View {
         .padding(.top, 10)
         ScrollView {
           VStack(spacing: 16) {
-            work
-            team
+            pages
             more
           }
           .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 30)
@@ -78,11 +59,12 @@ struct ExploreSheet: View {
       .chatDestinations()
       .navigationDestination(for: ExplorePage.self) { page in
         switch page {
+        case .activity: ActivityPage()
         case .agents: AgentsScreen { push($0) }
         }
       }
       .navigationDestination(isPresented: tourShows(.usage)) { UsageView() }
-      .navigationDestination(isPresented: tourShows(.inbox)) { InboxView() }
+      .navigationDestination(isPresented: tourShows(.inbox)) { ActivityPage(start: .needs) }
     }
     .onChange(of: TourRun.shared.nav, initial: true) {
       guard TourRun.shared.active, let place = TourRun.shared.place, place.inExplore else { return }
@@ -100,27 +82,13 @@ struct ExploreSheet: View {
       default: break
       }
     }
-    .sheet(isPresented: $browsing) {
-      // the team opens in Chats, which closes Explore
-      BrowseChannels { store.route = .chat(channelId: $0.id, threadId: nil) }
-    }
     .tint(Palette.text)
     .presentationBackground(Palette.sheet)
     .presentationCornerRadius(Corner.sheet)
     .presentationDragIndicator(.hidden)
-    .task {
-      guard !guest else { return }
-      try? await store.refreshAllowance()
-      if store.features.tasks { try? await store.refreshTasks() }
-    }
-    // again when a model is connected, changed or removed
-    .task(id: store.modelsVersion) {
-      guard !guest, let next = try? await store.fetchPlans(range: "today") else { return }
-      plans = next
-    }
   }
 
-  /** an agent from Agents opens on this stack; its chat opens in Chats */
+  /** an agent from Agents opens on this stack; its chat, or a team, opens in Chats, which closes Explore */
   private func push(_ item: any Hashable) {
     if let channel = item as? Channel {
       store.route = .chat(channelId: channel.id, threadId: nil)
@@ -135,52 +103,40 @@ struct ExploreSheet: View {
 
   // MARK: cards
 
-  private var work: some View {
+  private var pages: some View {
     KitCard(lines: false) {
-      NavigationLink(value: ChatsScreen.inbox) {
-        KitRow("bell", "Needs you") {
+      NavigationLink(value: ExplorePage.activity) {
+        KitRow("waveform.path.ecg", "Activity") {
           HStack(spacing: 6) {
             if store.needsYouCount > 0 { NeedsCount(n: store.needsYouCount) }
             KitValue()
           }
         }
       }
-      .buttonStyle(.plain).accessibilityIdentifier("profile-needs-you")
-      if !guest {
-        link("waveform.path.ecg", "Working now", value: store.work.working.isEmpty ? "" : "\(store.work.working.count)", id: "profile-working") { WorkingNowView() }
-      }
-      if !guest && store.features.tasks {
-        link("checklist", "Tasks", value: openTasks > 0 ? "\(openTasks) open" : "", id: "profile-tasks") { TasksView() }
-      }
-      if finishSetup {
-        link("flag", "Finish setup", id: "profile-finish-setup") { HereView() }
-      }
-    }
-  }
-
-  private var team: some View {
-    KitCard(lines: false) {
-      if !guest {
-        NavigationLink(value: ExplorePage.agents) { KitRow("person.crop.circle", "Agents", value: "\(store.agents.count)") }
-          .buttonStyle(.plain).accessibilityIdentifier("profile-agents")
-      }
-      Button { browsing = true } label: { KitRow("person.2", "Teams", value: "\(Self.teams(store.channels))") }
-        .buttonStyle(.plain).accessibilityIdentifier("explore-teams")
+      .buttonStyle(.plain).accessibilityIdentifier("explore-activity")
+      NavigationLink(value: ExplorePage.agents) { guest ? KitRow("person.2", "Teams") : KitRow("person.crop.circle", "Agents") }
+        .buttonStyle(.plain).accessibilityIdentifier(guest ? "explore-teams" : "profile-agents")
     }
   }
 
   private var more: some View {
-    KitCard(lines: false) {
-      if !guest {
-        link("chart.bar", "Usage", value: Self.usageHint(plans, today: store.allowance), id: "you-usage") { UsageView() }
-      }
-      link("lifepreserver", "Help", id: "profile-help") { HelpView() }
+    HStack(spacing: 10) {
+      if !guest { small("chart.bar", "Usage", id: "you-usage") { UsageView() } }
+      small("lifepreserver", "Help", id: "profile-help") { HelpView() }
     }
   }
 
-  private func link<D: View>(_ symbol: String, _ title: String, value: String = "", id: String, @ViewBuilder destination: @escaping () -> D) -> some View {
-    NavigationLink { destination() } label: { KitRow(symbol, title, value: value) }
-      .buttonStyle(.plain).accessibilityIdentifier(id)
+  private func small<D: View>(_ symbol: String, _ title: String, id: String, @ViewBuilder destination: @escaping () -> D) -> some View {
+    NavigationLink { destination() } label: {
+      HStack(spacing: 8) {
+        KitIcon(symbol)
+        Text(title).font(.system(size: 15)).foregroundStyle(Palette.text).lineLimit(1)
+      }
+      .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 46)
+      .background(RoundedRectangle(cornerRadius: Kit.radius, style: .continuous).fill(Kit.card))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).accessibilityIdentifier(id)
   }
 }
 

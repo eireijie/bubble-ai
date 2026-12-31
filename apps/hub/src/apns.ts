@@ -65,7 +65,7 @@ export class Apns {
   private jwt: { key: string; value: string; at: number } | null = null;
   /** approvals and help requests already pushed, so a re-broadcast doesn't push twice */
   private seen = new Set<string>();
-  /** why the last push to a person's phones didn't arrive ("workspace:user" → plain words), until one does */
+  /** why the last push to someone's iPhones or Android phones didn't arrive ("workspace:platform:user" → plain words), until one does */
   private problems = new Map<string, string>();
 
   constructor(private hub: Hub) {}
@@ -104,6 +104,7 @@ export class Apns {
     if (cfg) validKey(cfg.key);
     this.hub.store.setSetting(workspaceId, SETTING, cfg ? JSON.stringify(cfg) : null);
     this.jwt = null;
+    this.clearProblems(workspaceId, "ios");
   }
 
   // --- devices ----------------------------------------------------------------------------------
@@ -204,28 +205,36 @@ export class Apns {
     return [...out];
   }
 
-  // --- sending ------------------------------------------------------------------------------------
+  // --- what's wrong (GET /api/me/push) ------------------------------------------------------------
 
-  /** Why pushes to this person's phones aren't arriving, in plain words; null when the last one did (or none was tried). */
-  problem(workspaceId: string, userId: string): string | null {
-    return this.problems.get(`${workspaceId}:${userId}`) ?? null;
+  /** Why pushes to this person's phones aren't arriving, in plain words; null when nothing says they aren't. */
+  problem(workspaceId: string, userId: string, platform: "ios" | "android"): string | null {
+    return this.problems.get(`${workspaceId}:${platform}:${userId}`) ?? null;
   }
+
+  /** A new key or service account: what the old one was refused for says nothing about it. */
+  clearProblems(workspaceId: string, platform: "ios" | "android") {
+    for (const key of this.problems.keys()) if (key.startsWith(`${workspaceId}:${platform}:`)) this.problems.delete(key);
+  }
+
+  /** A refused push is otherwise silent: remember why for the app, and say it once in the log. */
+  private noteResult(workspaceId: string, userId: string, platform: "ios" | "android", result: { sent: number; failed: { status: number; reason?: string }[] }) {
+    const key = `${workspaceId}:${platform}:${userId}`;
+    if (result.sent) return void this.problems.delete(key);
+    for (const f of result.failed) {
+      const said = problemText(platform, f);
+      if (!said) continue;
+      // only a status and a one-word reason: an error's message could hold anything
+      const why = /^[A-Za-z_]{1,60}$/.test(f.reason ?? "") ? `${f.status} ${f.reason}` : String(f.status);
+      if (this.problems.get(key) !== said) console.warn(`[bubble-ai] a notification didn't reach an ${platform === "ios" ? "iPhone" : "Android phone"}: ${why}`);
+      return void this.problems.set(key, said);
+    }
+  }
+
+  // --- sending ------------------------------------------------------------------------------------
 
   /** Push to this person's phones in the event's workspace, with that workspace's unread badge. */
   async sendTo(workspaceId: string, userId: string, payload: PushPayload): Promise<{ sent: number; failed: { status: number; reason?: string }[] }> {
-    const result = await this.deliver(workspaceId, userId, payload);
-    // a refused push is otherwise silent: say so in the hub's log, and to the app (GET /api/me/push)
-    const key = `${workspaceId}:${userId}`;
-    if (result.sent) this.problems.delete(key);
-    else if (result.failed.length) {
-      const said = problemText(result.failed[0]);
-      if (this.problems.get(key) !== said) console.warn(`[bubble-ai] push didn't reach a phone: ${result.failed.map((f) => f.reason ?? f.status).join(", ")}`);
-      this.problems.set(key, said);
-    }
-    return result;
-  }
-
-  private async deliver(workspaceId: string, userId: string, payload: PushPayload): Promise<{ sent: number; failed: { status: number; reason?: string }[] }> {
     const all = this.devices(userId).filter((d) => d.workspaceId === workspaceId);
     const result = { sent: 0, failed: [] as { status: number; reason?: string }[] };
     if (!all.length) return result;
@@ -233,12 +242,15 @@ export class Apns {
     // Android phones go through Firebase (fcm.ts)
     if (all.some((d) => d.platform === "android")) {
       const android = await this.hub.fcm.sendTo(workspaceId, userId, payload, badge);
+      this.noteResult(workspaceId, userId, "android", android);
       result.sent += android.sent;
       result.failed.push(...android.failed);
     }
     const devices = all.filter((d) => d.platform !== "android");
     const cfg = devices.length ? this.config(workspaceId) : null;
     if (!cfg) return result;
+    const refused: PushResult[] = [];
+    let arrived = 0;
     const ridden = this.hub.widgets.ride(workspaceId, userId, payload);
     const body = JSON.stringify({ ...ridden, aps: { sound: "default", badge, ...ridden.aps } });
     for (const d of devices) {
@@ -248,13 +260,15 @@ export class Apns {
         this.jwt = null;
         r = await this.post(cfg, env, d, body).catch((err: Error) => ({ status: 0, reason: err.message }) as PushResult);
       }
-      if (r.status === 200) result.sent++;
+      if (r.status === 200) result.sent++, arrived++;
       else {
         result.failed.push(r);
+        refused.push(r);
         // APNs says this phone is gone (the app was deleted, or the token is for another app or server)
         if (r.status === 410 || (r.status === 400 && DEAD.has(r.reason ?? ""))) this.db.prepare("DELETE FROM push_devices WHERE token = ?").run(d.token);
       }
     }
+    this.noteResult(workspaceId, userId, "ios", { sent: arrived, failed: refused });
     return result;
   }
 
@@ -342,22 +356,19 @@ function handlesOf(p: { name: string; preferredName: string | null }) {
   return [p.preferredName, p.name.split(/\s+/)[0]].filter((x): x is string => !!x).map((x) => x.toLowerCase());
 }
 
-/** What a refused push means for the person, in a sentence. */
-export function problemText(f: { status: number; reason?: string }): string {
-  switch (f.reason) {
-    case "InvalidProviderToken":
-    case "MissingProviderToken":
-      return "Apple turned down this Bubble AI's push key. Check its Key ID and Team ID, and that the key belongs to the Apple team that publishes the app.";
-    case "TopicDisallowed":
-    case "DeviceTokenNotForTopic":
-    case "BadDeviceToken":
-      return "Apple says this phone's app doesn't match this Bubble AI's push key. Open the app again to register once more.";
-    case "Unregistered":
-    case "UNREGISTERED":
-      return "This phone stopped taking notifications. Open the app again to register once more.";
-  }
-  if (f.status === 0) return `Couldn't reach the push service${f.reason ? `: ${f.reason}` : ""}.`;
-  return `The push service refused the notification (${f.reason ?? f.status}).`;
+/**
+ * What a refused push means for the person, in a sentence. Null when it says nothing about the next one: the
+ * app was deleted from a phone that is now forgotten.
+ */
+function problemText(platform: "ios" | "android", f: { status: number; reason?: string }): string | null {
+  if (f.reason === "Unregistered" || f.reason === "UNREGISTERED" || f.reason === "ExpiredToken") return null;
+  const who = platform === "ios" ? "Apple" : "Google";
+  const keyRefused = f.status === 401 || f.status === 403 || /ProviderToken$|^SENDER_ID_MISMATCH$|^THIRD_PARTY_AUTH_ERROR$|^Google refused/.test(f.reason ?? "");
+  if (platform === "ios" && (f.reason === "TopicDisallowed" || f.reason === "DeviceTokenNotForTopic" || f.reason === "BadDeviceToken"))
+    return "Apple says this server's notification key doesn't work for this app.";
+  if (keyRefused) return `${who} turned down this server's notification key. Its owner needs to check it.`;
+  if (f.status === 0) return `This server couldn't reach ${who}.`;
+  return `${who} didn't accept the last notification.`;
 }
 
 function preview(m: Message) {

@@ -13,6 +13,18 @@ final class OnboardingTests: XCTestCase {
     return d
   }
 
+  // MARK: first-chat quick replies (apps/web/src/chatAudit.test.ts)
+
+  func testQuickRepliesLeftOutWhenHelloAsksAnOpenQuestion() {
+    XCTAssertTrue(FirstChat.opensQuestion("Hey, I'm Luna! What would you like me to do? Tell me in a few words."))
+    XCTAssertTrue(FirstChat.opensQuestion("Which apps should I use?"))
+  }
+
+  func testQuickRepliesStayForAHelloThatProposesSomething() {
+    XCTAssertFalse(FirstChat.opensQuestion("I can sort your inbox every morning. Shall I start?"))
+    XCTAssertFalse(FirstChat.opensQuestion("Hi! I'm ready."))
+  }
+
   // MARK: where it works
 
   func testWherePageComesRightAfterHowItStarts() {
@@ -190,6 +202,21 @@ final class OnboardingTests: XCTestCase {
     for h in OnboardingAI.more where !HarnessChoice.oneTapInstall.contains(h.id) {
       XCTAssertTrue(OnboardingAI.offered { $0 == h.id }.map(\.id).contains(h.id))
     }
+  }
+
+  func testThereIsAWayBackFromTheAIPageWhileAnAppInstalls() {
+    typealias Flow = OnboardingFlow
+    XCTAssertEqual(Flow.back(from: .ai, busy: true, ending: false, owner: true, answered: false), .whereTo)
+    XCTAssertEqual(Flow.back(from: .ai, busy: true, ending: false, owner: false, answered: false), .start)
+    // its chat is opening
+    XCTAssertNil(Flow.back(from: .ai, busy: true, ending: true, owner: true, answered: false))
+    // what other pages save takes a moment, and isn't left halfway
+    for step in [Flow.Step.start, .whereTo, .yours] {
+      XCTAssertNil(Flow.back(from: step, busy: true, ending: false, owner: true, answered: false))
+      XCTAssertNotNil(Flow.back(from: step, busy: false, ending: false, owner: true, answered: false))
+    }
+    XCTAssertNil(Flow.back(from: .yours, busy: false, ending: false, owner: true, answered: true))
+    XCTAssertNil(Flow.back(from: .agent, busy: false, ending: false, owner: true, answered: false))
   }
 
   func testTheAIPageOneButton() {

@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { planFromWindows, type AccessLevel, type AgentEvent, type HarnessCatalog, type HarnessMode, type HarnessOption, type PlanUsage, type PlanWindow } from "@bubble-ai/core";
+import { planFromWindows, webAppKind, type AccessLevel, type AgentEvent, type HarnessCatalog, type HarnessMode, type HarnessOption, type PlanUsage, type PlanWindow } from "@bubble-ai/core";
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, RunInput, RunPlace, RunResult } from "./types.ts";
 import { CLAUDE_BUILTINS, claudeCommands, claudeInitCommands, commandsIn, skillsIn } from "./commands.ts";
 import { askClaudeModels } from "./claude-models.ts";
@@ -77,7 +77,7 @@ export function claudeMcpConfig(input: RunInput): { mcpServers: Record<string, u
   for (const c of input.connectors ?? []) {
     if (servers[c.name]) continue;
     if (c.kind === "mcp-stdio") servers[c.name] = { type: "stdio", command: c.command, args: c.args ?? [], env: c.env ?? {} };
-    else if (c.kind === "mcp-http") servers[c.name] = { type: /\/sse\/?$/.test(c.url ?? "") ? "sse" : "http", url: c.url, headers: c.headers ?? {} };
+    else if (c.kind === "mcp-http") servers[c.name] = { type: webAppKind(c.url ?? ""), url: c.url, headers: c.headers ?? {} };
   }
   return Object.keys(servers).length ? { mcpServers: servers } : null;
 }
@@ -257,7 +257,7 @@ export const claudeCode: HarnessAdapter = {
       const shows = shownPictures(input, input.prompt).length > 0;
       const args = [...claudeArgs(input, { mcpConfigFile: mcpFile?.path, systemFile: systemFile?.path }), ...(shows ? ["--input-format", "stream-json"] : [])];
       const l = await launched(input, this.binary, args, claudeEnv(input), files.list);
-      proc = await runJsonl(l.command, l.args, { cwd: l.cwd, env: l.env, stdin: shows ? claudeUserLine(input, input.sessionId ?? null) : input.prompt, signal: input.signal }, (m) => turn.line(m));
+      proc = await runJsonl(l.command, l.args, { cwd: l.cwd, env: l.env, stdin: shows ? claudeUserLine(input, input.sessionId ?? null) : input.prompt, signal: input.signal, heard: () => input.heard?.() }, (m) => turn.line(m));
     } finally {
       await files.cleanup();
     }
@@ -285,6 +285,8 @@ export class ClaudeTurn {
   /** a sub-agent finished after the `result`, so Claude Code is about to say more */
   private followUp = false;
   private toolNames = new Map<string, string>();
+  /** tool calls without a result yet, its sub-agents' too */
+  private tools = new Set<string>();
   private streamed = new Set<string>();
   private lastAssistant: any = null;
   private result: any = null;
@@ -309,6 +311,10 @@ export class ClaudeTurn {
   }
 
   line(m: any) {
+    for (const c of Array.isArray(m.message?.content) ? m.message.content : []) {
+      if (m.type === "assistant" && c?.type === "tool_use") this.tools.add(c.id);
+      if (m.type === "user" && c?.type === "tool_result") this.tools.delete(c.tool_use_id);
+    }
     const running = this.agentsRunning;
     for (const e of this.subAgents.line(m)) this.onEvent(e);
     if (m.type === "result") this.followUp = false;
@@ -330,6 +336,7 @@ export class ClaudeTurn {
       if (typeof m.result === "string") this.finalText = m.result;
       if (m.is_error) this.error = typeof m.result === "string" ? m.result : (m.subtype ?? "error");
     }
+    this.input.heard?.(this.tools.size + this.agentsRunning);
   }
 
   async finish(): Promise<{ finalText: string; sessionId: string | null; error: string | null }> {

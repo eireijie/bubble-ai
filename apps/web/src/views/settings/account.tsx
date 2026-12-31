@@ -4,7 +4,7 @@ import { api } from "../../api.ts";
 import { useStore, usePrefs } from "../../store.ts";
 import { THEMES, useAppearance, type ModeChoice } from "../../theme.ts";
 import { currentSubscription, disablePush, enablePush, pushSupported } from "../../push.ts";
-import { androidPush, useAndroidPush } from "../../push-android.ts";
+import { androidNotifyStatus, androidPush, useAndroidPush } from "../../push-android.ts";
 import { chime, enableNotifications, permission, setNotifyPrefs, show, useNotifyPrefs, type NotifyPrefs } from "../../notifications.ts";
 import { useOwnPassword } from "../../components/ConfirmPassword.tsx";
 import { Button, Field, IconButton, Input, cx, timeAgo } from "../../components/ui.tsx";
@@ -210,8 +210,7 @@ export function NotifyValue() {
 }
 function AndroidNotifyValue() {
   const android = useAndroidPush();
-  // "On" only when this Bubble AI can send to Android too, the same rule as the Notifications page
-  return <>{android.hubReady === false ? "Not set up" : android.hubReady && android.allowed && android.registered ? "On" : "Off"}</>;
+  return <>{androidNotifyStatus(android)}</>;
 }
 function BrowserNotifyValue() {
   const prefs = useNotifyPrefs();
@@ -249,13 +248,13 @@ function AndroidNotificationsPage() {
         : !push.allowed
           ? { label: "Off", hint: null }
           : push.registered
-            ? { label: "On", hint: null }
+            ? { label: androidNotifyStatus(push), hint: push.problem }
             : { label: "Connecting…", hint: null };
   const sendTest = async () => {
     setBusy(true);
     setNote(null);
-    const ok = await push.test();
-    setNote(ok ? "Sent." : "Nothing was sent. Check that notifications are on for Bubble AI in your phone's settings.");
+    const result = await push.test();
+    setNote(result === "sent" ? "Sent." : result === "refused" ? "Nothing reached this phone." : "Nothing was sent. Check that notifications are on for Bubble AI in your phone's settings.");
     setBusy(false);
   };
   return (

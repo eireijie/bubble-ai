@@ -7,12 +7,16 @@ import Speech
 
 enum CallAudioError: LocalizedError {
   case microphoneDenied, speechDenied, speechUnavailable, noMicrophone
+  /** no voice on this phone speaks this language */
+  case noVoice(String)
   var errorDescription: String? {
     switch self {
     case .microphoneDenied: "Microphone access is off. Allow the microphone for Bubble AI in Settings, then call again."
     case .speechDenied: "Speech recognition is off. Allow it for Bubble AI in Settings, or choose OpenAI for listening in Voice settings."
     case .speechUnavailable: "Speech recognition isn't available right now. Try again, or choose OpenAI for listening in Voice settings."
     case .noMicrophone: "We couldn't find a microphone to use. Check that no other app is using it."
+    case .noVoice(let language):
+      "No \(Locale(identifier: language).language.languageCode.flatMap { Locale(identifier: "en").localizedString(forLanguageCode: $0.identifier) } ?? language) voice on this device."
     }
   }
 }
@@ -258,6 +262,8 @@ final class WavRecorder: @unchecked Sendable {
   static let rate = 16_000.0
   private let lock = NSLock()
   private var pcm = Data()
+  /** what was said, whole, until it's taken */
+  private var said: [Data] = []
   private var capturing = false
   private var converter: AVAudioConverter?
   private let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: rate, channels: 1, interleaved: true)!
@@ -283,17 +289,25 @@ final class WavRecorder: @unchecked Sendable {
     if !capturing && pcm.count > lead { pcm = pcm.suffix(lead) }
   }
 
-  func setCapturing(_ value: Bool) { lock.lock(); capturing = value; lock.unlock() }
+  /**
+   * Someone began or stopped talking, told on the audio thread. What they said is set aside right then: `take` comes
+   * from the main thread, and while that is busy the next sound is already here and would leave only a lead-in of it.
+   */
+  func setCapturing(_ value: Bool) {
+    lock.lock(); defer { lock.unlock() }
+    if capturing && !value { said.append(pcm); pcm = Data() }
+    capturing = value
+  }
 
-  /** What was heard since speech began, as a WAV file; empty when there was only a moment of it. */
+  /** What was said, as a WAV file: up to where they stopped, or to now while they still talk. Empty when there was only a moment of it. */
   func take() -> Data? {
     lock.lock(); defer { lock.unlock() }
-    let data = pcm
-    pcm = Data(); capturing = false
+    var data = pcm
+    if said.isEmpty { pcm = Data(); capturing = false } else { data = said.removeFirst() }
     return data.count > Int(Self.rate * 0.3) * 2 ? Self.wav(data) : nil
   }
 
-  func clear() { lock.lock(); pcm = Data(); capturing = false; converter = nil; lock.unlock() }
+  func clear() { lock.lock(); pcm = Data(); said = []; capturing = false; converter = nil; lock.unlock() }
 
   static func wav(_ pcm: Data, rate: Int = Int(rate)) -> Data {
     func le<T: FixedWidthInteger>(_ v: T) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
@@ -421,10 +435,24 @@ enum DeviceVoices {
     }.sorted { $0.id < $1.id }
   }
 
-  static func pick(preferred: String?, seed: String) -> AVSpeechSynthesisVoice? {
-    if let preferred, let voice = AVSpeechSynthesisVoice(identifier: preferred) { return voice }
-    let picked = AgentVoices.pick(installed(), language: Locale.preferredLanguages.first ?? "en", seed: seed, saved: preferred ?? "")
-    return picked.flatMap { AVSpeechSynthesisVoice(identifier: $0.id) }
+  /**
+   * The voice that reads words in `language`: the picked one when it speaks it, else one for the agent. It throws when
+   * there's none, since a voice of another language would read them as nonsense: they stay on screen. An empty list says
+   * nothing about what the phone has, and English then goes to the voice it uses by itself (nil).
+   */
+  static func pick(preferred: String?, seed: String, language: String, from listed: [DeviceVoice]? = nil) throws -> AVSpeechSynthesisVoice? {
+    if let preferred, let voice = AVSpeechSynthesisVoice(identifier: preferred), AgentVoices.speaks(voice.language, language) { return voice }
+    let listed = listed ?? installed()
+    if let picked = AgentVoices.pick(listed, language: language, seed: seed, saved: preferred ?? "") { return AVSpeechSynthesisVoice(identifier: picked.id) }
+    guard listed.isEmpty, AgentVoices.speaks("en", language) else { throw CallAudioError.noVoice(language) }
+    return nil
+  }
+
+  /** Voice samples are in English, so they're read as English; a voice someone asks to hear reads in its own language. */
+  static func sampleLanguage(asked id: String = "") -> String {
+    if !id.isEmpty, let lang = AVSpeechSynthesisVoice(identifier: id)?.language ?? AgentVoices.find(installed(), saved: id)?.lang { return lang }
+    let own = Locale.preferredLanguages.first ?? ""
+    return !own.isEmpty && AgentVoices.speaks(own, "en") ? own : "en-US"
   }
 }
 
@@ -433,16 +461,18 @@ final class DeviceSpeaker: NSObject, CallSpeaker, AVSpeechSynthesizerDelegate {
   private let synthesizer = AVSpeechSynthesizer()
   var preferred: String?
   private let seed: String
+  /** what the words are in, asked at every reply: a change in the middle of a call is heard on the next one */
+  private let language: () -> String
   private var finish: (() -> Void)?
   private var levelTask: Task<Void, Never>?
   private var level: (@MainActor (Double) -> Void)?
 
-  init(preferred: String?, seed: String) { self.preferred = preferred; self.seed = seed }
+  init(preferred: String?, seed: String, language: @escaping () -> String = { CallPrefs.callLanguage }) { self.preferred = preferred; self.seed = seed; self.language = language }
 
   func speak(_ text: String, level: @escaping @MainActor (Double) -> Void) async throws {
     cancel()
     let utterance = AVSpeechUtterance(string: text)
-    utterance.voice = DeviceVoices.pick(preferred: preferred, seed: seed)
+    utterance.voice = try DeviceVoices.pick(preferred: preferred, seed: seed, language: language())
     utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * Float(CallPrefs.speed))
     synthesizer.delegate = self
     self.level = level
@@ -593,14 +623,15 @@ final class CloudSpeaker: NSObject, CallSpeaker, AVAudioPlayerDelegate {
     return engine == "openai" ? CloudListener(callbacks: callbacks, hub: hub) : DeviceListener(callbacks: callbacks)
   }
 
-  static func speaker(engine: String, voice: AgentVoice?, seed: String, hub: VoiceHub) -> CallSpeaker {
+  /** `language`: what the words are in, when it isn't the call's */
+  static func speaker(engine: String, voice: AgentVoice?, seed: String, hub: VoiceHub, language: @escaping () -> String = { CallPrefs.callLanguage }) -> CallSpeaker {
     // "" is saved for Automatic, the same as nothing picked
     func picked(_ id: String?) -> String? { id.flatMap { $0.isEmpty ? nil : $0 } }
-    let device = DeviceSpeaker(preferred: voice?.device, seed: seed)
+    let device = DeviceSpeaker(preferred: voice?.device, seed: seed, language: language)
     switch engine {
     case "bubble":
       guard let maker = try? BubbleVoice.at(hub.api) else { return device }
-      return BubbleSpeaker(voice: AgentVoices.bubbleVoice(voice, handle: seed), maker: maker, other: device)
+      return BubbleSpeaker(voice: AgentVoices.bubbleVoice(voice, handle: seed), maker: maker, other: device, language: language)
     case "openai":
       return CloudSpeaker(provider: "openai", voice: picked(voice?.openai) ?? VoiceText.openaiVoices[VoiceText.voiceIndex(seed, VoiceText.openaiVoices.count)], hub: hub)
     case "elevenlabs":

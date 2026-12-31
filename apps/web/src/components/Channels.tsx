@@ -1,3 +1,6 @@
+import { PlaceTop } from "./Places.tsx";
+import { useInPopup } from "./SettingsDialog.tsx";
+import { openTeamFlow } from "./teamFlow.ts";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { Check, Hash, Lock, Plus, Search, UserPlus, X } from "lucide-react";
 import { teamProblem, type ChannelNotify, type ChannelTeam, type Section, type TeamTemplate } from "@bubble-ai/core";
@@ -58,13 +61,51 @@ export const NOTIFY: Record<ChannelNotify, { label: string; body: string }> = {
 
 export { NewAgentForTeam };
 
-/** "Add a channel": one box to search, join, or create (Buzz-style). Creating is the New team flow (team/Create.tsx). */
-export function ChannelBrowser({ onClose, sectionId = null, create: startCreating = false, template }: { onClose: () => void; sectionId?: string | null; create?: boolean; template?: TeamTemplate }) {
+/** "Add a team": one box to search, join, or create. Creating is the New team flow (team/Create.tsx). */
+export function ChannelBrowser({ onClose, sectionId = null, create: startCreating = false, name: startName = "", template }: { onClose: () => void; sectionId?: string | null; create?: boolean; /** the new team's name, as it was typed */ name?: string; template?: TeamTemplate }) {
+  const [creating, setCreating] = useState<string | null>(startCreating ? startName : null);
+
+  // a dialog opened from the sidebar belongs to the page it was opened on: going elsewhere (a link, the back button) closes it
+  useEffect(() => {
+    window.addEventListener("hashchange", onClose);
+    return () => window.removeEventListener("hashchange", onClose);
+  }, [onClose]);
+
+  if (creating !== null)
+    return (
+      <Suspense fallback={null}>
+        <NewTeamFlow onClose={onClose} sectionId={sectionId} initialName={creating} template={template} />
+      </Suspense>
+    );
+
+  return (
+    <Modal title="Add a team" onClose={onClose} wide>
+      <TeamList onOpened={onClose} onCreate={setCreating} className="max-h-[50vh] overflow-y-auto" />
+    </Modal>
+  );
+}
+
+/** Teams, the other tab of Agents: the same list as a page. */
+export function TeamsView({ onBack }: { onBack?: () => void }) {
+  const popup = useInPopup();
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <PlaceTop place="agents" on="teams" onBack={onBack} />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-[640px] px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] max-md:px-3">
+          <TeamList onCreate={(name) => openTeamFlow({ name }, popup?.close)} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Every team there is: search, open or join one, or make a new one. Guests can't make one. */
+function TeamList({ onOpened, onCreate, className }: { onOpened?: () => void; onCreate: (name: string) => void; className?: string }) {
   const channels = useStore((s) => s.channels).filter((c) => c.kind === "channel");
   const refreshChannels = useStore((s) => s.refreshChannels);
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<"all" | "joined" | "archived">("all");
-  const [step, setStep] = useState<"browse" | "about">(startCreating ? "about" : "browse");
   const archivedCount = channels.filter((c) => c.archivedAt).length;
 
   const list = useMemo(() => {
@@ -78,84 +119,69 @@ export function ChannelBrowser({ onClose, sectionId = null, create: startCreatin
   const name = q.trim().replace(/^#\s*/, "").slice(0, 80);
   const exists = channels.some((c) => c.name.toLowerCase() === name.toLowerCase());
 
-  // a dialog opened from the sidebar belongs to the page it was opened on: going elsewhere (a link, the back button) closes it
-  useEffect(() => {
-    window.addEventListener("hashchange", onClose);
-    return () => window.removeEventListener("hashchange", onClose);
-  }, [onClose]);
-
   async function open(id: string, joined: boolean) {
     if (!joined) await api("POST", `/api/channels/${id}/join`);
     await refreshChannels();
-    onClose();
+    onOpened?.();
     go({ view: "chat", channelId: id, threadId: null });
   }
 
-  if (step === "about")
-    return (
-      <Suspense fallback={null}>
-        <NewTeamFlow onClose={onClose} sectionId={sectionId} initialName={name} template={template} />
-      </Suspense>
-    );
-
   return (
-    <Modal title="Add a team" onClose={onClose} wide>
-      <div className="space-y-4">
-        <div className="relative">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
-          <Input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search or create a team"
-            className="pl-9 h-10"
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && name && !exists) setStep("about");
-            }}
-          />
-        </div>
-        <div className="flex gap-4 border-b border-line text-sm" role="tablist">
-          {(["all", "joined", ...(archivedCount ? ["archived" as const] : [])] as const).map((t) => (
-            <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={cx("pb-2 -mb-px border-b-2", tab === t ? "border-ink text-ink font-medium" : "border-transparent text-muted hover:text-ink")}>
-              {t === "all" ? "All teams" : t === "joined" ? "Joined" : `Archived · ${archivedCount}`}
-            </button>
-          ))}
-        </div>
-
-        <button onClick={() => setStep("about")} className="w-full rounded-xl bg-bg hover:bg-hover px-4 h-12 flex items-center gap-3 text-sm font-medium">
-          <span className="size-7 rounded-lg bg-panel border border-line grid place-items-center">
-            <Plus size={15} />
-          </span>
-          {name && !exists ? `Create ${name}` : "Create a new team"}
-        </button>
-
-        <div className="rounded-xl border border-line divide-y divide-line max-h-[50vh] overflow-y-auto">
-          {list.length === 0 && <p className="px-4 py-6 text-sm text-muted text-center">No teams match.</p>}
-          {list.map((c) => (
-            <button key={c.id} onClick={() => open(c.id, c.joined)} className="w-full text-left px-4 py-3 hover:bg-hover flex items-center gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="font-medium flex items-center gap-1">
-                  <ChannelIcon channel={c} /> {c.name}
-                  {c.archivedAt && <span className="ml-1 text-[11px] font-normal text-muted rounded bg-chip px-1.5">Archived</span>}
-                </div>
-                <div className="text-xs text-muted truncate">
-                  {c.memberCount} {c.memberCount === 1 ? "member" : "members"}
-                  {c.topic && ` · ${c.topic}`}
-                </div>
-              </div>
-              {c.archivedAt ? (
-                <span className="text-xs text-muted">Read only</span>
-              ) : c.joined ? (
-                <span className="text-xs text-muted inline-flex items-center gap-1">
-                  <Check size={13} /> Joined
-                </span>
-              ) : (
-                <span className="text-xs font-medium text-accent-text">Join</span>
-              )}
-            </button>
-          ))}
-        </div>
+    <div className="space-y-4">
+      <div className="relative">
+        <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
+        <Input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search or create a team"
+          className="pl-9 h-10"
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && name && !exists) onCreate(name);
+          }}
+        />
       </div>
-    </Modal>
+      <div className="flex gap-4 border-b border-line text-sm" role="tablist">
+        {(["all", "joined", ...(archivedCount ? ["archived" as const] : [])] as const).map((t) => (
+          <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={cx("pb-2 -mb-px border-b-2", tab === t ? "border-ink text-ink font-medium" : "border-transparent text-muted hover:text-ink")}>
+            {t === "all" ? "All teams" : t === "joined" ? "Joined" : `Archived · ${archivedCount}`}
+          </button>
+        ))}
+      </div>
+
+      <button onClick={() => onCreate(exists ? "" : name)} className="w-full rounded-xl bg-bg hover:bg-hover px-4 h-12 flex items-center gap-3 text-sm font-medium">
+        <span className="size-7 rounded-lg bg-panel border border-line grid place-items-center">
+          <Plus size={15} />
+        </span>
+        {name && !exists ? `Create ${name}` : "Create a new team"}
+      </button>
+
+      <div className={cx("rounded-xl border border-line divide-y divide-line", className)}>
+        {list.length === 0 && <p className="px-4 py-6 text-sm text-muted text-center">No teams match.</p>}
+        {list.map((c) => (
+          <button key={c.id} onClick={() => open(c.id, c.joined)} className="w-full text-left px-4 py-3 hover:bg-hover flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="font-medium flex items-center gap-1">
+                <ChannelIcon channel={c} /> {c.name}
+                {c.archivedAt && <span className="ml-1 text-[11px] font-normal text-muted rounded bg-chip px-1.5">Archived</span>}
+              </div>
+              <div className="text-xs text-muted truncate">
+                {c.memberCount} {c.memberCount === 1 ? "member" : "members"}
+                {c.topic && ` · ${c.topic}`}
+              </div>
+            </div>
+            {c.archivedAt ? (
+              <span className="text-xs text-muted">Read only</span>
+            ) : c.joined ? (
+              <span className="text-xs text-muted inline-flex items-center gap-1">
+                <Check size={13} /> Joined
+              </span>
+            ) : (
+              <span className="text-xs font-medium text-accent-text">Join</span>
+            )}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 

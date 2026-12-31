@@ -127,7 +127,7 @@ export class DeviceApps {
       // it may run where the agent does: then it's an ordinary connector
       throw new DeviceAppError(apps.length ? `There's no app "${appName}" on your other devices. Yours: ${apps.map((a) => a.name).join(", ")}.` : `You have no apps on other devices. Apps where you run are your own MCP tools.`, 404);
     }
-    if (app.unavailable) throw new DeviceAppError(app.unavailable, app.online ? 403 : 503);
+    if (app.unavailable) throw new DeviceAppError(app.online || this.refused(agent, app.nodeId) ? app.unavailable : this.offline(agent, app), app.online ? 403 : 503);
     const node = store.node(app.nodeId)!;
     if (!node.shared && node.ownerId && requester !== node.ownerId) {
       const owner = store.user(node.ownerId)?.name ?? "its owner";
@@ -141,8 +141,14 @@ export class DeviceApps {
       return { content: Array.isArray(r?.content) ? r.content : [], ...(r?.isError ? { isError: true } : {}) };
     } catch (e) {
       // it went away mid-call
-      if (!this.hub.isNodeOnline(app.nodeId)) throw new DeviceAppError(`${node.name} went offline, so ${app.title} couldn't finish.`, 503);
+      if (!this.hub.isNodeOnline(app.nodeId)) throw new DeviceAppError(`${node.name} went offline, so ${app.title} couldn't finish.${this.hub.absences.needed(app.nodeId, agent.id)}`, 503);
       throw new DeviceAppError(`${app.title} on ${node.name} failed: ${(e as Error).message}`, 502);
     }
+  }
+
+  /** What an agent hears when it needs an app whose device isn't there. */
+  private offline(agent: Agent, app: DeviceApp): string {
+    const told = this.hub.absences.needed(app.nodeId, agent.id);
+    return `${app.device} is offline, so you can't use ${app.title} right now: it ${this.hub.absences.when(app.nodeId)}.${told} Don't keep trying. If the task needs it, say so.`;
   }
 }

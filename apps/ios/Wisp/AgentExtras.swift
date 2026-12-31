@@ -320,6 +320,9 @@ enum AgentVoices {
     voice.id.hasPrefix("com.apple.speech.synthesis.voice.") || novelty.contains(bare(voice.name))
   }
 
+  /** Is a voice of `lang` one for words in `language`, in any region? */
+  static func speaks(_ lang: String, _ language: String) -> Bool { base(lang) == base(language.isEmpty ? "en" : language) }
+
   /** 0 joke, 1 the old robotic Eloquence voices, 2 normal. */
   private static func tier(_ v: DeviceVoice) -> Int { isNovelty(v) ? 0 : v.id.hasPrefix("com.apple.eloquence.") ? 1 : 2 }
 
@@ -359,15 +362,24 @@ enum AgentVoices {
   }
 
   /**
-   * The picked voice, else one of the best three of the language, chosen by the agent's handle so it
-   * keeps it and others tend to differ. Never a worse kind than the best.
+   * The picked voice when it speaks the language, else one of the best three of the language, chosen by
+   * the agent's handle so it keeps it and others tend to differ. Never a worse kind than the best. Nil
+   * when there's none for the language: a voice of another one would read it as nonsense.
    */
   static func pick(_ voices: [DeviceVoice], language: String, seed: String, saved: String = "") -> DeviceVoice? {
-    if let chosen = find(voices, saved: saved) { return chosen }
-    let order = ranked(voices, language: language)
+    if let chosen = find(voices, saved: saved), speaks(chosen.lang, language) { return chosen }
+    let order = ranked(voices.filter { speaks($0.lang, language) }, language: language)
     guard let top = order.first else { return nil }
     let best = Array(order.filter { tier($0) == tier(top) && $0.quality >= top.quality }.prefix(3))
     return best[index(seed, count: best.count)]
+  }
+
+  /** The few offered on a call in `language`, the one it speaks with among them. */
+  static func offered(_ voices: [DeviceVoice], language: String, seed: String, saved: String, count: Int = 4) -> (now: String, list: [DeviceVoice]) {
+    let now = pick(voices, language: language, seed: seed, saved: saved)
+    let best = recommend(voices.filter { speaks($0.lang, language) }, language: language, count: count)
+    guard let now, !best.contains(where: { $0.id == now.id }) else { return (now?.id ?? "", best) }
+    return (now.id, [now] + best.prefix(count - 1))
   }
 
   /** Search by name and narrow to one language; an empty `lang` means every language. */

@@ -4,6 +4,7 @@ import { HARNESSES, MODEL_PROVIDER_INFO, harnessInfo, harnessLabel, oneTapInstal
 import { api } from "../../api.ts";
 import { go } from "../../router.ts";
 import { useStore } from "../../store.ts";
+import { loadAnswers, saveAnswers } from "../../onboardingV3.ts";
 import { unavailable } from "../../join.ts";
 import { ConnectModel } from "../../components/ConnectModel.tsx";
 import { HarnessLogo, ProviderLogo } from "../../components/HarnessLogo.tsx";
@@ -124,6 +125,31 @@ const APP_MAKER: Record<string, string> = { "claude-code": "Anthropic", codex: "
 const MODELS: ModelProvider[] = ["anthropic", "openai", "google", "xai", "mistral", "openrouter", "custom"];
 /** What Hermes can think with: each is a sign-in or a key Bubble AI keeps. */
 const HERMES_MODELS: ModelProvider[] = ["anthropic", "openai", "xai", "google", "openrouter"];
+/**
+ * Installs under way, by computer and app: they go on whatever page the person is on, so coming back
+ * joins the one already running. One that finished is kept a moment, until the device list says so too.
+ */
+const installs = new Map<string, { job: Promise<unknown>; done: boolean }>();
+const installKey = (device: DeviceInfo, harness: string) => `${device.id}/${harness}`;
+function installOn(device: DeviceInfo, harness: string): Promise<unknown> {
+  const key = installKey(device, harness);
+  const running = installs.get(key);
+  if (running) return running.job;
+  const entry = { job: Promise.resolve() as Promise<unknown>, done: false };
+  installs.set(key, entry);
+  entry.job = (async () => {
+    try {
+      await api("POST", `/api/nodes/${device.id}/install`, { harness });
+      await api("POST", `/api/nodes/${device.id}/refresh`).catch(() => {});
+      entry.done = true;
+      setTimeout(() => installs.delete(key), 15_000);
+    } catch (e) {
+      installs.delete(key);
+      throw e;
+    }
+  })();
+  return entry.job;
+}
 type Phase = "idle" | "checking" | "failed";
 type Stage = "install" | "signin" | "hello" | "opening";
 
@@ -133,8 +159,9 @@ type Stage = "install" | "signin" | "hello" | "opening";
  * installs it on this computer, signs it in (a subscription or a key Bubble AI keeps, or the app's own
  * sign-in relayed onto this page), then the agent says hello; its chat opens once it really answered.
  */
-export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: string; device: DeviceInfo | undefined; simple?: boolean; onDone: (channelId: string | null) => void; onBack?: () => void; onBusy?: (busy: boolean) => void }) {
+export function AIStep({ agentId, device, simple, onDone, onBack, onBusy }: { agentId: string; device: DeviceInfo | undefined; simple?: boolean; onDone: (channelId: string | null) => void; onBack?: () => void; onBusy?: (busy: boolean) => void }) {
   const agent = useStore((s) => s.agents.find((a) => a.id === agentId));
+  const workspaceId = useStore((s) => s.me?.workspace.id ?? "");
   const { connections, support, reload } = useConnections();
   const [sel, setSel] = useState<string | null>(null);
   // page 1: which AI (a provider, or "own": an app's own account); page 2: which app runs it
@@ -157,6 +184,8 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
   // the AI is ready: which of its models, and how hard it thinks (owner, 2026-12-15: "idk what jerry is using")
   const [picking, setPicking] = useState<{ harness: string; connectionId: string; list: ConnectionModelList } | null>(null);
   const run = useRef(0);
+  // goes up each time the person goes back, so nothing they left carries on from there
+  const visit = useRef(0);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -190,6 +219,7 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
       const a = st.agents.find((x) => x.id === agentId);
       if (!a) throw new Error(`${name} is gone. Go back and make it again.`);
       await pointAgentAt(a, device, h, connectionId, st.computers);
+      if (!live()) return;
       // the model and effort picked; none picked leaves the harness's own (a sign-in without a list)
       if (pick) await api("PATCH", `/api/agents/${agentId}`, { model: pick.model, settings: { effort: pick.effort || null } });
       await Promise.allSettled([st.refreshAgents(), st.refreshComputers()]);
@@ -197,7 +227,7 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
       if (!r || !live()) return;
       if (!r.ok) return fail(r.problem, r.resign);
       setStage("opening");
-      const channelId = await chatOf(agentId, () => alive.current);
+      const channelId = await chatOf(agentId, live);
       if (live()) onDone(channelId);
     } catch (e) {
       if (live()) fail(unavailable(e, harnessLabel(h)));
@@ -207,8 +237,9 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
   /** The AI is ready: its models to pick from first, when it lists them; else straight on to its hello. */
   const choose = async (h: string, connectionId: string | null) => {
     if (!connectionId) return void tryIt(h, null);
+    const here = visit.current;
     const list = await connectionModelList(connectionId, h, agentId).catch(() => null);
-    if (!alive.current) return;
+    if (!alive.current || visit.current !== here) return;
     if (!list?.models.length) return void tryIt(h, connectionId);
     setPicking({ harness: h, connectionId, list });
   };
@@ -219,38 +250,41 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
     if (!f.share) return void choose(f.harness, f.connectionId);
     setPhase("checking");
     setStage("hello");
+    const here = visit.current;
     try {
       const c = await api<ModelConnection>("POST", "/api/model-connections/import", { provider: signInProvider(f.harness), nodeId: device.id });
       reload();
+      if (visit.current !== here) return;
       setPhase("idle");
       void choose(f.harness, c.id);
     } catch {
-      void tryIt(f.harness, null);
+      if (visit.current === here) void tryIt(f.harness, null);
     }
   };
 
   /** Install it on this computer, with progress, and stay (its sign-in comes next). */
   const install = async (id: string) => {
-    run.current++;
+    const n = ++run.current;
     setProblem(null);
     setLast(() => () => void install(id));
     if (!device) return fail("Add a device first. No computer is connected.");
     setPhase("checking");
     setStage("install");
     try {
-      await api("POST", `/api/nodes/${device.id}/install`, { harness: id });
-      await api("POST", `/api/nodes/${device.id}/refresh`).catch(() => {});
+      await installOn(device, id);
       setJustInstalled((s) => [...s, id]);
-      setPhase("idle");
+      if (run.current === n) setPhase("idle");
     } catch (e) {
-      fail(unavailable(e, harnessLabel(id)));
+      if (run.current === n) fail(unavailable(e, harnessLabel(id)));
     }
   };
 
   /** A key or sign-in made here: this app runs it unless it can't, then another that can. */
   const connected = async (connectionId: string | null, h: string) => {
     reload();
+    const here = visit.current;
     const all = await api<{ connections: ModelConnection[] }>("GET", "/api/model-connections").catch(() => null);
+    if (visit.current !== here) return;
     const c = connectionId ? all?.connections.find((x) => x.id === connectionId) : undefined;
     if (c) return void choose(canUse(support, h, { provider: c.provider, kind: c.kind }) ? h : harnessFor(c.provider, c.kind, support), c.id);
     const ready = foundOn(device, all?.connections ?? []);
@@ -260,7 +294,8 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
 
   /** "Set up later": the agent stays as it is and says hello anyway (saying what it still needs). */
   const later = async () => {
-    run.current++;
+    const n = ++run.current;
+    const live = () => alive.current && run.current === n;
     setLeaving(true);
     setProblem(null);
     setPhase("checking");
@@ -274,18 +309,21 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
       if (Object.keys(patch).length) await api("PATCH", `/api/agents/${agentId}`, patch).catch(() => {});
       await useStore.getState().refreshAgents().catch(() => {});
     }
+    if (!live()) return;
     await api("POST", `/api/agents/${agentId}/greet`).catch(() => {});
-    const channelId = await chatOf(agentId, () => alive.current);
-    if (alive.current) onDone(channelId);
+    const channelId = await chatOf(agentId, live);
+    if (live()) onDone(channelId);
   };
 
-  const installed = (id: string) => justInstalled.includes(id) || !!device?.harnesses?.some((x) => x.id === id);
+  const installed = (id: string) => justInstalled.includes(id) || !!(device && installs.get(installKey(device, id))?.done) || !!device?.harnesses?.some((x) => x.id === id);
+  const installing = (id: string) => !!device && installs.get(installKey(device, id))?.done === false;
   const signedIn = (id: string) => !!foundOn(device, connections ?? [], id);
   const apps = [...AI_ORDER, ...HARNESSES.filter((h) => h.protocol !== "mcp" && !AI_ORDER.includes(h.id)).map((h) => h.id)].filter((id) => harnessInfo(id));
 
   const open = (h: string) => {
     if (checking) return;
     run.current++;
+    if (ai && ai !== "own" && HERMES_MODELS.includes(ai)) setModel(ai);
     setSel(h);
     setPhase("idle");
     setProblem(null);
@@ -293,12 +331,23 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
     // not here yet and Bubble AI can install it: start right away
     if (simple && device && !installed(h) && oneTapInstall(h)) void install(h);
   };
-  const close = () => {
-    if (checking && stage !== "install") return;
+  /** Stop following whatever is under way (an install carries on at the computer). */
+  const drop = () => {
     run.current++;
-    setSel(null);
+    visit.current++;
     setPhase("idle");
     setProblem(null);
+    setResign(null);
+  };
+  const close = () => {
+    drop();
+    setSel(null);
+  };
+  /** Back to the page before this one, from the first part of this one. */
+  const leave = () => {
+    drop();
+    setLeaving(false);
+    onBack?.();
   };
 
   /** The person's connection to the picked AI that this app can run on, or the app's own sign-in for it on the computer. */
@@ -315,10 +364,41 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
 
   // an AI was picked and this app can use it: once it's installed, straight on to its hello
   const ready = sel ? viaAI(sel) : null;
-  const readyNow = !!sel && !!ready && (justInstalled.includes(sel) || !!device?.harnesses?.some((x) => x.id === sel)) && phase === "idle" && !problem;
+  const readyNow = !!sel && !!ready && installed(sel) && phase === "idle" && !problem;
   useEffect(() => {
     if (readyNow && sel && ready) void choose(sel, ready.connectionId);
   }, [readyNow, sel]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // --- Simple: an app that's missing is installed by itself ---------------------------------------------------------
+  // only on the person's own computer (the hub refuses anyone else's), and the one the agent runs on
+  const canInstallHere = simple && !!device?.mine && device.online && !device.paused && !!device.harnesses && (!agent?.nodeId || agent.nodeId === device.id);
+  /** The apps that can run an AI: with its connection, or (not connected yet) with any way of connecting it. */
+  const runners = (p: ModelProvider) => apps.filter((id) => support.some((s) => s.harness === id && s.provider === p));
+  /**
+   * Which app to install for an AI, if none that runs it is here. Not connected yet, only for one with a
+   * sign-in: the sign-in runs in that app, so without it there'd be nothing to connect with.
+   */
+  const missing = (p: ModelProvider): string | null => {
+    if (!canInstallHere || !connections) return null;
+    const c = connections.find((x) => x.provider === p && x.mine && !x.lastError && (p !== "custom" || !otherId || x.id === otherId));
+    const own = MODEL_PROVIDER_INFO[p].signIn?.[0]?.harness;
+    if (!c && (!own || hasAI(p))) return null;
+    const can = c ? apps.filter((id) => c.harnesses.includes(id)) : runners(p);
+    if (can.some(installed)) return null;
+    const best = c ? harnessFor(c.provider, c.kind, support) : own!;
+    return [best, ...PREFERRED, ...can].find((id) => can.includes(id) && oneTapInstall(id)) ?? null;
+  };
+  useEffect(() => {
+    if (!ai || ai === "own" || connecting || choosingOther || sel || leaving || !device || !support.length) return;
+    const h = missing(ai);
+    if (!h) return;
+    // once for each AI picked, remembered: going back to the apps, or a reload, doesn't start it again
+    const key = `${agentId}/${device.id}/${ai === "custom" ? (otherId ?? "custom") : ai}`;
+    const done = loadAnswers(workspaceId).autoInstalled ?? [];
+    if (done.includes(key)) return;
+    saveAnswers(workspaceId, { autoInstalled: [...done, key] });
+    open(h);
+  }, [ai, connecting, choosingOther, sel, leaving, device, support, connections]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const myOthers = (connections ?? []).filter((x) => x.provider === "custom" && x.mine);
   /** Other AI picked: straight on with the only one, a choice between several, or connect one. */
@@ -383,6 +463,12 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
   if (!ai && !connecting)
     return (
       <div key="ais" className="ai-page flex w-full max-w-[440px] flex-col items-center">
+        {onBack ? (
+          <button type="button" onClick={leave} className="ob-quiet -mt-2 mb-3 inline-flex items-center gap-1 self-start">
+            <ChevronLeft size={15} aria-hidden />
+            Back
+          </button>
+        ) : null}
         <BubbleSlot size={56} />
         <h1 className="ob-title mt-4 text-center">Choose a model</h1>
         <ul role="list" aria-label="Models" className="ai-list mt-7 w-full">
@@ -390,7 +476,7 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
             const on = hasAI(p);
             return (
               <li key={p}>
-                <Row onClick={() => (p === "custom" ? pickOther() : on ? setAi(p) : setConnecting(p))} logo={<ProviderLogo provider={p} size={22} />} title={providerLabel(p)} sub={MAKER[p] ?? ""} end={on ? <span className="text-[12.5px] font-medium text-ok">Connected</span> : null} label={`${providerLabel(p)}${on ? ", connected" : ""}`} />
+                <Row onClick={() => (p === "custom" ? pickOther() : on || missing(p) ? setAi(p) : setConnecting(p))} logo={<ProviderLogo provider={p} size={22} />} title={providerLabel(p)} sub={MAKER[p] ?? ""} end={on ? <span className="text-[12.5px] font-medium text-ok">Connected</span> : null} label={`${providerLabel(p)}${on ? ", connected" : ""}`} />
               </li>
             );
           })}
@@ -407,10 +493,11 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
     );
 
   // --- connecting one AI: its sign-in or key, kept by Bubble AI for every agent ----------------------------------------
-  if (connecting)
+  if (connecting) {
+    const here = visit.current;
     return (
       <div key={`c-${connecting}`} className="ai-page flex w-full max-w-[440px] flex-col items-center">
-        <button type="button" onClick={() => setConnecting(null)} className="ob-quiet -mt-2 mb-3 inline-flex items-center gap-1 self-start" aria-label="Models">
+        <button type="button" onClick={() => (visit.current++, setConnecting(null))} className="ob-quiet -mt-2 mb-3 inline-flex items-center gap-1 self-start" aria-label="Models">
           <ChevronLeft size={15} aria-hidden />
           Models
         </button>
@@ -423,6 +510,8 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
             provider={connecting}
             onDone={(cid) => {
               reload();
+              // a key still being checked when they went back doesn't bring them forward again
+              if (visit.current !== here) return;
               if (connecting === "custom") (setOtherId(cid), setChoosingOther(false));
               setAi(connecting);
               setConnecting(null);
@@ -431,10 +520,13 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
         </div>
       </div>
     );
+  }
 
   // an Other AI goes by its own name (DeepSeek, Ollama…)
   const aiName = ai && ai !== "own" ? (ai === "custom" ? (myOthers.find((x) => x.id === otherId)?.label ?? myOthers[0]?.label ?? "it") : providerLabel(ai)) : null;
-  const usable = (id: string) => !aiName || !!viaAI(id);
+  // picked but not connected yet: its app is being installed so it can sign in
+  const unconnected = !!ai && ai !== "own" && !hasAI(ai);
+  const usable = (id: string) => !aiName || !!viaAI(id) || (unconnected && support.some((s) => s.harness === id && s.provider === ai));
 
   // page 2: which app runs it, as a list; the ones that can't use the AI picked are left out (Other shows them all)
   const fits = apps.filter(usable);
@@ -454,7 +546,7 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
         <ul role="list" aria-label="Harnesses" className="ai-list mt-7 w-full">
           {fits.map((id) => {
             const here = installed(id);
-            const on = aiName ? here : signedIn(id);
+            const on = aiName ? here && !unconnected : signedIn(id);
             return (
               <li key={id}>
                 <Row
@@ -462,8 +554,8 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
                   logo={<HarnessLogo harness={id} size={22} />}
                   title={harnessLabel(id)}
                   sub={APP_MAKER[id] ?? ""}
-                  end={on ? <span className="text-[12.5px] font-medium text-ok">Ready</span> : here ? <span className="text-[12.5px] text-muted">Installed</span> : <span className="text-[12.5px] text-muted">Install</span>}
-                  label={`${harnessLabel(id)}${on ? ", ready" : here ? ", installed" : ""}`}
+                  end={installing(id) ? <span className="text-[12.5px] text-muted">Installing</span> : on ? <span className="text-[12.5px] font-medium text-ok">Ready</span> : here ? <span className="text-[12.5px] text-muted">Installed</span> : <span className="text-[12.5px] text-muted">Install</span>}
+                  label={`${harnessLabel(id)}${installing(id) ? ", installing" : on ? ", ready" : here ? ", installed" : ""}`}
                 />
               </li>
             );
@@ -562,7 +654,7 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
                 </div>
                 <ConnectModel key={model} bare provider={model} onDone={(cid) => void connected(cid, "hermes")} />
               </div>
-            ) : on ? (
+            ) : on && !unconnected ? (
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[13.5px] text-muted">{readyConnection(sel, connections ?? []) ? `Your ${providerLabel(readyConnection(sel, connections ?? [])!.provider)} ${readyConnection(sel, connections ?? [])!.kind === "oauth" ? "sign-in" : "key"} is connected` : `Signed in on ${where}`}</span>
                 <button type="button" className="ob-primary h-9 px-4" onClick={() => void takeFound(foundOn(device, connections ?? [], sel))}>
@@ -575,7 +667,7 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
                 <ConnectModel key={kept} bare provider={kept} onDone={(cid) => (reload(), void choose(sel, cid))} />
               </div>
             ) : device ? (
-              <AppSignIn harness={sel} device={device} support={support} onOwn={() => void tryIt(sel, null)} onKey={(cid) => void connected(cid, sel)} />
+              <AppSignIn harness={sel} prefer={ai} device={device} support={support} onOwn={() => void tryIt(sel, null)} onKey={(cid) => void connected(cid, sel)} />
             ) : null
           ) : null}
         </Step>
@@ -799,10 +891,10 @@ export function ManualInstall({ harness, where }: { harness: string; where: stri
  * How an app signs in, all on this page: its own sign-in where it has one we can show (a link and a
  * code), else a key from a provider it can use, which Bubble AI keeps; picking which when there's more than one.
  */
-function AppSignIn({ harness, device, support, onOwn, onKey }: { harness: string; device: DeviceInfo; support: Parameters<typeof canUse>[0]; onOwn: () => void; onKey: (connectionId: string | null) => void }) {
+function AppSignIn({ harness, prefer, device, support, onOwn, onKey }: { harness: string; /** the AI picked, to start on */ prefer?: string | null; device: DeviceInfo; support: Parameters<typeof canUse>[0]; onOwn: () => void; onKey: (connectionId: string | null) => void }) {
   const keys = [...new Set(support.filter((s) => s.harness === harness && s.kind === "key").map((s) => s.provider as ModelProvider))];
   const ways = [...(OWN_LOGIN.includes(harness) ? ["own"] : []), ...keys];
-  const [way, setWay] = useState(ways[0] ?? "own");
+  const [way, setWay] = useState(ways.find((w) => w === prefer) ?? ways[0] ?? "own");
   // nothing it can use here: its own sign-in, as it is (a command to run when it only signs in in its own screen)
   if (!ways.length) return <DeviceLogin key={harness} harness={harness} device={device} onDone={onOwn} />;
   return (

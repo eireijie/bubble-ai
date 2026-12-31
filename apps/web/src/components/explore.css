@@ -11,7 +11,9 @@
 .explore-icon { display: grid; flex: none; place-items: center; width: 18px; color: var(--muted); }
 .explore-hint { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--faint); }
 .explore-count { flex: none; box-sizing: border-box; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: #0a6fdb; color: #fff; font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; }
-.explore-line { height: 1px; margin: 7px 12px; background: var(--line); }
+.explore-foot { display: flex; gap: 4px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.explore-foot > button { flex: 1; height: 36px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-size: 13.5px; cursor: pointer; }
+.explore-foot > button.is-sel { background: var(--selected); color: var(--ink); }
 .explore-group { padding: 8px 12px 4px; font-size: 12.5px; color: var(--faint); }
 .explore-none { margin: 0; padding: 14px 12px; font-size: 14px; color: var(--faint); text-align: center; }
-@media (pointer: coarse) { .explore-row { height: 44px; } }
+@media (pointer: coarse) { .explore-row, .explore-foot > button { height: 44px; } }

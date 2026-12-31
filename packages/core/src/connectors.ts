@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { harnessInfo, harnessLabel } from "./harnesses.ts";
+import type { WebAppKind } from "./types.ts";
 
 /**
  * Connectors: things an agent can connect to. An MCP server it starts (stdio), an MCP server it
@@ -153,20 +154,24 @@ function harnessProtocol(harnessId: string): "native" | "acp" | "mcp" {
   return harnessInfo(harnessId)?.protocol ?? (harnessId.startsWith("acp:") ? "acp" : "mcp");
 }
 
+/** How a remote server is spoken to: the older kind has an address that ends in /sse. */
+export const webAppKind = (url: string): WebAppKind => (/\/sse\/?$/.test(url) ? "sse" : "http");
+
 /**
  * Whether an agent on this harness can use a connector of this kind. Remote ("mcp-http") is the
- * default because connected apps people sign in to (Zapier, Notion…) are remote.
+ * default because connected apps people sign in to (Zapier, Notion…) are remote. An ACP harness says
+ * itself whether it takes those: `webApps` (HarnessCatalog.webApps, where the agent runs).
  */
-export function harnessSupportsConnectors(harnessId: string, kind: ConnectorKind = "mcp-http"): boolean {
+export function harnessSupportsConnectors(harnessId: string, kind: ConnectorKind = "mcp-http", webApps?: readonly WebAppKind[]): boolean {
   const protocol = harnessProtocol(harnessId);
   if (protocol === "native") return true;
-  if (protocol === "acp") return kind !== "mcp-http";
+  if (protocol === "acp") return kind !== "mcp-http" || !!webApps?.length;
   return false;
 }
 
 /** Why not, in plain words for the person ("Gemini CLI can't use connected apps yet"), or null when it can. */
-export function connectorUnsupportedReason(harnessId: string, kind: ConnectorKind = "mcp-http"): string | null {
-  if (harnessSupportsConnectors(harnessId, kind)) return null;
+export function connectorUnsupportedReason(harnessId: string, kind: ConnectorKind = "mcp-http", webApps?: readonly WebAppKind[]): string | null {
+  if (harnessSupportsConnectors(harnessId, kind, webApps)) return null;
   const label = harnessLabel(harnessId);
   return harnessProtocol(harnessId) === "mcp" ? `${label} connects through bubble-ai-mcp, so it can't use connected apps here` : `${label} can't use connected apps yet`;
 }

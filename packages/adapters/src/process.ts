@@ -223,6 +223,8 @@ export function runJsonl(
     kill?: KillOptions;
     /** keep stdin open and talk to the process (JSON lines both ways) instead of sending `stdin` and closing it */
     talk?: (io: { send(obj: unknown): void; end(): void; stop(): void }) => void;
+    /** it wrote something, whatever it was (RunInput.heard) */
+    heard?: () => void;
   },
   onLine: (obj: any) => void,
 ): Promise<JsonlProcess> {
@@ -239,6 +241,7 @@ export function runJsonl(
 
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
+      opts.heard?.();
       buf += chunk;
       let i: number;
       while ((i = buf.indexOf("\n")) >= 0) {
@@ -254,6 +257,7 @@ export function runJsonl(
     });
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (c: string) => {
+      opts.heard?.();
       stderr = (stderr + c).slice(-8000);
     });
     child.on("error", (err) => {

@@ -105,14 +105,20 @@ export function quickAnswer(heard: string, spoken: string): string {
 }
 
 /**
- * What someone said who went on after it had stopped. Only its own last words in front are cut ("should I
- * send it? Yes"), and only when something is left: "the long version" is an answer, whoever said it first.
+ * What someone said who went on after it had stopped. Only its own last sentences in front are cut ("should I
+ * send it? Yes"), whole ones, and only when something is left. An answer often begins with its last words: "the
+ * long version, but make it funny", "send it to Sam tomorrow".
  */
 export function answerAfter(heard: string, spoken: string): string {
   const tokens = heard.split(/\s+/).filter((t) => plainWords(t).length);
-  const a = tokens.map((t) => plainWords(t).map(sameWord).join("")), b = plainWords(spoken).map(sameWord);
-  for (let n = Math.min(a.length - 1, b.length); n >= 3; n--) if (a.slice(0, n).join(" ") === b.slice(-n).join(" ")) return tokens.slice(n).join(" ");
-  return heard;
+  const a = tokens.map((t) => plainWords(t).map(sameWord).join(""));
+  let b: string[] = [], cut = 0;
+  for (const sentence of spoken.split(/(?<=[.!?…])\s+/).reverse()) {
+    b = [...plainWords(sentence).map(sameWord), ...b];
+    if (b.length >= a.length) break;
+    if (b.length >= 3 && a.slice(0, b.length).join(" ") === b.join(" ")) cut = b.length;
+  }
+  return cut ? tokens.slice(cut).join(" ") : heard;
 }
 
 /** Nothing of the person's is left in it. */

@@ -82,13 +82,13 @@ describe("computer navigation access", () => {
     }
   });
 
-  it.each(["owner", "member", "guest"] as const)("has every page that isn't a tab in the phone's Explore (%s)", (role) => {
+  it.each(["owner", "member", "guest"] as const)("has every place that isn't a tab in the phone's Explore (%s)", (role) => {
     const html = render(role, true, { view: "explore" });
     const has = (label: string) => html.includes(`>${label}<`);
-    for (const label of ["Agents", "Teams", "Help"]) expect(has(label), label).toBe(true);
-    for (const label of ["Needs you", "Working now", "Tasks", "Usage"]) expect(has(label), label).toBe(role !== "guest");
+    for (const label of ["Agents", "Help"]) expect(has(label), label).toBe(true);
+    for (const label of ["Activity", "Usage"]) expect(has(label), label).toBe(role !== "guest");
     // the tabs aren't listed twice, and no setting is here
-    for (const label of ["Vault", "Computers", "Skills and apps", "Settings", "Sign out"]) expect(has(label), label).toBe(false);
+    for (const label of ["Vault", "Computers", "Apps", "Settings", "Sign out"]) expect(has(label), label).toBe(false);
   });
 
   it("gives the phone's list of computers the tab bar, not a Back, and one computer its own page without the bar", () => {

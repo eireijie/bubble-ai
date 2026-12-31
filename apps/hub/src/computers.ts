@@ -876,8 +876,12 @@ export class Computers {
       const cfg = c.config as OrgoConfig & { resolution?: string };
       result = await client.act(cfg, action);
     } else {
-      if (!c.nodeId || !this.hub.isNodeOnline(c.nodeId)) throw new ComputerError(`${c.name} is offline: its device isn't connected`, 503);
-      result = await this.nodeRequest(c.nodeId, (requestId) => ({ type: "computer", requestId, computer: this.spec(c), action, ...(by.kind === "agent" ? { agentId: by.id } : {}), ...(screen ? { screen } : {}) }), timeoutMs);
+      const { nodeId } = c;
+      if (!nodeId || !this.hub.isNodeOnline(nodeId)) throw this.offline(c, by);
+      result = await this.nodeRequest(nodeId, (requestId) => ({ type: "computer", requestId, computer: this.spec(c), action, ...(by.kind === "agent" ? { agentId: by.id } : {}), ...(screen ? { screen } : {}) }), timeoutMs).catch((err) => {
+        // it went away in the middle of this
+        throw this.hub.isNodeOnline(nodeId) ? err : this.offline(c, by);
+      });
     }
     // a computer that can't say (a cloud computer) answers with nothing: that's "can't tell"
     if (action.action === "focused") result = { focused: (result as { focused?: FocusedBox | null } | undefined)?.focused ?? null };
@@ -899,6 +903,14 @@ export class Computers {
     // files people move in and out are worth a line too
     if (by.kind === "user" && by.id !== "system" && ["file_read", "file_write", "file_mkdir"].includes(action.action)) this.log(c, by, describe(action));
     return result;
+  }
+
+  /** Its device isn't there: an agent hears which one and since when, and who knows, so it can say so instead of trying again and again. */
+  private offline(c: Computer, by: Actor): ComputerError {
+    const device = c.nodeId ? this.hub.store.node(c.nodeId) : undefined;
+    if (!device || by.kind !== "agent") return new ComputerError(`${c.name} is offline: its device isn't connected`, 503);
+    const told = this.hub.absences.needed(device.id, by.id);
+    return new ComputerError(`${c.name} is offline: ${device.name === c.name ? "it" : `${device.name}, the computer it runs on,`} ${this.hub.absences.when(device.id)}.${told} Don't keep trying. Say so, and go on once it's back.`, 503);
   }
 
   /**

@@ -19,7 +19,8 @@ const { spawn } = require("node:child_process");
 const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 
-const { GITHUB_REPO } = require("./repo.cjs");
+const { GITHUB_REPO, GITHUB_URL } = require("./repo.cjs");
+const { startScript, ps } = require("./win-script.cjs");
 const { identity } = require("./identity.cjs");
 const NAME = identity.name;
 // BUBBLE_UPDATE_FEED points a build at another list of releases (for trying an update locally)
@@ -192,6 +193,7 @@ const macBundle = (execPath = process.execPath) => path.resolve(execPath, "..", 
 /**
  * @param {{ app: Electron.App, shell: Electron.Shell, notify: (title: string, body: string) => void, refresh: () => void, log: (line: string) => void, enabled: () => boolean, stayed?: () => void }} o
  *   `stayed`: an update couldn't go in, so a quit that waited for it is called off
+ *   `byHand`: it has to be installed by hand (Windows): tells the person, with the page to get it from
  */
 function createUpdater(o) {
   const { app } = o;
@@ -314,8 +316,7 @@ function createUpdater(o) {
       if (process.platform === "darwin") {
         await runDetached("/bin/sh", [writeScript(macScript({ pid, file, unpacked: path.join(dir, "unpacked"), bundle: macBundle(), dir, relaunch }))]);
       } else if (process.platform === "win32") {
-        const ps1 = writeScript(winScript({ pid, file, exe: process.execPath, log: path.join(app.getPath("logs"), "updates.log"), relaunch }), "ps1");
-        await runDetached("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", ps1], { windowsHide: true });
+        await startScript(scriptFile("ps1"), winScript({ pid, file, exe: process.execPath, log: path.join(app.getPath("logs"), "updates.log"), relaunch }), { spawn });
       } else {
         await runDetached("/bin/sh", [writeScript(linuxScript({ pid, file, target: process.env.APPIMAGE, relaunch }))]);
       }
@@ -324,24 +325,27 @@ function createUpdater(o) {
     } catch (e) {
       installing = false;
       o.log(`update install failed: ${e.message}`);
-      const message = `couldn't install the update (${e.message})`;
+      const page = found.page || `${GITHUB_URL}/releases`;
+      const message = process.platform === "win32" ? `${NAME} couldn't install ${found.version} by itself (${e.message}). Download it from ${page} and open it.` : `couldn't install the update (${e.message})`;
       set("error", message);
-      o.notify("Couldn't install the update", message);
+      if (process.platform === "win32" && o.byHand) o.byHand({ version: found.version, page });
+      else o.notify("Couldn't install the update", message);
       o.stayed?.();
       return false;
     }
   }
 
-  function writeScript(script, ext = "sh") {
-    const sh = path.join(os.tmpdir(), `wisp-update-${process.pid}.${ext}`);
+  const scriptFile = (ext) => path.join(os.tmpdir(), `wisp-update-${process.pid}.${ext}`);
+  function writeScript(script) {
+    const sh = scriptFile("sh");
     fs.writeFileSync(sh, script, { mode: 0o755 });
     return sh;
   }
 
   /** Start the installer on its own; if it can't start, say so instead of crashing Bubble AI. */
-  function runDetached(cmd, args, extra = {}) {
+  function runDetached(cmd, args) {
     return new Promise((resolve, reject) => {
-      const child = spawn(cmd, args, { detached: true, stdio: "ignore", ...extra });
+      const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
       const started = () => {
         clearTimeout(timeout);
         child.unref();
@@ -417,7 +421,5 @@ function canReplace(bundle) {
 
 /** Quote a path for /bin/sh. */
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
-/** Quote a string for PowerShell. */
-const ps = (s) => `'${String(s).replace(/'/g, "''")}'`;
 
 module.exports = { createUpdater, compareVersions, assetName, pickUpdate, macBundle, canReplace, downloadTo, macScript, linuxScript, winScript };

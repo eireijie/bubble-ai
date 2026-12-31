@@ -22,7 +22,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -35,7 +35,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -45,11 +45,18 @@ jobs:
       - run: npx electron-builder --win --x64 "-c.extraMetadata.name=Bubble AI" --publish never
         shell: bash
         working-directory: apps/desktop
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Bubble-AI-win-x64-installer
           path: apps/desktop/dist/Bubble-AI-win-x64.exe
           if-no-files-found: error
+      # the same app with a higher number: what the installed one updates itself to, further down
+      - name: build a newer version
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          npx electron-builder --win --x64 "-c.extraMetadata.name=Bubble AI" -c.extraMetadata.version=99.0.0 -c.directories.output=dist-newer --publish never
+          mv dist-newer/Bubble-AI-win-x64.exe "$RUNNER_TEMP/newer.exe" && rm -rf dist-newer
       - name: install silently
         shell: pwsh
         run: |
@@ -116,6 +123,13 @@ jobs:
         shell: pwsh
         run: |
           & ".github\windows-smoke\command.ps1" after
+      - name: the installed app updates itself and comes back open
+        if: ${{ !cancelled() && env.BUBBLE_EXE != '' }}
+        shell: pwsh
+        run: |
+          Push-Location "$env:RUNNER_TEMP\drive"
+          node update.mjs $env:BUBBLE_EXE "$env:RUNNER_TEMP\newer.exe" 99.0.0
+          if ($LASTEXITCODE -ne 0) { throw "the app didn't update itself" }
       - name: collect logs
         if: always()
         shell: pwsh
@@ -125,7 +139,7 @@ jobs:
           Copy-Item -ErrorAction SilentlyContinue "$env:USERPROFILE\.bubble-ai\*.log" logs\
           Copy-Item -ErrorAction SilentlyContinue "$env:RUNNER_TEMP\hub.out","$env:RUNNER_TEMP\hub.err" logs\
           Get-ChildItem -Recurse logs | ForEach-Object { "== $($_.FullName)"; if (-not $_.PSIsContainer) { Get-Content $_.FullName -Tail 80 } }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: first-run-screens-and-logs

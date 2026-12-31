@@ -59,6 +59,9 @@ export type Route =
   | { view: "files"; path: string | null }
   | { view: "passwords"; itemId: string | null }
   | { view: "working" }
+  /** what needs you, who is working and open tasks, on one page */
+  | { view: "activity" }
+  | { view: "teams" }
   | { view: "shared"; code: string | null }
   | { view: "computers"; computerId: string | null; teach?: string | null; deviceId?: string | null; /** its live screen (#/computers/<id>/watch, or /full with the full view opened over it) */ watch?: boolean }
   | { view: "marketplace"; section?: MarketSection | null; app?: string | null; /** adding for one agent: what is added goes to it alone */ forAgent?: string | null; /** This computer, showing one device's finds (#/marketplace/devices/<nodeId>) */ device?: string | null }
@@ -89,7 +92,7 @@ export const SETTINGS_CLOSING = "wisp:settings-closing";
 
 export function routeForRole(route: Route, role?: "owner" | "member" | "guest"): Route {
   // computers and terminals (Code) are for people who can change devices: not guests
-  return role === "guest" && (route.view === "computers" || route.view === "code" || route.view === "passwords" || route.view === "working" || route.view === "shared") ? { view: "dashboard" } : route;
+  return role === "guest" && (route.view === "computers" || route.view === "code" || route.view === "passwords" || route.view === "working" || route.view === "activity" || route.view === "shared") ? { view: "dashboard" } : route;
 }
 
 export function parseRoute(hash: string): Route {
@@ -138,7 +141,7 @@ export function parseRoute(hash: string): Route {
       return { view: "agents", agentId: parts[1] ?? null, tab: AGENT_TABS.find((t) => t === parts[2]) ?? null };
     case "teams":
       // teams are channels now; an old link lands on the channel (a team's id is its channel's)
-      return { view: "chat", channelId: parts[1] ?? null, threadId: null };
+      return parts[1] ? { view: "chat", channelId: parts[1], threadId: null } : { view: "teams" };
     case "about":
       return { view: "about" };
     case "tasks":
@@ -149,6 +152,8 @@ export function parseRoute(hash: string): Route {
       return { view: "passwords", itemId: parts[1] ?? null };
     case "working":
       return { view: "working" };
+    case "activity":
+      return { view: "activity" };
     case "shared":
       return { view: "shared", code: parts[1] ?? null };
     case "computers":
@@ -236,6 +241,10 @@ export function href(r: Route): string {
       return "#/passwords" + (r.itemId ? `/${encodeURIComponent(r.itemId)}` : "");
     case "working":
       return "#/working";
+    case "activity":
+      return "#/activity";
+    case "teams":
+      return "#/teams";
     case "shared":
       return "#/shared" + (r.code ? `/${encodeURIComponent(r.code)}` : "");
     case "computers":
@@ -317,6 +326,8 @@ export function isDialogRoute(r: Route): boolean {
     case "help":
     case "about":
     case "working":
+    case "activity":
+    case "teams":
     case "shared":
       return true;
     case "computers":
@@ -333,24 +344,28 @@ export function isDialogRoute(r: Route): boolean {
  */
 export const isAgentApp = (r: Route): boolean => r.view === "agents" && !!r.agentId && r.tab === "app";
 
-export type PopupSize = "large" | "medium" | "small" | "profile" | "apps" | "account" | "roomy" | "sheet" | "agent";
+export type PopupSize = "large" | "medium" | "small" | "profile" | "apps" | "wide" | "account" | "roomy" | "sheet" | "agent";
+
+/** Activity's pages: one place, with tabs (components/Places.tsx). */
+const ACTIVITY = new Set<Route["view"]>(["activity", "dashboard", "working", "tasks"]);
 
 /**
- * How big a pop-up is (both as tall as what they hold, up to min(680, window - 96)): large 960 wide for Settings, Computers,
- * Tasks and Memory; medium 640 for Agents, Help, Templates, What agents know and Needs you (its
- * sidebar row went in round 4: blue dots on the chats say what waits). One agent's profile is 760 wide.
+ * How big a pop-up is (both as tall as what they hold, up to min(680, window - 96)): large 960 wide for Settings, Computers
+ * and Memory; medium 640 for Help, Templates and What agents know. One agent's profile is 760 wide.
  */
 export function popupSize(r: Route): PopupSize {
   // the app an agent runs on, in a terminal: 880 × 820 (its profile is a panel beside the chat, not a pop-up)
   if (r.view === "agents" && r.agentId) return isAgentApp(r) ? "agent" : "profile";
-  // the December 2026 boards: Working now and Community are 860 wide, one computer's page 540
-  if (r.view === "working" || (r.view === "marketplace" && r.section === "mods" && !r.app)) return "roomy";
+  // a place's tabs share one size, so flipping them never moves the pop-up: Activity's and Community 940 wide
+  // (as Apps is), Agents and Teams 860; one computer's page is 540
+  if (ACTIVITY.has(r.view) || (r.view === "marketplace" && r.section === "mods" && !r.app)) return "wide";
+  if (r.view === "agents" || r.view === "teams") return "roomy";
   if (r.view === "computers" && (r.computerId || r.deviceId)) return "sheet";
   // your Profile, the settings home: 460 wide, one column
   if (r.view === "settings" && !r.page) return "account";
   // Connect apps (round 8): its own 940 × 690 glass pop-up
   if (r.view === "marketplace" || r.view === "connectors" || r.view === "skills") return "apps";
-  if (r.view === "dashboard" || (r.view === "agents" && !r.agentId) || r.view === "help" || r.view === "about") return "medium";
+  if (r.view === "help" || r.view === "about") return "medium";
   // one question, "Add <agent>?" (board Share): 520 wide
   if (r.view === "shared") return "small";
   return "large";
@@ -368,6 +383,13 @@ export function popupKey(r: Route): string {
       return "marketplace";
     case "agents":
       return r.agentId ? `agent:${r.agentId}` : "agents";
+    case "teams":
+      return "agents";
+    case "activity":
+    case "dashboard":
+    case "working":
+    case "tasks":
+      return "activity";
     default:
       return r.view;
   }

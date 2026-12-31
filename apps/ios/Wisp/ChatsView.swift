@@ -7,8 +7,14 @@ struct ChatEntry: Identifiable, Hashable {
   /** the agent's direct chat (nil until the first message makes it) or the team's chat */
   var channel: Channel?
   var last: Message?
-  /** when it was last active: its newest loaded message, else what the channel list says */
-  var lastAt: Date? { last?.date ?? channel?.last.flatMap { Wire.date($0.at) } }
+  /**
+   * when it was last active: its newest loaded message, else what the channel list says. A team nobody
+   * has written in yet counts from when it was made (as on the web); an agent's empty chat has no time.
+   */
+  var lastAt: Date? {
+    if let d = last?.date ?? channel?.last.flatMap({ Wire.date($0.at) }) { return d }
+    return isTeam ? channel.flatMap { Wire.date($0.createdAt) } : nil
+  }
 
   var id: String {
     switch kind {

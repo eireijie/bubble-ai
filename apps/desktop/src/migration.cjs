@@ -116,7 +116,12 @@ function createMigration({ fs = nativeFs, home = os.homedir(), appData, platform
     if (platform === "linux") return [path.join(home, ".config/systemd/user"), ...systemUnitDirs]
       .some((dir) => ["warren", "warren-node"].some((name) => exists(path.join(dir, `${name}.service`))));
     if (platform === "win32") {
-      const result = await runner("powershell.exe", ["-NoProfile", "-Command", "$tasks = @(Get-ScheduledTask -TaskName 'Warren hub','Warren node' -ErrorAction SilentlyContinue); $tasks.TaskName; exit 0"], { timeout: 10_000, windowsHide: true });
+      // Those services lived with ~/.warren, which stays as an alias once it has moved: without one there's nothing
+      // to ask, and starting doesn't wait for PowerShell
+      if (!exists(path.join(home, ".warren"))) return false;
+      const result = await runner("powershell.exe", ["-NoProfile", "-Command", "$tasks = @(Get-ScheduledTask -TaskName 'Warren hub','Warren node' -ErrorAction SilentlyContinue); $tasks.TaskName; exit 0"], { timeout: 10_000, windowsHide: true })
+        // slow, switched off or missing: that's no reason not to open. It's asked again at the next start
+        .catch((err) => { log(`[wisp] couldn't ask about old services (${err.code ?? (err.killed ? "no answer" : "failed")})`); return ""; });
       return /Warren (hub|node)/.test(typeof result === "string" ? result : result.stdout || "");
     }
     return false;

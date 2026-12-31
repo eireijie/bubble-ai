@@ -7,7 +7,6 @@ import type { FeatureKey, Section } from "@bubble-ai/core";
 import { useStore, useInboxCount, usePrefs } from "../store.ts";
 import { liveShape } from "../liveShape.ts";
 import { chatUnread, useUnreadAgents } from "../sessions.ts";
-import { machinesOn, useDevices } from "../devices.ts";
 import { go, href, type Route } from "../router.ts";
 import { openDm } from "../openDm.ts";
 import { useOrgs } from "./OrgSwitcher.tsx";
@@ -214,7 +213,6 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
   const { orgs } = useOrgs();
   const isGuest = me.role === "guest";
   const chats = useSideChats();
-  const devices = useDevices(15_000);
   // what's open: the pop-up when there is one, else the page
   const open = popup ?? route;
 
@@ -374,7 +372,6 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
   // you: your settings, nothing else (2026-12-24). What waits on you is a dot on Explore, where Needs you is
   const profile = href({ view: "settings", page: null });
   const profileOn = open.view === "settings" && !open.page;
-  const onCount = machinesOn(isGuest ? [] : devices, computers);
   const needs = isGuest ? 0 : inbox;
   const youLabel = [`${me.user.name}: your settings`, elsewhere && "new messages in another workspace"].filter(Boolean).join(", ");
 
@@ -398,7 +395,7 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
         items={addItems}
         trigger={(isOpen, t) => <RoundButton data-tour="new" icon={<Plus {...round} />} label="New agent, team or chat" title="New" aria-expanded={isOpen} aria-haspopup="menu" onClick={t} />}
       />
-      {exploring && <ExploreMenu anchor={buttons} beside={!wide} guest={isGuest} computersOn={onCount} onClose={closeExplore} />}
+      {exploring && <ExploreMenu anchor={buttons} beside={!wide} guest={isGuest} onClose={closeExplore} />}
     </div>
   );
 

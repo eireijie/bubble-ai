@@ -234,6 +234,48 @@ final class AgentParityTests: XCTestCase {
     XCTAssertEqual(AgentVoices.pick(voices, language: "en-US", seed: "harry", saved: "Bells")?.name, "Bells")
   }
 
+  // MARK: a call in another language
+
+  private let english = [DeviceVoice(name: "Daniel", lang: "en-GB", id: "daniel"), DeviceVoice(name: "Samantha", lang: "en-US", id: "samantha")]
+  private let french = [DeviceVoice(name: "Amélie", lang: "fr-CA", id: "amelie"), DeviceVoice(name: "Thomas", lang: "fr-FR", id: "thomas")]
+
+  func testACallIsReadByAVoiceOfItsLanguage() {
+    let both = english + french
+    XCTAssertEqual(AgentVoices.pick(both, language: "fr-FR", seed: "harry")?.id, "thomas")
+    // the voice someone picked, when it speaks the language, and not otherwise
+    XCTAssertEqual(AgentVoices.pick(both, language: "fr-FR", seed: "harry", saved: "amelie")?.id, "amelie")
+    XCTAssertEqual(AgentVoices.pick(both, language: "fr-FR", seed: "harry", saved: "samantha")?.id, "thomas")
+    XCTAssertEqual(AgentVoices.pick(both, language: "en-US", seed: "harry", saved: "daniel")?.id, "daniel")
+    // never by an English one, for want of a French one
+    XCTAssertNil(AgentVoices.pick(english, language: "fr-FR", seed: "harry"))
+    XCTAssertNil(AgentVoices.pick(english, language: "fr-FR", seed: "harry", saved: "samantha"))
+  }
+
+  func testWithNoVoiceForItsLanguageACallSaysSoAndStaysSilent() throws {
+    for saved in [nil, "samantha"] {
+      XCTAssertThrowsError(try DeviceVoices.pick(preferred: saved, seed: "harry", language: "fr-FR", from: english)) { XCTAssertEqual($0.localizedDescription, "No French voice on this device.") }
+    }
+    XCTAssertThrowsError(try DeviceVoices.pick(preferred: nil, seed: "harry", language: "de-DE", from: [])) { XCTAssertEqual($0.localizedDescription, "No German voice on this device.") }
+    // a phone that lists none still has its own for English
+    XCTAssertNil(try DeviceVoices.pick(preferred: nil, seed: "harry", language: "en-US", from: []))
+  }
+
+  func testACallOffersOnlyVoicesOfItsLanguage() {
+    let none = AgentVoices.offered(english, language: "fr-FR", seed: "harry", saved: "samantha")
+    XCTAssertEqual(none.now, "")
+    XCTAssertEqual(none.list, [])
+    let some = AgentVoices.offered(english + french, language: "fr-FR", seed: "harry", saved: "samantha")
+    XCTAssertEqual(some.now, "thomas")
+    XCTAssertEqual(some.list.map(\.name), ["Thomas", "Amélie"])
+  }
+
+  func testASampleIsReadAsEnglishOrInTheLanguageOfTheVoiceAskedFor() {
+    XCTAssertTrue(AgentVoices.speaks(DeviceVoices.sampleLanguage(), "en"))
+    guard let voice = DeviceVoices.installed().first(where: { AgentVoices.speaks($0.lang, "fr") }) else { return }
+    XCTAssertEqual(DeviceVoices.sampleLanguage(asked: voice.id), voice.lang)
+    XCTAssertEqual(try DeviceVoices.pick(preferred: voice.id, seed: "harry", language: voice.lang)?.identifier, voice.id)
+  }
+
   func testVoiceChoicesKeepASavedVoiceVisible() throws {
     let agent = try Wire.decoder.decode(Agent.self, from: Data(agentJSON.utf8))
     let openai = AgentVoices.choices(engine: "openai", agent: agent, selected: "nova", recommended: [], all: [], language: { $0 })

@@ -59,6 +59,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("window", new EventTarget());
   vi.stubGlobal("location", { hash: "#/computers/pc/teach/scout" });
+  vi.stubGlobal("navigator", { platform: "MacIntel" }); // whose keys the words name
   next = 0;
   vi.mocked(go).mockClear();
   vi.mocked(goReplace).mockClear();

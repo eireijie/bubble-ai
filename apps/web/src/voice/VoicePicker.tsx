@@ -5,7 +5,7 @@ import { api } from "../api.ts";
 import { MoreOptions } from "../components/MoreOptions.tsx";
 import { Button, cx, Input } from "../components/ui.tsx";
 import { Select } from "../views/settings/parts.tsx";
-import { createSpeaker, deviceVoices, ELEVEN_VOICES, getVoiceSettings, LIVE_VOICE_CHOICES, OPENAI_VOICES, liveVoice, type VoiceEngine, type VoiceSpeaker } from "./providers.ts";
+import { createSpeaker, deviceVoices, ELEVEN_VOICES, getVoiceSettings, LIVE_VOICE_CHOICES, OPENAI_VOICES, liveVoice, sampleLanguage, type VoiceEngine, type VoiceSpeaker } from "./providers.ts";
 import { BUBBLE_VOICE_CHOICES } from "./bubbleVoice.ts";
 import { canGoLive } from "./line.ts";
 import { liveSpeaker } from "./liveSample.ts";
@@ -106,7 +106,7 @@ export function VoicePicker({ agent, value, onChange, onLevel, bare = false }: {
     const over = useLive.getState().controls?.sample(text);
     try {
       // Preview never constructs a listener or requests the microphone.
-      speaker.current = engine === "live" ? liveSpeaker(agent.id, null, liveVoice({ ...value, live: id }, agent.handle) as LiveVoice) : createSpeaker(engine, { ...value, [engine]: id }, agent.handle);
+      speaker.current = engine === "live" ? liveSpeaker(agent.id, null, liveVoice({ ...value, live: id }, agent.handle) as LiveVoice) : createSpeaker(engine, { ...value, [engine]: id }, agent.handle, undefined, () => sampleLanguage(engine === "device" ? findVoice(voices, id) : undefined));
       await speaker.current.speak(text, (level) => { if (current === generation.current) onLevel(level); });
     } catch (e) { if (current === generation.current) setError((e as Error).message); }
     finally { over?.(); if (current === generation.current) { setPlaying(null); onLevel(undefined); } }

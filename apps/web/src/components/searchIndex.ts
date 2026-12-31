@@ -57,6 +57,7 @@ export const PLACES: Place[] = [
   { key: "add", label: "Marketplace", words: "connect apps and skills store shop connectors connected integrations install gmail slack mcp", icon: Store, to: { view: "marketplace" } },
   { key: "memory", label: "Vault", aka: "Memory", words: "notes vault knows remember knowledge", icon: BookOpen, to: { view: "vault", path: null } },
   { key: "files", label: "Files", words: "documents docs folder pdf upload drive shared", icon: Folder, to: { view: "files", path: null } },
+  { key: "activity", label: "Activity", words: "everything going on now", icon: Activity, to: { view: "activity" }, noGuests: true },
   { key: "needs", label: "Needs you", words: "inbox approvals waiting your turn dashboard", icon: Bell, to: { view: "dashboard" }, noGuests: true },
   { key: "working", label: "Working now", words: "running sessions stop busy active helpers subagents", icon: Activity, to: { view: "working" }, noGuests: true },
   { key: "tasks", label: "Tasks", words: "work board todo to do", icon: ListTodo, to: { view: "tasks" }, noGuests: true },

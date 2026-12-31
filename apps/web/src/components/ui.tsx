@@ -134,6 +134,25 @@ export function agentColor(agent: AgentLike | undefined): string {
   return familyColor(look, agent?.handle ?? agent?.name ?? "agent");
 }
 
+/** Near-black or white on a color, whichever reads better (the higher contrast). */
+export function inkOn(color: string): string {
+  const n = parseInt(color.slice(1), 16);
+  const part = (shift: number) => {
+    const c = ((n >> shift) & 255) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const light = 0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0);
+  // #121212's own luminance is 0.0060
+  return (light + 0.05) / 0.056 >= 1.05 / (light + 0.05) ? "#121212" : "#ffffff";
+}
+
+/** In a chat with one agent your own bubbles wear its color (owner, 2026-12-30); everywhere else they stay the app's violet. */
+export const bubbleVars = (agent: AgentLike | undefined): CSSProperties | undefined => {
+  if (!agent) return undefined;
+  const color = agentColor(agent);
+  return { "--bubble-me": color, "--bubble-me-ink": inkOn(color) } as CSSProperties;
+};
+
 /** Inline style that hands an agent's color to agent-ink / agent-tint. */
 export const agentVar = (agent: AgentLike | undefined) => ({ "--agent": agentColor(agent) }) as CSSProperties;
 

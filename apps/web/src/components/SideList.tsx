@@ -206,7 +206,8 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
 
   // --- tiles (round 16, board 16c): only what's pinned -------------------------------------------
   // 72px in the sidebar, 94 on phones (owner, 2026-12-24: "too small, and shouldn't have a gray border"):
-  // nothing behind them, open or under the pointer; the open one's name is bold
+  // nothing behind them at rest, the open one included (its name is bold); a soft grey only under the
+  // pointer, or while its menu is open (owner, 2026-12-30)
   const tileSize = phone ? 94 : 72;
   const tiles = home.tiles.map((k) => byKey.get(k)!).filter(Boolean);
   const tileGrid = tiles.length > 0 && (
@@ -246,7 +247,7 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
               aria-current={isActive ? "page" : undefined}
               data-bub-host=""
               // the pointer is on the tile in its round corners and in the gap to the next one too, so the bubble doesn't look away there
-              className={cx("side-tile press-row group/tile before:absolute before:-inset-x-0.5 before:-inset-y-2 before:-z-10 before:content-[''] flex w-full min-w-0 flex-col items-center rounded-[16px] outline-none focus-visible:ring-2 focus-visible:ring-ring/40", phone ? "gap-[9px]" : "gap-2")}
+              className={cx("side-tile press-row group/tile before:absolute before:-inset-x-0.5 before:-inset-y-2 before:-z-10 before:content-[''] after:pointer-events-none after:absolute after:inset-x-0 after:-inset-y-1.5 after:-z-10 after:rounded-[16px] after:content-[''] flex w-full min-w-0 flex-col items-center rounded-[16px] outline-none focus-visible:ring-2 focus-visible:ring-ring/40", phone ? "gap-[9px]" : "gap-2", menu?.key === c.key && menu.tile ? "after:bg-side-active" : "hover:after:bg-ink/6")}
             >
               <span className="relative grid place-items-center" style={{ width: tileSize, height: tileSize }}>
                 <ChatAvatar chat={c} size={tileSize} />

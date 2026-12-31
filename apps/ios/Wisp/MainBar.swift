@@ -130,12 +130,18 @@ struct MemoryTab: View {
   }
 }
 
-/** The Marketplace tab: Connect apps, skills, items (Apple, Storage…) and template agents, always one tap away. */
+/** The Marketplace tab: Skills and apps (with items and templates), and Community mods beside it. */
 struct MarketplaceTab: View {
+  @State private var community = false
   var body: some View {
     NavigationStack {
-      MarketplaceView(asTab: true)
-        .mainBar()
+      ZStack {
+        // kept while Community is in front, so coming back doesn't load it all again
+        MarketplaceView(asTab: true, community: $community)
+          .opacity(community ? 0 : 1).allowsHitTesting(!community).accessibilityHidden(community)
+        if community { CommunityView(tab: $community) }
+      }
+      .mainBar()
         .chatDestinations()
     }
   }

@@ -1,8 +1,10 @@
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ACP_KEEP_OPEN, AcpLiveSession, type AdapterEvent, type RunInput } from "../src/index.ts";
 import { ReadyTools } from "../src/ready-tools.ts";
 
@@ -92,6 +94,127 @@ describe("tools started before the app that uses them", () => {
   });
 });
 
+/** An app at a web address: speaks MCP over HTTP as servers do, with sessions, and answers whoever has the token. */
+async function webApp() {
+  let slow = 0; // how long it takes to say hello
+  const seen: { method: string; name?: string; auth?: string; session?: string }[] = [];
+  let session = 0, up = true;
+  const server = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const c of req) body += c;
+    if (!up) return void req.socket.destroy();
+    if (req.method !== "POST") return void res.writeHead(405).end();
+    const m = JSON.parse(body), at = req.headers["mcp-session-id"] as string | undefined;
+    seen.push({ method: m.method, auth: req.headers.authorization, ...(m.params?.name ? { name: m.params.name } : {}), ...(at ? { session: at } : {}) });
+    if (req.headers.authorization !== "Bearer synthetic-t0ken-2") return void res.writeHead(401).end("who is synthetic-t0ken-2?");
+    if (m.method !== "initialize" && at !== `s${session}`) return void res.writeHead(404).end();
+    if (m.id === undefined) return void res.writeHead(202).end();
+    const result = m.method === "initialize" ? { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "notion", version: "1" } } : m.method === "tools/list" ? { tools: [{ name: "search", inputSchema: { type: "object" } }] } : { content: [{ type: "text", text: `found ${m.params.arguments.q}` }] };
+    if (m.method === "initialize") await new Promise((r) => setTimeout(r, slow));
+    if (m.method === "initialize") res.setHeader("mcp-session-id", `s${++session}`);
+    if (m.params?.name === "send") await new Promise((r) => setTimeout(r, 600));
+    // some answer in a stream of one
+    if (m.method === "tools/call") return void res.writeHead(200, { "content-type": "text/event-stream" }).end(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: m.id, result })}\n\n`);
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  open.push({ close: () => (server.closeAllConnections(), new Promise((r) => server.close(r))) });
+  const spec = (token = "synthetic-t0ken-2") => ({ type: "http", name: "notion", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, headers: [{ name: "Authorization", value: `Bearer ${token}` }] });
+  return { seen, spec, forget: () => void session++, slowly: (ms: number) => void (slow = ms), down: () => void (up = false), back: () => void (up = true) };
+}
+
+describe("an app at a web address, for an app that gives its tools little time", () => {
+  it("is reached from here, so the token stays here, and answers beside the others", async () => {
+    const app = await webApp();
+    const t = ready();
+    expect(await t.start([server("wisp"), app.spec()])).toEqual([]);
+    const [, notion] = t.servers();
+    expect(JSON.stringify(notion)).not.toContain("synthetic-t0ken-2");
+    expect(notion.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/\d+\/1$/);
+    expect(await (await ask(notion, { jsonrpc: "2.0", id: 1, method: "tools/list" })).json()).toMatchObject({ id: 1, result: { tools: [{ name: "search" }] } });
+    expect((await call(notion, "search")).result.content[0].text).toBe("found 1");
+    expect(t.unasked()).toEqual(["wisp"]);
+    expect(app.seen.map((s) => s.method)).toEqual(["initialize", "notifications/initialized", "tools/list", "tools/call"]);
+  });
+
+  it("is started again when it has forgotten who it was talking to, or was away for a moment", async () => {
+    const app = await webApp();
+    const t = ready();
+    await t.start([app.spec()]);
+    const [notion] = t.servers();
+    app.forget();
+    expect((await call(notion, "search")).result.content[0].text).toBe("found 1");
+    app.down();
+    expect((await call(notion, "search")).error.message).toBe("it can't be reached");
+    app.back();
+    expect((await call(notion, "search")).result.content[0].text).toBe("found 1");
+  });
+
+  it("doesn't get a call it's still busy with a second time when another one finds it has forgotten", async () => {
+    const app = await webApp();
+    const t = ready();
+    await t.start([app.spec()]);
+    const [notion] = t.servers();
+    const sending = call(notion, "send");
+    await vi.waitFor(() => expect(app.seen.filter((s) => s.method === "tools/call")).toHaveLength(1));
+    app.forget();
+    expect((await call(notion, "search")).result.content[0].text).toBe("found 1");
+    expect((await sending).result.content[0].text).toBe("found 1");
+    // sent once, then the search twice: turned away, and answered
+    expect(app.seen.filter((s) => s.method === "tools/call").map((s) => s.name)).toEqual(["send", "search", "search"]);
+  });
+
+  it.each(["hangs up", "says so"])("doesn't get a call that was stopped while it was reached again: the app %s", async (how) => {
+    const app = await webApp();
+    const t = ready();
+    await t.start([app.spec()]);
+    const [notion] = t.servers();
+    app.forget();
+    app.slowly(500);
+    const stop = new AbortController();
+    const sending = call(notion, "send", 5, { signal: stop.signal }).catch(() => "given up");
+    // turned away once, and now it's said hello to again
+    await vi.waitFor(() => expect(app.seen.filter((s) => s.method === "initialize")).toHaveLength(2));
+    if (how === "hangs up") stop.abort();
+    else await ask(notion, { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 5 } });
+    expect(await sending).toEqual(how === "hangs up" ? "given up" : expect.objectContaining({ error: { code: -32000, message: "it was stopped" } }));
+    await new Promise((r) => setTimeout(r, 900));
+    expect(app.seen.filter((s) => s.method === "tools/call")).toHaveLength(1);
+    // the next one goes out as ever
+    expect((await call(notion, "search")).result.content[0].text).toBe("found 1");
+  });
+
+  it("is reached the older way when its address says so", async () => {
+    let stream: http.ServerResponse;
+    const asked: (string | undefined)[] = [];
+    const server = http.createServer(async (req, res) => {
+      asked.push(req.headers.authorization);
+      if (req.method === "GET") return void (stream = res.writeHead(200, { "content-type": "text/event-stream" })).write("event: endpoint\ndata: /messages\n\n");
+      let body = "";
+      for await (const c of req) body += c;
+      const m = JSON.parse(body);
+      res.writeHead(202).end();
+      const result = m.method === "initialize" ? { protocolVersion: m.params.protocolVersion, capabilities: {}, serverInfo: { name: "legacy", version: "1" } } : { content: [{ type: "text", text: "from the stream" }] };
+      if (m.id !== undefined) stream.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: m.id, result })}\n\n`);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    open.push({ close: () => (server.closeAllConnections(), new Promise((r) => server.close(r))) });
+    const t = ready();
+    expect(await t.start([{ type: "sse", name: "legacy", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/sse`, headers: [{ name: "Authorization", value: "Bearer synthetic-t0ken-3" }] }])).toEqual([]);
+    expect((await call(t.servers()[0], "read")).result.content[0].text).toBe("from the stream");
+    expect(new Set(asked)).toEqual(new Set(["Bearer synthetic-t0ken-3"]));
+  });
+
+  it("says why it didn't start, without its token, and the rest go on", async () => {
+    const app = await webApp();
+    const t = ready({ startMs: 3000 });
+    const gone = { ...app.spec(), name: "gone", url: "http://127.0.0.1:9/mcp" };
+    const failed = await t.start([app.spec("synthetic-old-t0ken"), gone, server("notes")]);
+    expect(Object.fromEntries(failed.map((f) => [f.name, f.why]))).toEqual({ notion: "it turned the sign-in down. Sign in to it again on its page", gone: "it can't be reached" });
+    expect(t.servers().map((s) => s.name)).toEqual(["notes"]);
+  });
+});
+
 describe("an ACP app that gives its tools little time", () => {
   const input = (looks: number, more: Partial<RunInput> = {}): RunInput => ({ prompt: "hi", cwd, env: { HERMES_HOME: cwd, FAKE_ACP_LOOKS: String(looks) }, mcp: { command: process.execPath, args: [MCP, "wisp", "500"], env: {} }, ...more });
   const start = async (i: RunInput) => {
@@ -113,6 +236,22 @@ describe("an ACP app that gives its tools little time", () => {
     const broken = input(1, { mcp: { command: process.execPath, args: [MCP, "broken"], env: {} } });
     await expect((await start(broken)).turn(broken, () => {})).rejects.toThrow("Bubble's tools didn't start, so this stopped before it began: no such module");
   });
+
+  it("gets apps at a web address too, though it doesn't say that it takes them", async () => {
+    const app = await webApp();
+    const { url, headers } = app.spec();
+    const i = input(1, { connectors: [{ name: "notion", kind: "mcp-http", url, headers: { Authorization: headers[0].value } }] });
+    const said = JSON.parse((await (await start(i)).turn(i, () => {})).finalText);
+    expect(said.found).toEqual({ wisp: ["wisp", "slow", "die"], notion: ["search"] });
+  });
+
+  it("gets no more than it takes, and says which it goes without", async () => {
+    const i = input(1, { connectors: Array.from({ length: 17 }, (_, n) => ({ name: `app-${n}`, kind: "mcp-stdio" as const, command: process.execPath, args: [MCP, `app-${n}`] })) });
+    const s = await start(i), events: AdapterEvent[] = [];
+    const said = JSON.parse((await s.turn(i, (e) => events.push(e))).finalText);
+    expect(Object.keys(said.found)).toHaveLength(16);
+    expect(events.filter((e) => e.type === "notice")).toEqual([{ type: "notice", text: "Hermes takes 16 connected apps and tools at a time, so it goes without app-15, app-16." }]);
+  }, 60_000);
 
   it("goes on without a connected app that's missing, and says so, even when it was brought up before the message", async () => {
     const i = input(1, { connectors: [{ name: "Notion", kind: "mcp-stdio", command: process.execPath, args: [MCP, "broken"] }] });

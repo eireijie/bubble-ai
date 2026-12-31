@@ -407,6 +407,8 @@ struct OnboardingYoursStep: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .contentTransition(.opacity)
+        // as it will look in the agent's chat
+        .environment(\.mineLook, MineLook.of(look))
       }
       .padding(.bottom, 8)
       .animation(Motion.pick(Motion.soft, reduceMotion), value: message)

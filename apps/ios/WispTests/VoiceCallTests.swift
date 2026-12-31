@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import Wisp
 
@@ -24,7 +25,9 @@ private final class FakeSpeaker: CallSpeaker {
   var finish: CheckedContinuation<Void, Never>?
   /** hold the speech open until `end()`, like real playback */
   var hold = true
+  var failure: Error?
   func speak(_ text: String, level: @escaping @MainActor (Double) -> Void) async throws {
+    if let failure { throw failure }
     said.append(text)
     if hold { await withCheckedContinuation { finish = $0 } }
   }
@@ -430,6 +433,22 @@ final class VoiceCallTests: XCTestCase {
       ("No.", "It's done. If you need more, let me know.", ""),
     ]
     for (heard, spoken, left) in cases { XCTAssertEqual(VoiceText.quickAnswer(heard: heard, spoken: spoken), left, heard) }
+  }
+
+  func testAnAnswerThatCannotBeReadOutStaysOnScreenAndTheCallGoesOn() async {
+    speaker.failure = CallAudioError.noVoice("fr-FR")
+    clock = Date()
+    let s = await makeSession()
+    callbacks.final("Bonjour, comment ça va ?"); await settle()
+    list = [msg("m2", body: "Bonjour ! Tout va bien.", at: 2)]
+    s.sync(); await settle()
+    XCTAssertEqual(s.state.agentCaption, "Bonjour ! Tout va bien.")
+    XCTAssertEqual(s.state.error, "No French voice on this device.")
+    XCTAssertFalse(s.state.speaking)
+    clock! += 1
+    callbacks.final("Et demain ?"); await settle()
+    XCTAssertEqual(sent, ["Bonjour, comment ça va ?", "Et demain ?"])
+    XCTAssertEqual(s.state.error, "")
   }
 
   // MARK: hearing itself
@@ -859,6 +878,48 @@ final class VoiceCallTests: XCTestCase {
     XCTAssertEqual(wav.count, 144)
     XCTAssertEqual(String(decoding: wav.prefix(4), as: UTF8.self), "RIFF")
     XCTAssertEqual(String(decoding: wav[8..<12], as: UTF8.self), "WAVE")
+  }
+
+  /** How long someone is heard in it, in seconds. */
+  private func heard(_ wav: Data?) -> Double {
+    let samples = (wav ?? Data()).dropFirst(44).withUnsafeBytes { bytes in (0..<(bytes.count / 2)).map { bytes.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self) } }
+    return Double(stride(from: 0, to: samples.count, by: 160).filter { at in samples[at..<min(at + 160, samples.count)].contains { abs(Int($0)) > 600 } }.count) / 100
+  }
+
+  /** With OpenAI's listening the main thread sends what was said, and it can be busy drawing just as they stop. */
+  func testASentenceIsSentWholeWhenTheMainThreadIsBusyAsItEnds() throws {
+    let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+    let recorder = WavRecorder()
+    let detector = VoiceActivityDetector(level: { _ in }, activity: { recorder.setCapturing($0) })
+    var now = 1.0
+    // what the microphone gives: 21 ms at a time
+    func microphone(_ seconds: Double, loud: Bool) throws {
+      for _ in 0..<Int(seconds * 48_000 / 1024) {
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024))
+        buffer.frameLength = 1024
+        for i in 0..<1024 { buffer.floatChannelData![0][i] = loud ? 0.2 * sinf(Float(i) * 0.05) : 0 }
+        recorder.append(buffer); detector.process(buffer, now: now)
+        now += 1024.0 / 48_000
+      }
+    }
+    for late in [0, 0.05, 0.3] {
+      try microphone(1, loud: false)
+      try microphone(2, loud: true)
+      try microphone(0.6 + late, loud: false)
+      XCTAssertEqual(heard(recorder.take()), 2, accuracy: 0.1, "with \(late) s more of quiet")
+    }
+    // even when they have already begun again
+    try microphone(2, loud: true)
+    try microphone(0.7, loud: false)
+    try microphone(1, loud: true)
+    XCTAssertEqual(heard(recorder.take()), 2, accuracy: 0.1)
+    try microphone(0.7, loud: false)
+    XCTAssertEqual(heard(recorder.take()), 1, accuracy: 0.1)
+    // and nothing is left over from a call that ended
+    try microphone(2, loud: true)
+    try microphone(0.7, loud: false)
+    recorder.clear()
+    XCTAssertNil(recorder.take())
   }
 
   // MARK: how the call looks
@@ -1313,6 +1374,12 @@ final class VoiceCallTests: XCTestCase {
     for key in keys { defaults.removeObject(forKey: key) }
     XCTAssertEqual(CallPrefs.speed, 1)
     XCTAssertEqual(CallPrefs.language, "")
+    // one language for hearing and answering: the phone's, or the one picked
+    XCTAssertEqual(CallPrefs.callLanguage, Locale.preferredLanguages.first)
+    XCTAssertEqual(CallPrefs.listenLocale.identifier, Locale(identifier: CallPrefs.callLanguage).identifier)
+    defaults.set("fr-FR", forKey: CallPrefs.languageKey)
+    XCTAssertEqual(CallPrefs.callLanguage, "fr-FR")
+    XCTAssertEqual(CallPrefs.listenLocale.language.languageCode?.identifier, "fr")
     XCTAssertTrue(CallPrefs.showActivity)
     defaults.set(7.0, forKey: CallPrefs.speedKey)
     XCTAssertEqual(CallPrefs.speed, 1, "a speed the panel doesn't offer is ignored")

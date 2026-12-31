@@ -6,8 +6,9 @@ import { codexVoiceArgs, sayNow, startCodexVoice, voiceProblem } from "../src/co
 import { fakeProgram } from "./fake-program.ts";
 
 const dirs: string[] = [];
-// on Windows a folder can go only once the program working in it has ended, a moment after the call
-afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 }); });
+// on Windows a folder can go only once the program working in it has ended, a moment after the call. Not rmSync:
+// while that tries again, nothing else here runs, and so not what ends the program
+afterEach(async () => { for (const d of dirs.splice(0)) await fs.promises.rm(d, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 }); });
 
 /** A stand-in for `codex app-server` that writes down what it's sent and answers like the real one. */
 function fakeCodex(body: string) {

@@ -46,7 +46,7 @@ final class VoicePreview: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
         if mine == generation { playing = nil }
       } else if engine == "device" {
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = DeviceVoices.pick(preferred: id, seed: agent.handle)
+        utterance.voice = try DeviceVoices.pick(preferred: id, seed: agent.handle, language: DeviceVoices.sampleLanguage(asked: id))
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.03
         try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         synthesizer.speak(utterance)

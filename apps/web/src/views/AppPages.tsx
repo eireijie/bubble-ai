@@ -204,7 +204,7 @@ export function AppPage({
           agentIds={have.agentIds}
           disabled={!canEdit || busy}
           error={error}
-          note={(a) => connectorUnsupportedReason(a.harness, have.kind)}
+          note={(a) => connectorUnsupportedReason(a.harness, have.kind, a.webApps)}
           onAll={(on) => void change(() => api("PATCH", `/api/connectors/${have.id}`, { allAgents: on }))}
           // the picker hands back the whole list; send only what changed
           onPick={(ids) =>

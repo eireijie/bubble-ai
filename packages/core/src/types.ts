@@ -243,6 +243,9 @@ export interface ModelOption {
   images?: boolean;
 }
 
+/** How an app at a web address (a remote MCP server) is spoken to. */
+export type WebAppKind = "http" | "sse";
+
 export interface HarnessCatalog {
   harness: string;
   version: string | null;
@@ -264,6 +267,8 @@ export interface HarnessCatalog {
   defaultMode?: string;
   /** its other settings an agent can have its own value for */
   options?: HarnessOption[];
+  /** the kinds of apps at a web address it's given, for one that speaks ACP; missing when it gets none */
+  webApps?: WebAppKind[];
 }
 
 /** One of a harness's own permission modes. */
@@ -345,6 +350,8 @@ export interface Agent {
    * nobody can tell yet.
    */
   signIn?: AgentSignIn | null;
+  /** Set (by the hub, on agents it sends) where its AI app says which apps at a web address it takes (HarnessCatalog.webApps). */
+  webApps?: WebAppKind[];
   createdAt: string;
 }
 
