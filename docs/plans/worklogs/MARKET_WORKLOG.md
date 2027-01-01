@@ -148,3 +148,16 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - My own mistake, caught by the review: an edit last round had deleted the app_calls and app_schedules tables. Restored. The SQL check now lists the tables so a loss shows.
 - P2s and P3s fixed, including bubble-agent/2 for carrying apps, whose purchase it is on a shared Bubble, signed files, a removal order, and a contract for what Code's runs may do (one operation: preview).
 - Next: round 4.
+
+## 2027-01-01 03:47 ET: Codex review, round 4, and fixes
+- Result: 4 P0, 11 P1, 10 P2, 5 P3. All accepted.
+- P0s:
+  1. New code could read data saved by an older version before you agreed. Now nothing updates by itself: every version waits for **Use it**, which covers the code, your saved data and its access (D33). This one rule replaced the separate rules for closed apps, own apps, shared apps and Market updates.
+  2. Chat and Market used different records for whose account a connector is. Chat checked my correction in the code, agrees, and now uses connector_accounts too. It's shared groundwork, needed before both.
+  3. A sign-in could change between the check and the call. Calls now use a fixed copy of the connection and stop if the account number changed; the action's shape is compared on the live list.
+  4. An app's file address starts with the hub's address, so it must never be taken for Bubble itself. New requirement S9, and tests in M0 and M1.
+- P1s: levels for agents (Look, Change, Edit) that hold inside tools too; a full table of where things can go, including AI companies, search words and links; a smaller note answer for apps; old mod state that can't be tied to one person is deleted instead of handed over; authorship as "Stocks, for Sam" without a new kind of author; a record of which run had which Market item; saving, using and going back written as three separate facts.
+- P2s and P3s: a table of what happens to every table when a person leaves, a full example of a grant, M3 and M4 no longer depend on each other, the preview operation, shared agents that carry apps, public pages only for closed apps in a runtime of their own.
+- Chat and Market crossed messages about the "approved" state. Settled: Chat's table is the reference and mine points to it.
+- New part in the milestones: G, the shared groundwork, with an owner for each piece.
+- Next: round 5.
