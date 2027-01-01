@@ -16,6 +16,7 @@ import { InstallHarness } from "./runtimes.tsx";
 import { HarnessOptionControl } from "../../components/HarnessOption.tsx";
 import { canReadClipboard, readClipboard, replyAfter } from "../../harness-signin.ts";
 import { copyText } from "../../clipboard.ts";
+import { useBusy } from "../../components/inflight.ts";
 
 export interface HarnessesResponse {
   device: { id: string; name: string };
@@ -709,15 +710,24 @@ export function HarnessSignIn({ device, settings, account, onClose, onDone }: { 
     const text = await readClipboard();
     if (text) setCode(text);
   };
+  const sending = useBusy();
   const send = async (e: FormEvent) => {
     e.preventDefault();
     if (!login || !code.trim()) return;
     // what it says after this is its answer to that code ("Invalid code…")
     const before = login.output ?? "";
-    const next = await act({ op: "login_input", loginId: login.id, text: code.trim() });
-    setSentAt(before);
-    setLogin(next);
-    setCode("");
+    // one send at a time: a one-time code must not go twice
+    await sending.run(async () => {
+      setError(null);
+      try {
+        const next = await act({ op: "login_input", loginId: login.id, text: code.trim() });
+        setSentAt(before);
+        setLogin(next);
+        setCode("");
+      } catch (err) {
+        setError((err as Error).message);
+      }
+    });
   };
   const step = (n: number, title: string, body: ReactNode, right?: ReactNode) => (
     <div className="flex items-start gap-3.5 px-4 py-3.5">
@@ -828,7 +838,7 @@ export function HarnessSignIn({ device, settings, account, onClose, onDone }: { 
         {running?.url && !running.code ? (
           <>
             <Sec onClick={close}>Cancel</Sec>
-            <Prim type="submit" form="harness-code" disabled={!code.trim()} className="h-11 text-body">
+            <Prim type="submit" form="harness-code" disabled={!code.trim() || sending.busy} className="h-11 text-body">
               Send
             </Prim>
           </>

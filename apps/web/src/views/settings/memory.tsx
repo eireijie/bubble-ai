@@ -4,6 +4,7 @@ import { api } from "../../api.ts";
 import { useStore } from "../../store.ts";
 import { Button, CopyBlock, Input, timeAgo } from "../../components/ui.tsx";
 import { obsidianLink, onHubMachine, type MemoryStorage } from "../../obsidian.ts";
+import { useInFlight } from "../../components/inflight.ts";
 import { Card, Row } from "./parts.tsx";
 import { MemoryImport, type Askable } from "../../components/MemoryImport.tsx";
 import { useDevices } from "../../devices.ts";
@@ -83,7 +84,7 @@ function Location({ storage, reload }: { storage: MemoryStorage; reload: () => v
               </label>
               <div className="flex flex-wrap gap-2">
                 <Input id="vault-folder" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="/Users/you/Documents/My Obsidian vault" className="flex-1 min-w-48" />
-                <Button variant="primary" disabled={busy || draft.trim() === (storage.setting ?? "")}>
+                <Button type="submit" variant="primary" disabled={busy || draft.trim() === (storage.setting ?? "")}>
                   Save
                 </Button>
                 {storage.setting && (
@@ -134,6 +135,8 @@ function ObsidianSteps({ storage, reload }: { storage: MemoryStorage; reload: ()
   const [fresh, setFresh] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const local = onHubMachine();
+  // a double click must not make two tokens: the first would be lost but still valid
+  const flight = useInFlight();
   const remoteUrl = (token: string) => {
     const u = new URL(window.location.origin);
     u.username = "wisp";
@@ -141,17 +144,18 @@ function ObsidianSteps({ storage, reload }: { storage: MemoryStorage; reload: ()
     u.pathname = storage.sync.urlPath;
     return u.toString();
   };
-  const create = async () => {
-    setError(null);
-    try {
-      const r = await api<{ token: string }>("POST", "/api/memory/tokens", { label });
-      setFresh(r.token);
-      setLabel("");
-      reload();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
+  const create = () =>
+    flight.run("create", async () => {
+      setError(null);
+      try {
+        const r = await api<{ token: string }>("POST", "/api/memory/tokens", { label });
+        setFresh(r.token);
+        setLabel("");
+        reload();
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    });
   return (
     <div>
       <div className="space-y-4">
@@ -180,7 +184,7 @@ function ObsidianSteps({ storage, reload }: { storage: MemoryStorage; reload: ()
             <>
               <div className="flex flex-wrap gap-2">
                 <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Name, e.g. My laptop" className="max-w-56" aria-label="Token name" />
-                <Button onClick={create}>
+                <Button disabled={flight.has("create")} onClick={() => void create()}>
                   <KeyRound size={15} /> Create token
                 </Button>
               </div>
@@ -202,10 +206,18 @@ function ObsidianSteps({ storage, reload }: { storage: MemoryStorage; reload: ()
                 <Row key={t.id} label={t.label || "Obsidian"} hint={`Made ${timeAgo(t.createdAt)} · ${t.lastUsed ? `last used ${timeAgo(t.lastUsed)}` : "never used"}`}>
                   <Button
                     variant="ghost"
+                    disabled={flight.has(t.id)}
                     onClick={async () => {
                       if (!confirm(`Stop "${t.label || "Obsidian"}" from syncing? That computer keeps its copy but can't pull or push any more.`)) return;
-                      await api("DELETE", `/api/memory/tokens/${t.id}`).catch(() => {});
-                      reload();
+                      await flight.run(t.id, async () => {
+                        setError(null);
+                        try {
+                          await api("DELETE", `/api/memory/tokens/${t.id}`);
+                        } catch (e) {
+                          setError((e as Error).message);
+                        }
+                        reload();
+                      });
                     }}
                   >
                     <Trash2 size={15} /> Revoke

@@ -8,6 +8,7 @@ import { androidNotifyStatus, androidPush, useAndroidPush } from "../../push-and
 import { chime, enableNotifications, permission, setNotifyPrefs, show, useNotifyPrefs, type NotifyPrefs } from "../../notifications.ts";
 import { useOwnPassword } from "../../components/ConfirmPassword.tsx";
 import { Button, Field, IconButton, Input, cx, timeAgo } from "../../components/ui.tsx";
+import { useInFlight } from "../../components/inflight.ts";
 import { Card, Row, SavedNote, Toggle, useSavedFlash } from "./parts.tsx";
 import { startReset } from "../signin/reset.ts";
 import { Group, SRow, Seg } from "./rows.tsx";
@@ -464,10 +465,18 @@ export function SessionsPage() {
   useEffect(() => {
     load();
   }, []);
-  const signOut = async (s: Session) => {
-    await api("DELETE", `/api/me/sessions/${s.id}`).catch((e) => setError((e as Error).message));
-    load();
-  };
+  // one request per button; "others" locks the rows too, since it ends them all
+  const flight = useInFlight();
+  const signOut = (s: Session) =>
+    flight.run(s.id, async () => {
+      await api("DELETE", `/api/me/sessions/${s.id}`).catch((e) => setError((e as Error).message));
+      load();
+    });
+  const signOutOthers = () =>
+    flight.run("others", async () => {
+      await api("POST", "/api/me/sessions/sign-out-others").catch((e) => setError((e as Error).message));
+      load();
+    });
   const others = (sessions ?? []).filter((s) => !s.current);
   const icon = (label: string) => (sessionOnPhone(label) ? <Smartphone size={16} /> : <Laptop size={16} />);
   return (
@@ -482,7 +491,7 @@ export function SessionsPage() {
               <span className="text-muted"> · {s.current ? "This device" : timeAgo(s.lastUsed ?? s.createdAt)}</span>
             </div>
             {!s.current && (
-              <Button variant="ghost" onClick={() => signOut(s)}>
+              <Button variant="ghost" disabled={flight.has(s.id) || flight.has("others")} onClick={() => void signOut(s)}>
                 Sign out
               </Button>
             )}
@@ -491,12 +500,7 @@ export function SessionsPage() {
         {sessions === null && <p className="px-4 py-3 text-sm text-muted">Loading…</p>}
       </Card>
       {others.length > 0 && (
-        <Button
-          onClick={async () => {
-            await api("POST", "/api/me/sessions/sign-out-others").catch((e) => setError((e as Error).message));
-            load();
-          }}
-        >
+        <Button disabled={flight.has("others")} onClick={() => void signOutOthers()}>
           <LogOut size={14} /> Sign out everywhere else
         </Button>
       )}
@@ -554,7 +558,7 @@ export function PasswordForm() {
       </Field>
       {error && <p className="text-sm text-bad">{error}</p>}
       <div className="flex items-center gap-3">
-        <Button variant="primary" disabled={busy}>
+        <Button type="submit" variant="primary" disabled={busy}>
           {busy ? "Changing…" : "Change password"}
         </Button>
         <SavedNote shown={saved} />
