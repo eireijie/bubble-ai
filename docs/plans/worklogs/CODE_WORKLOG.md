@@ -185,7 +185,7 @@ Output: <scratch>/teardown/11-runtime.md, shots/ beside it.
 
 ## 2027-01-01 03:36 ET: separate fix reviewed (Opus orchestrator)
 - The review and merge fix the owner approved is finished on a local branch. The orchestrator read the change, ran its own probe against the released code and the fix, and reran the related tests. Nothing is pushed; releasing it is the owner's decision.
-- **Effect on the plan:** CODE-0 still covers what that branch doesn't: dirty work inside a VM, merging while the builder's computer is away, merging only the reviewed commit, who may merge, parallel first clones, tool call ids, and worktree cleanup.
+- **Effect on the plan:** CODE-0 covers the rest. [list moved to the local notes]
 
 ## 2027-01-01 03:39 EST - Sonnet builder: engineering draft revised after review round 1
 - Did: rewrote draft B (a working file outside the repo) to apply review resolutions R1 to R26 and X1 to X6 throughout. No product code or plan file changed.
@@ -204,7 +204,7 @@ Output: <scratch>/teardown/11-runtime.md, shots/ beside it.
 
 ## 2027-01-01 03:45 ET: review round 2 (gpt-6.3-astra, medium) (Opus orchestrator)
 - **Result:** 32 findings: 4 P0, 12 P1, 10 P2, 6 P3. Different from round 1, and mostly deeper. All accepted in substance.
-- **P0s and the answers:** (1) an agent at the default level could read too much, so the fence now blocks the home folder and opens only what is needed (D34); (2) linked worktrees share Git data, so each session gets an isolated repo that borrows from a project store agents can't write to (D5); (3) someone else could change an agent that runs on your computer, so a session fixes the agent's version and asks before using a changed one (D29); (4) CODE-0 left the review checks out, so they now run inside the lock or not at all.
+- **P0s and the answers:** (1) an agent at the default level could read too much, so the fence now blocks the home folder and opens only what is needed (D34); (2) linked worktrees share Git data, so each session gets an isolated repo that borrows from a project store agents can't write to (D5); (3) someone else could change an agent that runs on your computer, so a session fixes the agent's version and asks before using a changed one (D29); (4) CODE-0's scope was widened [details in the local notes].
 - **Scope cut:** teams are out of CODE-5. CODE-6 needs its own design first, with six questions written down.
 - **Shared contract:** Code drops its own pass table and uses Chat's schema; PR watching never wakes an agent by itself, following Chat's rule for work nobody asked for.
 - **Chat session's contracts** (run pass, ledger, settings split, Git bundles) fit. Code no longer offers Approve on a notification by default, and Chat was told.
@@ -266,3 +266,16 @@ Output: <scratch>/teardown/11-runtime.md, shots/ beside it.
 - **Also fixed:** two snapshot columns had slipped into an SQL comment, so the tables loaded but lacked them (a check for that was added); cloned projects can link a folder at the first Bring; deleting while a computer is off; Compose described one way; a session you stopped yourself reads "Paused" and doesn't notify.
 - **Agreed with Chat:** secrets belong to one process, and "Start again" after a restored backup is in Chat's C0, with Code's sessions and jobs joining it in CODE-1.
 - **Next:** Codex round 3 after 8:00 on this version, then the cross-check.
+
+## 2027-01-01 04:42 ET: Codex round 3 dropped by the owner; cross-check done (Opus orchestrator)
+- **The owner said not to worry about Codex and to continue.** The queued run was cancelled. A fresh Claude reviewer does the final round with the same prompt instead.
+- **Cross-check against BUBBLE_CHAT.md and BUBBLE_MARKET.md as pushed:** every line in them that mentions Code was compared with this plan. They agree on the switch, run passes, ledger, secrets, trust and unattended work, approvals on the lock screen, team coding staying in Chat, Git bundles, previews and publishing. One row of the plan's table had text in the wrong column and is fixed.
+- **Added:** a table of what each Code milestone waits for from the other plans and the other way round, and a short map from the owner's brief to where it is answered.
+
+## 2027-01-01 04:46 ET: final round, by a fresh Claude reviewer (Opus orchestrator)
+- **Result:** 2 P0, 4 P1, 5 P2, 1 P3 group. It proved the P0s with throwaway experiments. All twelve are fixed.
+- **P0s:** both were about code leaving the sandbox. New decision D36: unsandboxed runs, Open in Terminal and Open in editor only ever use a clean checkout Bubble makes from a snapshot, which agents can't touch.
+- **P1s:** clean-up now also finds work on a detached HEAD and changed ignored files; kept copies are made whole so they open without the base; the "test suite" criterion names what can't run inside a sandbox on a Mac; two lines of this log were shortened because the repo is public (originals in the local notes).
+- **P2s:** a state for a session whose copy is gone; patch storage accepts two equal patches; the sandbox's full block list is written down; secrets belong to a process everywhere; the AI app's own options stay in Chat, as Chat's plan says.
+- **Tested by the orchestrator in a throwaway folder:** a planted Git setting ran from an agent's copy and not from a clean checkout; the wider check finds a detached commit that a branch check misses; a copy made whole still opens after its base is gone.
+- **Next:** the same reviewer confirms; then done.
