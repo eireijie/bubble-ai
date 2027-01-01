@@ -652,6 +652,7 @@ CREATE TABLE IF NOT EXISTS app_asks (
   id TEXT PRIMARY KEY, app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('version','share','agent','write')),
   version_id TEXT, digest TEXT, agent_id TEXT, asked_by TEXT NOT NULL, expires_at TEXT NOT NULL,
+  base_rev INTEGER,                       -- kind 'write': the saved row it was based on. Changed since? The card is redone
   write_enc TEXT,                         -- kind 'write': what the agent wants to save, sealed, shown on the card, saved on a yes
   state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting','done','denied','expired')),
   created_at TEXT NOT NULL, answered_at TEXT
@@ -732,7 +733,8 @@ CREATE TABLE IF NOT EXISTS market_items (
   origin TEXT NOT NULL CHECK (origin IN ('market','link','file','github','registry')),
   listing_id TEXT, publisher_id TEXT, link_hash TEXT, version TEXT NOT NULL DEFAULT '', digest TEXT NOT NULL,
   source_url TEXT, source_commit TEXT, license TEXT, scan_json TEXT,
-  copied_digest TEXT,                     -- a workspace copy or remix: the version it was made from
+  copied_digest TEXT,                     -- a workspace copy or remix: the version it was made from. Such rows are only for
+                                          -- revocation: no Market updates and no 7-day rule, since the code is now yours
   parent_kind TEXT, parent_id TEXT,       -- a skill or app that came inside an agent or team
   buyer_user_id TEXT, receipt_json TEXT,  -- whose purchase is in use, and its receipt. Changes are kept in app_calls or the log
   added_by TEXT NOT NULL, added_at TEXT NOT NULL,
@@ -754,6 +756,7 @@ Two columns on Chat's `outward_actions` (`app_id`, `version_id`), empty for ever
       "tools": [ { "name": "list_issues", "kind": "read", "checked": true, "ticked": false, "always": false, "shape": "sha256…" } ] } ],
   "net": [ { "host": "api.example.com", "methods": ["GET"], "key": "usr_x", "keyOnScreen": true, "keyAway": false, "away": true } ],
   "ask": { "agentId": "agt_x", "perDay": 10 },
+  "draft": false,
   "post": { "chatId": "chn_x", "always": false },
   "jobs": [ { "name": "refresh", "everyMinutes": 15 } ],
   "notify": false, "clipboard": false }
@@ -827,8 +830,8 @@ Anything not in here is off. A missing field never means yes.
 
 Nothing is converted. Turning old mods into apps by machine would change what they may read, mix up state that belongs to several people, and delete things.
 
-- **They keep running,** with today's tables, rules and sandbox. In M1 they show in **Your apps** as rows with the label "Old tool", and open in today's view. `GET /api/apps` lists them with the id `mod:<mod id>`.
-- **New ones can't be made** once `apps` is on: agents are told to build an app instead. Changing an existing one still works.
+- **They keep running,** with today's tables, rules and sandbox. Once Chat's `work` switch is on, agents need a run pass for everything, so listing and running mods become two operations in it (`mod.list`, `mod.run`). What a mod may read or write then follows that run's own limits on notes. In M1 they show in **Your apps** as rows with the label "Old tool", and open in today's view. `GET /api/apps` lists them with the id `mod:<mod id>`.
+- **New ones can be made until M2a.** Apps in M1 can't read notes or offer tools, so a small tool that does still has to be a mod. When `appAccess` turns on, agents are told to build an app instead, and a shared agent file that brings a mod says it's an old kind and adds it switched off. Changing an existing mod still works.
 - **Turning one into an app is something you ask for:** *"Make this an app."* Your agent reads its code and builds a new app, which starts empty and asks for what it needs like any other. The old one stays until you remove it.
 - Old mods can't be shared, published or linked as apps. Shared agent files keep carrying them as today.
 - They run in the same worker as app logic from M2a on, so a slow one can't hold up chats.
@@ -947,13 +950,13 @@ CREATE TABLE audit (id INTEGER PRIMARY KEY AUTOINCREMENT, account_id TEXT, actio
 | `POST /api/apps` | Person or agent | Create an app from files. Private to the person |
 | `POST /api/apps/uploads`, `PUT /api/apps/uploads/:id/files/*` | Person or agent | Start an upload, then send files one at a time as raw bytes |
 | `POST /api/apps/:id/versions` | Person or agent | Save a version from an upload. Ready, waiting or a suggestion, by 6.7 |
-| `POST /api/apps/previews`, `DELETE /api/apps/previews/:id` | Person | A live preview of an upload, for one person, one hour (6.9) |
+| `POST /api/apps/previews`, `DELETE /api/apps/previews/:id` | Person | A live preview of an upload, a saved version or a Code project, for one person, one hour (6.9) |
 | `GET`, `PUT /api/apps/:id/agents` | Person, own list | Which of their agents may read, change or edit this app |
 | `POST /api/apps/:id/activate` `{versionId, digest}` | Manager | Put one exact version in place |
 | `POST /api/apps/:id/use` `{digest, grants}` | Each person, for themselves | **Use it**: accept one exact version, and say what it keeps |
 | `GET /api/apps/:id/versions` | Person | History |
 | `POST /api/apps/inspect`, `POST /api/apps/import` | Person | File or link. Plan and hash first; import must send the same hash, as agent share does |
-| `POST /api/apps/:id/copy-data` `{from}` | Person | Copies **your own** saved data from one of your apps into another: closed to personal, or the same class. Only into an app you haven't put data in yet. Never for agents, never into a team app. Hands over the pin and agent list, and moves the old app to Removed. From M2a |
+| `POST /api/apps/:id/copy-data` `{from}` | Person | Copies **your own** saved data from one of your apps into another: closed to personal, or the same class. Only into an app you haven't put data in yet. Never for agents, never into a team app. If the old app is private and yours, the new one also takes over its pin and agent list, and the old one moves to Removed. A shared app is only copied **from**; it stays as it is for everyone. From M2a |
 | `POST /api/apps/:id/remix` | Person | Copy with a new id and `remixOf`, no data or grants |
 | `POST /api/apps/:id/open` `{shell, version}` | Person | Returns `{session, frameUrl, versionId, needs}`. The hub keeps the list of shells that passed each test (6.2) and refuses the rest. This guards against **old** apps, not a dishonest one: a person's own changed app could only hurt that person |
 | `GET /api/app-frame/:ticket/*` | Ticket only | Package files, never data |
@@ -1110,7 +1113,7 @@ One function, shared with Chat's gate (planned as `apps/hub/src/action-gate.ts`)
 
 - The list comes first because words mislead both ways: `get_commit` only reads, though "commit" is on the list of changing words. A person has looked at every entry, and an entry stops counting when the action's shape changes.
 - This is the order the Chat plan uses too. In Chat, an unchecked read in unattended work needs the person's tick. In apps it needs the tick even while you're looking, and never runs unattended.
-- Chat's C1 ships the first list by these rules, and Market adds to it. It covers the connectors we test ourselves: Gmail, Google Calendar, Google Drive, GitHub, Linear, Notion, Slack, Vercel. (Supabase's built-in connector is a command, so it waits.) Most of these sign in **read-only** today: Gmail, Calendar, Drive, GitHub and Linear can't change anything until Bubble asks those services for more. So writes start with the ones that can, Notion first. It's data, shipped with Bubble, with a test per entry.
+- Chat's C1 ships the first list, by these rules. How many connectors it covers is written in Chat's plan. Market adds to it in M2a. For apps, these matter first: Gmail, Google Calendar, Google Drive, GitHub, Linear, Notion, Slack, Vercel. (Supabase's built-in connector is a command, so it waits.) Most of these sign in **read-only** today: Gmail, Calendar, Drive, GitHub and Linear can't change anything until Bubble asks those services for more. So writes start with the ones that can, Notion first. It's data, shipped with Bubble, with a test per entry.
 - A server can still lie about what it did. You already trust it with your account. This protects you from an app misusing an honest server.
 
 ##### Confirming a write
@@ -1259,7 +1262,7 @@ No tracking pixels, no third-party scripts on Market pages, no ads aimed at a pe
 
 **Share → Link** saves the app as a file and opens our website, where you sign in, drop the file and get `…/l/<code>`. Your Bubble itself never signs in to the Market for this, so there's no account key to keep on it.
 
-- The page locks the package **in your browser, before it's uploaded,** with a key that stays in the part of the link after `#`**, which browsers don't send. The Market stores something it can't read. The other person's hub unlocks it and checks format, limits, secrets and permissions. It can't do the test-box run, which needs our check machine.
+- The page locks the package **in your browser, before it's uploaded,** with a key that stays in the part of the link after `#`, which browsers don't send. The Market stores something it can't read. The other person's hub unlocks it and checks format, limits, secrets and permissions. It can't do the test-box run, which needs our check machine.
 - It lasts 30 days and 100 adds. You switch it off on the same page.
 - The screen says **"Nobody has checked this. Only add it if you trust who sent it."**
 - **The cost of that privacy:** we can't scan links for bad things. So they can't be listed, searched or boosted, are small in number per account, need an account to make, and a report kills the link by its code.
@@ -1591,8 +1594,8 @@ Two shells, one frame component (`components/apps/AppFrame.tsx`).
 
 ### 11.10 Publish flow and publisher page (M4)
 
-- **In the app:** **Publish to the Bubble Market** opens a dialog with: Name, One line, Icon, Pictures (1 to 4), Category, License. They're saved into the file. Button **Continue on the web** opens our page and shows where the file is.
-- **On the web:** drop the file, sign in (the only place an account appears), pick a publisher name, check the summary, **Send for review**.
+- **In the app:** **Publish to the Bubble Market** checks the app, saves the file and opens our page. Nothing to fill in here.
+- **On the web:** drop the file, sign in (the only place an account appears), pick a publisher name, add pictures (1 to 4), a category and anything the file doesn't say, check the summary, **Send for review**.
 - **Your listings** (website, signed in): name, version, reports count, and "In review", "Live", "Needs changes: {reason}" or "Taken down". Buttons **New version**, **Edit**, **Take down**. An email goes out when something changes.
 - **Publisher page** (public): name, one line, website, their listings, **Report**. "Verified" only if the domain was proven.
 - **States:** "Fix these first: {list}"; "Couldn't send it." **Try again**; offline: off.
@@ -1608,6 +1611,9 @@ Lives in `site/`. Static pages built from the catalogue. Small API for publish, 
 | Listing | `/market/<kind>/<publisher>/<slug>/` | Name, maker, pictures, What it can reach, versions, **Add to your Bubble**, **Report** |
 | Publisher | `/market/by/<publisher>/` | As 11.10 |
 | Add | `/market/add/?item=<id>` | See below |
+| Share a link | `/link/` | Sign in, drop a file, **Make a link**, **Copy link**, **Turn off** |
+| Publish | `/publish/` | Sign in, drop a file, fill in the rest, **Send for review** (11.10) |
+| Your listings | `/publish/mine/` | As in 11.10 |
 | Report | `/market/report/?item=<id>` | Reason, details, optional email, **Send report**. No account. |
 
 - **Add to your Bubble:** first time: "Your Bubble's address" box, "Remember on this browser". Buttons **Add to your Bubble**, **Open the Bubble app**. It sends only the listing id to `…/#/marketplace/get/<id>`. An address like that can't reach into a hub by itself: it only opens a page you then act on. The hub fetches the item from its own signed catalogue and always asks before adding. Never pass a download address.
@@ -1716,7 +1722,7 @@ Small pieces more than one plan needs. Each is built once, by whoever gets there
 | Run passes, `trigger` and person on every run, outside mark on notes and messages | Chat C1 | M1 |
 | `outward_actions`: states, executor, "uncertain" | Chat C1 | M2a |
 | `connector_accounts`, written in one step with a finished sign-in | Market and Chat together | Chat C1, M2a |
-| Action gate and checked list | Chat C1 (gate), Market (list) | M2a |
+| Action gate and checked list | Chat C1 makes both, by the rules in 7.3. Market adds to the list | M2a |
 | `usage_ledger` and `budget.ts` | Chat C1 | M2a |
 | "Which app wrote this" beside a person's messages and notes | Market | M2a |
 | S0: our domain, report route, index page | Market | M3, M4 |
@@ -1744,7 +1750,7 @@ Build, open, change, go back, save as a file. Web, desktop and Android. **Privat
 - [ ] Two apps with the same package id never see each other's data.
 - [ ] Zip bombs, `..` paths, links and oversized files are refused before anything is written.
 - [ ] Removing an app stops it at once. Restoring it within 30 days brings the data back.
-- [ ] Installed mods show in Your apps as "Old tool" and run exactly as before, for people and for agents, with every Market switch on and with all of them off.
+- [ ] Installed mods show in Your apps as "Old tool" and run exactly as before, for people and for agents, with every Market switch on, with all of them off, and with Chat's `work` on.
 - [ ] A desktop or Android app too old for S3 to S6 gets "Update Bubble to use apps", not the app.
 - [ ] Six of ten testers, including at least three who don't code, make an app they come back to within a week.
 
@@ -1888,7 +1894,7 @@ Server files first, then each client. New names are suggestions.
 
 ### Server and shared
 
-Everything ships behind a flag that is off, because merging to `main` reaches cloud servers within a day. Use the rollout switch the Chat plan adds in C0 (`packages/core/src/rollout.ts`), one key per milestone: `apps` (M1), `appAccess` (M2a), `appsShared` (M2b), `appsPhone` (M3), `market` (M4). `appAccess` needs `apps`, `appsShared` needs `appAccess`, `appsPhone` and `market` each need `appsShared` but not each other. `apps` needs run passes to be present. The rest need Chat's `work`. The **hub** checks it on every route, job and old mod route, not just the screen. `packages/core/src/features.ts` stays for things people add themselves.
+Everything ships behind a flag that is off, because merging to `main` reaches cloud servers within a day. Use the rollout switch the Chat plan adds in C0 (`packages/core/src/rollout.ts`), one key per milestone: `apps` (M1), `appAccess` (M2a), `appsShared` (M2b), `appsPhone` (M3), `market` (M4). `appAccess` needs `apps`, `appsShared` needs `appAccess`, `appsPhone` and `market` each need `appsShared` but not each other. `apps` needs run passes to be present. The rest need Chat's `work`. The **hub** checks it on every app route and job, not just the screen. `packages/core/src/features.ts` stays for things people add themselves.
 
 | Milestone | File | Change |
 |---|---|---|
@@ -1920,7 +1926,7 @@ Everything ships behind a flag that is off, because merging to `main` reaches cl
 | M2a | `packages/core/src/types.ts`, `protocol.ts`, `apps/ios/Wisp`, `apps/web/src` | Show "Stocks, for Sam" |
 | M2a | `apps/hub/src/mcp-watch.ts` | A way to open a connection from the fixed copy |
 | M1 | `apps/hub/src/app-asks.ts` (new) | Private questions about an app, and the one-line notice for shared chats |
-| M1 | `apps/hub/src/api-apps.ts`, `mod-build.ts`, `guide.ts` | List mods beside apps; point agents to apps for new ones |
+| M1 | `apps/hub/src/api-apps.ts`, `mod-build.ts`, `guide.ts` | List mods beside apps. From M2a, point agents to apps for new ones |
 | M3 | `apps/ios/Wisp/AppWebView.swift` (new) | Locked `WKWebView`, following `BubbleVoice.swift:128` |
 | M3 | `apps/hub/src/db.ts`, `widget-snapshot.ts` | `app_widgets` and `app_blocks`; the snapshot lists app values |
 | M3 | `services/market/` (new), `site/` | First slice: report route, index page, our domain |
@@ -2050,7 +2056,7 @@ Notes for the builder:
 | R13 | People share something private that an agent wrote into an app | High | Medium | Agents keep your information in saved data, a check compares the two, and you see the app empty before it goes. Not perfect, and we say so |
 | R14 | Chat's run passes or gate slip, and Market with them | Medium | High | The run-pass module may be built by whichever plan gets there first. M1 is useful alone. Don't build a second gate to save time |
 | R16 | Our Market service is down for over a week, and Market apps everywhere lose access | Low | High | The signed list is kept with a second host too; an owner can switch the rule off; apps people made themselves are never affected |
-| R15 | Our checked list of actions is too short, so apps ask too often | High | Medium | Start with the eight connectors people use most; add the next from what people ask for |
+| R15 | Our checked list of actions is too short, so apps ask too often | High | Medium | Start with the connectors people use most; add the next from what people ask for |
 
 ## 15. Open questions for Yug
 
@@ -2146,7 +2152,7 @@ Each can be changed. Changing D5, D7 or D8 after M1 is expensive.
 | A Bubble app being built in Code | The hub's app-frame route, from `POST /api/apps/previews` (6.9) | No origin, the locked frame | Nothing. Made-up data |
 | An installed app | The hub's app-frame route | No origin, the locked frame | What you allowed |
 
-"Served from the hub's address" and "runs as the hub" are different things. The locked frame has the hub's address in front of it and still counts as a stranger to the browser. **What Code may do (CODE-5).** A code run's pass gets **no** Market operation at all, as Code's own plan says. The preview is asked for by the person who owns the session, from their page, and works after the run has ended (6.9). **Use as an app** and **Publish** are buttons the person presses in Code's screen, with their own sign-in. They go through the same routes and rules as everywhere else.
+"Served from the hub's address" and "runs as the hub" are different things. The locked frame has the hub's address in front of it and still counts as a stranger to the browser. **What Code may do (CODE-5).** A code run's pass gets **no** Market operation at all, as Code's own plan says. The preview is asked for by the person who owns the session, from their page, and works after the run has ended (6.9). **Use as an app** and **Publish** are buttons the person presses in Code's screen, with their own sign-in. **Use as an app** goes through the same routes and rules as everywhere else. **Publish** saves the file and opens our website, as in 11.10.
 
 ## 18. Sources
 

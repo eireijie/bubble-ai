@@ -190,3 +190,11 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - From Chat: "It did" and "Send again" for uncertain changes, so they can end; the ledger's fifth call; "Pause all agents"; <data>/local/ stays out of backups; "Start again" after putting a backup back.
 - Other changes worth knowing: one live app per page, always (simpler, and it closed a gap between private and team apps); the exact checked list is read before the word test; the permission sheet now carries every warning section 6.6 promises; copies and remixes of a stopped app are stopped or paused too; only the Market service ever signs; each milestone's tests only need what exists by then.
 - Next: a last check of the changed parts, then done.
+
+## 2027-01-01 04:50 ET: last check done, Market plan finished
+- The same reviewer checked its 25 findings against the new text: 22 fixed, 3 partly. Of those, one was in this plan (fixed now) and two are in the Chat and Code plans (told them).
+- New: 0 P0, 0 P1, 3 P2, 6 P3, all fixed here. Main ones: copying your data out of a shared app never removes it for others; agents keep access to old mods once Chat's run passes are on; new mods stay possible until apps can do the same work (M2a).
+- Verdict from that reviewer: no P0 or P1 left.
+- State of reviews, plainly: four full Codex rounds, all findings fixed; a fifth stopped by the usage limit; a clean Codex pass was dropped at Yug's word. Two fresh Claude reviewers plus this check stand in for it. None of this tested a running product.
+- Open for Yug: Q1 to Q10 in section 15. Q1 (a web address), Q2 ("Connectors") and Q3 (the name of the place) come first.
+- CONTEXT.md, HOW_BUBBLE_WORKS.md and BUBBLE_FULL_HISTORY_AUDIT.md are still not committed, because the repo is public.
