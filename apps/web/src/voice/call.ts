@@ -167,6 +167,8 @@ export class VoiceCall {
   private chain = Promise.resolve();
   private busy = 0;
   private stopping = 0;
+  /** the work was stopped and nothing has been asked since: whatever still shows up is that work's */
+  private halted = false;
   /** the start of a thought that stopped at a pause, waiting for the rest, and when that was begun */
   private held = "";
   private heldFrom = 0;
@@ -639,6 +641,7 @@ export class VoiceCall {
   /** "Stop", "wait", "never mind": the work stops, and nothing is sent. */
   private async halt(text: string) {
     const working = this.pending;
+    this.halted = !!this.options.stopWork;
     this.interrupt();
     this.drop();
     this.newReply();
@@ -673,6 +676,7 @@ export class VoiceCall {
   answered(text = "") {
     if (this.stopped || !this.state.ready) return;
     this.interrupt();
+    this.halted = false;
     this.pending = Math.max(1, this.pending);
     this.newReply();
     this.update({ userCaption: text, agentCaption: "", activity: "", talking: false, waiting: true, longWork: false, error: "" });
@@ -703,6 +707,7 @@ export class VoiceCall {
     this.interrupt();
     if (replaces && isAcknowledgement(text)) { this.update({ userCaption: text, talking: false }); return; }
     if (replaces) this.drop();
+    this.halted = false;
     this.pending++;
     this.newReply();
     this.update({ userCaption: text, agentCaption: "", activity: "", talking: false, waiting: true, longWork: false, error: "" });
@@ -781,10 +786,11 @@ export class VoiceCall {
       if (!e.message.threadId) this.markSeen(e.message);
       if (this.takeReport(e.message)) return;
     }
+    // a run of work that was stopped, first seen only now: its later words aren't the answer to what's asked next
+    if (e.type === "run_event" && (this.stopping || (this.halted && !this.pending)) && e.agentId === this.options.agentId && e.channelId === this.options.channelId && this.ours(e.threadId, e.threadPath)) this.dropped.add(e.runId);
     if (!this.pending) return;
     if (e.type === "run_event" && e.agentId === this.options.agentId && e.channelId === this.options.channelId && this.ours(e.threadId, e.threadPath)) {
-      // while work is being stopped, whatever still arrives is from it
-      if (this.stopping || this.dropped.has(e.runId)) return;
+      if (this.dropped.has(e.runId)) return;
       this.runs.add(e.runId);
       const ev = e.event;
       if (ev.type === "tool_call") {
