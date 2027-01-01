@@ -135,3 +135,14 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - **P2s and P3s:** all taken. Changed by this round: with no small model, checks wait and the person is asked, instead of quietly using the big one.
 - Told the Code and Market sessions about the ledger table and the approval states.
 - Next: round 5.
+
+## 2027-01-01 03:47 ET: review round 5 (gpt-6.3-astra), and a simplification
+- Result: 5 P0, 13 P1, 10 P2, 5 P3. Three of them came from rules that depend on something nobody can prove. Patching those again would only move the problem, so I changed the rules:
+  - **Spotting outside text:** no protection depends on it any more. Work with nobody there is always restricted, whatever it reads. The mark stays as a label (D37).
+  - **"The person asked for exactly that":** gone. Every change outside Bubble shows the finished thing with one button, or has a standing "Always", never for deletes, payments or unclear ones. This adds a press in ordinary chats, so it's question 12 for the owner.
+  - **Whose old browser sign-ins are these:** nobody can tell, so none are carried over and everyone signs in once more (D33).
+- **Other P0s:** someone else's request never gets a shell, because the harness holds the agent's AI sign-in; a second wall between a harness and its own browser, with its own test, and no signed-in unattended work on an engine that fails it; one function makes every run, and it refuses a run without its job, person and limits; passes have one table, written exactly as the Code plan writes it, and today's token check can't mistake them.
+- **P1s:** key shares out of the schema; old profiles never copied unsealed; older versions refuse a database that needs a newer one; a durable approved state, and the hub sends after a yes, not the agent; grants in their own table; people who leave take their schedules with them; leases so two workers can't send twice; clearer ledger states; checker choice tied to the exact account; what a restored backup switches off; incognito for temporary browsers.
+- **From the other sessions:** Market corrected itself on who a connector belongs to (checked in the code, and right), so both plans use connector_accounts. Code's lock-screen exception is now off by default, and Code supplies the module that moves commits.
+- **Caught before it went in:** calls accept a spoken yes today. I had written that voice never counts. Voice is off-limits, so that stays as it is.
+- Next: round 6.
