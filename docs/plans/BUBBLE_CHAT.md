@@ -714,12 +714,12 @@ Additive, in `apps/hub/src/db.ts`. NULL means pre-upgrade.
 - New table `connector_people(connector_id, user_id)`: who the connector's owner lent it to.
 - New table `run_carries(run_id, kind, ref_id, state)`: key (run_id, kind, ref_id); cascades with the run; kind `event`, `followup`, `note`; state `carried`, `handled`, `returned`, one per item, and at most one `carried` row per item (a unique index), so two runs never hold the same one. Written by wake, escalate and finish. Backfill from `app_events.run_id` on queued or running runs.
 - Follow-ups already marked done cannot be backfilled.
-- New table `run_passes(hash, kind, run_id, agent_id, person_id, stage, ops_json, expires_at)`, exactly as the Code plan writes it. Passes aren't in `tokens`. Whoever ships first creates it.
+- New table `run_passes(hash PRIMARY KEY, kind CHECK ('chat','code'), run_id, agent_id, person_id, stage, ops_json, expires_at)`, all required. This is the one place its shape is written; Code and Market point here. Passes aren't in `tokens`. Whoever ships first creates it.
 - New table `jobs(id, person_id, started_by, allow_json, state)` and `runs.job_id`: a job is one piece of work and every run that carries it on. Yeses and ticks belong to a job.
 - New table `outward_actions(id, workspace_id, job_id, run_id, agent_id, person_id, item_ref, occurrence, kind, target, request_enc, exact_hash, state, expires_at, at, result_at)`. States: `waiting`, `approved`, `running`, `done`, `failed`, `uncertain`, `denied`, `expired`. Market adds `app_id` and `version_id`. Unique on (`job_id`, `item_ref`, `occurrence`, `id`), and at most one `running` or `uncertain` row per (`item_ref`, `kind`, `target`). `lease_until` says which worker holds it. The request is sealed and removed 7 days after the end; the rest is kept 90 days.
 - New table `schedule_times(source, source_id, due_at, run_id, state)`, unique on the first three.
 - New table `person_grants(id, workspace_id, person_id, agent_id, kind, ref_id, level, always, given_at)`, unique on person, agent, kind and ref. It can't be a new column on `vault_grants`, `storage_agents` or `agent_connectors`, because their keys have no room for a person. Those stay for older apps to read; what counts is the new one.
-- New table `connector_accounts(connector_id, user_id, account, generation, at)`, shared with Market, written only when a sign-in or a typed key works.
+- New table `connector_accounts(connector_id, user_id, account, generation, at)`, shared with Market and built before C1, written only when a sign-in or a typed key works.
 - Waiting changes: 30 days and 500 per agent and person. Previews older than a day are sealed with `secret-box.ts`.
 - Nodes report `toolless:<harness>`, `gate`, `page_read`. With C2 on, an old node gets no unattended run, only hub-direct Sorts on its behalf.
 
@@ -899,9 +899,9 @@ Stay internal: computer kinds, `config.shared`, `computerId`, `nodeId`, `useDevi
 
 | Feature | Files | Moves or stays | Chat before Bubble Code is ready |
 |---|---|---|---|
-| Code view, terminals, new coding task | `apps/web/src/views/CodeView.tsx`, `apps/web/src/code/`, `apps/web/src/components/Places.tsx:40` | Moves | Unchanged |
-| Review and merge | `apps/web/src/code/ReviewPanel.tsx`, `apps/web/src/views/TasksView.tsx:454-570`; `apps/ios/Wisp/TasksView.swift:189-214` | Moves; approval cards stay | Unchanged |
-| Team Repo and Branch | `apps/web/src/components/TeamInfo.tsx:458`; `apps/ios/Wisp/ChannelTeamEditor.swift:108` | Moves | Unchanged |
+| Code view and terminals | `apps/web/src/views/CodeView.tsx`, `apps/web/src/code/`, `apps/web/src/components/Places.tsx:40` | Moves | Unchanged |
+| Review and merge of team tasks | `apps/web/src/code/ReviewPanel.tsx`, `apps/web/src/views/TasksView.tsx:454-570`; `apps/ios/Wisp/TasksView.swift:189-214` | Stays for now. Code makes it safer in CODE-0, and designs team work later (CODE-6) | Unchanged |
+| Team Repo and Branch | `apps/web/src/components/TeamInfo.tsx:458`; `apps/ios/Wisp/ChannelTeamEditor.swift:108` | Stays for now, same reason. They show only on teams that have a repo, or under the team's Advanced | Unchanged |
 | Co-author, sandbox network, shell environment | `apps/web/src/views/AgentThinking.tsx:16-29` | Move | In Advanced |
 | Branch and merge engine | `apps/hub/src/api.ts:2385-2700`, `apps/hub/src/lead.ts:33` | Stays in the hub | Unchanged |
 | Sign-in terminal, slash commands, approvals, Compact | `apps/web/src/views/AgentApp.tsx`, components/TerminalPane.tsx | Stay | Unchanged |
@@ -997,7 +997,7 @@ flowchart LR
 | C4 coding checkouts | agreement with Code on how commits cross | coding agents stay on private computers |
 | C7 iPhone pushes for self-hosters | PR #277 | they get web push and in-app only |
 | C7 Android shortcuts | the bridge fix (Market, before its apps reach Android) | no Android shortcuts |
-| C8 | Bubble Code's replacement screens | Chat's stay |
+| C8 | Bubble Code's replacement for the terminals view and personal coding settings | Chat's stay |
 
 **The switches.** One per milestone, each naming what it needs. The hub refuses to turn one on without the others.
 
@@ -1269,7 +1269,7 @@ Accept when:
 
 ### C8. Hand-over, personas, switch on
 
-Replace moved entries only after Bubble Code ships. Run ten personas on a throwaway server with clean devices. Then turn flags on and remove old paths.
+Replace the terminals view and personal coding settings only after Bubble Code ships them. Team review, merge and repo fields stay in Chat until Code has a design for team work. Run ten personas on a throwaway server with clean devices. Then turn flags on and remove old paths.
 
 | Persona | Must do alone |
 |---|---|
@@ -1376,13 +1376,13 @@ Each has a suggested answer, so work isn't blocked.
 |---|---|---|
 | Coding checkouts | Desks. C4 changes where a checkout lives | Code: `apps/node/src/builder-checkout.ts`, one module that answers "is anything new here?" and gives a branch as a bundle, wherever it lives. Built in CODE-0 for today's layout. If it can't answer, nothing merges |
 | Bubble's own data folder | Sealed sign-ins rely on it being closed | Code: coding sessions below Full access can't read it. A release gate for CODE-1 |
-| Coding | Sign-in terminal, slash commands, approvals, the agent itself | Code: projects, sessions, terminals, diffs, review and merge, repo and branch |
+| Coding | Sign-in terminal, slash commands, approvals, the agent itself, and team coding tasks until Code has a design for them | Code: projects, sessions, terminals, diffs, and the safety of review and merge (CODE-0) |
 | Gate and permissions | The gate, run facts, run passes, approval cards | Market: what an app may ask for, and the read or write rule both plans use (Market 7.3). App calls that act outside go through the same gate |
 | Apps | "Open an app" widget and shortcut; the snapshot that lists app widgets; the `wisp://app/<install id>` link only navigates | Market: app ids, the app page, the frame, which apps a person has, widget values |
 | Budget | The ledger table, its four calls and the limits | Market's "ask an agent" and Code's unattended work are charged to it |
 | Android bridge | Waits for the fix before pinned shortcuts | Market: limits the bridge to Bubble's own pages |
 | Words | Bubble Computer, private computer, your devices, harness | Market: apps, connectors |
-| Who a run is | Run passes and their module, shared. Whoever needs it first builds it | Code: its own list of routes for a code run. Market: `question` runs use Chat's pass, and it adds `app.list`, `app.read`, `app.write`, `app.code`, `app.use` |
+| Who a run is | Run passes and their module, shared. Whoever needs it first builds it | Code: its own list of routes for a code run. Market: `question` runs use Chat's pass, and it adds `app.list`, `app.look`, `app.change`, `app.edit`, `app.preview` |
 | What was sent | `outward_actions`, with the same "uncertain" rule | Market: app changes are written there too |
 | Going back after an update | The general pre-update copy (C0) | Code and Market: rely on it for their tables |
 | Encrypted sign-ins | Agents' browsers | Code: preview browsers keep nothing unless they use the same sealing |

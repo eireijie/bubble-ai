@@ -146,3 +146,9 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - **From the other sessions:** Market corrected itself on who a connector belongs to (checked in the code, and right), so both plans use connector_accounts. Code's lock-screen exception is now off by default, and Code supplies the module that moves commits.
 - **Caught before it went in:** calls accept a spoken yes today. I had written that voice never counts. Voice is off-limits, so that stays as it is.
 - Next: round 6.
+
+## 2027-01-01 03:49 ET: round 6 did NOT finish
+- `codex exec` stopped partway: "You've hit your usage limit ... try again at 7:59 AM." No findings came back. This is not a clean review. Another model on the same account would hit the same limit, and buying credits is the owner's choice, so I did neither.
+- Plan: run the same command again after 7:59 AM. Until then a fresh Claude reviewer, which hasn't seen my reasoning or the earlier reviews, reads the plan against the code and the other two plans. That helps, but it doesn't replace the codex review the owner asked for.
+- Put in from the other sessions: team review, merge and repo fields stay in Chat until Code has a design for team work (its CODE-6); only the terminals view and personal coding settings move at C8. `run_passes` is written down once, in section 5.1, and the other plans point to it. Market's operations are now named app.list, app.look, app.change, app.edit and app.preview.
+- The shared branch is on GitHub: the Market session pushed it, with my commits up to c588c3d3 in it.
