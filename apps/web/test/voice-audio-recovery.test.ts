@@ -139,6 +139,25 @@ describe("the page's output for speech", () => {
     expect(t.made).toHaveLength(1);
     t.out.done(); t.out.close();
   });
+  it("is made again when it never finishes going to sleep, for every reply that waits on it", async () => {
+    vi.useFakeTimers();
+    const t = outputs();
+    const c = await t.out.use();
+    vi.mocked(c.suspend).mockReturnValue(new Promise<void>(() => {}));
+    t.out.done();
+    await vi.advanceTimersByTimeAsync(REST_MS + 1);
+    const waiting = Promise.all([t.out.use(), t.out.use()]);
+    await vi.advanceTimersByTimeAsync(RESUME_MS + 10);
+    const got = await waiting;
+    expect(t.made).toHaveLength(2);
+    expect(got).toEqual([t.made[1], t.made[1]]);
+    expect(t.made.map((m) => m.state)).toEqual(["closed", "running"]);
+    // and the next one doesn't wait for it again
+    expect(await t.out.use()).toBe(t.made[1]);
+    for (let i = 0; i < 3; i++) t.out.done();
+    t.out.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
   it("counts as running when a browser doesn't say", async () => {
     expect(await resumeAudio({ resume: async () => {} } as never)).toBe(true);
   });

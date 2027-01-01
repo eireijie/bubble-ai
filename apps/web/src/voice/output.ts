@@ -9,12 +9,17 @@ export const RESUME_MS = 2000;
 /** With nothing said for this long it's put to sleep: a running one can keep the computer awake. */
 export const REST_MS = 30_000;
 
+/** Whether it settled within `ms`. */
+async function within(work: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), ms); });
+  try { return await Promise.race([work.then(() => true, () => true), late]); } finally { clearTimeout(timer); }
+}
+
 /** True once it runs. Never waits longer than `ms` for that. */
 export async function resumeAudio(context: AudioContext, ms = RESUME_MS): Promise<boolean> {
   if (context.state === "running") return true;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([Promise.resolve(context.resume()).catch(() => {}), new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); })]);
-  clearTimeout(timer);
+  await within(Promise.resolve(context.resume()), ms);
   // "interrupted" is Safari's, during a phone call
   return !["suspended", "interrupted", "closed"].includes(context.state as string);
 }
@@ -31,11 +36,12 @@ export class SpeechOutput {
     this.users++;
     clearTimeout(this.timer);
     try {
-      await this.resting;
       const kept = this.context;
-      if (kept && kept.state !== "closed" && (await resumeAudio(kept))) return kept;
+      // one that never finishes going to sleep is made again like one that doesn't wake
+      const slept = !this.resting || (await within(this.resting, RESUME_MS));
+      if (slept && kept && kept.state !== "closed" && (await resumeAudio(kept))) return kept;
       // another reply may have made one meanwhile
-      if (this.context === kept) { void kept?.close().catch(() => {}); this.context = this.make(); }
+      if (!this.context || this.context === kept) { void kept?.close().catch(() => {}); this.context = this.make(); this.resting = undefined; }
       if (!(await resumeAudio(this.context!))) throw new Error(SOUND_BLOCKED);
       return this.context!;
     } catch (e) { this.done(); throw e; }
