@@ -47,6 +47,48 @@ struct Endpointer {
   }
 }
 
+/// What to do with one frame of a call's turn in the older recogniser.
+struct TurnStep: Equatable {
+  /// open a new recognition request first (the sound kept from before it goes in)
+  var begin = false
+  /// this frame goes into the open request; otherwise it's kept for the next one
+  var append = false
+  /// close the request after this frame
+  var end = false
+}
+
+/// When the older recogniser's requests open and close. One is open for as long as someone talks: speech that
+/// goes on past `longest` is closed there and carried on in the next request from the very next frame.
+struct TurnSplitter {
+  /// a request this long is closed (s)
+  let longest: Double
+  private(set) var open = false
+  private var samples = 0
+
+  init(longest: Double) { self.longest = longest }
+
+  /// `talking` is the endpointer's state after this frame, `kept` how many samples from before go into a new request.
+  mutating func step(_ change: Endpointer.Change, talking: Bool, frame: Int, kept: Int) -> TurnStep {
+    var s = TurnStep()
+    if !open && talking {
+      open = true
+      samples = kept
+      s.begin = true
+    }
+    guard open else { return s }
+    s.append = true
+    samples += frame
+    if change == .ended || Double(samples) / sampleRate > longest {
+      open = false
+      s.end = true
+    }
+    return s
+  }
+
+  /// The request was closed from outside (the sound is over).
+  mutating func close() { open = false }
+}
+
 /// Lets the recogniser hear only the start of each stretch of speech: in silence nothing runs at all, and
 /// a room full of talk costs its first moments, then nothing until it has paused.
 struct WakeGate {

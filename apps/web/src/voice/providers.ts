@@ -180,6 +180,7 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
   /** when the speech being recorded began */
   let began = 0;
   let stopNative: (() => void) | undefined;
+  let nativeAbort: AbortController | undefined;
   let finishStarting: (() => void) | undefined;
   let transcriptions = Promise.resolve();
   const requests = new Set<AbortController>();
@@ -189,6 +190,8 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
     talking = false; capturedSpeech = false;
     if (recognition) { recognition.onstart = recognition.onend = recognition.onresult = recognition.onerror = null; recognition.abort(); recognition = undefined; }
     finishStarting?.(); finishStarting = undefined;
+    // hanging up while the Mac's listener is still starting stops it then, not once it's ready
+    nativeAbort?.abort(); nativeAbort = undefined;
     stopNative?.(); stopNative = undefined;
     if (recorder && recorder.state !== "inactive") recorder.stop();
     recorder = undefined;
@@ -204,6 +207,7 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
       if (plan.problem) throw new Error(plan.problem);
       active = true;
       const current = ++generation;
+      const abort = nativeAbort = new AbortController();
       try {
         const stream = await mic.start(callbacks.level, (voiceActive) => {
           if (!active || generation !== current) return;
@@ -217,7 +221,7 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
         if (engine === "native") {
           const alive = () => active && current === generation;
           const off = await listenOnMac({
-            bridge: listenBridge()!, stream, language: language() || navigator.language || "en-US", alive,
+            bridge: listenBridge()!, stream, language: language() || navigator.language || "en-US", alive, signal: abort.signal,
             // someone across the room neither interrupts nor is answered; an empty end still ends the turn
             partial: (text) => { if (alive() && !(text && mic.others())) callbacks.partial(text); },
             final: (text, ...how) => { if (alive()) { const others = mic.others(); sure = mic.clear(); mic.next(); callbacks.partial(""); callbacks.final(others ? "" : text, ...how); } },
