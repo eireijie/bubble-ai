@@ -167,3 +167,12 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - gpt-6.1-sol is the fallback for a rejected model. This is a limit on the account, so it wouldn't help. I'm not buying credits; that's Yug's decision.
 - Until then: one fresh Claude reviewer (Opus, no knowledge of my reasoning) gets the same brief. It's an extra check, not a replacement. A Codex run is queued for just after the reset.
 - Small addition meanwhile: a closed app that needs more becomes a new personal app, with one press to bring your data (6.6).
+
+## 2027-01-01 03:53 ET: independent Claude review, and fixes
+- A fresh Opus reviewer read the whole plan, Chat, Code and the cited code, with no view of my reasoning. Result: 0 P0, 2 P1, 12 P2, 9 P3. I accepted all 23. This is an extra check; the required Codex re-review is still to come.
+- P1s, both because Chat's plan had moved on:
+  1. Every run pass carries a person, also for watches and schedules. So "has a person" doesn't mean "that person asked". The hub now looks up what started the run.
+  2. I had tied a protection to the outside mark, which Chat rightly calls a label and not a wall. Agent writes into an app that can send things out now need a card or "Always", and are refused when nobody asked.
+- Cut from the first release: Composio in apps, data-shape changes in team apps, the message-box button in closed apps, private universal links on iPhone.
+- Also fixed: a bad version can always be undone; the M2a write test uses Notion, because the built-in Google, GitHub and Linear sign-ins are read-only today; sharing isn't blocked by harmless words that match saved data; M1 no longer waits for all of Chat C1 and C2; previews are asked for by the person's own page, so a code run needs no Market operation; a mod conversion that would have failed; missing tables and wrong milestone rows.
+- Next: tell Chat and Code, then the Codex run at 8:02.
