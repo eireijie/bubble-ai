@@ -248,7 +248,8 @@ export class VoiceCall {
         if (over && !(cuts && options.speaker.throughPage && this.state.speaking)) return;
         if (!this.state.talking) this.soundAt = Date.now();
         this.update({ talking });
-        if (cuts) this.interrupt();
+        // an answer that waits for a tap isn't being said: only what they go on to ask takes its place
+        if (cuts && !this.blocked) this.interrupt();
       },
       partial: (text) => {
         if (this.stopped || this.state.muted || !this.state.ready) return;
@@ -259,7 +260,7 @@ export class VoiceCall {
           if (!mine || isNoise(mine)) return;
           // it goes on talking until this is clearly someone talking to it
           if (this.state.speaking && plainWords(mine).length < CUTS_IN && !isStopCommand(mine)) return;
-          this.interrupt();
+          if (!this.blocked) this.interrupt();
           this.dropEarly();
           if (this.held) this.hold(REST_BEGUN_MS);
         }
@@ -492,21 +493,30 @@ export class VoiceCall {
     else if (this.playing) this.options.speaker.prepare?.(text);
     else void this.drain();
   }
-  /** Shows what can't be heard yet. Only answers are kept: a word about what it's doing would be old by the time of the tap. */
+  /** Shows what can't be heard yet. Only the agent's own words are kept: one about what it's doing would be old by the time of the tap. */
   private keepForTap() {
-    this.queue = this.queue.filter((q) => q.reply);
-    for (const q of this.queue) this.show(q);
-    if (this.queue.length) this.update({ agentCaption: this.replyCaption });
+    const last = this.queue.at(-1);
+    this.queue = this.queue.filter((q) => q.reply || q.asks !== undefined);
+    let caption = this.queue.length ? "" : last?.text;
+    for (const q of this.queue) {
+      // a question that shows can be answered, heard or not
+      if (!q.shown && q.asks !== undefined) this.options.says?.(q.asks);
+      caption = this.show(q);
+    }
+    if (caption) this.update({ agentCaption: caption });
   }
-  private show(piece: { text: string; shown?: boolean }) {
-    if (!piece.shown) this.replyCaption = `${this.replyCaption} ${piece.text}`.trim();
+  /** What the caption is with this piece: an answer's pieces add up. */
+  private show(piece: { text: string; reply: boolean; shown?: boolean }): string {
+    if (piece.reply && !piece.shown) this.replyCaption = `${this.replyCaption} ${piece.text}`.trim();
     piece.shown = true;
+    return piece.reply ? this.replyCaption : piece.text;
   }
   /** A tap let the sound through: what was kept is said now. */
   soundOn() {
-    if (!this.blocked || this.stopped) return;
-    this.blocked = false;
+    if (this.stopped) return;
     if (this.state.error === SOUND_BLOCKED) this.update({ error: "" });
+    if (!this.blocked) return;
+    this.blocked = false;
     if (!this.playing) void this.drain();
   }
   /** Say this now, over whatever is being said. */
@@ -535,8 +545,7 @@ export class VoiceCall {
     while (speech === this.speech && !this.stopped) {
       const next = this.queue.shift();
       if (!next) break;
-      if (next.reply) this.show(next);
-      const caption = next.reply ? this.replyCaption : next.text;
+      const caption = this.show(next);
       const from = Date.now();
       let heard = true, blocked = false;
       if (next.asks !== undefined) this.options.says?.(next.asks);
@@ -617,7 +626,7 @@ export class VoiceCall {
   /** Neither of you is talking, nothing is waiting to be said, and no reply is due. */
   private quietMoment() {
     const s = this.state;
-    return s.ready && !this.listening() && !s.speaking && !this.playing && !this.queue.length && !this.pending && !this.held && !this.utterance?.words && !this.samples;
+    return s.ready && !this.blocked && !this.listening() && !s.speaking && !this.playing && !this.queue.length && !this.pending && !this.held && !this.utterance?.words && !this.samples;
   }
   private tellSoon() {
     if (!this.reports.length || !this.quietMoment()) {
@@ -639,7 +648,9 @@ export class VoiceCall {
       if (!this.pending) return;
       this.update({ longWork: true });
       const text = "This needs a little longer. I'll ping you when it's ready. You can hang up; I'll keep working.";
-      if (this.state.talking) this.update({ agentCaption: text });
+      // an answer that waits for a tap stays
+      if (this.blocked && this.queue.length) return;
+      if (this.state.talking || this.blocked) this.update({ agentCaption: text });
       else if (this.playing?.reply) this.enqueue(text);
       else this.say(text);
     }, 20_000);
@@ -736,7 +747,7 @@ export class VoiceCall {
     if (early) this.ahead = null; else this.dropEarly();
     if (isStopCommand(text)) return this.halt(text);
     // begun before it got to its question, or barely so, a "yes" may be for what it said until then. It goes on to ask for it
-    const tooSoon = !typed && !!spokenAnswer(text) && (this.queue.some((q) => q.asks) || (!!this.playing?.asks && began - this.playing.from < ASKED_MS));
+    const tooSoon = !typed && !!spokenAnswer(text) && ((!this.blocked && this.queue.some((q) => q.asks)) || (!!this.playing?.asks && began - this.playing.from < ASKED_MS));
     const answered = tooSoon ? "unsure" : this.options.answer?.(text, typed || this.listener.sure?.() !== false, began);
     if (answered === "unsure" || answered === "again") {
       void early?.then((id) => { if (id) this.options.dropEarly?.(id); });

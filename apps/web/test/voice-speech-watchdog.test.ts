@@ -8,13 +8,13 @@ import type { ListenCallbacks } from "../src/voice/providers.ts";
 afterEach(() => { vi.useRealTimers(); });
 
 /** A call whose voice never comes back to say that it's done. */
-async function stuck() {
+async function stuck(more: { cloudListening?: boolean; answer?: (text: string) => boolean } = {}) {
   vi.useFakeTimers();
   let cb!: ListenCallbacks;
   const speaker = { throughPage: true, speak: vi.fn((_text: string, _level: (n: number) => void) => new Promise<void>(() => {})), cancel: vi.fn(), prepare: () => {} };
   const says = vi.fn();
   const call = new VoiceCall({
-    agentId: "ghost", channelId: "dm", cloudListening: false, update: () => {}, says, speaker,
+    agentId: "ghost", channelId: "dm", cloudListening: false, update: () => {}, says, speaker, ...more,
     send: async () => ({ id: "sent1" }),
     listener: (callbacks) => { cb = callbacks; return { start: async () => {}, stop: () => {} }; },
   });
@@ -23,7 +23,8 @@ async function stuck() {
   await vi.advanceTimersByTimeAsync(0);
   const reply = (body: string, parts: Message["parts"] = []) => call.event({ type: "message", message: { id: "m1", channelId: "dm", threadId: null, author: { kind: "agent", id: "ghost" }, body, parts, hop: 1, createdAt: new Date().toISOString() } } as ClientEvent);
   const write = (text: string) => call.event({ type: "run_event", runId: "r1", agentId: "ghost", channelId: "dm", threadId: null, event: { type: "text", text } } as ClientEvent);
-  return { call, cb, speaker, says, reply, write, said: () => speaker.speak.mock.calls.map((c) => c[0]) };
+  const report = (id: string, body: string) => call.event({ type: "message", message: { id, channelId: "dm", threadId: null, author: { kind: "agent", id: "ghost" }, body, parts: [{ type: "status", text: "Finished on its own" }], hop: 1, createdAt: new Date().toISOString() } } as ClientEvent);
+  return { call, cb, report, speaker, says, reply, write, said: () => speaker.speak.mock.calls.map((c) => c[0]) };
 }
 
 describe("speech that never starts or never ends", () => {
@@ -90,10 +91,71 @@ describe("speech that never starts or never ends", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(f.said()).toHaveLength(2);
     expect(f.call.state.error).toBe(SOUND_BLOCKED);
-    f.cb.partial("Never mind that now");
+    f.cb.final("Never mind that now");
     f.call.soundOn();
     await vi.advanceTimersByTimeAsync(0);
     expect(f.said()).toHaveLength(2);
+    expect(f.call.state.error).toBe("");
+    f.call.stop();
+  });
+  /** A call with one answer kept for a tap; after that its voice works. */
+  async function kept(more: Parameters<typeof stuck>[0] = {}) {
+    const f = await stuck(more);
+    f.speaker.speak.mockRejectedValueOnce(new Error(SOUND_BLOCKED));
+    f.write("The first part is about money. ");
+    await vi.advanceTimersByTimeAsync(0);
+    f.speaker.speak.mockClear();
+    f.speaker.speak.mockResolvedValue(undefined);
+    return f;
+  }
+  it("keeps the answer through a cough, or words that came to nothing", async () => {
+    for (const noise of [(f: Awaited<ReturnType<typeof kept>>) => f.cb.activity?.(true), (f: Awaited<ReturnType<typeof kept>>) => { f.cb.partial("hold on a moment"); f.cb.final(""); }]) {
+      const f = await kept({ cloudListening: true });
+      noise(f);
+      f.call.soundOn();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.said()).toEqual(["The first part is about money."]);
+      expect(f.call.state.error).toBe("");
+      f.call.stop();
+    }
+  });
+  it("keeps the answer when the work goes on for long", async () => {
+    const f = await kept();
+    await vi.advanceTimersByTimeAsync(21_000);
+    expect(f.call.state).toMatchObject({ longWork: true, agentCaption: "The first part is about money." });
+    f.call.soundOn();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.said()).toEqual(["The first part is about money."]);
+    f.call.stop();
+  });
+  it("lets a question that shows but can't be heard be answered out loud", async () => {
+    const answer = vi.fn((text: string) => text === "yes");
+    const f = await kept({ answer });
+    f.reply("The first part is about money. Shall I go ahead?", [{ type: "approval", approvalId: "ask1", summary: "Go ahead" }] as never);
+    expect(f.says).toHaveBeenLastCalledWith("ask1");
+    f.cb.final("yes");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answer.mock.calls.at(-1)![0]).toBe("yes");
+    // answered: it isn't asked again at the tap
+    f.call.soundOn();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.said()).toEqual([]);
+    f.call.stop();
+  });
+  it("holds word of finished work until it can be heard", async () => {
+    const f = await stuck();
+    f.reply("Done.");
+    await vi.advanceTimersByTimeAsync(speechDeadline("Done.") + 10);
+    f.speaker.speak.mockClear();
+    f.speaker.speak.mockRejectedValueOnce(new Error(SOUND_BLOCKED));
+    f.speaker.speak.mockResolvedValue(undefined);
+    f.report("r1", "The backup is finished.");
+    f.report("r2", "The photos are sorted.");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(f.said()).toEqual(["The backup is finished."]);
+    f.call.soundOn();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(f.said()).toEqual(["The backup is finished.", "The backup is finished.", "The photos are sorted."]);
     f.call.stop();
   });
   it("doesn't take back any other problem when its voice is heard", async () => {
