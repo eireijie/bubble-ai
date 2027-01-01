@@ -49,9 +49,13 @@ const SETTLE_MS = 900;
 const CUTS_IN = 3;
 /**
  * The longest a piece of speech is waited for. Bubble's voice has 5 s to get ready and the device's, which then
- * says it, up to 6 s to begin; speech at the slowest speed takes about 85 ms a letter.
+ * says it, up to 6 s to begin; speech at the slowest speed takes about 85 ms a letter, and about 300 ms a
+ * character where each one is a syllable or more (Chinese, Japanese, Korean).
  */
-export const speechDeadline = (text: string) => 12_000 + text.length * 120;
+export const speechDeadline = (text: string) => {
+  const syllables = text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)?.length ?? 0;
+  return 12_000 + text.length * 120 + syllables * 280;
+};
 const DETAILS_IN_CHAT = "I've put the details in our chat.";
 /** Said in a voice just picked, when it wasn't talking. */
 export const NEW_VOICE = "Hi, this is how I sound now.";
