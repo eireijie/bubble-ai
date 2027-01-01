@@ -1,0 +1,63 @@
+// The call never sits on "speaking" when a voice doesn't start or never says it ended.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ClientEvent, Message } from "@bubble-ai/core";
+import { speechDeadline, VoiceCall } from "../src/voice/call.ts";
+import type { ListenCallbacks } from "../src/voice/providers.ts";
+
+afterEach(() => { vi.useRealTimers(); });
+
+/** A call whose voice never comes back to say that it's done. */
+async function stuck() {
+  vi.useFakeTimers();
+  let cb!: ListenCallbacks;
+  const speaker = { throughPage: true, speak: vi.fn((_text: string) => new Promise<void>(() => {})), cancel: vi.fn(), prepare: () => {} };
+  const says = vi.fn();
+  const call = new VoiceCall({
+    agentId: "ghost", channelId: "dm", cloudListening: false, update: () => {}, says, speaker,
+    send: async () => ({ id: "sent1" }),
+    listener: (callbacks) => { cb = callbacks; return { start: async () => {}, stop: () => {} }; },
+  });
+  await call.start();
+  cb.final("Summarise it");
+  await vi.advanceTimersByTimeAsync(0);
+  const reply = (body: string, parts: Message["parts"] = []) => call.event({ type: "message", message: { id: "m1", channelId: "dm", threadId: null, author: { kind: "agent", id: "ghost" }, body, parts, hop: 1, createdAt: new Date().toISOString() } } as ClientEvent);
+  const write = (text: string) => call.event({ type: "run_event", runId: "r1", agentId: "ghost", channelId: "dm", threadId: null, event: { type: "text", text } } as ClientEvent);
+  return { call, cb, speaker, says, reply, write, said: () => speaker.speak.mock.calls.map((c) => c[0]) };
+}
+
+describe("speech that never starts or never ends", () => {
+  it("is cut once it should have finished, and what was waiting is said", async () => {
+    const f = await stuck();
+    f.write("The first part is about money. ");
+    f.write("The second part is about people. ");
+    f.reply("The first part is about money. The second part is about people.");
+    await vi.advanceTimersByTimeAsync(speechDeadline(f.said()[0]!) - 10);
+    expect(f.call.state.speaking).toBe(true);
+    expect(f.said()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(f.speaker.cancel).toHaveBeenCalled();
+    expect(f.said()).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(speechDeadline(f.said()[1]!) + 10);
+    expect(f.call.state.speaking).toBe(false);
+    f.call.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("gives way at once when it's talked over, and leaves nothing running", async () => {
+    const f = await stuck();
+    f.write("The first part is about money and it is long. ");
+    expect(f.call.state.speaking).toBe(true);
+    f.cb.partial("Wait a second please");
+    expect(f.call.state.speaking).toBe(false);
+    f.call.stop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("doesn't count a question as read out when it was cut", async () => {
+    const f = await stuck();
+    f.reply("Should I send it?", [{ type: "approval", approvalId: "ask1", summary: "Send it" }] as never);
+    expect(f.says).toHaveBeenCalledExactlyOnceWith("ask1");
+    await vi.advanceTimersByTimeAsync(speechDeadline("Should I send it?") + 10);
+    expect(f.says).toHaveBeenCalledTimes(1);
+    f.call.stop();
+  });
+});

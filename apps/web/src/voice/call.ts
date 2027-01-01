@@ -47,6 +47,11 @@ export const WORDS_MS = 1200;
 const SETTLE_MS = 900;
 /** The agent goes on talking until this many words have been heard, or a plain "stop". */
 const CUTS_IN = 3;
+/**
+ * The longest a piece of speech is waited for. Bubble's voice has 5 s to get ready and the device's, which then
+ * says it, up to 6 s to begin; speech at the slowest speed takes about 85 ms a letter.
+ */
+export const speechDeadline = (text: string) => 12_000 + text.length * 120;
 const DETAILS_IN_CHAT = "I've put the details in our chat.";
 /** Said in a voice just picked, when it wasn't talking. */
 export const NEW_VOICE = "Hi, this is how I sound now.";
@@ -116,6 +121,8 @@ export class VoiceCall {
   private streamed = "";
   private streamRun = "";
   private speech = 0;
+  /** stops waiting for the piece being said (speakOne) */
+  private release?: () => void;
   /**
    * what is waiting to be said; `reply` is the answer itself, not an aside like "One sec…". `asks`: a question
    * it reads out, by its id, or null for the agent's other words (missing: the call's own, which ask nothing)
@@ -458,6 +465,7 @@ export class VoiceCall {
     this.queue = [];
     this.playing = null;
     this.options.speaker.cancel();
+    this.release?.();
     this.update({ speaking: false, speechLevel: 0 });
   }
   private saying(text: string) { this.spoken = `${this.spoken} ${text}`.slice(-1500); }
@@ -466,6 +474,7 @@ export class VoiceCall {
     if (!this.playing) return this.enqueue(NEW_VOICE);
     this.again = true;
     this.options.speaker.cancel();
+    this.release?.();
   }
   /** A voice sample is playing in the app: the call hears it and mustn't take it for the person. Returns what to do when it ends. */
   sample(text: string): () => void {
@@ -486,6 +495,17 @@ export class VoiceCall {
     this.interrupt();
     this.enqueue(text);
   }
+  /** Say one piece. False when it never began, or never said it had ended: it's cut then, and the call goes on. */
+  private async speakOne(text: string, speech: number): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stuck = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), speechDeadline(text)); this.release = () => { clearTimeout(timer); resolve(false); }; });
+    try {
+      const spoke = this.options.speaker.speak(text, (speechLevel) => { if (speech === this.speech) this.update({ speechLevel }); });
+      const whole = await Promise.race([spoke.then(() => true), stuck]);
+      if (!whole && speech === this.speech) this.options.speaker.cancel();
+      return whole;
+    } finally { clearTimeout(timer); }
+  }
   private async drain() {
     const speech = this.speech;
     let aloud = false;
@@ -505,7 +525,7 @@ export class VoiceCall {
       do {
         this.again = false;
         this.saying(next.text);
-        try { await this.options.speaker.speak(next.text, (speechLevel) => { if (speech === this.speech) this.update({ speechLevel }); }); }
+        try { heard = await this.speakOne(next.text, speech); }
         catch (e) { heard = false; if (speech === this.speech) this.update({ error: (e as Error).message }); }
       } while (this.again && speech === this.speech && !this.stopped);
       // to the end: not talked over, nor its voice turned off meanwhile
@@ -859,6 +879,6 @@ export class VoiceCall {
     this.stopped = true; this.capture++;
     this.clearTimers(); clearTimeout(this.micHint); clearTimeout(this.reportTimer);
     this.speech++; this.queue = [];
-    this.listener.stop(); this.options.speaker.cancel();
+    this.listener.stop(); this.options.speaker.cancel(); this.release?.();
   }
 }
