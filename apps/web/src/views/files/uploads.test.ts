@@ -37,6 +37,22 @@ describe("uploading", () => {
     expect(vi.mocked(upload).mock.calls.at(-1)![3]).toMatchObject({ replace: true });
   });
 
+  it("sends nothing when Keep both is stopped while it looks for a free name", async () => {
+    vi.mocked(upload).mockRejectedValueOnce(Object.assign(new Error("there already"), { status: 409 }));
+    addUploads("shared", [file("a.txt")]);
+    await settle();
+    let listed!: (v: never) => void;
+    vi.mocked(drive.list).mockReturnValueOnce(new Promise((r) => { listed = r; }));
+    const u = uploads()[0];
+    const both = keepBoth(u);
+    expect(uploads()[0].state).toBe("up");
+    dismiss(u.key);
+    listed({ path: "shared", entries: [{ name: "a.txt" }] } as never);
+    await both;
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(uploads()).toEqual([]);
+  });
+
   it("shows what went wrong", async () => {
     vi.mocked(upload).mockRejectedValueOnce(Object.assign(new Error("Couldn't reach Bubble AI."), { status: 0 }));
     addUploads("shared", [file("a.txt")]);

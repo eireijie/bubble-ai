@@ -66,6 +66,8 @@ export async function keepBoth(u: Upload) {
   set(u.key, { state: "up", part: 0, error: undefined });
   try {
     const { entries } = await drive.list(u.folder);
+    // stopped meanwhile: there was nothing to call off yet, so it just isn't sent
+    if (!list.some((x) => x.key === u.key)) return;
     await send(u, { name: freeName(u.name, entries.map((e) => e.name)) });
   } catch (e) {
     set(u.key, { state: "error", error: (e as Error).message });
