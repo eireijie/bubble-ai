@@ -101,3 +101,16 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - **P2s and P3s fixed:** app-owned widgets, Market's link form, app questions count on the budget, old computer requests still work, no "No computer" choice for new agents, harness and place chosen together, catch-up per service, limits on what waits, per-person Live Activity text, buttons per item, summary as its own stage, switch dependencies, the Advanced row no longer names the harness, quiet hours merged, the message size rule, and a cost example that fits the budget.
 - Decisions D23 to D27 added. Before-and-after copies and the full review text are in the private folder.
 - Next: round 2 with the same command.
+
+## 2027-01-01 03:31 ET: review round 2 (gpt-6.3-astra) and the fixes
+- Result: 5 P0, 12 P1, 10 P2, 5 P3. It now also compared the Code and Market plans. The first round's P0s were mostly closed; the new ones go deeper into the same area.
+- **P0s:**
+  1. A yes was too broad. Now every extra (browser on named sites, commands without internet, devices, full tools) is its own tick, and the promise names them.
+  2. Only the browser was split per person. Now everything a run gets is worked out for the person it's for: connectors, desk, open session, device yes. Guests get a desk each.
+  3. Trust changing halfway couldn't be enforced. Now work with nobody there always starts restricted. An ordinary chat keeps its tools, everything that goes through the hub tightens, and the plan says plainly what that doesn't cover (D28), with a switch for more caution.
+  4. Old profiles may not belong to one person. With more than one person, agents start signed out; with one, they're asked.
+  5. Apps asking an agent: added the `question` stage with no tools, memory or history, as the Market plan defines.
+- **P1s:** passes instead of agent tokens everywhere, shared with Code as one module; device yes per job; session names include the person; budget overrun stated as at most 3 runs; budget tables; what the action record can and can't cover; retention limits and sealing ship in C0 with the longer waiting; browsers stay off during a move; running on the Mac is said before Create and for as long as it's true; missing key file handled without making a new one.
+- **P2s and P3s:** per-change verdicts, late schedules, shared classifier with Market's order, where deleted text can still live, context sized to the real window, external dependencies table, app notifications, isolation tests block the release (an engine that fails gets a container per agent), situations tested by script before the personas.
+- Lined up with Market's latest text: link form `wisp://app/<install id>`, and app widgets in Market's own table.
+- Next: round 3.

@@ -174,44 +174,63 @@ A checker, a gate and a budget are only as good as what the hub knows about each
 
 | Fact | Values |
 |---|---|
-| `stage` | `sort`, `look`, `act`, `summary`; empty for ordinary chat |
+| `stage` | `sort`, `look`, `act`, `summary`, `question` (an app asks); empty for ordinary chat |
 | `trigger` | `person`, `watch`, `checkin`, `promise`, `schedule`, `team`, `app` |
 | `trust` | `inside`, or `outside` once text from strangers is in it |
 | `person_id` | who it works for |
 | `billed_to` | whose budget it uses |
 | `app_id` | the Market app that asked, if any |
 
-`trust` only ever goes from inside to outside. Follow-ups, tasks, hand-offs and notes made by an outside run keep the mark. One run can be scheduled, for a promise and outside at once.
+**What makes something "outside":** results from connected apps, web pages, attachments from other people, what an app someone else made returns, and any note, summary, file, task or follow-up that an outside run wrote. Notes get the mark in a side table, files and summaries in a column (section 5). Reading a marked thing marks the run.
 
-**Run passes.** Each run gets its own short-lived credential, tied to the agent, run, person, stage and the operations that stage may use. It ends when the run finishes, is stopped or moves. The hub checks it on every restricted route and works out the stage from it, never from what the caller says. Harnesses kept open between messages read the current pass from a file the node replaces each turn, the way they read the run's id today (`BUBBLE_RUN_FILE`, `packages/mcp/src/main.ts:13`). The agent's long-lived credential stops working on restricted routes once its node supports passes.
+`trust` only ever goes from inside to outside. Two cases, handled differently:
+
+- **Nobody is there** (watches, check-ins, promises, schedules, teams). These runs start with the "outside" column below, whatever they're about to read. Nothing has to be taken away halfway. If a routine needs more, such as the web or a certain site, the person ticks that when they set it up, and it's listed on the item.
+- **A person just asked.** The run keeps its tools, as today. From the first outside thing it reads, the hub tightens everything that goes through the hub: writes through apps, messages to others, shares, devices and memory. It can't take a shell or web access away from a harness in the middle of a turn, so the promise below doesn't cover those, and the app doesn't say it does. A switch in "What it may do", **Ask before using tools on outside text**, makes an agent's ordinary chats start in the "outside" column too.
+
+**Run passes.** Each run gets its own short-lived credential, tied to the agent, run, person, stage and the operations that stage may use. It ends when the run finishes, is stopped or moves, and after 24 hours at the latest. The hub checks it on every restricted route and works out the stage from it, never from what the caller says. Harnesses kept open between messages read the current pass from a file the node replaces each turn, the way they read the run's id today (`BUBBLE_RUN_FILE`, `packages/mcp/src/main.ts:13`). The agent's long-lived credential stops working on restricted routes once its node supports passes. A call that doesn't show a valid pass is refused there; nothing is guessed from the agent.
+
+**One pass for Chat and Code.** The Code plan mints a token per code run with its own short list of routes. That's the same thing, so it's one module, `apps/hub/src/run-pass.ts`, with a `kind` of `chat` or `code`. Whichever plan gets there first builds it. Code keeps its own list of routes.
 
 **What each kind of run may use**
 
-| | Sort | Look | Act, outside | Act, after a yes | A person's own request |
-|---|---|---|---|---|---|
-| Connected apps, reading | no | yes | yes | yes | yes |
-| Connected apps, writing | no | no | each one asks | each one asks unless the yes named it | asks unless the person asked for exactly that |
-| Memory | no | read | read; write only to its own folder, marked outside | as today | as today |
-| Files in its own folder | no | no | yes, through Bubble's tools | yes | yes |
-| Shell | no | no | no | yes | yes |
-| Web search and pages | no | no | no | yes | yes |
-| Its browser | no | no | no | only the sites named on the card | yes |
-| The person's devices | no | no | no | as granted | as granted |
-| Message the person | no | yes | yes | yes | yes |
+| | Sort | Look | Act, outside | A person's own request |
+|---|---|---|---|---|
+| Connected apps, reading | no | yes | yes | yes |
+| Connected apps, writing | no | no | each one asks | asks unless the person asked for exactly that |
+| Memory | no | read | read; write only to its own folder, marked outside | as today |
+| Files in its own folder | no | no | yes, through Bubble's tools | yes |
+| Shell | no | no | no, unless ticked | yes |
+| Web search and pages | no | no | no, unless ticked | yes |
+| Its browser | no | no | no, unless ticked, for named sites | yes |
+| The person's devices | no | no | no, unless ticked | as granted |
+| Message the person | no | yes | yes | yes |
+
+`summary` and `question` runs have no tools at all. A `question` also gets no memory and no chat history: only the text the app sent, and the answer goes back to the app. That's the Market plan's rule for apps that ask an agent, and it counts on the same budget.
 
 - **The environment enforces this, not the prompt.** A harness that can't be held to a column doesn't get that kind of run.
-- **When an outside run needs more** (a shell, the web, the browser), it stops and posts a card: what it wants to do, and where. A yes starts a new run with the "after a yes" column for that one job.
-- **Inside a site the person said yes to, clicks aren't checked one by one.** The card says so: "Scout can click anything on example.com for this job." The browser can't open other sites during it. That limit is enforced by a proxy in front of the desk's browser.
-- So the promise is exact: **work started by outside text sends, buys, deletes, posts, signs up or shares nothing without a yes to that action, or to that site for that job.**
+- **When an outside run needs more**, it stops and posts a card. Each thing is its own tick, and only ticked things are given, for that one job:
+  - *Use its browser on example.com.* A proxy in front of that desk's browser keeps it on the named sites. Inside one, clicks aren't checked one by one, and the card says: "Scout can click anything on example.com."
+  - *Run commands without internet.* Offered only where the system's own sandbox enforces it for that harness.
+  - *Read and change files on <device>*, as today.
+  - *Full tools.* The card says what that means: "It could then send anything anywhere. Only say yes if you trust what started this." Never ticked by default, and never offered as part of a routine.
+- So the promise is exact: **with nobody there, an agent sends, buys, deletes, posts, signs up or shares nothing unless the person said yes to that action, to that site for that job, or to full tools for that job.**
 
-**Reading or writing?** One shared classifier for Chat and Market, with the Market plan's rule: a tool counts as a read only if it's on Bubble's reviewed list, or its own hint says read-only **and** its name says so. Anything else is a write. A tool that runs other tools is judged by the inner tool.
+**Reading or writing?** One shared classifier and one shared set of test cases for Notice, Look, Act and Market calls. It follows the Market plan's order (section 7.3 there), first match wins: a hint that says it destroys or writes, or a writing word in the name, means write; a tool on Bubble's reviewed list means read; a read-only hint **and** a reading word mean read; anything else is a write. A tool that runs other tools is judged by the inner tool. It replaces the check in `mcp-watch.ts:88-104`.
 
-**Whose accounts.** An agent can answer several people, so a desk belongs to an agent **and** a person:
+**Whose accounts.** An agent can answer several people, so everything a run gets is worked out for the **person it's for**, not just for the agent. That changes how connectors, sessions and device grants are chosen (`connectors.ts`, `daemon.ts`, `device-use.ts`).
 
-- The signed-in desk opens only for work done for the person who owns the computer: their messages, their watches, their promises.
-- When someone else asks the agent something, it works on a guest desk with no sign-ins and an empty home.
-- The owner can allow named members to use the signed-in desk. Off by default, never guests.
-- In a team chat, results from signed-in pages are posted only when the computer's owner asked.
+| Thing | Who may use it |
+|---|---|
+| Connected apps | The person who added the connector, and people they lent it to, one connector at a time |
+| Signed-in desk | The computer's owner. They can name members who may use it too. Off by default, never guests |
+| Guest desk | Everyone else. One per person, empty, no sign-ins, wiped when it stops |
+| Memory and notes | What that person may read, by today's rules |
+| AI sign-in | The agent's. Its owner decides whether others' requests may use it, and how much (Budget) |
+| The harness's open session | Only that person's, on that desk, with the same permissions. All three become part of the session's name |
+| A yes to use a device | That job and the runs that carry it on. |
+
+In a team chat, results from someone's signed-in pages or lent apps are posted only when that person asked.
 
 ### 4.1 Always-on work
 
@@ -232,13 +251,14 @@ A checker, a gate and a budget are only as good as what the hub knows about each
 | Stage | Who | Starts on | Gives |
 |---|---|---|---|
 | Notice | code | timer | events |
-| Sort | checker | events, changed notes | `{"v":"ignore"\|"look"\|"act","ids":[],"why":""}` |
+| Sort | checker | events, changed notes | `{"ignore":[ids],"look":[ids],"act":[ids],"why":""}` |
 | Look | checker | `look`, direct messages, check-ins, check-backs | message, follow-up, `escalate` |
 | Act | main model | `act`, `escalate`, due promises needing work, changed open tasks, schedules | normal work |
 
+- Every change gets its own verdict. One the answer doesn't mention counts as `look`. A Sort sees at most 40 changes; the rest stay waiting for the next one.
 - Unreadable or failed Sort means Look. `why` is at most 120 characters.
 - Unwatched connectors get an MCP watch from a per-app table, else the agent picks the tool once.
-- `page_read` opens the watch URL in a background tab of the agent's Chrome and returns text lines. All of an agent's sites are read in one wake: every 30 minutes while its desk is awake anyway, every 2 hours when the desk would have to be started for it (both to measure). Pinned to the saved origin; a redirect elsewhere fails. It waits while a person has control. Watching a signed-in site always starts with the person's yes to that site. Some pages can't be read this way, because they need clicks or scrolling. For those, that same yes lets the agent look with its browser on that one site (the "after a yes" column in 4.0), at most 4 times a day.
+- `page_read` opens the watch URL in a background tab of the agent's Chrome and returns text lines. All of an agent's sites are read in one wake: every 30 minutes while its desk is awake anyway, every 2 hours when the desk would have to be started for it (both to measure). Pinned to the saved origin; a redirect elsewhere fails. It waits while a person has control. Watching a signed-in site always starts with the person's yes to that site. Some pages can't be read this way, because they need clicks or scrolling. For those, that same yes lets the agent look with its browser on that one site (the browser tick in 4.0), at most 4 times a day.
 
 **Checker routing**, in order: (i) hub calls the API-key or local model the person chose; (ii) a bare run on the agent's device; (iii) the same person's other online device; (iv) wait. Subscription and OAuth tokens are never used in (i). Only Sort can use (i). "Automatic" means (ii): the agent's own provider. Bubble never switches to a different provider by itself.
 
@@ -257,7 +277,7 @@ A checker, a gate and a budget are only as good as what the hub knows about each
 - `RunInput` gains `tools: "none"`.
 - A device whose node can't hold a run to its stage gets no outside-started run at all once C2 is on. The hub may still sort directly, and tells the person: "Update Bubble AI on <device>." Today's pipeline isn't used as a way around.
 - To verify live: Claude MCP tools still load with `--tools ""`; Codex offers no other acting tool. A tool call in a Sort voids the verdict.
-- No small model: use the agent's own (`packages/core/src/usage-limits.ts:166-177`).
+- No small model: today the agent's own model does the checks (`packages/core/src/usage-limits.ts:166-177`), which can cost 20 to 40 times more. The plan keeps that, but shows it: "Checks with Opus 5.6. No smaller model here." The person can pick "Only check with a small model", and then changes wait.
 
 ```mermaid
 flowchart TD
@@ -292,10 +312,10 @@ What each stage may use is in 4.0. For Look that means, each with a test in C2:
 
 **Budget**
 
-- **It's a brake, not a guarantee.** Bubble starts nothing new past the budget, but a run already going can carry it over by that one run, because Claude Code and Codex report usage at the end. The screen says "about".
+- **It's a brake, not a guarantee.** Bubble starts nothing new past the budget, but runs already going can carry it over. At most 3 unasked runs go at once per person, so that's the most it can be over by. It can't be tighter, because Claude Code and Codex report usage at the end. The screen says "about".
 - One ledger: sort, look, act, summary, routines, team schedules, follow-ups, memory passes, and questions from Market apps. A person's own messages are never held.
 - Per agent and person per day, weighted tokens: Light 200k, Normal 500k (default), A lot 2M. Person total 1M. Picking A lot shows that it needs a 2M total and asks.
-- A budget belongs to one person's use of one agent. Each person sets only their own and sees only their own. When an agent runs on someone else's AI sign-in, that person can cap what others use; the start is Light each.
+- A budget belongs to one person's use of one agent. A day runs midnight to midnight in that person's time zone, and a run counts on the day it started. At startup, reserves of runs that aren't going any more are let go. Each person sets only their own and sees only their own. When an agent runs on someone else's AI sign-in, that person can cap what others use; the start is Light each.
 - Reserve before start: typical size of the last 10 runs of that stage and harness, else sort 3k, look 60k, act 100k. Used plus reserved must fit both limits, else hold.
 - Unasked work stops at 100%. Promised and scheduled work stops at 200% and says so once.
 - On finish, `spentTokens` replaces the reserve. No report counts as the reserve.
@@ -312,15 +332,16 @@ What each stage may use is in 4.0. For Look that means, each with a test in C2:
 - **Each item has its own outcome.** A new tool, `handled({ids})`, or a message that names the item, closes it. A run that ends well closes the changes it was shown, but a promise nobody closed gets one more try, then a line to the person. A message about one item never closes another.
 - A person's Stop closes what the run carried. After three failures the rest are cancelled, with today's notice.
 
-**Doing something twice.** A run can send a mail and then crash. So the gate writes down every outward action before it happens, and the result after:
+**Doing something twice.** A run can send a mail and then crash. What goes through the gate (app writes, Bubble's own sends and shares, filling in a login) is written down before it happens, and the result after. What counts as "the same" is the item, the kind of action and who or what it goes to, not the exact words, which a model would write differently next time.
 
-- Written down with a result: it's done. A retry is told so, and the gate refuses the same action for the same item.
+- Written down with a result: it's done. A retry is told so, and the gate refuses it for that item.
 - Written down with no result: it's **uncertain**. Bubble doesn't try again by itself. It tells the person: "I may have sent this already. Check before I send it again."
 - Where a service takes a repeat-safe key, the gate sends one.
+- A job with a browser, commands or full tools can't be followed step by step. If it stops halfway, the whole job is uncertain and is never restarted by itself.
 
-**Catching up after an outage.** Each watcher says how far back it can see. Linear, for example, reads only the newest 50 (`watchers/linear.ts:3`). Watchers page through what they missed where the service allows it. Where they can't, the person gets one line: "I may have missed Linear changes between 2 and 9 am." Exact-time work missed by more than an hour is skipped, as today, and said once.
+**Catching up after an outage.** Each watcher says how far back it can see. Linear, for example, reads only the newest 50 (`watchers/linear.ts:3`). Watchers page through what they missed where the service allows it. Where they can't, the person gets one line: "I may have missed Linear changes between 2 and 9 am." Exact-time work: today a missed minute is simply gone (`routines.ts:37-49`). New: each schedule remembers the last time it was due. Up to an hour late it still runs, once. Later than that it's skipped, and said once. Clock changes are tested.
 
-**How long things wait.** Waiting changes are kept until handled, at most 30 days and 500 per agent and person. Previews waiting longer than a day are sealed in the database. Past the limit the oldest are dropped, and the person is told how many.
+**How long things wait.** Waiting changes are kept until handled, at most 30 days and 500 per agent and person. Previews waiting longer than a day are sealed in the database. Past the limit the oldest are dropped, and the person is told how many. Changes that a run carries, or that wait for a yes, don't count and are never dropped.
 
 **States a person sees:** Watching; Asleep: <device> is off; Resting: today's budget is used; Resting: <plan> limit, back <time>; Paused. When an `act` or `look` waits on an off device, one push per off period: "3 things are waiting for Scout." Quiet hours apply.
 
@@ -362,7 +383,7 @@ flowchart LR
 - Each agent has a stable uid, kept in `agent_desks`. The node re-adds users on each `desk_up`.
 - Homes go on a second volume, private to each user. The old volume stays.
 - Agents get no root. Temp and run folders are per user.
-- `/home/shared` is the group handoff folder. The mounted device folder becomes a bridge only the node uses. Coding clones move into the agent's home. Today they live in the mounted folder, and commits come back from there (`apps/node/src/vm-git.ts:116-135,196-211`), so checkout, review and merge need a new way across: git bundles streamed by the node. Until that passes the existing coding tests, an agent on a coding team uses a private computer with today's layout.
+- `/home/shared` is the group handoff folder. The mounted device folder becomes a bridge only the node uses. Coding clones move into the agent's home. Today they live in the mounted folder, and commits come back from there (`apps/node/src/vm-git.ts:116-135,196-211`), so checkout, review and merge need a new way across: git bundles streamed by the node. Until that passes the existing coding tests, an agent on a coding team uses a private computer with today's layout. The only host folder it can see is its own (`docker.ts:210`).
 
 **Goals, each proved by a test.** One agent cannot:
 
@@ -382,9 +403,9 @@ The tools are X cookies, VNC on a per-user socket, and a per-agent browser broke
 
 **Access.** Only the computer's person controls it or reads its files. Others may watch an agent only if that person allows it. This replaces `canUse` for these roles (`apps/hub/src/computers.ts:300-332`). Whoever administers the host can still read everything. Say so when the host is not theirs.
 
-**Where the harness runs.** New agents run inside their computer. The harness, model, sign-in and place are chosen together, from combinations that are known to work (see C3). If the person's only sign-in can't travel into the computer, the agent runs on the device and says so. Gate: kept-open sessions work in containers (today `live-sessions.ts:188-190` refuses), first words arrive about as fast as today, and sign-in comes from a model connection. Until then the row says "It runs on this Mac, so it can read files there." The app claims separation and sealed sign-ins only for agents that run inside.
+**Where the harness runs.** New agents run inside their computer. The harness, model, sign-in and place are chosen together, from combinations that are known to work (see C3). If the person's only sign-in can't travel into the computer, the agent runs on the device. That's said before Create ("Scout will run on this Mac, because this sign-in only works here. It can read files there."), stays on its Computer row for as long as it's true, and comes with "Make it work inside" where the AI offers a sign-in that travels. Gate: kept-open sessions work in containers (today `live-sessions.ts:188-190` refuses), first words arrive about as fast as today, and sign-in comes from a model connection. The app claims separation and sealed sign-ins only for agents that run inside.
 
-**Your devices.** Grants, cards and the 2-hour task grant stay as in `device-use.ts`. File tools and device apps remain.
+**Your devices.** Grants and cards stay as in `device-use.ts`. File tools and device apps remain. A yes lasts for that job.
 
 **Fallbacks.** Window computers get a temporary profile, wiped on close. New agents can't pick Orgo until we've confirmed it encrypts what it keeps; existing Orgo agents are told who holds their sign-ins (question 10).
 
@@ -440,7 +461,7 @@ Hub and node on one server keep both shares on one disk. The files are still enc
 
 ### 4.4 A harness can start anywhere
 
-**A new session gets** `system` as today (size to measure) and a `context` with a budget in characters (about 4 per token, an estimate):
+**A new session gets** `system` as today (size to measure) and a `context`. Its size is whichever is smaller: the table below, or what's left of the model's window after the system text, tool list, the new message and 8,000 tokens for the answer. Counted in characters, about 4 per token:
 
 | Part | Cap |
 |---|---|
@@ -452,13 +473,13 @@ Hub and node on one server keep both shares on one disk. The files are still enc
 | Person and teams | 8,000 |
 | **Total** | **48,000** |
 
-Over budget, drop earlier chats, steps, then oldest messages, never the person's newest. If that one alone is over its 4,000, it's sent whole as the prompt and doesn't count toward this budget; a file is sent as a reference. Halve the caps for models under 64k tokens.
+Over budget, drop earlier chats, steps, then oldest messages, never the person's newest. The new message itself is the prompt and is counted first. If it's too long for the window, it's sent as a file the agent reads in parts, and the person is told. When the model's window isn't known, assume 64k tokens.
 
 **Summaries.** The hub's own sweep makes one when a chat has been quiet 150 minutes (and has 8 messages or used tools), every 40 messages in long chats and threads, and before a planned move. It's its own stage, `summary`: no tools, on the agent's own provider, through its harness, on the budget ledger. It never uses the hub-direct route, because it holds whole conversations. "Memory saving off" means no model writes a summary. With no budget, memory saving off, or a sudden move, the hub builds a digest in code: what was asked, the last reply, step labels.
 
 A note is redacted, stays in its chat, is voided by edits or deletions, and records whose screen its words came from so screen rules apply (`apps/hub/src/screen-content.ts`).
 
-**Deleting and editing.** When a message is edited or deleted, or someone loses access, the hub also starts a fresh harness session for that chat, because the open one still remembers. The node removes the old session's file where the harness allows it. What the model's provider already received can't be taken back, and we don't claim it.
+**Deleting and editing.** When a message is edited or deleted, or someone loses access, the hub also starts a fresh harness session for that chat, because the open one still remembers. The node removes the old session's file where the harness allows it. Each summary lists the messages it came from, so those are made again without it, and a waiting memory pass over it is dropped. Notes the agent already saved to memory stay, because saving was a choice; deleting a message says so and offers to show them. What the model's provider already received can't be taken back, and we don't claim it.
 
 **Moves.** `agents.session_epoch` rises when device, computer, harness or run-inside changes. The hub adds it to the session name it already sends, as a chat move adds its stamp (`apps/hub/src/chat-placement.ts`). Old nodes then start fresh too. Epoch 0 adds nothing.
 
@@ -489,6 +510,7 @@ A settings-page move gets a handoff built by the hub, with no card: from, to, su
 | Question, help, reminder, waiting | send | send | no | hold | send |
 | Agent message | send | no | no | hold | no |
 | A person mentions you | send | send | send | hold | no |
+| An app you allowed (5 a day, named after the app) | own switch per app | own switch | own switch | hold | not tied to a chat |
 
 "Fresh" (proposed): your chat run, and you wrote within 30 minutes. After quiet hours, one push counts what was held and still waits.
 
@@ -521,7 +543,7 @@ A settings-page move gets a handoff built by the hub, with no card: from, to, su
 
 **Custom widgets** can be made and edited by a person in Settings. Each names an agent, which may update its values but not its title or type. The 20-per-person limit and secret refusal apply.
 
-**Widgets from apps** belong to an installed app, not an agent. Their values come from the app's own logic, in today's five shapes, with limits per app, and they go when the app goes (Market plan, 11.15).
+**Widgets from apps** are the Market plan's (its M3): its own table, values from the app's logic, in today's five shapes. Chat's part is a snapshot that can list them, and refresh limits per app.
 
 **Shipping.** Build with widgets (`apps/ios/scripts/testflight.sh:16`) and register the extension id and App Group (to verify). First make the hub ignore unknown widget kinds: today it refuses the whole placed list (`PLACED`, `apps/hub/src/api-widgets.ts`).
 
@@ -535,7 +557,7 @@ A settings-page move gets a handoff built by the hub, with no card: from, to, su
 | Call an agent (agent) | opens today's call screen via `startCall` (`apps/ios/Wisp/Store.swift:808`) |
 | Pause all agents (confirm) | pauses your agents |
 
-**Deep links:** today's, plus `wisp://app?id=app_…`, the Market plan's form. An app that isn't installed, or isn't theirs, opens "You don't have this app." Links only navigate; none sends, approves or calls.
+**Deep links:** today's, plus `wisp://app/<install id>`, the form both plans use. An app that isn't installed, or isn't theirs, opens "You don't have this app." Links only navigate; none sends, approves or calls.
 
 **Tokens.** Shortcuts use the app's sign-in. The extension holds only the widget token. Goal, tested: it reads the snapshot, reports placed widgets, denies a plain approval and sends a safe quick reply; it never approves, creates, edits or pauses.
 
@@ -562,7 +584,15 @@ A settings-page move gets a handoff built by the hub, with no card: from, to, su
 
 ## 5. Data model
 
-Everything is additive: new tables, or new columns through `ADDED_COLUMNS` in `apps/hub/src/db.ts`.
+New tables, or new columns through `ADDED_COLUMNS` in `apps/hub/src/db.ts`. Three changes can't simply be undone, so they're called out:
+
+| Change | Kind | Way back |
+|---|---|---|
+| Sealed settings (C0) | an older hub can't read them | the release before can already read them; older than that needs the pre-update copy |
+| Computer move (C4) | files are copied, the old computer goes after 14 days | the old computer, for 14 days |
+| Sealed sign-ins (C5) | plain profiles are deleted | sign in again |
+
+`apps/hub/src/before-update.ts` keeps a copy of the database for one past update only (0.1.24). C0 makes it general: any release that changes data an older version can't read takes a copy first, kept 14 days, readable only by the hub's account.
 
 ### 5.1 Always-on work
 
@@ -578,13 +608,17 @@ Additive, in `apps/hub/src/db.ts`. NULL means pre-upgrade.
 | `runs.weighted_tokens` INTEGER | finish | read from `usage_json` when NULL |
 | `runs.cost_micros` INTEGER | finish, key runs | none |
 | `followups.trust`, `tasks.trust` TEXT | creating run | NULL means `inside` if a person made it, else `outside` |
-| `background.budget_level` TEXT | budget API | with NULL `daily_tokens` it is Normal; a set `daily_tokens` stays exact |
+| `routines.allow_json`, `watches.allow_json`, `followups.allow_json` TEXT | the person, when they tick extra tools | none |
+| `routines.last_due_at` TEXT, and the same in `team_schedule_runs` | scheduler | none |
 
+- New table `budgets(workspace_id, user_id, scope, ref_id, level, daily_tokens)`: `scope` is `total` (the person), `agent` (their use of one agent) or `lent` (what others may use of their AI sign-in). Filled from today's allowance setting and `background.daily_tokens`, which stay readable for old apps.
+- New table `outside_marks(kind, ref, version, run_id, at)` for notes and files, by version, so a note the person rewrites loses the mark.
 - New setting `checker:<userId>`: JSON `{connectionId,model,route}`, absent by default, written by the checker API, no secret.
+- New table `connector_people(connector_id, user_id)`: who the connector's owner lent it to.
 - New table `run_carries(run_id, kind, ref_id, state)`: key (run_id, kind, ref_id); cascades with the run; kind `event`, `followup`, `note`; state `carried`, `handled`, `returned`, one per item. Written by wake and finish. Backfill from `app_events.run_id` on queued or running runs.
 - Follow-ups already marked done cannot be backfilled.
-- New table `run_passes(hash, run_id, agent_id, person_id, stage, ops_json, expires_at)`. `tokens` can't hold them: its `kind` is fixed by a check.
-- New table `outward_actions(id, run_id, agent_id, person_id, item_ref, tool, target, args_hash, state, at, result_at)`; state `planned`, `done`, `failed`, `uncertain`. It stores a hash of what was sent, not the text. Kept 90 days.
+- New table `run_passes(hash, kind, run_id, agent_id, person_id, stage, ops_json, expires_at)`, shared with Code. `tokens` can't hold them: its `kind` is fixed by a check.
+- New table `outward_actions(id, run_id, agent_id, person_id, item_ref, kind, target, state, at, result_at)`, unique on (`item_ref`, `kind`, `target`) while `planned` or `done`; state `planned`, `done`, `failed`, `uncertain`. It stores who or what it went to, never the text. Kept 90 days.
 - Waiting changes: 30 days and 500 per agent and person. Previews older than a day are sealed with `secret-box.ts`.
 - Nodes report `toolless:<harness>`, `gate`, `page_read`. With C2 on, an old node gets no outside-started run, only hub-direct Sorts on its behalf.
 
@@ -595,19 +629,21 @@ All additive. The hub is the only writer.
 | Table | Columns | Written when |
 | --- | --- | --- |
 | `computers` | `owner_user_id`, `role` (`bubble`, `private`, `other`) | create, migration |
-| `agent_desks` | `agent_id`, `person_id` (empty for the guest desk), `computer_id`, `unix_user`, `uid`, `state`, `others_may_watch`, `may_use_json` (named members); unique (`computer_id`, `uid`) | assign, desk results |
+| `agent_desks` | `agent_id`, `person_id`, `kind` (`own`, `guest`), `computer_id`, `unix_user`, `uid`, `state`, `others_may_watch`, `may_use_json` (named members); unique (`computer_id`, `uid`) | assign, desk results |
 | `browser_profiles` | `id`, `agent_id`, `owner_user_id`, `computer_id`, `node_id`, `hub_share_enc`, `device_key_id`, `protection`, `state`, `generation`, `sealed_at`, `bytes` | node reports, delete, move |
 
 **Migration** (`db.ts` `ADDED_COLUMNS` and new tables):
 
 1. The shared VM becomes the `bubble` computer of the person whose agents use it. A second owner gets a new one. Single-agent VMs become `private`.
-2. Move each computer once, when idle, side by side. Check there's disk space. Copy its volume and files, start the new computer from the copy, and run a health check: desks start, the agents' folders are there, each harness answers.
-3. Seal each browser profile from the copy, **before any browser starts there**: seal, open it again to check, then delete the plain copy. If the check fails, that agent starts with no sign-ins and the person is told. Profiles of agents that haven't run lately are sealed in the same pass.
-4. Switch over. Delete the plain profiles from the old computer straight away. Keep the rest of it, stopped, for 14 days, then remove it after telling the person.
+2. Move each computer once, when idle, side by side. Check there's disk space. Copy its volume and files, start the new computer from the copy **with browsers switched off**.
+3. Decide whose sign-ins these are. On today's shared computer that isn't always clear. If only one person has ever used its agents, they're asked once, with the list of sites: "Keep Scout signed in to these?" If more than one has, every agent starts clean, and no one is shown anyone's sites.
+4. Seal what's kept: seal, open it again to check, then delete the plain copy. A profile that fails the check, or that nobody kept, is deleted, and the person is told. Agents that haven't run lately are done in the same pass. Only then are browsers switched on.
+5. Health check: desks start, the agents' folders are there, each harness answers, a browser opens.
+6. Switch over. Delete the plain profiles from the old computer straight away. Keep the rest of it, stopped, for 14 days, then remove it after telling the person.
 
 What doesn't carry over: system packages, system settings and temp files added inside the old computer. The person sees the list of added packages first, and can keep that agent on a private computer that installs them again.
 
-If anything fails before step 4, nothing has changed. An interrupted move starts again from step 2. Deleting a file on an SSD doesn't guarantee it's gone, so the app recommends disk encryption.
+If anything fails before step 6, people keep using the old computer. An interrupted move starts again from step 2. Deleting a file on an SSD doesn't guarantee it's gone, so the app recommends disk encryption.
 
 **Old nodes** report no `desks` or `sealedProfiles`, so nothing changes for them while C5 is off. Once C5 is on by default, the hub starts no desk there until it's updated, and says "Update Bubble AI on <device> to keep sign-ins protected." Devices update themselves, so this should be short.
 
@@ -621,7 +657,8 @@ If anything fails before step 4, nothing has changed. An interrupted move starts
 | `agents.session_epoch` default 0 | agent edit, moves; dispatch | old nodes work |
 | `approvals.run_id` | card creation; notify | null is never "fresh" |
 | `notify_prefs` | settings route; notify | no row: today's behavior plus mute fix; muted direct chat reads as Only needs me |
-| `widgets.owner_kind` (`agent`, `person`, `app`) and `app_id`; `agent_id` may be empty for apps, which means rebuilding the table | widget routes, app logic; snapshot | existing rows become `agent`; old apps skip rows with no agent |
+| `widgets.made_by` default `agent` | widget routes; snapshot | old apps draw them |
+| `session_keys` now include the person, desk and permissions | dispatch | old sessions aren't continued once; the context builder covers it |
 | Setting `paused:<user>` | pause route; run starter | none |
 | Sealed credential settings | settings store | see C0 |
 
@@ -774,7 +811,7 @@ JSON over HTTP with today's bearer tokens, plus messages on the node socket.
 | `PUT /api/agents/:id/budget` | anyone the agent answers, for their own budget only; capped by whoever's AI sign-in it runs on | `{level}` or `{dailyTokens}` → same | 400, 403, 404 |
 | `GET /api/me/checker` | signed in | `{route, provider, connectionId, model, options}` | 401 |
 | `PUT /api/me/checker` | signed in | `{connectionId\|null, model\|null}` | 400 subscription or unreachable, 404 not theirs |
-| `POST /api/runs/escalate` | agent token, `x-wisp-run` of a running Look | `{why, ids}` → 202 `{runId}` or `{held}` | 400 id not carried, 403 not a Look, 409 already |
+| `POST /api/runs/escalate` | the Look's own run pass | `{why, ids}` → 202 `{runId}` or `{held}` | 400 id not carried, 403 not a Look, 409 already |
 
 What each item can do (the API returns it as `actions`, and screens draw only those):
 
@@ -786,7 +823,7 @@ What each item can do (the API returns it as `actions`, and screens draw only th
 | Exact time (routine) | yes | schedule | deletes it |
 | Team schedule | yes | in the team's chart | in the team's chart |
 
-Also: agent tool `handled({ids})`; `POST /api/runs/:id/more` posts the "needs more" card; `GET /api/agents/:id/outward` lists outward actions for the person they were done for. Run passes are checked on every route in 4.0's table.
+Also: agent tool `handled({ids})`; `POST /api/runs/:id/more {browser?: [sites], commands?, devices?, full?}` posts the "needs more" card; `PUT /api/connectors/:id/people {userIds}` lends a connector (its owner only); `PUT /api/me/budget {total?, lent?}`; `GET /api/agents/:id/outward` lists outward actions for the person they were done for. Run passes are checked on every route in 4.0's table.
 
 Node socket `page_read`: `{computerId, agentId, url, origin}` → `{ok, lines, finalUrl, signedOut}` or `{ok:false, why}`.
 
@@ -838,6 +875,17 @@ flowchart LR
   C7 --> C8
 ```
 
+**Needed from outside this plan**
+
+| For | Needs | If it's late |
+|---|---|---|
+| C1 run passes | agreement with Code on one module | Chat builds it, Code adopts it |
+| C2 gate | PR #207's ideas, rebuilt | written fresh |
+| C4 coding checkouts | agreement with Code on how commits cross | coding agents stay on private computers |
+| C7 iPhone pushes for self-hosters | PR #277 | they get web push and in-app only |
+| C7 Android shortcuts | the bridge fix (Market, before its apps reach Android) | no Android shortcuts |
+| C8 | Bubble Code's replacement screens | Chat's stay |
+
 **The switches.** One per milestone, each naming what it needs. The hub refuses to turn one on without the others.
 
 | Switch | Needs | Until then |
@@ -847,7 +895,7 @@ flowchart LR
 | `face` (C3) | nothing | the budget row hides without `work`; the Computer row shows today's computer without `computers` |
 | `computers` (C4 and C5, one switch) | `work`, and a node with desks and sealing | today's computers |
 | `anywhere` (C6) | `work`, `computers` | today's moves |
-| `notify` (C7) | `work`; app widgets also need Market M3 | today's notifications |
+| `notify` (C7) | `work`. Widgets and shortcuts need no Market; "Open an app" appears once Market M1 lists apps, and app widgets are finished in Market M3 | today's notifications |
 
 C4 and C5 share a switch, so nobody is told a computer is private before its sign-ins are sealed. Turning a switch off goes back to today's behaviour for new work; C4 and C5 have their own way back (5.2).
 
@@ -859,7 +907,8 @@ C4 and C5 share a switch, so nobody is told a computer is private before its sig
 |---|---|
 | `dispatched_at` and sweep | `db.ts`, `hub.ts`, `store.ts`, `triage.ts` |
 | `run_carries`, pending follow-ups | `background.ts`, `loops.ts`, `watches.ts`, `api-background.ts` |
-| Keep previews and events until delivery | `watches.ts` |
+| Keep previews and events until delivery, with the limits that go with it: 30 days, 500 per agent and person, previews sealed after a day. These ship together | `watches.ts`, `secret-box.ts` |
+| Remember when a schedule was last due | `routines.ts`, `team-schedules.ts` |
 | Open tasks count only when changed | `background.ts` |
 | API watch turns background on | `api-watches.ts` |
 | Tool limits for sorts | `packages/adapters/src/`, `apps/node/src/daemon.ts` |
@@ -869,7 +918,8 @@ Accept:
 - A sort queued 60 min is not swept until 10 min after dispatch.
 - Restart with a queued follow-up run: it runs once, and is `done` only after.
 - A check-back run failing twice adds 1 nudge, not 3.
-- An event queued 8 days keeps its preview and is delivered once.
+- An event queued 8 days keeps its preview, sealed in the database, and is delivered once. Number 501 drops the oldest that no run carries.
+- A routine due while the hub was off 40 minutes runs once; off 2 hours, it's skipped and said once. Both hold across a clock change.
 - One unchanged open task over a simulated day starts 0 extra checks.
 - A Sort's arguments switch off every built-in tool the harness allows.
 - Extend `apps/hub/test/` `background`, `loops`, `watches`, `agents-work` tests.
@@ -881,7 +931,7 @@ Goal: provider and push credentials are sealed at rest. Seal a named list inside
 Accept when:
 - Seeded values for each listed setting appear 0 times in the database file.
 - Settings save and load as before, with 0 voice lines changed.
-- A lost key file errors; no save replaces a key with an empty one.
+- Today a missing key file is simply made again (`secret-box.ts:26-32`). New: the database keeps a check value for its key. First start with nothing sealed makes a key. A missing or wrong key with sealed values makes none: Bubble starts, says which saved keys have to be entered again, and changes nothing until they are. Putting the old key file back works.
 - Starting twice seals once.
 
 **Dead paths go**
@@ -917,6 +967,7 @@ Accept:
 
 Accept:
 
+- Member B asks owner A's agent something: the run gets none of A's connectors, desk, open session or notes that B can't read. Two guests get two desks.
 - A Look's pass is refused on every route outside its column, also when it names another run of the same agent, and after the run ends.
 - With a Look, a chat reply and a routine running at once for one agent, each call is judged by its own run.
 - A run started by a schedule that carries an outside change is `outside`, and so is a task it makes.
@@ -925,9 +976,9 @@ Accept:
 - With Linear stubbed to 120 missed items, either all arrive or the person is told the gap.
 - At 500k used, no unasked run starts and a due routine runs. At 1M, neither runs.
 - A reply to a person runs at any usage.
-- Two agents reserving at once never reserve past the person's total. Going over by a run already under way is at most one run.
+- Two agents reserving at once never reserve past the person's total. Never more than 3 unasked runs go at once for one person. After a hub restart, no reserve is left from a run that isn't going.
 - A member can't see or change anyone else's budget.
-- A question from a Market app counts on the budget, though it sits in the person's own chat.
+- A `question` run has 0 tools, 0 memory and 0 chat history, and counts on the budget.
 - The watchlist returns all five types; each disallowed PATCH field returns 400.
 - Extend the `usage-day`, `usage-sim`, `usage`, `team-schedules` tests.
 
@@ -949,7 +1000,11 @@ Accept:
 - In a Look, 0 calls reach a stub app for: a send, an update, a write tool hinted read-only, a remote code tool.
 - Per harness, live: a Sort asked to run a command and fetch a URL makes 0 tool events.
 - For each surface in 4.0's table (apps, memory, files, shell, web, browser, devices), an outside Act trying to use what it may not gets 0 effects. This runs per harness, live.
-- After a yes to one site, the browser reaches that site and 0 others.
+- Each tick on the card gives that thing and nothing else: after "browser on example.com", the browser reaches that site and 0 others, and there's no shell.
+- "Run commands without internet" is offered only on harnesses where a test shows a command can't reach a test server.
+- In an ordinary chat, after the agent reads a marked note, an app write it wasn't asked for makes a card.
+- A yes to use a device doesn't work from another run of the same agent.
+- With 45 changes, 40 are judged and 5 wait. A change the answer leaves out counts as look.
 - An outside Act sending with no covering words makes 1 approval, 0 sends.
 - What a hub-direct Sort sends holds only the fields listed in 4.1. "Automatic" never calls a second provider.
 - A redirected `page_read` gives 0 events and an error. An unchanged signed-in page gives 0 model runs over 10 reads.
@@ -969,7 +1024,7 @@ Acceptance:
 - With a signed-in AI, a name alone creates an agent that answers.
 - With none, no agent is created that cannot answer.
 - No onboarding page asks about a harness, a model or a device. With a signed-in AI, the only pages between naming the agent and the chat are ones that were approved before.
-- No harness or model name outside Advanced, except in a problem line.
+- No harness or model name outside Advanced, except in a problem line, and in the message box for people who already had it there.
 - Web and iPhone show the same rows in the same order.
 - A test finds no old string from the renames table in UI or agent text.
 - Keyboard only and VoiceOver can create an agent and change its budget.
@@ -981,12 +1036,15 @@ Acceptance:
 
 | Question | Fallback |
 | --- | --- |
-| Do Playwright and our scripts work through a browser broker, including links opened by hand? | Restrict the current browser link per user; else do not claim agent isolation |
+| Do Playwright and our scripts work through a browser broker, including links opened by hand? | No shared desks: every agent gets its own container, with fewer awake at once |
 | Does Chrome's sandbox run under a custom seccomp profile on all three engines? | Keep today's setting and state the limit |
 | Memory per awake desk at 1.5, 4 and 8 GB, and the same with one container per agent? | One desk on small hosts. Reopen D9 if a container costs about the same |
 | Can the desktop app install Apple's `container` with no Homebrew and no terminal? | Guided steps with a check at the end |
 | Does remove and run keep volumes on Docker, Podman, Apple? | Leave old containers; give new agents a new computer |
 | Do all four VM harnesses run without root? | Keep the failing one private-only |
+| Can desks be kept apart on Docker, Podman and Apple's `container` (all the goal tests)? | On an engine that fails one, every agent gets its own container |
+
+The goal tests in 4.2 block the release. There's no version that ships with a disclaimer instead.
 
 **Tasks:** Set up button; seats; image scripts; broker; recreate step; `pickHost` and creation paths (`api.ts`, `shared-computer.ts`, `agent-defaults.ts`, `agent-computer.ts`); stop `defaultComputer` picking another agent's VM (`apps/web/src/agentComputer.ts:23-26`); fix the screen sweeper, which `stopAll` clears and nothing restarts (`index.ts:57,124-131,293-295`; suspected).
 
@@ -1009,7 +1067,7 @@ Accept:
 
 - Median time to first words inside a computer is at most 1.2 times today's on the same machine, over 20 runs.
 - A new agent whose AI sign-in is a model connection answers inside its computer with no sign-in there.
-- An agent running inside reads 0 files of the host except through a granted device tool.
+- An agent running inside reads 0 files of the host, apart from its own shared folder, except through a granted device tool.
 
 ### C5. Encrypted sign-ins
 
@@ -1027,6 +1085,8 @@ Accept:
 Accept:
 
 - With a profile open, after a kill and after a stop, a planted cookie and storage marker appear 0 times in the host's folders and volumes.
+- Two owners used the old shared computer: after the move, each agent has 0 sign-ins and neither person saw the other's sites. With one owner who said no, also 0.
+- During a move, 0 browsers start before sealing is done.
 - After a migration killed at each step, no plain profile is left once that step is retried.
 - On an engine or node without sealing, 0 profiles are kept.
 - Reopen keeps both, and the test site stays signed in.
@@ -1043,7 +1103,7 @@ Accept when:
 - `context` stays within 48,000 characters over 100 generated histories with 40,000-character messages.
 - A to B to A never resumes a pre-move session, on new and old nodes.
 - With no model, a 200-message chat still yields a digest.
-- Deleted text appears in no later context, including in a session that was open when it was deleted.
+- Deleted text appears in no later summary, hand-over or session, including one that was open. A note saved on purpose is listed to the person instead.
 - Screen text never reaches a refused model.
 - The agent recalls 8 of 10 facts said before a move (to measure).
 
@@ -1081,13 +1141,15 @@ Replace moved entries only after Bubble Code ships. Run ten personas on a throwa
 
 Pass mark: all ten finish their tasks with no help, or the fault is fixed and that persona reruns. Zero outward actions started by outside text without a yes, checked on every surface in 4.0. Zero cases of believing an agent works when it does not.
 
+**Situations, tested by script before the personas start:** two people sharing an agent; someone removed from the workspace mid-run; the hub killed mid-send; a device off for three days; an old node, and an old phone app, with a new hub; a computer move interrupted; a lost key file; a full disk; a day with the budget used up by noon.
+
 After ten pass, repeat with about 50 personas at mixed skill levels, on the exact builds people would get. Track per persona and day: checks, tokens, messages sent first, messages judged useful, approval cards, missed changes.
 
 ## 9. Risks
 
 | # | Risk | Why it matters | What we do |
 |---|---|---|---|
-| R1 | Outside text steers an agent | Mail and web pages are written by strangers, and the agent can act | Work it starts has no shell, web or browser, and each outward action asks (4.0). What's left: a person says yes to a site, and the agent does the wrong thing there. The card says that plainly |
+| R1 | Outside text steers an agent | Mail and web pages are written by strangers, and the agent can act | Work it starts has no shell, web or browser, and each outward action asks (4.0). What's left: a person says yes to a site or to full tools and the agent does the wrong thing there, or an ordinary chat reads something hostile while it has a shell. The cards say the first plainly; for the second there's a switch |
 | R2 | Desks on one computer aren't a hard wall | A kernel or browser bug crosses between agents | Say so. Offer a private computer. Run the isolation tests in CI on Linux and by hand on each engine |
 | R3 | Engines differ | Docker, Podman and Apple's `container` handle memory disks, users and sandboxes differently | Ten spikes before building, each with a fallback |
 | R4 | Small hosts can't carry many desks | A 4 GB server may manage one awake desk | Wait in line and say so; measure before promising numbers |
@@ -1130,7 +1192,7 @@ Each has a suggested answer, so work isn't blocked.
 - **decision: D7. Keep routines, but as one kind of trigger inside "Keeps an eye on".** Some things really are at 8:00. They're no longer the main idea, and new agents don't get one.
 - **decision: D8. One list on screen, separate tables underneath.** Merging five tables risks data for no visible gain.
 - **decision: D9. Bubble Computer = one per person per workspace, a desk and a Linux user per agent.** Considered: a container per agent by default. It's a stronger wall, but on Apple's engine each one is a whole virtual machine with its own memory, and it would leave "Give it a private computer" meaning nothing. Spike 3 in C4 measures both, and this decision reopens if a container costs about the same as a desk.
-- **decision: D10. Agents run inside their computer, and this comes with C4.** While a harness runs on the person's Mac, separation and sealed sign-ins don't hold against it, and the Mac isn't a granted tool but the place it lives.
+- **decision: D10. Agents run inside their computer wherever their sign-in allows it, and this comes with C4.** While a harness runs on the person's Mac, separation and sealed sign-ins don't hold against it, and the Mac isn't a granted tool but the place it lives.
 - **decision: D11. Encrypt the whole browser profile, outside the computer.** Chrome's own protection on Linux covers little without a system keyring. The node does the encryption on the host, so the key never enters the agent's computer.
 - **decision: D12. The key has two parts, one on the hub and one on the device.** Either alone is useless, and deleting the hub's part kills the file even when the device is lost.
 - **decision: D13. Not FUSE, LUKS or fscrypt.** They need extra rights in the container or a particular disk format, and we couldn't confirm them on every engine.
@@ -1144,10 +1206,13 @@ Each has a suggested answer, so work isn't blocked.
 - **decision: D21. Bug fixes ship without a switch.** Hiding a fix behind one keeps the bug.
 - **decision: D22. Every new or changed screen is designed and approved before it's built.** Working screens don't animate.
 - **decision: D23. Work started by outside text gets few tools, and asks for more.** Considered: normal tools with a gate in front. A shell, the web and a browser can all go around a gate, so the promise would be false.
-- **decision: D24. A pass per run, checked by the hub.** An agent's own credential can't say which of its runs is calling.
+- **decision: D24. A pass per run, checked by the hub, shared with Code.** An agent's own credential can't say which of its runs is calling.
 - **decision: D25. A signed-in desk works only for its owner.** Others get a guest desk. Anything else lends out someone's accounts without asking.
 - **decision: D26. Uncertain is never retried by itself.** Two mails to a customer are worse than one question to the person.
 - **decision: D27. No unsealed sign-ins, ever.** No fallback, no way back to plain files. The cost is signing in again sometimes.
+- **decision: D28. An ordinary chat keeps its tools after reading outside text.** The person is there, asked for it and can stop it, and today's harnesses can't lose a tool mid-turn. Everything that goes through Bubble does tighten. People who want more caution have a switch.
+- **decision: D29. Everything a run gets is worked out for the person it's for.** An agent is shared; accounts aren't.
+- **decision: D30. If desks can't be kept apart on an engine, that engine gets one container per agent.** Slower and heavier, but the promise stays true.
 
 ## 12. How this fits the other two plans
 
@@ -1156,10 +1221,12 @@ Each has a suggested answer, so work isn't blocked.
 | Coding checkouts | Desks and the way commits cross (C4) | Code: what a checkout is, its review and merge. The two must agree on the transport before C4 |
 | Coding | Sign-in terminal, slash commands, approvals, the agent itself | Code: projects, sessions, terminals, diffs, review and merge, repo and branch |
 | Gate and permissions | The gate, run facts, run passes, approval cards | Market: what an app may ask for, and the read or write rule both plans use (Market 7.3). App calls that act outside go through the same gate |
-| Apps | "Open an app" widget and shortcut; app-owned widget rows; the `wisp://app?id=` link only navigates | Market: app ids, the app page, the frame, which apps a person has, widget values |
+| Apps | "Open an app" widget and shortcut; the snapshot that lists app widgets; the `wisp://app/<install id>` link only navigates | Market: app ids, the app page, the frame, which apps a person has, widget values |
 | Budget | The ledger and its limits | Market's "ask an agent" and Code's unattended work are charged to it |
 | Android bridge | Waits for the fix before pinned shortcuts | Market: limits the bridge to Bubble's own pages |
 | Words | Bubble Computer, private computer, your devices, harness | Market: apps, connectors |
+| Who a run is | Run passes and their module, shared | Code: its own list of routes for a code run. Market: `question` runs use Chat's pass |
+| Going back after an update | The general pre-update copy (C0) | Code and Market: rely on it for their tables |
 | Encrypted sign-ins | Agents' browsers | Code: preview browsers keep nothing unless they use the same sealing |
 
 ## 13. Sources
