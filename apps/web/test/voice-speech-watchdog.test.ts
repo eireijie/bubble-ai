@@ -8,7 +8,7 @@ import type { ListenCallbacks } from "../src/voice/providers.ts";
 afterEach(() => { vi.useRealTimers(); });
 
 /** A call whose voice never comes back to say that it's done. */
-async function stuck(more: { cloudListening?: boolean; answer?: (text: string) => boolean } = {}) {
+async function stuck(more: { cloudListening?: boolean; answer?: (text: string) => boolean; stopWork?: () => Promise<void> } = {}) {
   vi.useFakeTimers();
   let cb!: ListenCallbacks;
   const speaker = { throughPage: true, speak: vi.fn((_text: string, _level: (n: number) => void) => new Promise<void>(() => {})), cancel: vi.fn(), prepare: () => {} };
@@ -118,6 +118,43 @@ describe("speech that never starts or never ends", () => {
       expect(f.call.state.error).toBe("");
       f.call.stop();
     }
+  });
+  it("doesn't talk over someone who taps while they speak, and says it once that came to nothing", async () => {
+    const f = await kept();
+    f.cb.partial("actually could you check");
+    f.call.soundOn();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.said()).toEqual([]);
+    f.cb.final("");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.said()).toEqual(["The first part is about money."]);
+    f.call.stop();
+    // and a real request takes its place
+    const g = await kept();
+    g.cb.partial("actually could you check");
+    g.call.soundOn();
+    g.cb.final("Actually could you check the photos.");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(g.said()).toEqual([]);
+    g.call.stop();
+  });
+  it("keeps the answer through an okay", async () => {
+    const f = await kept({ stopWork: async () => {} });
+    f.cb.final("okay");
+    await vi.advanceTimersByTimeAsync(0);
+    f.call.soundOn();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.said()).toEqual(["The first part is about money."]);
+    f.call.stop();
+  });
+  it("lets its question be answered when the sound is blocked once more after a tap", async () => {
+    const f = await kept();
+    f.reply("The first part is about money. Shall I go ahead?", [{ type: "approval", approvalId: "ask1", summary: "Go ahead" }] as never);
+    f.speaker.speak.mockRejectedValue(new Error(SOUND_BLOCKED));
+    f.call.soundOn();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.says).toHaveBeenLastCalledWith("ask1");
+    f.call.stop();
   });
   it("keeps the answer when the work goes on for long", async () => {
     const f = await kept();

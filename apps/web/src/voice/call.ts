@@ -128,6 +128,8 @@ export class VoiceCall {
   private queue: { text: string; reply: boolean; asks?: string | null; shown?: boolean }[] = [];
   /** The browser lets no sound out until a tap: answers wait in the queue for it (soundOn). */
   private blocked = false;
+  /** That tap came while the person was talking: what was kept is said once they're done. */
+  private tapped = false;
   private playing: { reply: boolean; asks?: string | null; from: number } | null = null;
   /** its voice was changed while it was talking: what is being said starts over in the new one */
   private again = false;
@@ -374,6 +376,7 @@ export class VoiceCall {
   private catchUp() {
     if (this.stopped || !this.state.ready || this.listening()) return;
     clearTimeout(this.later);
+    if (this.tapped) this.soundOn();
     const answer = this.unsaid;
     this.unsaid = null;
     if (answer) this.sayReply(answer);
@@ -464,7 +467,7 @@ export class VoiceCall {
     if (this.playing) this.spokenAt = Date.now();
     this.speech++;
     this.queue = [];
-    this.blocked = false;
+    this.blocked = this.tapped = false;
     this.playing = null;
     this.options.speaker.cancel();
     this.release?.();
@@ -498,11 +501,10 @@ export class VoiceCall {
     const last = this.queue.at(-1);
     this.queue = this.queue.filter((q) => q.reply || q.asks !== undefined);
     let caption = this.queue.length ? "" : last?.text;
-    for (const q of this.queue) {
-      // a question that shows can be answered, heard or not
-      if (!q.shown && q.asks !== undefined) this.options.says?.(q.asks);
-      caption = this.show(q);
-    }
+    for (const q of this.queue) caption = this.show(q);
+    // a question that shows can be answered, heard or not: also when it's kept once more
+    const asked = this.queue.filter((q) => q.asks !== undefined).at(-1);
+    if (asked) this.options.says?.(asked.asks!);
     if (caption) this.update({ agentCaption: caption });
   }
   /** What the caption is with this piece: an answer's pieces add up. */
@@ -516,6 +518,8 @@ export class VoiceCall {
     if (this.stopped) return;
     if (this.state.error === SOUND_BLOCKED) this.update({ error: "" });
     if (!this.blocked) return;
+    this.tapped = this.listening() || !!this.held;
+    if (this.tapped) return this.settle();
     this.blocked = false;
     if (!this.playing) void this.drain();
   }
@@ -759,8 +763,10 @@ export class VoiceCall {
     // Talking over an agent that is still working replaces what it was asked: it is stopped and asked
     // again. (No AI app here can take new words into a run that has started.)
     const replaces = !!this.options.stopWork && this.pending > 0;
-    this.interrupt();
-    if (replaces && isAcknowledgement(text)) { this.update({ userCaption: text, talking: false }); return; }
+    const noted = replaces && isAcknowledgement(text);
+    // "okay" asks for nothing: an answer that waits for a tap still does
+    if (!noted || !this.blocked) this.interrupt();
+    if (noted) { this.update({ userCaption: text, talking: false }); return; }
     if (replaces) this.drop();
     this.halted = false;
     this.pending++;
