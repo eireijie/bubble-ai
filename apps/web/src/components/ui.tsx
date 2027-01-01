@@ -26,7 +26,8 @@ export function cx(...c: (string | false | null | undefined)[]) {
 /** Buttons (tokens.css): ink primary, outlined secondary, bare ghost, red-text danger, and violet for app-level actions. 8px corners, never a capsule. */
 export function Button({ variant = "default", size, className, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "default" | "primary" | "ghost" | "danger" | "wisp"; size?: "sm" | "lg" }) {
   const look = { default: "btn-secondary", primary: "btn-primary", wisp: "btn-accent", ghost: "btn-ghost", danger: "btn-danger" }[variant];
-  return <button {...p} className={cx("btn", look, size && `btn-${size}`, className)} />;
+  // a plain button by default, so one inside a form never submits it by accident; submit buttons say type="submit"
+  return <button type="button" {...p} className={cx("btn", look, size && `btn-${size}`, className)} />;
 }
 
 /**

@@ -1585,7 +1585,7 @@ export function ImportAgent({
             <Button type="button" variant="ghost" onClick={onClose}>
               Cancel
             </Button>
-            <Button variant="primary" disabled={busy}>
+            <Button type="submit" variant="primary" disabled={busy}>
               {busy ? (
                 <Loader2 size={15} className="animate-spin" />
               ) : (

@@ -106,7 +106,7 @@ export function NewTeamFlow({ onClose, sectionId = null, initialName = "", initi
           </div>
         )}
         <div className="flex justify-end pt-1">
-          <Button variant="primary" disabled={!valid}>
+          <Button type="submit" variant="primary" disabled={!valid}>
             Next
           </Button>
         </div>

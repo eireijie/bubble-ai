@@ -192,7 +192,7 @@ function WriteRoutine({ agent, initial, onClose }: { agent: Agent; initial: Rout
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary">Save</Button>
+          <Button type="submit" variant="primary">Save</Button>
         </div>
       </form>
     </Modal>
