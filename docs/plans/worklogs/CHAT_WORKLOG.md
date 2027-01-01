@@ -174,3 +174,16 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 ## 2027-01-01 04:07 ET: two timing fixes from the Code session
 - Secret files now belong to a process, not a run: an app kept open between messages can't be given new sandbox rules halfway. The pass inside is replaced at each turn, and an old one is refused.
 - Noticing a restored backup, and "Start again", moved from C5 to C0. It doesn't depend on sealed sign-ins, and Code needs it from CODE-1. Later milestones add to what it holds.
+
+## 2027-01-01 04:42 ET: the owner said to go on without codex
+- The 8:03 codex run is cancelled. So the codex review never reached "no P0/P1": its last finished round was round 5, and round 6 was cut off by the usage limit. Everything from round 5 was fixed, and an independent Claude review after that found no P0 and 8 P1s, also fixed.
+- Last step now: a fresh reviewer cross-checks the three plans and looks for P0s and P1s left by the many edits.
+
+## 2027-01-01 04:46 ET: final cross-check, and done
+- A fresh reviewer read all three plans side by side. Result for Chat: 1 P0, 8 P1, and some small mismatches. One P1 each for Market and Code, sent to those sessions. It found no conflict with what the owner asked for.
+- **P0, fixed:** if someone backs up the whole data folder, the plan couldn't notice an old backup coming back. Now there are three checks (a rising number that connected computers also remember, a marker file, and a folder that backups leave out), and the backup guide changes in C0.
+- **P1s, fixed:** what C0 can really hide for secrets, and what waits for Code's sandbox; the old-pass test moved to C1; Pause all and a first checked list of connector actions are built in C1, because other work relies on them; a fifth ledger call, `sent`; cards for AI apps connected by web address; a test for coding sessions moved to where they exist; routes and tables for actions that were used but never defined.
+- **Small ones, fixed:** a notification row for coding sessions, output style and verbosity go to Code, and one name for "Hide message text".
+- Script checks: cited paths exist or are marked new, decisions D1 to D39 and questions 1 to 12 are in order, tables are even, no names or local paths.
+- **State of the reviews, plainly:** codex finished five rounds and never reached "no P0/P1"; its sixth was cut off by a usage limit, and the owner said to go on without it. Two Claude reviews came after. Everything they found at P0 and P1 is fixed, and the very last fixes haven't been reviewed again.
+- **For the owner:** the 12 questions in section 10, and whether the three background documents should be published. Not done on purpose: no PR, no merge, no product code.
