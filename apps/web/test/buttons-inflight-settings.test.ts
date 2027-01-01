@@ -65,3 +65,39 @@ describe("settings: one request per click", () => {
     expect(s).toContain('disabled={flight.has("others")}');
   });
 });
+
+describe("marketplace and files: in-flight keys", () => {
+  it("Marketplace tracks every add in a keyed set, not one shared key", () => {
+    const s = src("views/MarketplaceView.tsx");
+    expect(s).not.toContain("setAdding");
+    expect(s).toContain("const flight = useInFlight()");
+    expect(after(s, "function addSkill(", 160)).toContain("flight.run(key");
+    expect(after(s, "function addApple(", 160)).toContain('flight.run("apple"');
+    expect(after(s, "function setFeature(", 120)).toContain("flight.run(`feat:${k}`");
+    expect(s).toContain("disabled={flight.has(`feat:${k}`)}");
+    expect(s).toContain("busy={flight.has(`feat:${detail.key}`)}");
+    expect(s).toMatch(/<Button variant="primary" disabled=\{busy\} onClick=\{onAdd\}>/);
+  });
+
+  it("Keep both only runs from 'exists' and leaves it before it awaits anything", () => {
+    const s = src("views/files/uploads.tsx");
+    const k = after(s, "export async function keepBoth", 500);
+    expect(k.indexOf('state: "up"')).toBeGreaterThan(-1);
+    expect(k.indexOf('state: "up"')).toBeLessThan(k.indexOf("await drive.list"));
+    expect(k).toContain('!== "exists"');
+  });
+
+  it("Download is one at a time and its buttons disable while it comes", () => {
+    const a = src("views/files/actions.tsx");
+    expect(after(a, "export function download", 120)).toContain("downloads.run(");
+    const v = src("views/files/Viewer.tsx");
+    expect((v.match(/disabled=\{dl\.busy\}/g) ?? []).length).toBe(2);
+  });
+
+  it("the vault's Try again shows a second failure", () => {
+    const s = src("views/VaultView.tsx");
+    expect(after(s, "const retry = ", 400)).toMatch(/\(\) => setLoadError\(["“'][^)]*Still/);
+    expect(s).toContain("onClick={retry}");
+  });
+
+});

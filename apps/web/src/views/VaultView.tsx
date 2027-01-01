@@ -41,6 +41,7 @@ interface Got {
 export function VaultView({ path, onBack }: { path: string | null; onBack?: () => void }) {
   const phone = useIsPhone();
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const [got, setGot] = useState<Got | null>(() => recall<Got>("notes") ?? null);
   const { notes = null, graph = null, changes = null } = got ?? {};
   const rules = got?.rules ?? NO_RULES;
@@ -106,6 +107,14 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
     setCreating({ dir: from ? from.split("/").slice(0, -1).join("/") : newNoteDir, name: title });
   };
   const folders = useMemo(() => (notes ? folderPaths(notes) : []), [notes]);
+  // a second failure says so, instead of the button doing nothing
+  const retry = () => {
+    if (retrying) return;
+    setRetrying(true);
+    void refresh()
+      .then(() => setLoadError(null), () => setLoadError("Still couldn’t load your notes. Nothing was changed."))
+      .finally(() => setRetrying(false));
+  };
   const newNote = (dir: string, name?: string) => !readOnly && setCreating({ dir: dir || keepMine(meId), name });
 
   return (
@@ -113,8 +122,8 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
       {loadError && (
         <p role="alert" className="flex items-center gap-3 px-5 py-2.5 text-sm text-bad">
           {loadError}
-          <button type="button" className="kit-pill" onClick={() => void refresh().then(() => setLoadError(null), () => {})}>
-            Try again
+          <button type="button" className="kit-pill" disabled={retrying} onClick={retry}>
+            {retrying ? "Trying…" : "Try again"}
           </button>
         </p>
       )}
