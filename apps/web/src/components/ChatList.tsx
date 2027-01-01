@@ -375,9 +375,13 @@ function SectionHeader({ section, count, collapsed, onToggle, onRename, page, ca
                 danger
                 onClick={async () => {
                   close();
-                  await api("DELETE", `/api/sections/${section.id}`);
-                  await useStore.getState().refreshSections();
-                  await useStore.getState().refreshChannels();
+                  try {
+                    await api("DELETE", `/api/sections/${section.id}`);
+                    await useStore.getState().refreshSections();
+                    await useStore.getState().refreshChannels();
+                  } catch (e) {
+                    alert((e as Error).message);
+                  }
                 }}
               >
                 Delete section

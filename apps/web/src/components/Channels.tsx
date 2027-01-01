@@ -2,6 +2,7 @@ import { PlaceTop } from "./Places.tsx";
 import { useInPopup } from "./SettingsDialog.tsx";
 import { openTeamFlow } from "./teamFlow.ts";
 import { Suspense, useEffect, useMemo, useState } from "react";
+import { useInflight } from "./inflight.ts";
 import { Check, Hash, Lock, Plus, Search, UserPlus, X } from "lucide-react";
 import { teamProblem, type ChannelNotify, type ChannelTeam, type Section, type TeamTemplate } from "@bubble-ai/core";
 import { EMPTY_TEAM, TeamChart, addToTeam, liveTeam } from "./TeamChart.tsx";
@@ -119,12 +120,21 @@ function TeamList({ onOpened, onCreate, className }: { onOpened?: () => void; on
   const name = q.trim().replace(/^#\s*/, "").slice(0, 80);
   const exists = channels.some((c) => c.name.toLowerCase() === name.toLowerCase());
 
-  async function open(id: string, joined: boolean) {
-    if (!joined) await api("POST", `/api/channels/${id}/join`);
-    await refreshChannels();
-    onOpened?.();
-    go({ view: "chat", channelId: id, threadId: null });
-  }
+  const [opening, once] = useInflight();
+  const [openError, setOpenError] = useState<string | null>(null);
+  // one join at a time; a failed one says why and stays open
+  const open = (id: string, joined: boolean) =>
+    once(async () => {
+      setOpenError(null);
+      try {
+        if (!joined) await api("POST", `/api/channels/${id}/join`);
+        await refreshChannels();
+        onOpened?.();
+        go({ view: "chat", channelId: id, threadId: null });
+      } catch (e) {
+        setOpenError((e as Error).message);
+      }
+    });
 
   return (
     <div className="space-y-4">
@@ -155,10 +165,11 @@ function TeamList({ onOpened, onCreate, className }: { onOpened?: () => void; on
         {name && !exists ? `Create ${name}` : "Create a new team"}
       </button>
 
+      {openError && <p role="alert" className="text-sm text-bad">{openError}</p>}
       <div className={cx("rounded-xl border border-line divide-y divide-line", className)}>
         {list.length === 0 && <p className="px-4 py-6 text-sm text-muted text-center">No teams match.</p>}
         {list.map((c) => (
-          <button key={c.id} onClick={() => open(c.id, c.joined)} className="w-full text-left px-4 py-3 hover:bg-hover flex items-center gap-3">
+          <button key={c.id} type="button" onClick={() => void open(c.id, c.joined)} disabled={opening} className="w-full text-left px-4 py-3 hover:bg-hover flex items-center gap-3">
             <div className="min-w-0 flex-1">
               <div className="font-medium flex items-center gap-1">
                 <ChannelIcon channel={c} /> {c.name}
@@ -190,21 +201,25 @@ export function SectionDialog({ section, onClose }: { section?: Section; onClose
   const [name, setName] = useState(section?.name ?? "");
   const [error, setError] = useState<string | null>(null);
   const refresh = useStore((s) => s.refreshSections);
+  const [saving, once] = useInflight();
   return (
     <Modal title={section ? "Rename section" : "New section"} onClose={onClose}>
       <form
         className="space-y-4"
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
-          try {
-            // sections are plain names; an emoji an older version gave one is kept as it was
-            if (section) await api("PATCH", `/api/sections/${section.id}`, { name, emoji: section.emoji });
-            else await api("POST", "/api/sections", { name, emoji: "" });
-            await refresh();
-            onClose();
-          } catch (err) {
-            setError((err as Error).message);
-          }
+          // one save per press: Enter twice or a second click doesn't make a second section
+          void once(async () => {
+            try {
+              // sections are plain names; an emoji an older version gave one is kept as it was
+              if (section) await api("PATCH", `/api/sections/${section.id}`, { name, emoji: section.emoji });
+              else await api("POST", "/api/sections", { name, emoji: "" });
+              await refresh();
+              onClose();
+            } catch (err) {
+              setError((err as Error).message);
+            }
+          });
         }}
       >
         <Field label="Name">
@@ -212,7 +227,7 @@ export function SectionDialog({ section, onClose }: { section?: Section; onClose
         </Field>
         {error && <p className="text-sm text-bad">{error}</p>}
         <div className="flex justify-end">
-          <Button variant="primary">{section ? "Save" : "Create section"}</Button>
+          <Button type="submit" variant="primary" disabled={saving}>{section ? "Save" : "Create section"}</Button>
         </div>
       </form>
     </Modal>
@@ -317,6 +332,7 @@ export function ChannelMembers({ channel, canManage, onClose }: { channel: Chann
     }
   }
 
+  const [leaving, leave] = useInflight();
   const peopleIn = (members ?? []).filter((m) => m.kind === "user");
   const agentsIn = (members ?? []).filter((m) => m.kind === "agent");
   const agentById = (id: string) => agents.find((a) => a.id === id);
@@ -386,10 +402,17 @@ export function ChannelMembers({ channel, canManage, onClose }: { channel: Chann
                   <Button
                     variant="ghost"
                     className="h-8 text-xs"
-                    onClick={async () => {
-                      await leaveChannel(channel);
-                      onClose();
-                    }}
+                    disabled={leaving}
+                    onClick={() =>
+                      void leave(async () => {
+                        try {
+                          await leaveChannel(channel);
+                          onClose();
+                        } catch (e) {
+                          setError((e as Error).message);
+                        }
+                      })
+                    }
                   >
                     Leave
                   </Button>
@@ -513,6 +536,8 @@ export function ChannelPins({ channel, onClose }: { channel: ChannelInfo; onClos
   const canPin = useStore((s) => s.me?.role !== "guest") && !channel.archivedAt;
   const [pins, setPins] = useState<PinRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // an unpin that failed shows above the pins; only a failed load replaces them
+  const [unpinError, setUnpinError] = useState<string | null>(null);
   const key = channel.pinnedIds.join();
   useEffect(() => {
     let live = true;
@@ -524,10 +549,12 @@ export function ChannelPins({ channel, onClose }: { channel: ChannelInfo; onClos
     };
   }, [channel.id, key]);
   const who = (a: import("@bubble-ai/core").Actor) => (a.kind === "agent" ? names.agent(a.id)?.name : names.member(a.id)?.name) ?? "Someone";
-  if (error) return <p className="text-sm text-bad">{error}</p>;
+  if (error && !pins) return <p className="text-sm text-bad">{error}</p>;
   if (!pins) return null;
   if (!pins.length) return <p className="px-1 py-2 text-[13px] text-muted">Nothing pinned</p>;
   return (
+    <>
+    {unpinError && <p role="alert" className="mb-2 text-sm text-bad">{unpinError}</p>}
     <div className="overflow-hidden rounded-[12px] bg-card divide-y divide-line">
       {pins.map((p) => (
         <div key={p.message.id} className="px-3 py-2.5 flex gap-3 items-start">
@@ -544,12 +571,13 @@ export function ChannelPins({ channel, onClose }: { channel: ChannelInfo; onClos
             <div className="text-sm line-clamp-3 whitespace-pre-wrap">{p.message.body || "(an attachment)"}</div>
           </button>
           {canPin && (
-            <button onClick={() => api("DELETE", `/api/messages/${p.message.id}/pin`).catch((e) => setError((e as Error).message))} className="size-8 shrink-0 rounded-lg grid place-items-center text-muted hover:text-bad hover:bg-hover" aria-label="Unpin" title="Unpin">
+            <button onClick={() => api("DELETE", `/api/messages/${p.message.id}/pin`).then(() => setUnpinError(null), (e) => setUnpinError((e as Error).message))} className="size-8 shrink-0 rounded-lg grid place-items-center text-muted hover:text-bad hover:bg-hover" aria-label="Unpin" title="Unpin">
               <X size={15} />
             </button>
           )}
         </div>
       ))}
     </div>
+    </>
   );
 }

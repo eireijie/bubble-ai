@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ArrowUp } from "lucide-react";
 import { useStore } from "../store.ts";
 import { askAgent } from "../openDm.ts";
+import { useInflight } from "./inflight.ts";
 import { AgentAvatar, cx } from "./ui.tsx";
 
 /**
@@ -13,16 +14,20 @@ export function AskAgent({ placeholder, className }: { placeholder: string; clas
   const [agentId, setAgentId] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [sending, once] = useInflight();
   const agent = agents.find((a) => a.id === agentId) ?? agents.find((a) => a.status !== "offline") ?? agents[0];
   if (!agent) return null;
   const send = async () => {
     if (!text.trim()) return;
     setError(null);
-    try {
-      await askAgent(agent.id, text.trim());
-    } catch (e) {
-      setError((e as Error).message);
-    }
+    // one message per press: a second Send while it goes is ignored
+    await once(async () => {
+      try {
+        await askAgent(agent.id, text.trim());
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    });
   };
   return (
     <div className={className}>
@@ -50,7 +55,7 @@ export function AskAgent({ placeholder, className }: { placeholder: string; clas
           </span>
         )}
         <input aria-label={`Ask ${agent.name}`} className="flex-1 min-w-0 bg-transparent outline-none text-body placeholder:text-muted" placeholder={placeholder.replace("{name}", agent.name)} value={text} onChange={(e) => setText(e.target.value)} />
-        <button type="submit" aria-label="Send" disabled={!text.trim()} className={cx("shrink-0 size-10 rounded-full grid place-items-center bg-accent text-accent-ink disabled:opacity-40")}>
+        <button type="submit" aria-label="Send" disabled={!text.trim() || sending} className={cx("shrink-0 size-10 rounded-full grid place-items-center bg-accent text-accent-ink disabled:opacity-40")}>
           <ArrowUp size={18} />
         </button>
       </form>
