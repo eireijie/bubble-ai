@@ -161,3 +161,7 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - **P2s:** one shape for the pass table, how a restored backup is noticed, sign-in keys on networks without HTTPS, calls for agents that run inside, computer words appear only when they're true, two switches got a home, a table of what may follow what for outward actions, and Pause described once.
 - **From Market:** rows for a press inside an app may have no agent, run or job; operations are app.list, app.look, app.change and app.edit; Market M1 needs only the pass module.
 - Next: the codex review again at about 8:03 AM, then the final cross-check.
+
+## 2027-01-01 03:54 ET: lined up with Code and Market
+- Code refuses agent-started sessions when a run is unattended or marked outside, and points to Chat 5.1 for the pass table. Sessions waking by themselves on a failed check is now written as "allowed later", because Code doesn't ship it in CODE-5.
+- Market no longer relies on passes without a person. Nothing is open between the three plans that I know of. The final cross-check still comes after the codex review.

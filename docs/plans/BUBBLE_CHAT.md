@@ -279,7 +279,7 @@ Grants that exist today were given to an agent, without always saying by whom. W
 
 **Work that crosses into Bubble Code.** Unattended work can't start a coding session. It can only offer one, as a card: the project, what it wants to do, and the access it would get. Pressing Start on it is the person starting a session, with the text in front of them, as the Code plan asks. (When a person asks for it directly in chat, an agent may start one itself, at Edit files or lower, from CODE-5.) The session is theirs. The job and the mark travel with it on the shared run pass, and it's charged to them. An agent never raises its own access there. The Code plan follows the same rule from CODE-5.
 
-One exception, which the person switches on themselves: a coding session of theirs may wake when a check on its pull request fails. That's a standing yes for that session, with the access it already has. It's charged as unattended work and shows in "Keeps an eye on".
+Allowed later, not in CODE-5: a person's own coding session may wake when a check on its pull request fails, if that person switches it on for that session. It would count as their standing yes, with the access the session already has, and be charged as unattended work. Until then a failed check marks the session "Needs you", and the person presses Fix.
 
 ### 4.1 Always-on work
 
