@@ -399,6 +399,8 @@ hub  → page → app:  { id: 4, result: { status: 200, body: "…" } }
 | **Personal** | Anything in the table below. Never workspace data | Stock dashboard, mail digest |
 | **Team** (M2b) | Workspace data, and public pages without a key. Never notes, connectors, keys or chats | Team poll, on-call board |
 
+**When a closed app needs more.** "Show my calendar in it" makes a new *personal* app from the same code. The agent does this by itself and the card says **Use it and bring my data**. One press copies your own saved data across, the old app stays until you remove it, and nobody meets the word "class". Copying goes from closed to personal, or between two of your own apps of the same class. Never into a team app.
+
 | Permission (personal apps) | You choose | Before each use |
 |---|---|---|
 | Save its own data | Always on, in every class | |

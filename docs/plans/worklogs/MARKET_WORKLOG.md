@@ -161,3 +161,9 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - Chat and Market crossed messages about the "approved" state. Settled: Chat's table is the reference and mine points to it.
 - New part in the milestones: G, the shared groundwork, with an owner for each piece.
 - Next: round 5.
+
+## 2027-01-01 03:48 ET: Codex round 5 did NOT finish (usage limit)
+- The run stopped before giving any findings: "You've hit your usage limit ... try again at 7:59 AM". It is not a pass.
+- gpt-6.1-sol is the fallback for a rejected model. This is a limit on the account, so it wouldn't help. I'm not buying credits; that's Yug's decision.
+- Until then: one fresh Claude reviewer (Opus, no knowledge of my reasoning) gets the same brief. It's an extra check, not a replacement. A Codex run is queued for just after the reset.
+- Small addition meanwhile: a closed app that needs more becomes a new personal app, with one press to bring your data (6.6).
