@@ -135,3 +135,16 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - M2 is split: M2a (your things, private apps) and M2b (sharing, old mods).
 - From the other plans: run passes, outward_actions, connector lending and the general pre-update copy from Chat; the Chat / Code / Market switch from Code (Q3 changed: the place is "Market", with "Your apps" and "Browse"; on iPhone "Apps").
 - Next: tell Chat and Code what changed, then round 3.
+
+## 2027-01-01 03:42 ET: Codex review, round 3, answers from Chat and Code, and fixes
+- Chat and Code agreed to all alignment points. Chat asked me to keep its state names, so approvals now use: waiting, approved, running, done, failed, uncertain, denied, expired.
+- Round 3 result: 4 P0, 11 P1, 9 P2, 4 P3. All accepted. They're about how rules behave across versions, people and sign-ins.
+- P0s:
+  1. The field I used last round to prove whose account a connector uses doesn't prove it. I checked the code and the reviewer is right (details in the private notes). Market now needs its own record, written only when a sign-in succeeds (connector_accounts).
+  2. A manager could swap a shared app's code and keep everybody's yes. A yes now covers one exact version, for each person (D33).
+  3. Private data from an old version could end up in a later, shared version. Apps now have a fixed class: closed, personal or team (D31).
+  4. "GET" isn't proof that a request is harmless. Unattended use of your key needs a checked service (D38).
+- P1s: one approval record and one executor, owned by Chat (D36); what "no access" means is now a class; notes folder is no longer given by default; who can read a folder is shown; agent state from old mods is sealed for 90 days instead of guessed at; Market skills don't get links to remote scripts; closed sessions and a list of traces after a skill is revoked; M1 has no logic.js and no jobs (D37), so its needs match its tables; M0 may pick another design.
+- My own mistake, caught by the review: an edit last round had deleted the app_calls and app_schedules tables. Restored. The SQL check now lists the tables so a loss shows.
+- P2s and P3s fixed, including bubble-agent/2 for carrying apps, whose purchase it is on a shared Bubble, signed files, a removal order, and a contract for what Code's runs may do (one operation: preview).
+- Next: round 4.
