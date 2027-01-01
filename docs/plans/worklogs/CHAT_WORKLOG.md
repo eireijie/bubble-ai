@@ -165,3 +165,8 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 ## 2027-01-01 03:54 ET: lined up with Code and Market
 - Code refuses agent-started sessions when a run is unattended or marked outside, and points to Chat 5.1 for the pass table. Sessions waking by themselves on a failed check is now written as "allowed later", because Code doesn't ship it in CODE-5.
 - Market no longer relies on passes without a person. Nothing is open between the three plans that I know of. The final cross-check still comes after the codex review.
+
+## 2027-01-01 03:59 ET: Chat takes on how secrets reach programs
+- The Code session asked Chat to own one rule for every run on a computer: secrets go by private file or pipe, never in the environment or arguments. Agreed, because it concerns Chat's runs as much as Code's. It's in C0, and it has to be done before CODE-1. The reason is in the private notes.
+- I added what the request left open: some AI apps only accept a key from the environment. For those the node hands over a key that's good for that run only, and adds the real one itself.
+- Also lined up: code runs leave `stage` empty, Pause all never stops a session a person started, and Code waits for "Start again" after a restored backup.

@@ -628,7 +628,7 @@ A settings-page move gets a handoff built by the hub, with no card: from, to, su
 
 **Later:** seal title and body to the phone's key, opened by a notification extension (relay support to verify).
 
-**Pause all agents** is one state per person, and the Market plan's app jobs follow it too. While paused: page reads and hub-direct sorts stop, web links that start teams are noted but start nothing, nothing unasked starts, and running unasked work is stopped. What it held goes back to waiting, or becomes uncertain if it had a browser, commands or full tools. App watches that use no model keep noting changes. Code's unattended work follows the same state. An action already being sent finishes and is recorded. Waiting cards stay and can still be answered, but what they allow waits. Changes keep collecting, within the limits. The person's own messages still work. On resume, changes are sorted in one go, and exact times that passed follow the one-hour rule.
+**Pause all agents** is one state per person, and the Market plan's app jobs follow it too. While paused: page reads and hub-direct sorts stop, web links that start teams are noted but start nothing, nothing unasked starts, and running unasked work is stopped. What it held goes back to waiting, or becomes uncertain if it had a browser, commands or full tools. App watches that use no model keep noting changes. Code's agent-started sessions and pull request watching stop too, but never a coding session a person started. An action already being sent finishes and is recorded. Waiting cards stay and can still be answered, but what they allow waits. Changes keep collecting, within the limits. The person's own messages still work. On resume, changes are sorted in one go, and exact times that passed follow the one-hour rule.
 
 ### 4.6 Widgets and shortcuts
 
@@ -718,7 +718,7 @@ Additive, in `apps/hub/src/db.ts`. NULL means pre-upgrade.
 - New table `connector_people(connector_id, user_id)`: who the connector's owner lent it to.
 - New table `run_carries(run_id, kind, ref_id, state)`: key (run_id, kind, ref_id); cascades with the run; kind `event`, `followup`, `note`; state `carried`, `handled`, `returned`, one per item, and at most one `carried` row per item (a unique index), so two runs never hold the same one. Written by wake, escalate and finish. Backfill from `app_events.run_id` on queued or running runs.
 - Follow-ups already marked done cannot be backfilled.
-- New table `run_passes(hash PRIMARY KEY, kind CHECK ('chat','code'), run_id, agent_id, person_id, stage, ops_json, expires_at)`, all required. This is the one place its shape is written; Code and Market point here. Passes aren't in `tokens`. Whoever ships first creates it.
+- New table `run_passes(hash PRIMARY KEY, kind CHECK ('chat','code'), run_id, agent_id, person_id, stage, ops_json, expires_at)`, all required, except that `stage` is empty for code runs. This is the one place its shape is written; Code and Market point here. Passes aren't in `tokens`. Whoever ships first creates it.
 - New table `jobs(id, person_id, started_by, allow_json, state)` and `runs.job_id`: a job is one piece of work and every run that carries it on. Yeses and ticks belong to a job.
 - New table `outward_actions(id, workspace_id, job_id, run_id, agent_id, person_id, item_ref, occurrence, action_no, kind, target, request_enc, exact_hash, state, expires_at, at, result_at)`. States: `waiting`, `approved`, `running`, `done`, `failed`, `uncertain`, `denied`, `expired`. Market adds `app_id` and `version_id`; on those rows `agent_id`, `run_id` and `job_id` may be empty, because a press in an app has none, and the hub gives each request its own `item_ref`, `app:<app>:<number>`. Unique on (`job_id`, `item_ref`, `occurrence`, `action_no`), and at most one `running` or `uncertain` row per (`item_ref`, `kind`, `target`). `lease_until` says which worker holds it. The request is sealed and removed 7 days after the end; the rest is kept 90 days.
 - What may follow what in `outward_actions`, for Chat and Market alike:
@@ -1066,6 +1066,21 @@ Accept when:
 - Today a missing key file is simply made again (`secret-box.ts:26-32`). New: the database keeps a check value for its key. First start with nothing sealed makes a key. A missing or wrong key with sealed values makes none: Bubble starts, says which saved keys have to be entered again, and changes nothing until they are. Putting the old key file back works.
 - Starting twice seals once.
 
+**Secrets travel privately**
+
+Rule: Bubble hands a secret (an AI sign-in, a connector's key, a run pass) to a program it starts by a private file or a pipe, never in its environment or its arguments. This holds for every run on every computer, Chat's and Code's. The files belong to that run, other runs' sandboxes can't read them, and they're deleted when the run ends.
+
+Some AI apps only take a key from the environment (`packages/core/src/models.ts:84-136` lists how each takes it). For those, the node gives the app a key that's good for that one run and only on that computer, and adds the real one itself on the way to the provider. An app that can't do either isn't started on a computer that also runs Bubble Code, and the person is told why.
+
+Files: `packages/adapters/src/credentials.ts`, `claude-code.ts`, `codex.ts`, `acp.ts`; `apps/node/src/daemon.ts`, `write-lock.ts`. It has to be done before Code's first release (CODE-1).
+
+Accept:
+
+- For every harness and sign-in kind, a planted secret appears 0 times in the environment and arguments of anything Bubble starts.
+- From inside one run's sandbox, another run's secret files can't be read, on Mac and Linux.
+- After a run ends, or the node is killed and started again, 0 of its secret files are left.
+- Every harness that worked with a saved connection still does, or is on the list of ones that don't, with the reason.
+
 **Dead paths go**
 
 - Remove `computer_switch`, `startingDevice` and related text (`packages/mcp/src/server.ts:1340-1400,1506,1542`).
@@ -1402,6 +1417,8 @@ Each has a suggested answer, so work isn't blocked.
 | Android bridge | Waits for the fix before pinned shortcuts | Market: limits the bridge to Bubble's own pages |
 | Words | Bubble Computer, private computer, your devices, harness | Market: apps, connectors |
 | Who a run is | Run passes and their module, shared. Whoever needs it first builds it | Code: its own list of routes for a code run. Market: `question` runs use Chat's pass, and it adds `app.list`, `app.look`, `app.change`, `app.edit`. An app's own press counts as the person asking only when the run's `trigger` is `person` |
+| Secrets for anything Bubble starts | The rule and the change (C0), for Chat's and Code's runs | Code: waits for it before CODE-1 |
+| After a restored backup | One "Start again" per person | Code and Market wait for it too |
 | What was sent | `outward_actions`, with the same "uncertain" rule | Market: app changes are written there too |
 | Going back after an update | The general pre-update copy (C0) | Code and Market: rely on it for their tables |
 | Encrypted sign-ins | Agents' browsers | Code: preview browsers keep nothing unless they use the same sealing |
