@@ -59,21 +59,52 @@ describe("speech that never starts or never ends", () => {
     for (const text of ["备份已经完成所有文件都在硬盘上".repeat(12), "バックアップが終わりました".repeat(14), "백업이모두끝났습니다".repeat(18)]) expect(speechDeadline(text)).toBeGreaterThan(slowest(text));
     expect(speechDeadline("The backup is finished.")).toBe(12_000 + 23 * 120);
   });
-  it("takes back that sound is blocked as soon as it plays, and no other problem", async () => {
-    for (const [problem, left] of [[SOUND_BLOCKED, ""], ["Couldn't play the voice.", "Couldn't play the voice."]] as const) {
-      const f = await stuck();
-      f.speaker.speak.mockRejectedValueOnce(new Error(problem));
-      f.write("The first part is about money. ");
-      await vi.advanceTimersByTimeAsync(0);
-      expect(f.call.state.error).toBe(problem);
-      f.write("The second part is about people. ");
-      const level = f.speaker.speak.mock.calls[1]![1];
-      level(0);
-      expect(f.call.state.error).toBe(problem);
-      level(0.4);
-      expect(f.call.state).toMatchObject({ error: left, speechLevel: 0.4 });
-      f.call.stop();
-    }
+  it("keeps an answer the browser won't let out, shows it, and says all of it after a tap", async () => {
+    const f = await stuck();
+    f.speaker.speak.mockRejectedValueOnce(new Error(SOUND_BLOCKED));
+    f.write("The first part is about money. ");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.call.state).toMatchObject({ error: SOUND_BLOCKED, speaking: false });
+    // what comes meanwhile shows at once, and isn't tried on an output that is blocked
+    f.write("The second part is about people. ");
+    f.reply("The first part is about money. The second part is about people.");
+    expect(f.call.state.agentCaption).toBe("The first part is about money. The second part is about people.");
+    expect(f.said()).toHaveLength(1);
+    f.speaker.speak.mockResolvedValue(undefined);
+    f.call.soundOn();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.said()).toEqual(["The first part is about money.", "The first part is about money.", "The second part is about people."]);
+    expect(f.call.state).toMatchObject({ error: "", speaking: false, agentCaption: "The first part is about money. The second part is about people." });
+    // one more tap says nothing again
+    f.call.soundOn();
+    expect(f.said()).toHaveLength(3);
+    f.call.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("lets go of a kept answer once the person goes on, and waits for the next tap when it's blocked again", async () => {
+    const f = await stuck();
+    f.speaker.speak.mockRejectedValue(new Error(SOUND_BLOCKED));
+    f.write("The first part is about money. ");
+    await vi.advanceTimersByTimeAsync(0);
+    f.call.soundOn();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.said()).toHaveLength(2);
+    expect(f.call.state.error).toBe(SOUND_BLOCKED);
+    f.cb.partial("Never mind that now");
+    f.call.soundOn();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.said()).toHaveLength(2);
+    f.call.stop();
+  });
+  it("doesn't take back any other problem when its voice is heard", async () => {
+    const f = await stuck();
+    f.speaker.speak.mockRejectedValueOnce(new Error("Couldn't play the voice."));
+    f.write("The first part is about money. ");
+    await vi.advanceTimersByTimeAsync(0);
+    f.write("The second part is about people. ");
+    f.speaker.speak.mock.calls[1]![1](0.4);
+    expect(f.call.state).toMatchObject({ error: "Couldn't play the voice.", speechLevel: 0.4 });
+    f.call.stop();
   });
   it("doesn't count a question as read out when it was cut", async () => {
     const f = await stuck();

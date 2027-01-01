@@ -132,7 +132,10 @@ export class VoiceCall {
    * what is waiting to be said; `reply` is the answer itself, not an aside like "One sec…". `asks`: a question
    * it reads out, by its id, or null for the agent's other words (missing: the call's own, which ask nothing)
    */
-  private queue: { text: string; reply: boolean; asks?: string | null }[] = [];
+  /** `shown`: its words are in the caption already. */
+  private queue: { text: string; reply: boolean; asks?: string | null; shown?: boolean }[] = [];
+  /** The browser lets no sound out until a tap: answers wait in the queue for it (soundOn). */
+  private blocked = false;
   private playing: { reply: boolean; asks?: string | null; from: number } | null = null;
   /** its voice was changed while it was talking: what is being said starts over in the new one */
   private again = false;
@@ -468,6 +471,7 @@ export class VoiceCall {
     if (this.playing) this.spokenAt = Date.now();
     this.speech++;
     this.queue = [];
+    this.blocked = false;
     this.playing = null;
     this.options.speaker.cancel();
     this.release?.();
@@ -492,8 +496,26 @@ export class VoiceCall {
   private enqueue(text: string, reply = false, asks?: string | null) {
     if (this.stopped || !text || !this.state.ready) return;
     this.queue.push({ text, reply, asks });
-    if (this.playing) this.options.speaker.prepare?.(text);
+    if (this.blocked) this.keepForTap();
+    else if (this.playing) this.options.speaker.prepare?.(text);
     else void this.drain();
+  }
+  /** Shows what can't be heard yet. Only answers are kept: a word about what it's doing would be old by the time of the tap. */
+  private keepForTap() {
+    this.queue = this.queue.filter((q) => q.reply);
+    for (const q of this.queue) this.show(q);
+    if (this.queue.length) this.update({ agentCaption: this.replyCaption });
+  }
+  private show(piece: { text: string; shown?: boolean }) {
+    if (!piece.shown) this.replyCaption = `${this.replyCaption} ${piece.text}`.trim();
+    piece.shown = true;
+  }
+  /** A tap let the sound through: what was kept is said now. */
+  soundOn() {
+    if (!this.blocked || this.stopped) return;
+    this.blocked = false;
+    if (this.state.error === SOUND_BLOCKED) this.update({ error: "" });
+    if (!this.playing) void this.drain();
   }
   /** Say this now, over whatever is being said. */
   private say(text: string) {
@@ -521,10 +543,10 @@ export class VoiceCall {
     while (speech === this.speech && !this.stopped) {
       const next = this.queue.shift();
       if (!next) break;
-      if (next.reply) this.replyCaption = `${this.replyCaption} ${next.text}`.trim();
+      if (next.reply) this.show(next);
       const caption = next.reply ? this.replyCaption : next.text;
       const from = Date.now();
-      let heard = true;
+      let heard = true, blocked = false;
       if (next.asks !== undefined) this.options.says?.(next.asks);
       // its voice is off: the words show and nothing plays, so none of them can be heard back
       if (this.options.quiet?.()) { this.update({ agentCaption: caption }); continue; }
@@ -532,11 +554,12 @@ export class VoiceCall {
       aloud = true;
       this.update({ speaking: true, agentCaption: caption });
       do {
-        this.again = false;
+        this.again = blocked = false;
         this.saying(next.text);
         try { heard = await this.speakOne(next.text, speech); }
-        catch (e) { heard = false; if (speech === this.speech) this.update({ error: (e as Error).message }); }
+        catch (e) { heard = false; blocked = (e as Error).message === SOUND_BLOCKED; if (speech === this.speech) this.update({ error: (e as Error).message }); }
       } while (this.again && speech === this.speech && !this.stopped);
+      if (blocked && speech === this.speech) { this.blocked = true; this.queue.unshift(next); this.keepForTap(); break; }
       // to the end: not talked over, nor its voice turned off meanwhile
       if (next.asks && heard && speech === this.speech && !this.stopped && !this.options.quiet?.()) this.options.says?.(next.asks, from);
     }

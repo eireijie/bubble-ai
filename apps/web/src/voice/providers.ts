@@ -354,11 +354,12 @@ function fetchAudio(provider: "openai" | "elevenlabs", voice: string, text: stri
 
 /** Where the online voices play: one output for the page (output.ts). */
 const online = new SpeechOutput(() => new AudioContext());
-/** From a tap or a key during a call: the voice that speaks on it may play from now on. */
-export function wakeSpeech(engine: VoiceEngine | null) {
-  if (typeof AudioContext === "undefined") return;
-  if (engine === "bubble") wakeBubbleVoice();
-  else if (engine === "openai" || engine === "elevenlabs") online.wake();
+/** From a tap or a key during a call: the voice that speaks on it may play from now on. True once it can. */
+export async function wakeSpeech(engine: VoiceEngine | null): Promise<boolean> {
+  if (typeof AudioContext === "undefined") return false;
+  if (engine === "bubble") return wakeBubbleVoice();
+  // the device's voice needs no output of the page's
+  return engine === "openai" || engine === "elevenlabs" ? online.wake() : true;
 }
 /** For tests: as if nothing had played yet. */
 export const resetSpeechOutput = () => online.close();

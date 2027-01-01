@@ -168,7 +168,7 @@ function OneCall({ agent, channelId, mention }: { agent: Agent; channelId: strin
       if (disposed) return;
       useLive.setState({ speak: settings.speak });
       // the press that started the call still counts as one
-      wakeSpeech(settings.speak);
+      void wakeSpeech(settings.speak);
       // what stops it hearing you, if anything: you can still type
       const deaf = micAvailable() ? listenPlan(settings).problem : MIC_NEEDS_SECURE;
       // the voice and speed are read at every reply, so changing them in the agent panel is heard right away
@@ -250,7 +250,7 @@ function OneCall({ agent, channelId, mention }: { agent: Agent; channelId: strin
   useEffect(() => said("agent", state.agentCaption), [state.agentCaption]);
   // browsers let sound play from a tap or a key: each one during a call wakes its voice, so it isn't silent
   useEffect(() => {
-    const wake = () => wakeSpeech(useLive.getState().speak);
+    const wake = () => void wakeSpeech(useLive.getState().speak).then((on) => { const call = session.current; if (on && call instanceof VoiceCall) call.soundOn(); });
     window.addEventListener?.("pointerdown", wake, true);
     window.addEventListener?.("keydown", wake, true);
     return () => { window.removeEventListener?.("pointerdown", wake, true); window.removeEventListener?.("keydown", wake, true); };

@@ -50,13 +50,15 @@ export class SpeechOutput {
     this.users = Math.max(0, this.users - 1);
     this.restLater();
   }
-  /** From a tap or a key, as browsers ask: start it, or wake it. */
-  wake() {
+  /** From a tap or a key, as browsers ask: start it, or wake it. True once sound can play. */
+  async wake(): Promise<boolean> {
     try {
       if (!this.context || this.context.state === "closed") this.context = this.make();
-      if (this.context.state !== "running") void Promise.resolve(this.context.resume()).catch(() => {});
+      // asked before anything is waited for, while the tap still counts
+      const woke = resumeAudio(this.context);
       this.restLater();
-    } catch { /* no sound here: the captions still show */ }
+      return await woke;
+    } catch { return false; /* no sound here: the captions still show */ }
   }
   close() {
     clearTimeout(this.timer);

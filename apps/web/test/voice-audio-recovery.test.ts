@@ -120,8 +120,11 @@ describe("the page's output for speech", () => {
     const failed = t.out.use().catch((e: Error) => e.message);
     await vi.advanceTimersByTimeAsync(RESUME_MS + 10);
     expect(await failed).toBe(SOUND_BLOCKED);
+    const tap = t.out.wake();
+    await vi.advanceTimersByTimeAsync(RESUME_MS + 10);
+    expect(await tap).toBe(false);
     t.stuck = false;
-    t.out.wake();
+    expect(await t.out.wake()).toBe(true);
     expect(await t.out.use()).toBe(t.made[0]);
     t.out.close();
     expect(vi.getTimerCount()).toBe(0);
