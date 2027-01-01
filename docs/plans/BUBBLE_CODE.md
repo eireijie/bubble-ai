@@ -172,8 +172,7 @@ Aim against T3 Code: shown whenever there is work to ship, pushes only what the 
 
 1. The **Needs you** strip tops the sidebar. The badge counts sessions waiting on you.
 2. Mod+J jumps to the next one. Rows never move on activity.
-3. Four run per computer by default. A fifth reads "Waiting for a slot".
-4. A notification arrives for needs you, failed or finished, once, and not for the session you are looking at.
+3. Four run per computer by default. A fifth reads "Waiting for a slot". Notifications come once, never for the session you are looking at.
 
 Aim against T3 Code: the badge counts open requests, not unread alerts (SHELL-151); a running session never jumps away from where you clicked (RUN-35).
 
@@ -200,8 +199,8 @@ Aim against T3 Code: answer from a notification, with buttons on the lock screen
 
 1. **Done** on the row or after merge. The next session that needs attention opens. "Done · Undo" shows 5 s.
 2. **Snooze**: 1 hour, Tomorrow 9:00, Next week. It wakes early on needs you or failed.
-3. **Delete**: **Undo** for 5 s, then 7 days in Recently deleted. It asks first when there is uncommitted work.
-4. After Done, a clean, merged or pushed copy goes to Recently deleted for 7 days. Anything else is kept.
+3. **Delete**: **Undo** for 5 s, then 7 days in Recently deleted. It asks first about uncommitted work or "3 commits are only here".
+4. After Done, a clean copy whose commits exist elsewhere goes to Recently deleted. Anything else is kept.
 
 Aim against T3 Code: one put-away verb plus Delete, no Archive (SHELL-92); cleanup is on by default (GIT-51).
 
@@ -216,7 +215,7 @@ Aim against T3 Code: one put-away verb plus Delete, no Archive (SHELL-92); clean
 
 ## Screens
 
-Common rules for every screen: a loading label appears after 400 ms and stays 400 ms; cached content stays visible while reconnecting ("Reconnecting…"); a session that is not yours reads "Not found"; guests do not see Code. A session opens from cache in under 50 ms (RUN-37). A step Bubble can't confirm reads "Not sure this finished" with **Check**, and is never repeated by itself. Anything sent more than 7 days late asks "This is from 3 Dec. Send it now?". Web and desktop keep only drafts and layout on disk, cleared on sign-out.
+Common rules for every screen: a loading label appears after 400 ms and stays 400 ms; cached content stays visible while reconnecting ("Reconnecting…"); a session that is not yours reads "Not found"; guests do not see Code. A session opens from cache in under 50 ms (RUN-37). A step Bubble can't confirm reads "Not sure this finished" with **Check**, and is never repeated by itself. Anything sent more than 7 days late asks "This is from 3 Dec. Send it now?". Web and desktop keep only drafts and layout on disk, cleared on sign-out. After a restored backup nothing queued runs until **Start again**.
 
 ### Main desktop layout
 
@@ -245,13 +244,26 @@ Below 980 px the right panel is full screen with **Back**. Below 768 px the side
 
 - Top: the switch (only places that are on; absent when only Chat is), **New session**. Then the Needs you strip (hidden when empty), projects, **Add project**.
 - Row, 32 px: status icon, title (one line, full text on hover), right slot with one word or time. Draft text shows a pen icon.
-- Right slot, worst wins: "Needs you", "Failed", "Ready", "4m" (working), "Waiting", "Offline", "Paused", else age "2h".
-- Read idle rows are dimmed. Needs you and failed never dim.
+- Right slot: one word or time from the status table below, worst first.
+- Read idle rows are dimmed. Needs you, Failed and Interrupted never dim.
 - Hover or keyboard focus: **Done**. Session menu (right-click): Rename, Done, Snooze, Copy branch, Forget allowed commands, Share with team (CODE-5), Delete.
 - Project header: name, **+**, menu with Project settings. Collapses. Done is collapsed at its foot, 10 rows then "Show more".
 - States: "No projects" + Add project; project with "No sessions"; "Couldn't load sessions" + Retry.
 - Sessions order: newest created first. Activity never reorders. A row moved by the app ignores clicks for 500 ms.
 - Saved: width and collapsed or open sections per device; read state, snooze, done on the hub.
+
+### Status words (used everywhere; first match wins)
+
+| Status | Word | Icon | Notifies |
+|---|---|---|---|
+| `needs_you` | "Needs you" | `CircleHelp` | Yes |
+| `failed` | "Failed" | `CircleX` | Yes |
+| `interrupted` | "Interrupted" | `CircleAlert` | As failed |
+| `review` | "Ready" | `CircleCheck` | Finished |
+| `working` | time, "4m" | `CircleDashed`, still | |
+| `offline` (unreachable with work running or queued) | "Offline" | `Unplug` | |
+| `queued` | "Waiting" | `Clock` | |
+| `idle` | age, "2h" | none | |
 
 ### New session
 
@@ -269,14 +281,14 @@ Below 980 px the right panel is full screen with **Back**. Below 768 px the side
 
 - Centred, 46rem. No headline.
 - States: no project "Add a project first"; no agent **New agent**; no sign-in on that computer "Sign in to Claude Code on <computer>" + **Set up** (a key saved in Bubble is not used); computer off "<computer> is offline. It will start when it's back."; branch missing "Branch not found".
-- Agents listed: ones you created. None: **New agent**. Connected apps are not available in a session.
+- Agents listed: ones you created. None: **New agent**. A read-only one is disabled in CODE-1 ("Nova can only read"). Connected apps are not available in a session.
 - More states: "Less than 5 GB free on <computer>"; "Disk full on <computer>"; "Code storage 4.1 of 5 GB" from 80%; "Code storage is full" + **Show largest**; "Nova can't run at Edit files here: no sandbox for this app".
 - Send disabled only for: no project, no agent, empty text, not your computer, a state above that blocks a run.
 - Saved: draft per project on the device first, then on the hub; last agent, model, access, base branch per project on the hub. Full access is not carried to a new session.
 
 ### Session column
 
-Header, 40 px: title (double-click renames), branch (click copies), context meter "42%" (amber from 80%; hover: tokens used of window; "—" when the app does not report it), Git button. Below: timeline, queue, status line, composer. In a Bubble app project (CODE-5) the header adds **Save to Your apps** and **Publish**: your own clicks, never an agent's.
+Header, 40 px: title (double-click renames), branch (click copies), context meter "42%" (amber from 80%; hover: tokens used of window; "—" when the app does not report it), Git button. Below: timeline, queue, status line, composer. In a Bubble app project (CODE-5) the header adds **Use as an app** (needs Market M1) and **Publish** (M4): your own clicks, never an agent's.
 
 States: never run "Nothing yet"; loading older "Loading…" then "Load earlier" if it stalls; error "Couldn't load this session" + Retry; agent deleted "Nova was deleted" + **Pick another agent** (same app only); 200+ turns are virtualised; scrolled up shows a down-arrow button with a count.
 
@@ -311,7 +323,7 @@ Never grouped or folded away: errors, approvals, questions, plans, interrupted.
 - Status line, 32 px: agent name, current step (truncated), elapsed, **Stop**. States: "Setting up", "Thinking", "Waiting on 2 helpers", "Compacting", "Waiting for a slot", "Can't reach <computer>", "Stopping…" (button re-enables after 10 s; ignores clicks for 500 ms after swapping). Hidden when idle.
 - Todo progress from the agent shows here as "2/5".
 - Composer: 2 lines, grows to 40% of window height. Placeholder "Message Nova". Row: attach (+), model and effort, access, Plan, send.
-- Access reads "Ask first", "Edit files" (default) or "Full access" (warning icon, always shown): the lowest of what the agent, session, Plan, computer and sandbox allow. Ask first is in the menu only where it is proven for that app and version on that computer. A read-only agent shows "Plan only", locked. Other levels that can't be enforced are disabled with a short reason.
+- Access reads "Ask first", "Edit files" (default) or "Full access" (warning icon, always shown): the lowest of what the agent, session, Plan, computer and sandbox allow. Ask first is in the menu only where it is proven for that app and version on that computer. From CODE-2 a read-only agent is locked to Plan ("Plan only"). Other levels that can't be enforced are disabled with a short reason.
 - Full is allowed at the computer, for this agent, in this project: "Allow Nova full access in bubble? It can read and change anything you can, including Bubble's data." Elsewhere: "Allow Full access on <computer>".
 - Model and effort per session from CODE-1. Ask first, Plan and Steer from CODE-2.
 - Send label: "Send", "Steer", "Queue", "Deny and send".
@@ -326,7 +338,7 @@ Never grouped or folded away: errors, approvals, questions, plans, interrupted.
 - "Allow for session" states what it covers: "`npm test`, exactly as written, in this session".
 - States: sending "Sending…"; answered elsewhere "Answered on iPhone"; offline "Will send when <computer> is back"; expired "The run ended. Your answer starts a new one."
 - Question: header, up to 9 options, "Other" through the composer, **Answer**.
-- Agent's role, instructions, skills or app changed by someone else: "Nova was changed by Sam. Use the new version?" **Use new**, **Keep old**. The run waits. Your own changes apply at the next run.
+- Agent's role, instructions, app or skills changed without your approval: "Nova has changed. Use the new version?" **Use new**, **Keep old**. The run waits. Your own edits to the approved version just apply.
 - Work nobody asked for, or set off by outside text: a card with **Start**. Nothing starts or wakes by itself.
 - Watched PR failed: "Checks failed · **Fix**".
 
@@ -365,14 +377,14 @@ Tree with changed files marked A, M, D, R; search field; read-only viewer with l
 - List of named commands: name, command in mono, **Run** or **Stop**, last exit. **Add command**.
 - Output below, follows the end, keeps the log after exit with "Exited 1" + **Run again**.
 - Approval is per exact command: "`npm test` may run in this project, sandboxed." Changed text asks again. Not yet: "Approve on <computer>".
-- Sandboxed, like setup, checks and every level below Full: reads the session's copy, its temp and cache, the app's own sign-in, the programs it needs and Also readable; writes only in the session's own; has network. **Run without sandbox** is a separate yes at the computer, per command: "Run `npm run deploy` without the sandbox? It can read and change anything you can." Such rows are marked "No sandbox".
+- Sandboxed, like setup, checks and every level below Full: reads the session's copy, its temp and cache, the app's own sign-in, the programs it needs and Also readable; writes only in the session's own; has network. **Run without sandbox** is a separate yes at the computer, per command: "Run `npm run deploy` without the sandbox? It can read and change anything you can." Such rows are marked "No sandbox". Docker and Compose need that yes.
 - The session's port shows as "Port 4310". In the desktop app on that computer, **Open** opens `localhost` in the browser.
 - **Open in editor**, **Open in Terminal**: desktop app, same computer only; otherwise absent.
 - Commands keep running while you are disconnected; **Stop** or ending the session ends them. States: "No commands", "Only the computer's owner can run commands", "6 commands already running on <computer>", "Needs <computer>". Windows computers are view only.
 
 ### Git button: every state
 
-First matching row wins. The chevron menu holds only actions that work now, plus "Copy branch name".
+**Bring into my folder** (CODE-1) is offered whenever the session has commits your folder lacks, remote or not. In CODE-1 and 2 it is the header button, and the only one. From CODE-3 the table applies and it sits in the menu, or is the button when nothing else is left. "Added bubble/3f9a", later "Updated bubble/3f9a", or "Added bubble/3f9a-2" if yours moved or is checked out. Your files are not touched; uncommitted changes stay behind. Below, the first matching row wins; the chevron menu holds only actions that work now, plus "Copy branch". With uncommitted changes it says "3 files not committed" and offers **Ask agent to commit** or **Bring commits only**.
 
 | State | Label | Enabled | Click |
 |---|---|---|---|
@@ -389,7 +401,7 @@ First matching row wins. The chevron menu holds only actions that work now, plus
 | Branch diverged from its remote | "Ask agent to rebase" | yes | Sends the task |
 | Behind its remote, clean | "Pull" | yes | Fast-forward only |
 | Changes, no remote | "Commit" | yes | Sheet |
-| Commits, no remote | "Bring into my folder" | yes | Adds the branch to your folder; your files are not touched. "Your folder already has bubble/3f9a. Nothing changed." |
+| Commits, no remote | "Bring into my folder" | yes | As above |
 | Changes, remote is not GitHub | "Commit & push" | yes | Sheet |
 | Changes, no PR, `gh` ready | "Commit, push & PR" | yes | Sheet |
 | Changes, no PR, no `gh` | "Commit & push" | yes | Sheet, then compare page |
@@ -409,15 +421,15 @@ Sheet: "7 files · +210 −14", ticks, "new" and "uncommitted" marks, "Changed b
 
 ### Add project
 
-Dialog, 480 px. Tabs **Folder** and **Clone URL**, computer picker on top. Errors: "Not a Git repository", "Already added", "Not yours to link", "Use an https or ssh address without a password", "This repository's Git settings can't be used", "Couldn't sign in to github.com on <computer>", "<computer> is offline". A new host: "Approve github.com on <computer>". Over 5 GB: "5.2 GB. **Continue**?". Clone shows percent and **Cancel**, and continues if the dialog closes. The browser never takes a typed path.
+Dialog, 480 px. Tabs **Folder** and **Clone URL**, computer picker on top. Errors: "Not a Git repository", "Already added", "Not yours to link", "Use an https or ssh address without a password", "This repository's Git settings can't be used", "Couldn't sign in to github.com on <computer>", "<computer> is offline". A new host: "Approve github.com on <computer>". Over 5 GB: "5.2 GB. **Continue**?". Clone shows percent and **Cancel**, and continues if the dialog closes. The browser never takes a typed path. The same remote as a project of yours: "Add to bubble?" **Add**, **New project**.
 
 ### Project settings
 
 Name; computers (folder shown, **Add computer**, **Remove**); base branch; setup command with "Approved" or "Approve on <computer>"; files to copy (none ticked at first; names only, contents never reach the hub); "10 ports per session, BUBBLE_PORT"; Run commands.
 
-- **Also readable**: extra folders the sandbox may read, per computer. **Add folder** is allowed at that computer; **Remove**.
+- **Also readable** (CODE-1): extra folders the sandbox may read, per computer. **Add folder** is allowed at that computer; **Remove**.
 
-- **Storage**: copies and caches with sizes. **Recently deleted**: sessions and copies, size, "6 days left", **Restore**.
+- **Storage**: copies and caches with sizes. **Recently deleted** (CODE-1): sessions and copies, size, "6 days left", **Restore**.
 - **Advanced**: Add co-author line, Network in sandbox, Shell environment. The last two are enforced on the computer.
 - **Remove project**: "Files on disk stay. Sessions are deleted and can be restored for 7 days." A computer that can't be reached: "Left on <computer>: <folder>".
 
@@ -429,11 +441,7 @@ Title "Rewind to before this message?". File list with counts. Lines: "Ignored f
 
 ### Palette
 
-The app palette, 560 px, opens instantly. In Code it lists: Needs you, recent sessions, projects, then New session, Add project, Open Changes, Open Files, Open Run, Commit or Open PR or Merge (whatever is next), Rewind, Rename, Done, Share with team (CODE-5: copies a fixed review snapshot onto a task; nothing else in the session is shared), Forget allowed commands, Open Terminals. Empty: "No matches".
-
-### Terminals
-
-Today's view, unchanged, at its own route, `#/code/terminals`, while the setting is on. Reached from Code's sidebar menu and from Computers.
+The app palette, 560 px, opens instantly. In Code it lists: Needs you, recent sessions, projects, then New session, Add project, Open Changes, Open Files, Open Run, Commit or Open PR or Merge (whatever is next), Rewind, Rename, Done, Share with team (CODE-5: copies a fixed review snapshot onto a task; nothing else in the session is shared), Forget allowed commands, Open Terminals. Empty: "No matches". Terminals is today's view, unchanged, at `#/code/terminals` while the setting is on, also reached from Computers.
 
 ### iPhone
 
@@ -474,9 +482,10 @@ The Code entry sits in the app's switch; where it goes in the tab bar is agreed 
 |---|---|---|
 | Needs you | "Nova needs you" | Tap: unlock, card opens |
 | Failed | "Nova failed" | Tap opens |
+| Interrupted | "Nova was interrupted" | Tap opens |
 | Finished | "Nova finished" | Tap opens |
 
-The relay carries ids and "An agent needs you" or "An agent stopped"; the phone fetches the name. Nothing about code or commands shows by default. Setting **Show requests on the lock screen**, off by default, adds the request with **Allow once** and **Deny**; acting still needs unlock. It sits with Chat's "Hide text on the lock screen", and hiding wins. One per event. Answering anywhere clears it everywhere. Web and desktop notify only when you are not looking at that session.
+The relay carries ids and "An agent needs you" or "An agent stopped"; the phone fetches the name. Nothing about code or commands shows by default. Setting **Show requests on the lock screen**, off by default, adds the request with **Allow once** and **Deny**; acting still needs unlock. It sits with Chat's "Hide text on the lock screen", and hiding wins. One per event. Answering anywhere clears it everywhere. Web and desktop (CODE-2) notify only when you are not looking at that session; iPhone is CODE-4.
 
 ## Keyboard
 
@@ -515,11 +524,7 @@ Already taken, so avoided: Mod+U and Mod+Shift+T, S, C, L in the composer menu (
 
 Page and session switches, Chat/Code/Market switch, menus, context menus, popovers, tooltips (after their delay), dialogs, sheets, palette, panel open and close, panel tabs, diff source, sidebar collapse, project collapse, fold and row open by click, group expand, streaming text (no fade, no typewriter), new timeline rows, queue add, remove and reorder, card arrive and leave, status line text, elapsed timers, context meter, Git button label, progress phases, setup stages, follow-to-end while streaming, jump to file or change, viewed tick, comment box, drag drop, theme switch, notifications badge.
 
-No spinners that spin forever on idle screens, no shimmer, no pulsing dots, no row slide, no scale on press in Code. Waiting is said in words.
-
-Shared buttons already fade hover colour over 120 ms (`tokens.css`, `.btn`, `.ibtn`). That is app-wide and left alone unless the Chat plan changes it. Code adds none of its own.
-
-Status words appear after 400 ms and stay at least 400 ms.
+No spinners that spin forever on idle screens, no shimmer, no pulsing dots, no row slide, no scale on press in Code. Waiting is said in words. Shared buttons already fade hover colour over 120 ms (`tokens.css`, `.btn`, `.ibtn`). That is app-wide and left alone unless the Chat plan changes it. Code adds none of its own. Status words appear after 400 ms and stay at least 400 ms.
 
 ### Size and type
 
@@ -538,7 +543,7 @@ Status words appear after 400 ms and stay at least 400 ms.
 
 ### Colour by role
 
-Spacing, corners and type names are in `apps/web/src/tokens.css`. Colour names are in `apps/web/src/index.css:22-48` (light) and `:118` onward (dark). Code adds no hex values.
+Spacing, corners and type names are in `apps/web/src/tokens.css`. Colour names are in `apps/web/src/index.css:22-48` (light) and `:118` onward (dark). Code adds no hex values. Dark greys stay neutral; code views follow light and dark, including terminal-like blocks.
 
 | Role | Token |
 |---|---|
@@ -548,12 +553,7 @@ Spacing, corners and type names are in `apps/web/src/tokens.css`. Colour names a
 | Text, secondary, faint | `--ink`, `--muted`, `--faint` |
 | Lines | `--line` |
 | Primary button, focus | `--accent`, `--accent-ink`, `--ring` |
-| Ready, added | `--ok` |
-| Failed, removed | `--bad` |
-| Needs you, warning | `--warn` |
-| Working | `--info` |
-
-Dark greys stay neutral. Code views follow light and dark, including terminal-like blocks.
+| Ready and added; failed and removed; needs you; working | `--ok`; `--bad`; `--warn`; `--info` |
 
 ### Diff colours
 
@@ -564,15 +564,14 @@ Dark greys stay neutral. Code views follow light and dark, including terminal-li
 
 Calculated from the current token values (not yet checked on screen): `--ink` on changed lines is at least 13:1 and on word highlights at least 8.9:1. `+N` / `−N` on `--panel` are 5.0 and 5.5:1 light, 9.3 and 5.5:1 dark. Rules that follow:
 
-- Line numbers on changed rows use `--muted`; `--faint` falls just under 4.5:1.
-- Counts sit on `--panel`, not `--raised`.
+- Line numbers on changed rows use `--muted` (`--faint` falls just under 4.5:1); counts sit on `--panel`, not `--raised`.
 - `--warn` is 3.6:1 on light: use it for icons, never for small text.
 - Colour is never the only sign: `+` and `−` in the gutter, and screen readers hear "added" and "removed".
 - Syntax colours must reach 4.5:1 on tinted rows (spike, with the diff library). A blue and orange option is later.
 
 ### Icons
 
-Lucide line icons (already a dependency), 14 or 16 px, stroke 1.75. Status: `CircleHelp` needs you, `CircleX` failed, `CircleCheck` ready, `CircleDashed` working (still), `Clock` waiting, `Unplug` offline. No letter tiles, filled status blobs, emoji or brand art. T3's trade dress is not copied; copied code keeps its notice in THIRD_PARTY.
+Lucide line icons (already a dependency), 14 or 16 px, stroke 1.75. Status icons are in Status words. No letter tiles, filled status blobs, emoji or brand art. T3's trade dress is not copied; copied code keeps its notice in THIRD_PARTY.
 
 ### Accessibility
 
@@ -580,8 +579,7 @@ Lucide line icons (already a dependency), 14 or 16 px, stroke 1.75. Status: `Cir
 - Rows announce title, status and project; `aria-current` on the open one.
 - A live region announces status changes and finished replies, never streaming text.
 - Approval cards are a labelled group; the command is read before the buttons.
-- Text size setting scales Code (rem sizes).
-- All states have words, not colour alone.
+- Text size setting scales Code (rem sizes). All states have words, not colour alone.
 
 ## Architecture
 
@@ -656,17 +654,9 @@ Tables go in the schema string in `apps/hub/src/db.ts:5-478`.
 | `Redactor` (`apps/hub/src/redact.ts:33`) | Wrapped for streams |
 | `collect` (`apps/hub/src/hub.ts:3490`) | Matches results by call id (CODE-0) |
 | `buildRunParts`, chat `Sessions` | Not used; the Working list reads both kinds |
-| Push (`apps/hub/src/apns.ts:148`, `push.ts:67`) | One case for `code_attention`, owner only, once per ask or run |
+| Push (`apps/hub/src/apns.ts:148`, `push.ts:67`) | One case for `code_attention`, owner only, once per ask or run: web and desktop in CODE-2, phone in CODE-4 |
 
-### Who decides what
-
-| Hub decides | Node decides |
-|---|---|
-| Who may see and act | Which folders are projects |
-| Run order, queue, job delivery | The access a run really gets |
-| Session status, trust, attention, agent version | Whether a command's text is approved |
-| What is stored and for how long | Which paths, refs and branches may be touched |
-| Which agent, model, effort and access are asked for | Whether a destructive step's preconditions hold |
+**Who decides what.** The hub decides who may see and act, run order and delivery, status, trust and agent version, what is stored and for how long, and which agent, model, effort and access are asked for. The node decides which folders are projects, the access a run really gets, whether a command's text is approved, which paths, refs and branches may be touched, and whether a destructive step's preconditions hold.
 
 ### Identity: sign-in, agent, pass
 
@@ -675,18 +665,20 @@ Tables go in the schema string in `apps/hub/src/db.ts:5-478`.
 | A person's own computer | The one already on that computer. Nothing from the hub: no model credential, connectors or renewal. Missing: "Sign in to Claude Code on <computer>". |
 | A Bubble Computer (CODE-5) | Chat's model connection for that computer, for the run only. The computer is Bubble's own and walled off. |
 
-Where a harness has several account profiles, some under Bubble's data folder, the fence opens only the one in use.
+**Each session has its own harness state folder** (settings, history, caches), made by the node (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`; `harness-config.ts:42`, `:53`). The person's own settings, hooks, tool servers, skills and programs for that app are readable only where needed and never writable. The node reads the sign-in outside the fence and hands the session a usable one, for one account, in a private file in that folder. Renewal happens outside the fence, one at a time per account, never by two copies. For Claude Code the renewal is done by the person's own `claude`, so Bubble never calls the provider with a plan credential. An app that cannot work this way is not offered below Full on that computer.
 
-**Which agents.** Only agents the session's owner created (`hub.ts:969`). Being able to change an agent's settings is not enough. The harness must be installed and signed in on the project's computer. Agents that usually run inside their own computer (`hub.ts:686`) are offered too (D29).
+**Secrets travel privately.** Chat's C0 owns the rule, for every run Bubble starts, Code's included, and it ships before CODE-1. Code adds two things. Secret files belong to one run: the fence hides the folder that holds them, apart from the run's own file. An app that takes a key only from its environment is given a key good for that run on that computer, and the node adds the real one on the way to the provider; an app that can do neither is not started on a computer that also runs Code.
 
-**Agent version.** A session keeps a snapshot of what the agent contributes (name, look, role, instructions, skills list, harness). Its hash covers role, instructions, skills and harness; a new name or look never makes a run wait. When the hashed part differs and the hub cannot show the owner made the change (`agents.edited_by`, new), the next run waits: "Nova was changed by <person>. Use the new version?" (Use new, Keep old). The owner's own changes apply at the next run and are noted in the timeline. The node refuses a run whose profile does not match the hash it was given. Another agent can be picked only when the session's agent was deleted, and only with the same harness.
+**Which agents.** Only agents the session's owner created (`hub.ts:969`). Being able to change an agent's settings is not enough. The harness must be installed and signed in on the project's computer. Agents that usually run inside their own computer (`hub.ts:686`) are offered too (D29). A read-only agent cannot be picked in CODE-1 ("Nova can only read"); from CODE-2 it is locked to Plan.
+
+**Agent version.** A session keeps a snapshot of what the agent contributes (name, look, role, instructions, skills, AI app). Its hash covers role, instructions, AI app and the **contents** of its skills; a new name or look never makes a run wait. `agents.approved_hash` (new) is the last hash the owner approved: set when the owner first picks the agent, and advanced when the owner changes a hashed field starting from that hash, or presses Use new. When the current hash is neither the session's nor the approved one, the next run waits: "Nova has changed. Use the new version?" (Use new, Keep old, remembered for that hash). An approved change applies at the next run and is noted in the timeline. The node refuses a run whose profile does not match the hash it was given. Another agent can be picked only when the session's agent was deleted, and only with the same AI app.
 
 **Run passes.** Code uses Chat's passes as BUBBLE_CHAT 4.0 and 5.1 define them: they live only in `run_passes`, with their own issue and check in `run-pass.ts`, so no other credential check accepts one. Code defines no table. It adds:
 
 - Its route list: own identity, memory search and read, skill read, own session's attachments. Anything unlisted is refused. `BUBBLE_TOOLS=code` registers only those tools (`packages/mcp/src/server.ts:33`).
-- The per-turn file holds the pass and the run id. The MCP server and SDK read **both** on every call (today the credential is read once at start, `packages/mcp/src/main.ts:23`). The file is already outside the live-process fingerprint (`claude-live.ts:30`, `:41`).
+- The per-turn file holds the pass and the run id. The MCP server and SDK read **both** on every call (today the credential is read once at start, `packages/mcp/src/main.ts:23`). The process's environment and tool-server settings carry only that file's path. The file is already outside the live-process fingerprint (`claude-live.ts:30`, `:41`).
 - A route reached with a code pass takes the run from the pass, never from the agent.
-- One function makes code runs and requires person, payer, trigger and trust, plus the session's job when a Chat card led to it.
+- `stage` is empty for code runs; `trigger` says who asked. One function makes code runs and requires person, payer, trigger and trust, plus the session's job when a Chat card led to it.
 - Tests: every route with a code pass; no long-lived agent credential on a code run.
 
 Memory and skills read are what **both** the agent and the owner may read.
@@ -707,11 +699,12 @@ Memory and skills read are what **both** the agent and the owner may read.
 | Readable | Everything else |
 |---|---|
 | The session's copy, temp and cache; the project's borrowed objects | The rest of the home folder, other people's data, other sessions |
-| The harness's own sign-in and session state (the one account) | Bubble's data folder and project stores |
-| Program folders a run needs: system, package managers, language versions | |
+| The session's own harness state folder, its sign-in included; the run's own secret file | Bubble's data folder, project stores, other runs' secret files |
+| Program folders a run needs: system, package managers, language versions | Keychain services; the Docker socket |
 | Folders the person added for this project at the computer ("Also readable") | |
 
-- System folders stay readable. Network is open. Keychain services are refused on a Mac, except where the harness's own sign-in needs them.
+- System folders stay readable. Network is open. No keychain services, for any app.
+- Docker and Compose do not work inside the fence, because their socket controls the whole computer. They need the separate **Run without sandbox** yes; `COMPOSE_PROJECT_NAME` is set for that case.
 - Widening the list is a local yes per project.
 - The harness's own sandbox is off inside the fence (on a Mac the two do not nest; spike). Claude Code runs with it off; Codex gets `sandboxPolicy: externalSandbox`.
 - The node gives each run its own Git config inside the run's temp folder, since the person's is not readable.
@@ -720,7 +713,7 @@ Memory and skills read are what **both** the agent and the owner may read.
 - A Full run can reach Bubble's data, approvals included, and the dialog says so.
 - The test for `codeAccess()` probes what the live process can really read and write.
 
-"Allow for this session" is a grant on the node bound to session, agent hash, harness, account, access level, place and policy version. It ends when any of them changes, on rewind, and with **Forget allowed commands**.
+"Allow for session" is a grant on the node bound to session, agent hash, harness, account, access level, place and policy version. It ends when any of them changes, on rewind, and with **Forget allowed commands**.
 
 ### Git: store and copies
 
@@ -741,7 +734,8 @@ Rules:
 2. Anything that uses the copy's own `.git` runs inside that session's fence, including `upload-pack` when the node imports the agent's commits (`fetch.fsckObjects` on).
 3. Every write into an existing copy is made by a fenced process. A Bubble commit or pull reaches it as a pack on a pipe.
 4. Pushes go from `store.git` to the remote, as a fast-forward-only compare-and-swap.
-5. **Bring into my folder** fetches into the person's repository and creates one new branch with compare-and-swap. Checked-out files are never touched.
+5. **Bring into my folder** is offered for a linked folder whenever the session has commits the folder lacks, remote or not. The first time it makes one new branch. Later it fast-forwards that branch, only if Bubble made it, it has not moved and it is not checked out; otherwise a new numbered branch. Compare-and-swap; checked-out files are never touched. It is the main button before CODE-3, then sits in the menu. Uncommitted changes stay behind, and the app says so.
+6. Before a copy is cleaned up or a session deleted, every branch and stash in it is checked for commits that are in neither the base, the remote nor the person's folder. Delete then says "3 commits are only here" and asks. Those commits are imported into `store.git`, so Restore has them.
 
 Measured on January 1, 2027 (Apple M-series laptop, warm cache, one run each, without a fence; LFS and submodules not tested):
 
@@ -757,21 +751,21 @@ A fenced Git command cost about 27 ms. Hostile config, hooks, filters and attrib
 
 ### Commands, trust, capacity
 
-- Setup, checks and Run commands run inside the fence, writing only copy, temp and cache. The approval at the computer is consent ("npm test may run in this project, fenced"), bound to place, exact text and policy version. It never vouches for the script. Running one outside the fence is a separate yes per command.
+- Setup, checks and Run commands run inside the fence, writing only copy, temp and cache. The approval at the computer is consent ("npm test may run in this project, fenced"), bound to place, exact text and policy version. It never vouches for the script. **Run without sandbox** is a separate yes per command.
 - Dependencies are copy-on-write clones or a store the session cannot write. The cache is per session, cloned from a project seed that only `prepare` updates.
 - **Command record.** Each command has a row: session, name, text digest, state, exit, output and times; the node keeps its process id and start time. Output streams like tool output, through its own journal and ack, and survives a reconnect. It ends by Stop or with the session; orphans are ended by process id and start time.
-- **Nothing starts itself.** Work nobody asked for, or set off by outside text, never starts or wakes a session: it leaves a card, and Start or Fix is the person's click (Chat's rule). PR watching only marks the session "Needs you" with "Checks failed · Fix".
+- **Nothing starts itself.** Work nobody asked for, or set off by outside text, never starts or wakes a session: it leaves a card, and Start or Fix is the person's click (Chat's rule). PR watching only marks the session "Needs you" with "Checks failed · Fix". Chat's **Pause all agents** stops agent-started sessions and PR watching, never a person's own session.
 - **Trust.** Check output, PR comments, web tool results and marked notes make a run `outside`, and it sticks to the session. It is a label, not a wall: a page fetched by a shell command is not seen. It blocks agent-started sessions and memory writes.
 - **Budget.** A person's own sends are never held. Agent-started sessions, auto titles and commit text use Chat's ledger (BUBBLE_CHAT 5.1, `work_kind` `code`).
 - **Capacity** per computer, to be measured: 4 runs working, 6 kept-open harness processes, 6 commands and dev servers, across Chat and Code. A person's chat reply always gets a slot. After 15 minutes waiting on a person, when a slot is needed, the process is ended so its memory goes too; answering starts a follow-up run that queues.
-- **Apps.** In a Bubble app project, **Save to Your apps** and **Publish** are the person's clicks on Market's routes with their own sign-in. A code pass cannot call them.
+- **Apps** (CODE-5). In a Bubble app project, **Use as an app** and **Publish** are the person's clicks on Market's routes with their own sign-in; a code pass cannot call them. A preview uses Market's `POST /api/apps/previews` (BUBBLE_MARKET 6.9): the owner's page asks and the hub fetches the app folder from the computer for that one request (`code_rpc` `app`), so it works after the run has ended. Preview and Use as an app need Market M1; Publish needs M4.
 - **Rollout.** `codeSessions` is a rollout switch, off by default, in the module the Chat plan adds (`packages/core/src/rollout.ts`), not a `FeatureKey` (`packages/core/src/features.ts:69-75`). Each place in the Chat / Code / Market switch shows only if it is on; Code off changes nothing for Market.
 
-**By milestone.** CODE-1: store and copies, fence, `edit` and `full`, model and effort per session, base and turn snapshots recorded with no UI. CODE-2: `ask`, Plan, steer.
+**By milestone.** CODE-1: store and copies, fence, Also readable, `edit` and `full`, model and effort per session, base and turn snapshots recorded with no UI, Recently deleted with Restore. CODE-2: `ask`, Plan, steer, web and desktop notifications for Needs you, Failed, Interrupted and Finished.
 
 ## Data model
 
-Additive, in the style of `apps/hub/src/db.ts`; the pre-update copy (`app.ts:77`) covers rollback. No table references `users`: `removeMember` deletes the user row (`store.ts:306`), and deletion here is explicit. `agents` gains `edited_by`. Passes, jobs and the ledger are Chat's tables.
+Additive, in the style of `apps/hub/src/db.ts`. Rollback relies on the general copy before an update that Chat's C0 adds. No table references `users`: `removeMember` deletes the user row (`store.ts:306`), and deletion here is explicit. Lists that will grow have no `CHECK`, because the upgrade step only adds columns; `core/code.ts` validates them. `agents` gains `approved_hash`. Passes, jobs and the ledger are Chat's tables.
 
 ```sql
 CREATE TABLE IF NOT EXISTS projects (
@@ -783,8 +777,8 @@ CREATE TABLE IF NOT EXISTS project_places (
   id TEXT PRIMARY KEY,                             -- made by the node
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
-  label TEXT NOT NULL, origin TEXT NOT NULL CHECK (origin IN ('linked','cloned')),
-  state TEXT NOT NULL CHECK (state IN ('pending','ready','missing')),
+  label TEXT NOT NULL, origin TEXT NOT NULL,      -- linked, cloned
+  state TEXT NOT NULL,                             -- pending, ready, missing
   info_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, UNIQUE (project_id, node_id)
 );
 CREATE TABLE IF NOT EXISTS code_sessions (
@@ -794,13 +788,14 @@ CREATE TABLE IF NOT EXISTS code_sessions (
   agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL, job_id TEXT,
   agent_json TEXT NOT NULL, agent_hash TEXT NOT NULL, agent_declined_hash TEXT,
   harness TEXT NOT NULL, title TEXT NOT NULL, titled_by TEXT NOT NULL DEFAULT 'auto', model TEXT, effort TEXT,
-  access TEXT NOT NULL CHECK (access IN ('ask','edit','full')), plan INTEGER NOT NULL DEFAULT 0,
-  trust TEXT NOT NULL DEFAULT 'inside' CHECK (trust IN ('inside','outside')),
+  access TEXT NOT NULL, plan INTEGER NOT NULL DEFAULT 0,   -- ask, edit, full
+  trust TEXT NOT NULL DEFAULT 'inside',            -- inside, outside
   started_by_agent TEXT, agent_may_send INTEGER NOT NULL DEFAULT 0,
   base_branch TEXT NOT NULL, base_sha TEXT, branch TEXT, head_sha TEXT, port_base INTEGER,
-  state TEXT NOT NULL CHECK (state IN ('preparing','ready','setup_failed','removing')),
+  brought_branch TEXT, brought_sha TEXT,
+  state TEXT NOT NULL,                             -- preparing, ready, setup_failed, removing
   setup_step TEXT, setup_error TEXT, queue_held INTEGER NOT NULL DEFAULT 0,
-  attention TEXT NOT NULL DEFAULT 'idle' CHECK (attention IN ('needs_you','failed','review','working','queued','idle')),
+  attention TEXT NOT NULL DEFAULT 'idle',          -- see Status words
   summary_json TEXT NOT NULL DEFAULT '{}', viewed_json TEXT NOT NULL DEFAULT '{}', next_ord INTEGER NOT NULL DEFAULT 1,
   compacted_at TEXT, seen_at TEXT, snoozed_until TEXT, done_at TEXT, deleted_at TEXT,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
@@ -809,10 +804,9 @@ CREATE INDEX IF NOT EXISTS code_sessions_owner ON code_sessions(owner_id, delete
 CREATE INDEX IF NOT EXISTS code_sessions_project ON code_sessions(project_id, created_at);
 CREATE TABLE IF NOT EXISTS code_runs (             -- a queued prompt is a run that hasn't started
   id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES code_sessions(id) ON DELETE CASCADE,
-  position REAL NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('prompt','followup')), by_agent TEXT,
-  trigger TEXT NOT NULL DEFAULT 'person' CHECK (trigger IN ('person','watch','checkin','promise','schedule','team','app')),
-  trust TEXT NOT NULL DEFAULT 'inside' CHECK (trust IN ('inside','outside')),
-  status TEXT NOT NULL CHECK (status IN ('queued','starting','running','finishing','done','failed','stopped','interrupted')),
+  position REAL NOT NULL, kind TEXT NOT NULL, by_agent TEXT,   -- prompt, followup
+  trigger TEXT NOT NULL DEFAULT 'person', trust TEXT NOT NULL DEFAULT 'inside',   -- Chat's words
+  status TEXT NOT NULL,                            -- see Run
   prompt_json TEXT NOT NULL, options_json TEXT NOT NULL DEFAULT '{}', node_seq INTEGER NOT NULL DEFAULT 0,
   boot_id TEXT, stop_requested_at TEXT, error TEXT, reason TEXT, usage_json TEXT,
   created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, notified_at TEXT
@@ -822,8 +816,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS code_runs_one_active ON code_runs(session_id)
   WHERE status IN ('starting','running','finishing');
 CREATE TABLE IF NOT EXISTS code_items (
   id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES code_sessions(id) ON DELETE CASCADE,
-  run_id TEXT NOT NULL REFERENCES code_runs(id) ON DELETE CASCADE, ord INTEGER NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('user','text','thinking','tool','file_change','plan','ask','notice','checkpoint','error')),
+  run_id TEXT REFERENCES code_runs(id) ON DELETE CASCADE, ord INTEGER NOT NULL,   -- empty for setup, git, divider
+  kind TEXT NOT NULL,  -- user, text, thinking, tool, file_change, plan, ask, notice, checkpoint, error, setup, git, divider
   status TEXT NOT NULL DEFAULT 'done', data_json TEXT NOT NULL, blob_id TEXT,
   started_at TEXT NOT NULL, ended_at TEXT, updated_at TEXT NOT NULL
 );
@@ -831,7 +825,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS code_items_order ON code_items(session_id, ord
 CREATE TABLE IF NOT EXISTS code_blobs (
   id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   owner_id TEXT NOT NULL, session_id TEXT REFERENCES code_sessions(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK (kind IN ('output','turn_patch','total_patch','candidate_diff','attachment')),
+  kind TEXT NOT NULL,   -- output, turn_patch, total_patch, candidate_diff, attachment
   sha256 TEXT NOT NULL, name TEXT, mime TEXT, bytes INTEGER NOT NULL, received INTEGER NOT NULL DEFAULT 0,
   data BLOB NOT NULL, created_at TEXT NOT NULL, UNIQUE (owner_id, session_id, sha256)
 );
@@ -839,44 +833,42 @@ CREATE INDEX IF NOT EXISTS code_blobs_age ON code_blobs(owner_id, created_at);
 CREATE TABLE IF NOT EXISTS code_asks (
   id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES code_sessions(id) ON DELETE CASCADE,
   run_id TEXT NOT NULL REFERENCES code_runs(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK (kind IN ('command','edit','tool','question','plan','setup')),
+  kind TEXT NOT NULL,   -- command, edit, tool, question, plan, setup
   request_json TEXT NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('open','answered','delivered','orphaned','cancelled')),
-  decision TEXT CHECK (decision IN ('once','session','deny')), words TEXT, answers_json TEXT,
+  status TEXT NOT NULL,                            -- see Ask
+  decision TEXT, words TEXT, answers_json TEXT,
   decided_by TEXT, decided_at TEXT, created_at TEXT NOT NULL, notified_at TEXT
 );
 CREATE INDEX IF NOT EXISTS code_asks_open ON code_asks(session_id, status);
 CREATE TABLE IF NOT EXISTS code_checkpoints (      -- n = -1: before setup; 0: after setup
   session_id TEXT NOT NULL REFERENCES code_sessions(id) ON DELETE CASCADE, n INTEGER NOT NULL, run_id TEXT,
-  state TEXT NOT NULL CHECK (state IN ('ok','none')), why TEXT, commit_sha TEXT, tree_sha TEXT,
+  state TEXT NOT NULL, why TEXT,                    -- state: ok, none commit_sha TEXT, tree_sha TEXT,
   files_json TEXT NOT NULL DEFAULT '[]', turn_patch_blob TEXT, total_patch_blob TEXT,
   truncated INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, PRIMARY KEY (session_id, n)
 );
 CREATE TABLE IF NOT EXISTS code_candidates (       -- what a person confirms; lives 15 minutes
   id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES code_sessions(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK (kind IN ('commit','push')), parent_sha TEXT NOT NULL, tree_sha TEXT NOT NULL,
+  kind TEXT NOT NULL, parent_sha TEXT NOT NULL, tree_sha TEXT NOT NULL,
   head_sha TEXT, branch TEXT NOT NULL, remote_url TEXT, remote_head TEXT, outgoing_json TEXT NOT NULL,
   files_json TEXT NOT NULL, diff_blob TEXT, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT
 );
 CREATE TABLE IF NOT EXISTS code_commands (
   id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES code_sessions(id) ON DELETE CASCADE,
   node_id TEXT NOT NULL, name TEXT NOT NULL, digest TEXT NOT NULL,
-  state TEXT NOT NULL CHECK (state IN ('starting','running','exited','stopped','failed','uncertain')),
+  state TEXT NOT NULL,   -- starting, running, exited, stopped, failed, uncertain
   exit_code INTEGER, output_blob TEXT, node_seq INTEGER NOT NULL DEFAULT 0, started_at TEXT NOT NULL, ended_at TEXT
 );
 CREATE TABLE IF NOT EXISTS code_jobs (             -- no session key: a job can outlive its session
   id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE, session_id TEXT, run_id TEXT,
-  kind TEXT NOT NULL CHECK (kind IN ('clone','prepare','run','stop','answer','steer','rewind','commit','push',
-    'pr','pr_ready','merge','pull','switch_branch','bring','command','command_stop','remove','restore','cleanup')),
-  lane TEXT NOT NULL CHECK (lane IN ('control','session','work')), payload_json TEXT NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('waiting','sent','accepted','started','done','failed','uncertain','cancelled')),
+  kind TEXT NOT NULL, lane TEXT NOT NULL, payload_json TEXT NOT NULL,   -- lane: control, session, work
+  status TEXT NOT NULL,  -- waiting, sent, accepted, started, done, failed, uncertain, cancelled
   attempts INTEGER NOT NULL DEFAULT 0, result_json TEXT, error TEXT,
   expires_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS code_jobs_due ON code_jobs(node_id, status, created_at);
 CREATE TABLE IF NOT EXISTS code_cleanups (         -- no foreign keys: must survive what it cleans up
-  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, what TEXT NOT NULL CHECK (what IN ('session','person','computer')),
+  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, what TEXT NOT NULL,   -- session, person, computer
   node_id TEXT, token_hash TEXT, user_id TEXT, session_id TEXT,
   confirmed_at TEXT, created_at TEXT NOT NULL, done_at TEXT
 );
@@ -885,7 +877,7 @@ CREATE TABLE IF NOT EXISTS task_reviews (          -- CODE-0: what a merge is ch
   task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, repo TEXT NOT NULL, node_id TEXT NOT NULL,
   branch TEXT NOT NULL, head_sha TEXT NOT NULL, base_branch TEXT NOT NULL, base_sha TEXT NOT NULL,
   reviewer_kind TEXT NOT NULL, reviewer_id TEXT NOT NULL,
-  verdict TEXT NOT NULL CHECK (verdict IN ('approved','changes')), voided_at TEXT, created_at TEXT NOT NULL
+  verdict TEXT NOT NULL, voided_at TEXT, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS code_changes (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, owner_id TEXT NOT NULL,
@@ -899,7 +891,7 @@ CREATE TABLE IF NOT EXISTS code_drafts (
 );
 CREATE TABLE IF NOT EXISTS code_pull_requests (
   session_id TEXT NOT NULL REFERENCES code_sessions(id) ON DELETE CASCADE, number INTEGER NOT NULL,
-  url TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('open','merged','closed')), head_sha TEXT,
+  url TEXT NOT NULL, state TEXT NOT NULL, head_sha TEXT,   -- open, merged, closed
   checks_json TEXT NOT NULL DEFAULT '[]', mergeable TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (session_id, number)
 );
 CREATE TABLE IF NOT EXISTS code_receipts (
@@ -932,23 +924,20 @@ Cleanup orders are `code_cleanups` rows. Code data is not part of chat search, m
 
 ```text
 <data folder>/code/     (never readable by a run)
-  places.json           {places:[{id, path, label, remote, linkedVia}]}
-  approvals.json        {<placeId>:{setup, commands, unfenced, copyFiles, readable, full, askPassed}}
+  places.json           {places:[{id, projectId, path, label, remote, linkedVia}]}
+  approvals.json        {<placeId>:{setup, commands, unfenced, copyFiles, readable, toolServers, full, askPassed}}
   sessions/<id>/        session.json {placeId, branch, portBase, harness, nativeSessionId, agentHash, grants},
                         journal/<runId>.ndjson, rewinds/<previewId>/ {manifest, files}
   jobs.ndjson           {jobId, phase, before, after}; commands {id, pid, startTime}
 <Code folder>/          (beside the data folder)
   repos/<projectId>/{base.git, store.git}
-  sessions/<id>/{copy, cache, tmp}
-  deleted/<id>/
+  sessions/<id>/{copy, cache, tmp, state}
+  run-secrets/<runId>/  deleted/<id>/
 ```
 
-### What a device keeps
+**Devices** keep little: web and desktop only drafts and layout, cleared on sign-out; iPhone its cache and outbox, with complete file protection, one folder per workspace and person, erased on sign-out or removal.
 
-| Client | On disk | Erased |
-|---|---|---|
-| Web and desktop | Drafts and layout only | On sign-out |
-| iPhone | Cache and outbox, complete file protection, one folder per workspace and person | On sign-out or removal |
+**Linking a folder** starts at the computer (`bubble-ai code add` or the desktop picker). The node makes the place with a proposed project, and `code_sync` carries it. The hub creates the project for that computer's owner or, where one has the same remote, offers to join; the answer goes back by `code_rpc`.
 
 ## Protocol between hub and node
 
@@ -974,7 +963,7 @@ Code-only journal events: `user {steerId?}`, `setup {step, state, tail?}`, `turn
 |---|---|---|
 | hub to node | `code_job` | `job {id, kind, lane, sessionId, runId?, payload}`, `pass?` (runs; never stored in the row) |
 | hub to node | `code_ack` | `runId` or `commandId`, `seq` |
-| hub to node | `code_rpc` | `requestId, op: "branches"|"tree"|"file"|"diff"|"status"|"pr"|"sizes"|"candidate"|"preview"|"job", args` |
+| hub to node | `code_rpc` | `requestId, op: "branches"|"tree"|"file"|"diff"|"status"|"pr"|"sizes"|"candidate"|"preview"|"job"|"project"|"app", args` |
 | node to hub | `code_sync` | `bootId, places[], runs:[{runId, state, lastSeq}], commands[], jobs:[{jobId, phase}]`; after `hello` and when links change |
 | node to hub | `code_events` | `runId` or `commandId`, `events:[{s, at, e}]` |
 | node to hub | `code_job_state` | `jobId, phase: "accepted"|"started"|"done"|"failed"|"uncertain", result?, error?` |
@@ -998,7 +987,7 @@ Known values are the copied env values (node) and Vault values (hub; the node do
 | Drafts | Vault values masked at the hub | Not changed: the person's own typing |
 | Push | Nothing from content is sent | |
 
-Bubble never sends a private file itself. Private files are those ticked for copying (nothing is ticked by default) and untracked or ignored `.env*` files, except `*.example`: diffs show the name only, the file view shows key names, snapshots leave them out, copied ones are never committed and others are unticked and scanned. **The agent can read what was copied, and it has network. If it copies the contents elsewhere, hiding is best effort.**
+Bubble never sends a private file itself (an app preview excludes them too). Private files are those ticked for copying (nothing is ticked by default) and untracked or ignored `.env*` files, except `*.example`: diffs show the name only, the file view shows key names, snapshots leave them out, copied ones are never committed and others are unticked and scanned. **The agent can read what was copied, and it has network. If it copies the contents elsewhere, hiding is best effort.**
 
 Journals are owner-only files, deleted once acked; with the hub gone they last the run plus at most 24 hours. They are not encrypted: the harness keeps its own plain history of the same session there.
 
@@ -1038,7 +1027,7 @@ Every harness below Full runs inside the fence. `RunInput` (`packages/adapters/s
 | Questions, plan | `AskUserQuestion`; `--permission-mode plan`. Spikes | `requestUserInput`; fence is read-only plus a plan instruction. Spikes | Own plan mode if listed |
 | Usage | `claudeUsage` (`claude-code.ts:376`) | `thread/tokenUsage/updated` (`codex.ts:662`) | `acpUsage` |
 
-Below Full, a project's own harness settings that run things are still skipped (`project-settings.ts:51`), and at `ask` its allow rules too. "Allow for this session" is answered by the node one time each. Code runs need a live process: no one-shot fallback.
+The tool servers (MCP) in the person's app settings are off in a session; from CODE-3 a project can turn each on with a yes at that computer naming it, and one added later stays off. Below Full, a project's own harness settings that run things are still skipped (`project-settings.ts:51`), and at `ask` its allow rules too. "Allow for session" is answered by the node one time each. Each session's state folder and sign-in file are as above. Code runs need a live process: no one-shot fallback.
 
 ## APIs
 
@@ -1049,12 +1038,15 @@ All under `/api/code`. **P** = owner of the session or project, signed in, not a
 | GET `/projects`, `/places/:id/branches` | | lists |
 | POST `/projects`, `/projects/:id/places` | `name?, nodeId, cloneUrl?` | `clone` job; 422 URL not allowed |
 | PATCH, DELETE `/projects/:id` | settings | changed commands read "Approve on <computer>"; 409 unpushed work |
+| POST `/places/:id/join`; DELETE `/places/:id` | `projectId` | join by remote; remove a computer from a project |
 | GET `/sessions`, `/sessions/:id`, `.../items?before=`, `.../items/:item/output` | | snapshot has `{generation, seq}`; 410 output gone |
 | POST `/sessions` | `projectId, placeId, agentId, prompt, model?, effort?, access, plan, base, files?, jobId?` | session and queued run; 422 agent not allowed or not signed in |
 | PATCH `/sessions/:id` | `title?, model?, effort?, access?, plan?, agentId?, done?, snoozedUntil?, viewed?` | `agentId` only when the agent was deleted; 422 no Full grant |
 | POST `.../agent` | `use: "new"|"old", hash` | 409 changed again |
-| DELETE `/sessions/:id` | `confirmUncommitted?` | 409 uncommitted work |
+| DELETE `/sessions/:id` | `confirmUncommitted?, confirmOnlyHere?` | 409 uncommitted work, or commits only here |
 | GET `/deleted`; POST `/deleted/:id/restore` | | Recently deleted |
+| GET `/sessions/:id/find?q=` | | matches in the whole session |
+| POST `/export`, `/my-data/delete`; POST `/departures/:userId/confirm` | `confirm?` | my transcripts and patches; delete my Code data; a workspace owner confirms a departure |
 | POST `.../setup/retry`, `/setup/skip`, `/setup/cancel` | | cancel removes the session and returns the draft |
 | POST `.../runs` | `prompt, files?, intent: "queue"|"steer"` | run or steer job; 409 queue full |
 | PATCH, DELETE `/runs/:id`; POST `/runs/:id/send-now` | `prompt?, position?` | 409 no longer queued |
@@ -1076,11 +1068,11 @@ No route links a local folder, approves a command, widens the fence or grants Fu
 
 ### Client socket
 
-Same `/ws` (`api.ts:3711`). `ClientSays` (`protocol.ts:502`) gains `code_watch {scope: "list"|"session", sessionId?, generation?, seq?}` and `code_unwatch`. Only to connections that asked, and only the owner: `code_snapshot` (at most 200 items or 512 KB), `code_delta {generation, seq, changes:[{kind, id, record|null}]}`, `code_text {sessionId, itemId, at, append}` (not logged; applied only when `at` matches), `code_attention`. The server names its change log's generation and the earliest number it still has; another generation, or an older cursor, gets a snapshot. A restore from a copy makes a new generation (found by a high-water number kept beside the database). A streaming item is logged at start, once a second at most, and at end.
+Same `/ws` (`api.ts:3711`). `ClientSays` (`protocol.ts:502`) gains `code_watch {scope: "list"|"session", sessionId?, generation?, seq?}` and `code_unwatch`. Only to connections that asked, and only the owner: `code_snapshot` (at most 200 items or 512 KB), `code_delta {generation, seq, changes:[{kind, id, record|null}]}`, `code_text {sessionId, itemId, at, append}` (not logged; applied only when `at` matches), `code_attention`. The server names its change log's generation and the earliest number it still has; another generation, or an older cursor, gets a snapshot. A restore from a copy makes a new generation (found by a high-water number kept beside the database), and then no queued run starts, no waiting job is sent and nothing wakes until the owner presses Chat's **Start again**. A streaming item is logged at start, once a second at most, and at end.
 
 ### Agents in sessions (CODE-5)
 
-`code_session_list`, `_status`, `_start`, `_send`, on a person's current request, for that person. An agent starts sessions at `ask` or `edit`, and may send **only to sessions it started**, only while their access is `edit` or lower and until the person raises access or takes over. An unattended or `outside` run can neither: it leaves a card. The hub checks, and the node checks again. Agents never answer asks, push, merge or delete.
+`code_session_list`, `_status`, `_start`, `_send`, on a person's current request, for that person. An agent starts sessions at `ask` or `edit`, and may send **only to sessions it started**, only while their access is `edit` or lower and until the person raises access or takes over. A run that is unattended, or whose trust is `outside`, can do neither (either is enough): it leaves a card. The hub checks, and the node checks again. Agents never answer asks, push, merge or delete.
 
 Team coding tasks do not move to sessions in CODE-5: they stay on the path hardened in CODE-0, and Chat keeps that engine. "Teams in Code" is CODE-6, with its own design.
 
@@ -1095,11 +1087,26 @@ Team tasks keep their own path. CODE-0 brings it up to the standard of Code's ow
 | State | Enter | Leave |
 |---|---|---|
 | `preparing` | Created | `prepare` done → `ready`; a step failed → `setup_failed`; cancel → removed, draft returned |
-| `setup_failed` | | retry → `preparing`; skip → `ready` (copy exists); delete |
-| `ready` | | delete → `removing` |
-| `removing` | 7 days after delete | cleanup done → row deleted |
+| `setup_failed` | | retry → `preparing`; skip → `ready` (copy exists) |
+| `ready` | | |
+| `removing` | 7 days after delete, from any state | cleanup done → row deleted |
 
-Attention, first match: `needs_you` (open or orphaned ask, setup waiting, agent changed, checks failed), `failed`, `review`, `working`, `queued` (queued, no slot, or computer unreachable; shown as Waiting), `idle`.
+Delete only sets `deleted_at`; the state does not change, and Restore clears it.
+
+### Status words
+
+One list, used everywhere. First match wins.
+
+| `attention` | Row shows | When |
+|---|---|---|
+| `needs_you` | Needs you | open or orphaned ask, setup waiting, agent changed, checks failed |
+| `failed` | Failed | a run or setup failed, not seen |
+| `interrupted` | Interrupted | a run was interrupted, not seen; same rank and notification as failed |
+| `review` | Ready | finished with changes, not seen |
+| `working` | elapsed time | a run starting, running or finishing on a reachable computer |
+| `offline` | Offline | computer unreachable, with something running or queued |
+| `queued` | Waiting | queued, or no free slot |
+| `idle` | age | none of these |
 
 ### Run
 
@@ -1165,7 +1172,7 @@ Every Git command Bubble runs uses `git-env.ts`: a fixed environment, no system 
 
 **Clone** (`clone.ts`): https and ssh only. No password or token in the URL, and no user name on https. No `file`, `ext`, `git` or local paths. Redirects off. Submodules not fetched. At 5 GB it stops and asks. The first clone from a new host needs a yes at the computer.
 
-A copy leaves for Recently deleted by itself after Done only if nothing runs, nothing is uncommitted and HEAD is on the base or a remote; otherwise it stays and says why. Nothing on the remote is deleted.
+A copy leaves for Recently deleted by itself after Done only if nothing runs, nothing is uncommitted and no commit is only there; otherwise it stays and says why. Nothing on the remote is deleted.
 
 ## Security and privacy
 
@@ -1179,20 +1186,22 @@ A copy leaves for Recently deleted by itself after Done only if nothing runs, no
 | Hostile repository | Run code through Bubble's Git; read outside | Rules under Git; reads resolved inside the copy | torture repo |
 | Injected text (repo, web, PR, checks) | Make the agent act or leak | Fence; asks; no hub-held secrets; read-only Bubble tools; checks and comments sent only by a person's click; comments from people without write access only fill the composer (D30) | replay hostile content |
 | Secrets in output | Reach disk, hub, phone | Redaction table | split and delayed chunks |
+| Another run or process | Read a secret Bubble handed out | Chat C0's private files or pipes, one per run; nothing in environments or arguments | probe from inside the fence |
+| Planted app settings, hooks, tool servers | Reach the person's app or another session | Per-session state folder; the person's own is never writable | plant and look |
 | Desktop page from a remote hub | Drive native dialogs | Page passes ids only; dialogs show the node's own record (`apps/desktop/src/main.cjs:2213`); only the hub's main frame may ask (`main.cjs:1862`) | wrong origin and frame |
 | App previews | Act as the hub | Market's frame rules (BUBBLE_MARKET 6.2): never with the hub's effective origin | Market's frame tests |
 
 ### Phone and lock screen
 
-The relay carries ids and one of two fixed phrases: "An agent needs you" or "An agent stopped" (finished or failed). The phone fetches names and details from the hub. Lock-screen text stays generic; tapping unlocks and opens the card; the notification has no Approve button by default. "Show requests on the lock screen", off by default, adds the text and buttons; acting still needs unlock, and Chat's "Hide text on the lock screen" keeps it generic.
+The relay carries ids and one of two fixed phrases: "An agent needs you" or "An agent stopped" (finished, failed or interrupted). The phone fetches names and details from the hub. Lock-screen text stays generic; tapping unlocks and opens the card; the notification has no Approve button by default. "Show requests on the lock screen", off by default, adds the text and buttons; acting still needs unlock, and Chat's "Hide text on the lock screen" keeps it generic.
 
 ### What is not protected
 
 Say this in the product.
 
 - **What the agent can read, it can send:** the copy, copied files, "Also readable" folders, and the network is open.
-- System folders and the harness's own sign-in and history stay readable. That history includes other work done with that harness on this computer.
-- Where Claude Code on a Mac signs in through the keychain, its commands can use keychain services.
+- System folders stay readable, and a session can read its own sign-in and history.
+- Other programs you run may keep secrets where another program running as you can see them.
 - A compromised hub or stolen sign-in can prompt your agent and answer its asks. Ask first guards against the agent, not your server.
 - Whoever runs the hub server can read its database, private sessions included.
 - Redaction is a net: a transformed secret passes.
@@ -1201,6 +1210,7 @@ Say this in the product.
 ### Release gates
 
 - CODE-1: `codeAccess()` proved on live processes; **Bubble's data folder and everything outside the list unreadable below Full** on macOS and Linux. Chat's sealed sign-ins depend on this.
+- CODE-1: a probe inside the fence tries to read other processes' environments and arguments, and whatever it can read holds no secret Bubble put on that computer; a fake keychain item cannot be read; a planted setting, hook or tool server never reaches the person's own app or another session; no session can read or change another's history.
 - CODE-2: a harness version gets Ask first only after its probe.
 - CODE-5: the agent-send and unattended rules proved on hub and node.
 
@@ -1218,8 +1228,9 @@ Extend: `apps/hub/test/git.test.ts` and `apps/node/test/review.test.ts`, `vm-git
 
 | Spike | Pass |
 |---|---|
-| Claude Code and Codex inside the allowlist fence, own sandbox off | Sign in, resume and run tools; typical builds work; the list of program folders is written |
-| Keychain on a Mac | Codex and commands get none; Claude Code's need is measured |
+| Claude Code and Codex inside the allowlist fence, own sandbox off | Resume and run tools; typical builds work; the list of program folders is written |
+| Claude Code sign-in with no keychain | A session folder holding only a short-lived token works for a long run, renewed by the person's own `claude` outside |
+| Codex sign-in per session | A session `CODEX_HOME` with no renewal right keeps working as the node renews outside |
 | Claude Code live approvals, questions, mid-turn message | An answer an hour later is honoured; a steer keeps accounting right, else queue |
 | Codex approval policy and plan | `ask` asks for commands, edits, sub-processes and tools; a plan writes nothing |
 | Store and copies | LFS and submodules work or say "No snapshot"; a large repository's new session under 5 s |
@@ -1249,7 +1260,7 @@ Verdicts: Match, Improve, Skip, Later. "0" to "5" are milestones CODE-0 to CODE-
 | SHELL-114 | Home is a new draft | Improve | Home is the last session | 1 |
 | SHELL-123 | Add project in the palette | Improve | Folder or URL, approved at the computer | 1 |
 | SHELL-135 | Sidebar search with message text | Later | Palette searches titles first | 5 |
-| SHELL-149 | Quiet notification rules | Match | Once each; never for what you watch | 4 |
+| SHELL-149 | Quiet notification rules | Match | Once each; never for what you watch | 2 |
 | **Composer and control** | | | | |
 | COMP-04 | Model and effort in one control | Match | Existing model chip, per session | 1 |
 | COMP-05 | Access chip only when unusual | Skip | Always visible | 1 |
@@ -1352,6 +1363,8 @@ No new screens until these are written down and tested with a fake harness:
 | Claude Code and Codex inside the fence: sign in, resume, run tools, and read nothing in the home folder that isn't on the list | |
 | Project store and isolated session repos: speed and size on the Bubble repo and one large repo | |
 | Recovery proved with a fake harness, a real database, cut connections and killed processes | |
+| No secret in an environment or an argument, for any run Bubble starts on a computer that runs Code. The fence hides other runs' secret files | Chat plan, C0 ("Secrets travel privately"). It has to be done before CODE-1 |
+| Each session has its own AI app state; sign-in handed over and renewed outside the fence (by the node, or by the person's own copy of the app), with no keychain access inside. An app that can't work this way isn't offered below Full | |
 | `codeAccess()` and its test matrix, before `harness-run.ts` is split out | |
 | One contract for run passes, `trust` and the budget ledger (`apps/hub/src/run-pass.ts`). Chat's plan holds the schema | Chat plan, 4.0 and 5.1; Market |
 | How Git work crosses between a VM and its computer | Chat plan, C4 |
@@ -1360,14 +1373,16 @@ No new screens until these are written down and tested with a fake harness:
 
 ### CODE-1: one real session (XL)
 
-Scope: tables, hub module, node module, journal, jobs, linking a folder, cloning, the project store, isolated copies and setup, **Bring into my folder**, the session screen, sidebar, composer with model and effort, queue, stop, reconnect. Snapshots are recorded from the first turn, with no screen for them yet. Access: Edit files and Full only. Desktop app and browser.
+Scope: tables, hub module, node module, journal, jobs, linking a folder, cloning, the project store, isolated copies and setup, **Bring into my folder**, "Also readable" folders, Recently deleted, the session screen, sidebar, composer with model and effort, queue, stop, reconnect. Snapshots are recorded from the first turn, with no screen for them yet. Access: Edit files and Full only. Desktop app and browser.
 
 Build order, each step usable and testable by itself: (1) `harness-run.ts` split with no behaviour change; (2) tables, journal and ack with a fake harness; (3) projects and places; (4) project store, isolated copy and setup; (5) timeline and composer; (6) queue, stop, reconnect.
 
 | Done when | Proof |
 |---|---|
 | A folder can be linked only at its own computer | Forged hub request is refused by a real node |
-| **Bring into my folder** adds one new branch to your repo and changes nothing else there | Compared before and after, with a dirty checkout open |
+| **Bring into my folder** adds one new branch to your repo, later moves only that branch forward, and changes nothing else there | Compared before and after, with a dirty checkout open |
+| Nothing planted in a session (a setting, hook or tool server) reaches your own AI app or another session | Planted-file tests per app |
+| Deleting or cleaning up never loses a commit that exists nowhere else without asking | Commits on side branches and stashes |
 | A new session in the Bubble repo installs, copies its env files and can run the test suite | Run on the Bubble repo itself |
 | Two sessions of the same agent work at the same time and cannot reach each other's branches, snapshots or files, or write to your own repo | Live test with two real harnesses, plus attempts from inside a session |
 | If someone else changes the agent, the next run waits for your yes | Test with a second member |
@@ -1375,14 +1390,14 @@ Build order, each step usable and testable by itself: (1) `harness-run.ts` split
 | Restarting the computer's service marks the run interrupted and keeps the work | Same suite |
 | Stop pressed while the computer is away lands when it returns, before anything else runs | Same suite |
 | Opening a 200-turn session meets the budget | Measured with a recorded session |
-| **Release gate:** at Edit files, neither the harness nor a command can read anything in the home folder that isn't on the list, Bubble's own data folder included | Read attempts from each harness and from a command, on macOS and Linux |
+| **Release gate:** at Edit files, neither the harness nor a command can read anything in the home folder that isn't on the list, Bubble's own data folder included. Neither can read the keychain, and a search of every other program's environment finds no secret that Bubble put there | Read attempts from each harness and from a command, on macOS and Linux |
 | The access a live process really has equals what the screen says | Access matrix on real binaries |
 | No sign-in, key or connector held by the hub reaches a code run | Traffic and process-environment check |
 | With `codeSessions` off, nothing in Bubble looks or behaves differently | Screenshot and route comparison |
 
 ### CODE-2: control and review (XL)
 
-Scope: live approvals, questions, plans, Ask first, steer, Changes, comments, rewind, trash and restore, tree of files, find, shared work-log parts.
+Scope: live approvals, questions, plans, Ask first, steer, Changes, comments, rewind, desktop and browser notifications, tree of files, find, shared work-log parts.
 
 Starts with the spikes for Claude Code approvals, Claude Code steering, the Codex approval policy, checkpoints with LFS and submodules, and the diff library. Each has a pass line. If Ask first can't be proven for an app, it isn't offered for that app; nothing weaker takes its name.
 
@@ -1436,16 +1451,16 @@ Scope: start a session from Chat; agent tools for sessions; projects inside Bubb
 | Done when | Proof |
 |---|---|
 | "Fix the login bug in Bubble" in Chat makes a session and a card that links to it | Live test |
-| Work nobody asked for, or that outside text set off, never starts or wakes a session. It leaves a card, and the click is the person's | Test with each trigger |
+| Work that nobody asked for never starts or wakes a session, and neither does a run that has read outside text. Either one is enough. It leaves a card, and the click is the person's. **Pause all agents** stops agent-started sessions and PR watching, never your own sessions | Test with each trigger |
 | When a person asked for it, an agent can start or write to its own sessions only, at Edit files or lower, and loses that once a person raises access or takes over. It can never answer an ask, push or merge | Permission matrix for agent passes |
 | A failed check marks the session "Needs you" with **Fix** | PR watching test |
-| A session inside a Bubble Computer can't reach another agent's files, and uses that computer's own sign-in | Depends on the Chat plan's C4 |
-| A Bubble app project previews in Market's frame, with no access and no saved data, and only for the session's owner | Uses Market's preview route (Market plan 6.9). Depends on Market M1 only |
-| **Save to Your apps** and **Publish** are the person's own clicks on Market's routes | A code pass is refused there |
+| A session inside a Bubble Computer can't reach another agent's files, and uses the model connection Chat sets up for that computer | Depends on the Chat plan's C4 |
+| A Bubble app project previews in Market's frame, with no access and no saved data, and only for the session's owner, also after the run has ended | Uses Market's preview route (Market plan 6.9). Needs Market M1 |
+| **Use as an app** (Market M1) and **Publish** (Market M4) are the person's own clicks on Market's routes | A code pass holds no Market operation |
 
 ### CODE-6: teams in Code (not sized: needs its own design)
 
-Team coding tasks keep today's path, hardened in CODE-0, and Chat keeps that engine. A person can already put a fixed copy of a session's review on a task with **Share with team**. Moving team work into Code waits for a design that answers:
+Team coding tasks keep today's path, and Chat keeps that engine. A person can already put a fixed copy of a session's review on a task with **Share with team**. Moving team work into Code waits for a design that answers:
 
 1. Who owns a session that a team workflow started?
 2. Who can approve when that person is away?
@@ -1470,6 +1485,7 @@ A terminal for your own computer that only the desktop app can open; fork; switc
 | Claude Code or Codex can't run inside Bubble's fence with their own sandbox off | Medium | High: every level below Full depends on it | First spike, before the tables. Fallback: the app's own sandbox, if it can be shown to hide the same paths. If neither works, that app isn't offered in Code |
 | The scope grows toward T3 Code's size | High | High | The Skip list is a decision; adding to it needs the owner; three panel tabs, about 18 shortcuts |
 | Large repos: slow first copy, snapshots and disk use | Medium | Medium | Borrowed objects, time box, "No snapshot" instead of waiting, copy-on-write dependencies, a visible size and cleanup |
+| An AI app on a Mac can't work without the keychain or a shared settings folder | Medium | High for that app | Spike per app before CODE-1. Fallback: that app only at Full, or not at all on that Mac |
 | The read list is too tight and ordinary tools fail | High at first | Medium | Start from the Bubble repo and five common stacks; an error names the folder and offers to open it at the computer |
 | A harness update changes its protocol | High | Medium | Recorded replays per version; capabilities reported by the node; Chat and Code share one adapter |
 | The push relay isn't ready | Medium | Medium | CODE-4 works without closed-app alerts |
@@ -1492,7 +1508,7 @@ Each one can be overturned by the owner. "Instead of" names what was rejected.
 - **decision: D7, three access levels in words (Ask first, Edit files, Full) plus a Plan switch.** Edit files is the default. The level is always shown. Full is granted at the computer. *Why:* T3 Code starts at full access and hides the label there. *Instead of:* four modes, or each harness's own mode names.
   - The level a run gets is the lowest of the agent's own limit, the session, Plan, the computer's grant and what the sandbox can enforce. If a level can't be enforced, the run doesn't start.
   - Full for Code is its own grant: this agent, this project, this computer.
-  - Agents set to read-only keep that limit: their sessions are locked to Plan.
+  - Agents set to read-only keep that limit: they can't be picked in CODE-1, and from CODE-2 their sessions are locked to Plan.
   - CODE-1 offers Edit files and Full. Ask first needs live approvals and arrives in CODE-2.
 - **decision: D8, approvals are live, and a card outlives its process.** *Why:* a run that ends at every question is slow, and a card that expires is worse. *Instead of:* today's automatic answers. Typing never denies by itself; the button says "Deny and send".
 - **decision: D9, a numbered journal on the node, acknowledged by the hub, and a change log for clients.** *Why:* the harness and the database are on different machines, so events can be lost between them. *Instead of:* full event sourcing, which T3 Code pays for and then prunes after about a day (ARCH-03).
@@ -1524,6 +1540,7 @@ Each one can be overturned by the owner. "Instead of" names what was rejected.
 - **decision: D31, nothing is deleted outright.** Deleted sessions and their copies sit in "Recently deleted" for seven days, and a rewind first saves everything it will overwrite. *Why:* ignored and copied files aren't in any snapshot, so a clean-looking copy can still hold the only version of something.
 - **decision: D32, permissions, trust and budgets are shared with Chat; storage is not.** One run-pass module, one trust mark, one ledger (`usage_ledger`, Chat plan 5.1). A person's own messages are never held for budget; agent-started sessions, PR watching, titles and commit text count. *Instead of:* a second permission system inside Code.
 
+- **decision: D35, each session has its own AI app state, and secrets go by private file.** Your own settings, hooks and tool servers for that app are never writable from a session, sign-ins are renewed outside the fence, and the keychain is closed inside it. *Why:* a file left in a shared settings folder would be run later by your own AI app, outside the fence. *Cost:* sign-in work for each app, and an app that can't do it isn't offered below Full.
 - **decision: D34, an agent can read only what it needs.** The fence blocks the home folder and opens the session's copy, its temp and cache, the AI app's own sign-in, the programs it runs, and folders you add at the computer. *Why:* Edit files is the default and has network, so whatever an agent can read it could send. *Instead of:* hiding a list of known sensitive places, which misses everything nobody thought of. *Cost:* some tools will need a folder opened once.
 - **decision: D33, Code runs on Mac and Linux first; Windows waits.** *Why:* everything below Full depends on a sandbox (the "fence") that Bubble doesn't have on Windows, and making Full the only choice there would break the safety promise. People on Windows can still open, read and steer sessions that run on another computer. *Instead of:* relying on each AI app's own Windows sandbox, which would differ from app to app.
 
@@ -1537,6 +1554,7 @@ Each one can be overturned by the owner. "Instead of" names what was rejected.
 | Snapshots | recorded | Changes, Last turn, rewind | | | |
 | Git | the agent commits; **Bring into my folder**; you push as you do now | same | Commit, push, PR, merge | | PR watching |
 | Commands | setup only | | Run | | |
+| Notifications | | desktop, browser | | iPhone | |
 | Screens | desktop, browser | | | iPhone | |
 | Who can start a session | you | | | | + your agents, when you asked |
 | Where | your Macs and Linux computers | | | | + Bubble Computers |
@@ -1550,7 +1568,7 @@ Each one can be overturned by the owner. "Instead of" names what was rejected.
 | Context meter | Code's header; Chat keeps its warning when nearly full | CODE-1 |
 | Harness options such as output style and verbosity | Code's project settings, under Advanced | CODE-3 |
 | Co-author line, sandbox network, shell environment | Code's project settings, under Advanced; network and environment are enforced on the computer | CODE-3 |
-| Team "Code repository" and "Base branch", task diff, checks and merge | Stay, hardened by CODE-0 | CODE-6 decides |
+| Team "Code repository" and "Base branch", task diff, checks and merge | Stay | CODE-6 decides |
 | **Stays in Chat:** agent name, look, instructions, memory, connectors, harness setup and its sign-in terminals, permissions for chat work | | |
 
 Nothing leaves Chat until its replacement has shipped and works for people who had it.
@@ -1575,6 +1593,7 @@ Nothing leaves Chat until its replacement has shipped and works for people who h
 | Work nobody asked for | Leaves a card | | Same rule: never starts or wakes a session |
 | Push relay | Shares it | | Shares it; adds two fixed phrases |
 | Encrypted saved keys | Owns it | | Stores no keys |
+| Passing secrets to runs | Owns it (C0), Code's runs included | | Waits for it before CODE-1, and tests it from inside the fence |
 
 ## Open questions for the owner
 
@@ -1583,7 +1602,7 @@ Nothing leaves Chat until its replacement has shipped and works for people who h
 3. **Is Enter = steer right for you?** Recommended: yes, as in T3 Code, with the word on the button. The other choice is Enter = queue.
 4. **Should agents save what they learn while coding?** Recommended: off until CODE-5, then to a notes folder that belongs to the project.
 5. **Should Code ever be on by default?** Recommended: no. It is for people who code, so it stays something you turn on, after CODE-3. Turning it off hides Code and leaves projects and terminals alone.
-6. **Claude sign-ins elsewhere in Bubble.** Bubble can hold model sign-ins for agents today. Someone should compare that with the provider's current terms. Code doesn't depend on the answer.
+6. **Claude sign-ins.** Two things should be compared with the provider's current terms before CODE-1: Bubble holding model sign-ins for agents, and handing a session a short-lived token that the person's own `claude` renews. If the second isn't allowed, Claude Code in Code needs an API key, or Full access.
 7. **Four sessions at once per computer?** To be set by the memory measurement.
 8. **Is Mac and Linux first right?** Recommended: yes. A Windows sandbox is a project of its own.
 
@@ -1591,6 +1610,7 @@ Nothing leaves Chat until its replacement has shipped and works for people who h
 
 - Bubble was not run for this plan. Claims about today's behaviour come from its code.
 - Whether Claude Code and Codex run properly inside Bubble's own sandbox. Much of the safety design depends on it, so it is tested first.
+- Whether each AI app can sign in without the keychain and with a state folder of its own.
 - Live approvals, mid-turn messages and plan approval through the Claude Code CLI; the Codex approval policy per level; what each ACP app supports.
 - Snapshots with LFS and submodules. Speed was measured once each, without the fence: on the Bubble repo 0.5 s for the first snapshot and about 0.1 to 0.2 s after; on a made-up 50,000-file repo 4.7 s and 0.3 to 0.4 s.
 - Every number under Performance budgets is a target.

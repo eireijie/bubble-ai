@@ -240,3 +240,22 @@ Output: <scratch>/teardown/11-runtime.md, shots/ beside it.
 ## 2027-01-01 03:58 ET: independent Claude review; wording corrected (Opus orchestrator)
 - **Correction:** the first pushed draft described CODE-0 in more detail than a public file should. The orchestrator had softened it once, but only in the assembled file, and the assembly script rebuilt it from the older text. The source text is fixed, the script now refuses such wording, and the detailed CODE-0 scope is in the git-ignored .claude/private folder until it ships. The earlier text stays in Git history, because force-pushing is not allowed here. The owner was told.
 - **Review result (fresh Claude agent, read-only, ran throwaway experiments):** 2 P0, 5 P1, 10 P2, 6 P3. Resolutions follow in the next entry.
+
+## 2027-01-01 (ET, drafting) - Sonnet builder: experience half, review round 3
+- **Did:** revised the experience draft: one status table (adds Interrupted and Offline), Bring into my folder from CODE-1, delete warning for commits held only in the session, Recently deleted and Also readable in CODE-1, joining a project on add, Docker note, agent-changed card wording, web and desktop notifications in CODE-2, "Use as an app", T3 milestone column. No product code, plan file or git change.
+- **Decided:** after CODE-3, Bring into my folder is still the header button when it is the only thing left to do, so a repo without a remote is not left without one.
+
+## 2027-01-01 04:05 EST - Sonnet builder: engineering draft revised after the interim review
+- Did: applied resolutions T1 to T22 to draft B (a working file outside the repo), then compared it with the experience draft and the milestone draft. No product code or plan file changed.
+- Read: the resolutions, both other drafts, BUBBLE_CHAT.md (secrets, run passes, pause), BUBBLE_MARKET.md 6.9; the adapters' credential code; option names in the installed Claude Code and Codex programs (no sign-in data read).
+- Checked: the SQL loads twice in in-memory sqlite3; one sandbox behaviour was tested with dummy data and reported to the orchestrator.
+- Decided: Code points to Chat C0 for private secret passing; lists that grow have no CHECK; the app preview uses Market's route.
+- Open: how each AI app signs in inside the fence is a spike; one release gate in the milestone draft needs rewording.
+
+## 2027-01-01 04:05 ET: interim review resolved (Opus orchestrator)
+- **P0s:** secrets go to runs by private file, never by environment or argument (Chat's plan owns this in C0, and it must be done before CODE-1); each session has its own AI app state, so nothing planted in a session is later run by the person's own app (D35).
+- **P1s:** the agent version remembers what the owner approved, including skill contents; the keychain is closed inside the fence; deleting or cleaning up checks every branch and stash for commits found nowhere else; **Bring into my folder** works every time there are new commits; CODE-0 detail left the public file.
+- **P2/P3:** one status table, Recently deleted in CODE-1, desktop and browser notifications in CODE-2, folder linking spelled out, missing routes, no CHECK lists in the SQL, Docker needs the separate yes.
+- **Corrected by the builder:** the gate "can't read another program's environment" can't pass on a Mac. It now says that no secret of Bubble's is found there. Claude Code's sign-in without the keychain is the hardest open point, with a fallback written down and a question for the owner about the provider's terms.
+- **Checked by script:** T3 IDs, code paths, SQL loads twice, no private paths or names, public-wording guard.
+- **Next:** the same reviewer confirms the fixes; Codex round 3 after 8:00.
