@@ -1,0 +1,103 @@
+# Bubble Chat plan worklog
+
+Append-only. Add a timestamped entry after every meaningful step: what was done, what was read, decisions and why, what the subagents did, review findings, and what's next. Never delete history.
+
+## 2027-01-01 03:00 ET: setup (Grok Bot)
+- Created worktree ~/kodi-plans on branch plans/chat-code-market from origin/main (fe9b6988, "Merge pull request #286 from eireijie/claude/release-0-1-25").
+- Copied HOW_BUBBLE_WORKS.md and BUBBLE_FULL_HISTORY_AUDIT.md into docs/plans/, and wrote docs/plans/CONTEXT.md.
+- Added subagents .claude/agents/builder.md (sonnet, effort high) and .claude/agents/researcher.md (haiku, which resolves to claude-haiku-5-5).
+- Session launched: Opus 5.6 orchestrator, effort high.
+
+## 2027-01-01 03:08 ET: read-in (Opus orchestrator, Chat session)
+- Read: CONTEXT.md, HOW_BUBBLE_WORKS.md (all), BUBBLE_FULL_HISTORY_AUDIT.md (main findings, release gates, categories 2 and 3), docs/agents-work.md, docs/computers.md, docs/connector-events.md, docs/platform-parity.md, docs/mods.md, start of docs/memory.md, packages/core/src/types.ts (AgentSettings and around), table list in apps/hub/src/db.ts, file lists for hub, web and iOS.
+- First finding, which shapes the plan: most of "always-on, cheap model first, daily budget" is ALREADY in main. `apps/hub/src/background.ts` + `triage.ts` + `watches.ts` + `page-diff.ts` + `limits.ts` do no-model polling → small-model sort → full check, with per-agent daily token and check limits. So the Chat plan is mainly consolidation and gap-closing, not a new engine.
+- Second finding: saved browser sign-ins need encryption of our own. The owner's "MUST be encrypted" is real new work.
+- Third finding: "EVERY agent gets a computer" reverses an existing choice (`headless`, `runIn`, `noShared`, `waitsForShared` in AgentSettings; shared VM default from Nov 2026). Needs a migration, and a resource answer for many desktops on one machine.
+- Next: four Sonnet builders read code (proactive engine; computers and browser profiles; agent creation/profile/settings UI; home, widgets, notifications, App Shortcuts). Two Haiku researchers check the web (encryption at rest options per OS and for containers; iOS/Android widget, App Shortcuts and background limits, plus small-model pricing and prior art).
+
+## 2027-01-01 03:06 ET: research fan-out started
+- Sonnet builders, read-only: (1) proactive engine, (2) computers and browser profiles, (3) creation/profile/navigation UI, (4) widgets, notifications, context portability, voice boundary, approvals.
+- Haiku researchers: (5) encrypting browser profiles, (6) widgets/shortcuts, push relays, small-model prices, always-on prior art, prompt injection.
+- Their fact sheets come back to the orchestrator, who checks the key claims in the code before using them.
+
+## 2027-01-01 03:08 ET: three of six reports in
+- Haiku, encryption: Chrome on Linux without a keyring uses a fixed built-in key, and site storage is plain files either way, so whole-profile encryption is needed. fscrypt and LUKS need privileges; gocryptfs needs /dev/fuse, unproven on Apple container and Docker Desktop; "RAM + encrypted archive" works everywhere but loses data on a crash. Hosted rivals (Browserbase, Kernel) claim encrypted profiles. Electron safeStorage falls back to an unprotected key on Linux (basic_text), which we must refuse.
+  - The researcher's claim that Chrome's "basic" store is plain text comes from an old Chromium page. The plan will say "not real protection" and not lean on the exact detail.
+- Haiku, widgets/push/models/prior art: iOS allows at most 10 App Shortcuts per app (Apple DTS forum, not a docs page); Android pinned shortcuts from API 26; Mattermost and Matrix send only an id through the push relay; OpenClaw heartbeat cost complaints support "don't wake a model on a timer". Haiku 5.5 and gpt-6-luna prices are still to be checked by me.
+- Sonnet, proactive engine: full pipeline, routes and nine gaps.
+- I checked the claims the plan leans on in the code myself, and they hold: the sort timeout counts from created_at, so a sort that waited for an offline device is cancelled (triage.ts sweep); follow-ups are marked done while what they carry is only in memory (background.ts pendingFollowups); routines and team schedules only stop at a reached plan limit, not at the daily budget (routines.ts, team-schedules.ts); undelivered previews are wiped after 24h and events attached to a queued run after 7 days (watches.ts prune). One more, about what a sort may use, is in the private notes.
+- Decision: the plan fixes these first (a reliability milestone) before adding any new always-on feature.
+- Waiting for: computers, UI, widgets/notifications/context reports.
+
+## 2027-01-01 03:09 ET: UI report in
+- Sonnet, UI: on web the compact New agent sheet shows name, harness, model and "Runs on" by default. The iPhone short sheet shows "Runs on". Harness is also asked in onboarding. The profile's Setup tab shows model, effort, fast mode, harness, computer and permissions with no Advanced fold. "Simple/Advanced" is three unrelated switches, and `UserPrefs.experience` hides nothing. The iPhone has two overlapping computer pages. The full rename table and the list of code features to move to Bubble Code are in the report and go into the plan.
+- Decision: one "Advanced" fold, built the same way everywhere, replaces the three switches. Code view, terminals, task review/merge and team repo fields are handed to Bubble Code; sign-in terminals stay in Chat.
+- A web-fetch agent is checking small-model prices on the official pages.
+
+## 2027-01-01 03:10 ET: prices confirmed, computers report in
+- web-fetch, from the official pricing pages: Haiku 5.5 $0.10 in / $0.50 out per million tokens (up to 100K prompt); gpt-6-luna $0.10 / $0.50. Big models: Sonnet 5.6 and gpt-6.1-sol $2 / $10, Opus 5.6 $4 / $20. So a small model costs about 20 to 40 times less.
+- Sonnet, computers: on the shared VM each agent ALREADY has its own screen and Chrome profile, but agents there aren't separated from each other the way the plan needs. Specifics are in the private notes.
+- I checked that report against docker/computer/ and docker.ts, and it holds. Separating agents on one computer, and encrypting saved sign-ins with a key that isn't kept beside them, come before the Bubble Computer is called finished.
+- Decisions so far:
+  1. "Bubble Computer" = one computer per person with a desktop AND a Linux user per agent. "Private computer" = its own container/VM. That keeps the owner's two names meaningful: ordinary separation versus a hard wall.
+  2. Browser profiles live in memory inside the computer and are sealed by the node on the host. The key never enters the container, and opening needs a share from the hub and a share from the device's key store. FUSE, LUKS and fscrypt are rejected as the base because they need extra privileges or don't work on every engine.
+  3. `window` computers stop keeping sign-ins at all (temporary profile).
+- Waiting for the last report (widgets, notifications, context, voice boundary).
+
+## 2027-01-01 03:13 ET: last report in, design fixed
+- Sonnet, widgets/notifications/context: full fact sheet. I checked the main claims in the code, and they hold: pushes for direct chats don't respect mute, approval pushes need to go only to people who can decide, and some saved keys still need sealing (specifics in the private notes). Draft PR #277 has a push relay for self-hosters; its alerts pass through the relay as readable text, as its own doc says.
+- My own checks:
+  - Full background checks ALREADY run on the small model by default (hub.ts, checkModel), and nothing escalates to the agent's main model. So the missing half of the owner's idea is the escalation, not the cheap checks.
+  - "Ask before" rules need enforcing in code, not only in the prompt. Open PR #207 (claude/action-gate) starts on this, but it dates from Nov 30 and conflicts with main. The plan rebuilds it on current main.
+- Design fixed in a brief all drafters follow. Main decisions: four stages (Notice, Sort, Look, Act); one budget ledger; Bubble Computer per person with a Linux user per agent; sealed browser profiles with a split key; one Advanced fold; context kept on the hub; milestones C0 to C8, each behind a flag that is off by default.
+- Kept in mind from the other sessions' worklogs: the word "apps" already means connectors and harnesses (Market). Code found no project object and will need the Code view.
+- Next: the four builders draft their sections from the brief into the session scratchpad; I merge, cut and check.
+
+## 2027-01-01 03:15 ET: the repo is public, so details were moved
+- The Code session pointed out that this repo is public. I confirmed it with `gh repo view`; nothing from this branch had been pushed yet.
+- What changed: working specifics of weaknesses not yet fixed in the released version were reworded in the entries above, and the owner's name was replaced. The unedited original is kept in the git-ignored .claude/private folder, so no history is lost. This is the one exception to append-only, made before the first push.
+- Rule from here: the pushed plan says what gets hardened, in what order and how we'll test it. It doesn't say how to misuse today's version.
+- Not staged by me: CONTEXT.md, HOW_BUBBLE_WORKS.md and BUBBLE_FULL_HISTORY_AUDIT.md. They hold private quotes and local paths, so the owner decides whether they're published.
+
+## 2027-01-01 03:17 ET: always-on part drafted (Sonnet builder)
+- The builder drafted the section from the brief and challenged it. Accepted corrections:
+  - Only Sort can run with every device off. Look and Act need a device, so "always on" must say so honestly.
+  - Stopping a run at 3x its reserve isn't possible today for Claude Code and Codex, which report usage at the end. The plan caps tool calls per stage until they report while running.
+  - ACP harnesses can't be made tool-less by refusing permission requests. They use the hub-direct checker, or skip Sort.
+  - Unknown apps can't start a generic watch without a model once: a per-app table, else the agent picks the tool one time.
+  - Proven bug fixes in C0 ship without flags. Only behaviour changes get a flag.
+  - `origin` has to travel with follow-ups and tasks too, or work started by outside content loses its mark.
+- Waiting for: computers and sign-ins, screens, context/notifications/widgets.
+
+## 2027-01-01 03:18 ET: computers and sign-ins part drafted (Sonnet builder)
+- Accepted corrections to my brief:
+  - Running the harness INSIDE the agent's computer moves from C6 into C4. Separation and sealing only mean something for agents that run inside, so the product may only claim them for those.
+  - Existing containers never pick up a new image by themselves. C4 needs one recreate per computer, which loses system packages installed inside. People are warned first.
+  - On a server that holds both hub and node, both key shares sit on one disk. The plan says "weaker" there instead of claiming more.
+  - A page read every 30 minutes would keep waking desks that stop after 15 idle minutes. Reads get batched and spaced by what the host can carry.
+  - A computer belongs to one person per workspace, and whoever runs the host machine can still read it. The app says so when the host isn't the person's own.
+  - "Refuse an older sealed file" now means older than the last one the hub acknowledged.
+- Five spikes come before C4 and four before C5, each with a fallback, because engine behaviour (Docker, Podman, Apple container) can't be settled by reading code.
+
+## 2027-01-01 03:20 ET: first full draft of BUBBLE_CHAT.md
+- All four parts came back with a "problems with the brief" list. I merged them, wrote the summary, architecture overview, risks, open questions, 22 decisions and the fit with the other plans myself, and settled the conflicts:
+  - Running inside the computer now lives only in C4.
+  - Session epochs go in the session name the hub already sends, so old nodes work too.
+  - Chat summaries get their own sweep on the hub: nothing fires when a chat ends today, and the memory pass doesn't always run.
+  - A new rollout switch is a C0 task, because features.ts holds Marketplace items, not hidden switches.
+  - The screens draft cut onboarding pages the owner had approved (Mac access, Apple apps, Introduce yourself). I put them back, and turned the Simple/Advanced page into an open question.
+  - Added: agents watch by default, what "always on" can really promise, whose budget is charged, and a real Set up button, since a plain Mac can't run a computer today.
+- Checked by script: every file path cited exists, apart from new files the plan proposes. No names, local paths or weakness details in the text.
+- C0 gained a role check: who may change an agent, see its computer and answer its cards. Specifics are in the private notes, and I'll raise it with the owner directly.
+- Next: independent review with codex, gpt-6.3-astra, read-only.
+
+## 2027-01-01 03:26 ET: review round 1 (codex, gpt-6.3-astra, medium, read-only) and the fixes
+- The model was accepted. Result: 4 P0, 13 P1, 12 P2, 6 P3. Almost all were fair. It saw the Market plan, but BUBBLE_CODE.md didn't exist yet.
+- **P0.1, the gate can't keep its promise:** work started by outside text now gets no shell, web or browser at all, and asks for more on a card. A yes names one job and its sites. The promise was reworded to exactly what can be enforced. New table of what each stage may use (4.0), tested on every surface.
+- **P0.2, runs aren't identified well enough:** a pass per run, checked by the hub, in C1 before anything depends on it. The per-run file the tool server already reads can carry it.
+- **P0.3, unsealed fallbacks:** removed. No sealing means a temporary browser. Migration seals before any browser starts, and going back never writes plain files.
+- **P0.4, a shared agent could use someone else's accounts:** a desk now belongs to an agent and a person. Others get a guest desk unless the owner names them.
+- **P1s:** endings and models go by stage; separate facts instead of one "origin" label; every outward action is written down first and an uncertain one is never repeated by itself; each item has its own outcome; the budget is called a brake, not a cap, and belongs to one person; the exact list of what a direct sort sends; deleting a message also ends the open session; computers move side by side with a health check; "sign out everywhere" became "Forget sign-ins", which is what it does; coding checkouts get their own way across; old nodes get no outside-started work; one read-or-write rule shared with Market.
+- **P2s and P3s fixed:** app-owned widgets, Market's link form, app questions count on the budget, old computer requests still work, no "No computer" choice for new agents, harness and place chosen together, catch-up per service, limits on what waits, per-person Live Activity text, buttons per item, summary as its own stage, switch dependencies, the Advanced row no longer names the harness, quiet hours merged, the message size rule, and a cost example that fits the budget.
+- Decisions D23 to D27 added. Before-and-after copies and the full review text are in the private folder.
+- Next: round 2 with the same command.
