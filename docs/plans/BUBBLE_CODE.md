@@ -69,9 +69,9 @@ Bubble has a thin coding layer: a team task can get its own branch and worktree,
 | Hub run path | `apps/hub/src/hub.ts:1745`, `:2019`, `:2408`, `:3221` | Keep for Chat; Code gets `apps/hub/src/code/` | D3 |
 | Which repo a run gets | `apps/hub/src/hub.ts:2856` | Change | A session names its project and place |
 | Session status service | `apps/hub/src/sessions.ts:100`, `api-sessions.ts:231` | Keep for Chat; feed Code sessions in | Status words, stop, resume, steer |
-| Task merge and review routes | `apps/hub/src/api.ts:2638`, `:2668` | Change in CODE-0; CODE-6 decides | Must: merge limited to the computer's owner, only the reviewed commit, never over unchecked uncommitted work. Older apps read "Update Bubble to merge this" |
-| Worktree and merge | `apps/node/src/git.ts:249`, `:294` | Change | CODE-0: safe first clone, uncommitted work never dropped, cleanup. Sessions use their own copy, not a linked worktree |
-| Diff, files, checks | `apps/node/src/review.ts:46`, `:77`, `:110` | Change | CODE-0: file reads stay inside the checkout resolved through links; diff shows new files; any file name works; checks run sandboxed with a clean environment, else no button |
+| Task merge and review routes | `apps/hub/src/api.ts:2638`, `:2668` | Change in CODE-0; CODE-6 decides | Brought up to the new standard in CODE-0; CODE-6 decides what comes after |
+| Worktree and merge | `apps/node/src/git.ts:249`, `:294` | Change | Brought up to the new standard in CODE-0. Sessions use their own code |
+| Diff, files, checks | `apps/node/src/review.ts:46`, `:77`, `:110` | Change | Brought up to the new standard in CODE-0. Sessions use their own code |
 | Run execution and lanes | `apps/node/src/daemon.ts:1258`, `lanes.ts:7` | Change | Lanes key on the session (D12) |
 | No shell on own computer | `apps/node/src/daemon.ts:547`, `apps/hub/src/terminals.ts:71` | Keep | D19 |
 | Full access grant | `apps/node/src/full-access.ts` | Keep | D7: granted at the computer |
@@ -1086,14 +1086,7 @@ Team coding tasks do not move to sessions in CODE-5: they stay on the path harde
 
 ### CODE-0: today's review and merge
 
-| Change | Rule |
-|---|---|
-| Dirty state | Asked **where the builder works**, through `builder-checkout.ts`: `state() → {head, dirty, untracked}`, `bundle(from, to)`; host checkout and VM copy (`vm-git.ts`) now, Chat C4's homes later. No answer or dirty: no merge. |
-| Review record | `task_reviews`: task, repository identity, builder's computer, branch, head, base, reviewer, verdict, when. The merge checks it at the last step, on the computer that merges. A change of team repo or base voids it. |
-| Checks (`api.ts:2697`) | Run with a clean environment inside the OS lock on Mac and Linux, or inside the VM where the builder works there. No lock: no button. The computer owner still starts them. |
-| `expectedHead` | New field on merge. Missing: 409 "Update Bubble to merge this". Old node: "Update Bubble on <computer>". |
-
-`expectedHead` callers: `ReviewPanel.tsx:215`, `TasksView.tsx:375`, `Store+Tasks.swift:45`, `packages/sdk/src/index.ts:153`, `packages/mcp/src/server.ts:312`, the merge message (`protocol.ts:375`) and the node. Order, all in one release because the hub serves the web page: node and hub accept it, clients send it, then it is required. Older iPhone builds get the message.
+Team tasks keep their own path. CODE-0 brings it up to the standard of Code's own file access, Git and command handling, and adds a stored review (`task_reviews`) that a merge is checked against. Callers to update together: `apps/web/src/code/ReviewPanel.tsx`, `apps/web/src/views/TasksView.tsx`, `apps/ios/Wisp/Store+Tasks.swift`, `packages/sdk`, `packages/mcp`, the merge message in `packages/core/src/protocol.ts`, and the node. The detailed scope is kept outside this public file until it ships.
 
 ## Lifecycle
 
@@ -1338,26 +1331,17 @@ Also skipped (D25): workflows builder (GIT-90), issue pages (GIT-87), other Git 
 
 Everything after CODE-0 sits behind the rollout switch `codeSessions`, off by default. It uses the switch module the Chat plan adds in C0 (`packages/core/src/rollout.ts`, per workspace, owner only). If Code gets there first, Code adds it. Merging to `main` reaches cloud hubs within about a day, so an unfinished screen must never be visible. Sizes are relative; there are no dates here on purpose.
 
-### CODE-0: harden today's review and merge (M)
+### CODE-0: bring today's review and merge up to the new standard (M)
 
-Ships on its own, with no flag, because people use these paths now.
-
-Scope: `apps/node/src/review.ts`, `apps/node/src/git.ts`, the task routes in `apps/hub/src/api.ts`, `apps/web/src/code/ReviewPanel.tsx`, the other merge callers listed under Architecture, and the tool event shape in `packages/core/src/protocol.ts`. A fix for the first four rows is already being written on a separate local branch, outside this plan.
+Ships on its own, with no flag, because people use these paths now, and it ships before anything else in this plan. The detailed scope and tests are kept outside this public file until it is released.
 
 | Done when | Proof |
 |---|---|
-| Review returns only files that belong to the checkout, resolved through links | Torture-repo test, on macOS, Linux and Windows |
-| New files show in the diff and the counts | Test with untracked files |
-| Merge refuses, with a clear reason, while the builder has uncommitted work, and never marks such a task merged. The check is made where the builder works, including inside a VM; if it can't be made, merge is refused | Test for edited, new and deleted files, on a computer and in a VM |
-| What gets merged is the commit that was reviewed | Branch moved between review and merge: refused |
-| Any file name displays correctly | Names with accents, spaces, quotes and newlines |
-| Merge and push from the review need the computer's owner; a team's lead and reviewer agents keep working for that owner | Permission matrix; existing team-flow tests still pass |
-| Two agents starting on the same new repo at once both get a good copy | Parallel first-clone test |
-| Tool results attach to the right call when calls run in parallel | Call ids in `AgentEvent`, replay test |
-| Worktrees of merged tasks are removed when clean, and kept with a reason otherwise | Cleanup test |
-| Review checks run with a clean environment inside the OS lock, or inside the VM the builder uses. Where there is no lock, there is no button | Probe from inside a check |
-| Every caller sends the reviewed commit: web, tasks page, iPhone, SDK, agent tools, node. One that can't gets "Update Bubble to merge this" | Old-client and old-node tests |
-| A merge is tied to a stored review: task, repo, builder's computer, branch, commit, base, reviewer | Each one changed in turn: refused |
+| Team review and merge pass the same Git, file-access and command suites that Code's own paths must pass | The suites, on macOS, Linux and Windows, and inside a VM |
+| A reviewer sees all the work, and merging takes exactly what was reviewed | Compared with Git on the torture repo |
+| Every app and tool that can merge works with the new rules, or says "Update Bubble to merge this" | Old-client and old-node tests |
+| Existing team flows keep working | Current team-flow tests |
+| Parallel first clones, parallel tool calls and leftover checkouts are handled | One test each |
 
 ### Design gate before CODE-1
 

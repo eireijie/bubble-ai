@@ -236,3 +236,7 @@ Output: <scratch>/teardown/11-runtime.md, shots/ beside it.
 - **Meanwhile:** a fresh Claude reviewer that hasn't seen this work reviews the plan. That is extra, and it doesn't count as the Codex round.
 - **Pushed as a draft** so the work is safe. The plan says at the top that the last round is still to come.
 - **Before this first push,** local paths, scratch paths and the owner's name in this log were shortened to neutral forms. No entry was removed. The original is in the git-ignored .claude/private folder.
+
+## 2027-01-01 03:58 ET: independent Claude review; wording corrected (Opus orchestrator)
+- **Correction:** the first pushed draft described CODE-0 in more detail than a public file should. The orchestrator had softened it once, but only in the assembled file, and the assembly script rebuilt it from the older text. The source text is fixed, the script now refuses such wording, and the detailed CODE-0 scope is in the git-ignored .claude/private folder until it ships. The earlier text stays in Git history, because force-pushing is not allowed here. The owner was told.
+- **Review result (fresh Claude agent, read-only, ran throwaway experiments):** 2 P0, 5 P1, 10 P2, 6 P3. Resolutions follow in the next entry.
