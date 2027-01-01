@@ -430,7 +430,7 @@ export function CallPage({ who, name }: { who: CallWith; name: string }) {
       <footer className="flex shrink-0 flex-col items-center gap-5 px-4 pb-[max(2.25rem,calc(env(safe-area-inset-bottom)+1rem))] pt-3">
         {(ask || open) && (
           // a long question, or the voices on a small window, scroll by themselves: the buttons below never leave the screen
-          <div data-call-extras className="flex max-h-[40dvh] w-full flex-col items-center gap-5 overflow-y-auto overscroll-contain px-1 py-1">
+          <div data-call-extras className="flex max-h-[40dvh] w-full flex-col items-center gap-5 overflow-y-auto overscroll-contain px-1 py-1 [&>*]:shrink-0">
             {ask && <AskPill ask={ask} onAnswered={() => controls?.answered()} />}
             {open === "type" && <CallTyping name={agent.name} onSend={(t, began) => controls?.type(t, began) ?? false} onClose={() => setOpen(null)} />}
             {open === "voice" && speak && <VoiceRow agent={agent} engine={speak} onTry={(v) => controls?.voice(v)} onClose={() => setOpen(null)} />}

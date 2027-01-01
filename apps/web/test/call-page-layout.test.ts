@@ -70,6 +70,8 @@ describe("the call's page with very long words", () => {
     const extras = page.find((e) => has(e, "data-call-extras"))!;
     expect(extras.text).toContain("very long answer");
     for (const c of ["max-h-[40dvh]", "overflow-y-auto"]) expect(classes(extras).has(c)).toBe(true);
+    // in a short window it scrolls; squeezed instead, the question's words would spill out of its pill
+    expect(attr(extras, "class")).toMatch(/\[&(?:amp;)?(?:>|&gt;)\*\]:shrink-0/);
     expect(page.find((e) => attr(e, "role") === "group" && attr(e, "aria-label") === "Call")!.parents).not.toContain(extras);
     useStore.setState({ approvals: {} });
   });
