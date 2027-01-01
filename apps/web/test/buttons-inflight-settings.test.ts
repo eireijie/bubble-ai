@@ -82,6 +82,12 @@ describe("marketplace and files: in-flight keys", () => {
     expect(s).toMatch(/<RemoveBtn disabled=\{busy\} onClick=\{\(\) => setRemoving\(true\)\}>/);
   });
 
+  it("a new routine is saved once, however often Save is pressed", () => {
+    const s = after(src("views/AgentComputer.tsx"), "function WriteRoutine(", 3200);
+    expect(s).toMatch(/void work\.run\(async \(\) => \{\s*try \{\s*await api\("POST", "\/api\/routines"/);
+    expect(s).toContain('<Button type="submit" variant="primary" disabled={work.busy}>Save</Button>');
+  });
+
   it("Keep both only runs from 'exists' and leaves it before it awaits anything", () => {
     const s = src("views/files/uploads.tsx");
     const k = after(s, "export async function keepBoth", 500);

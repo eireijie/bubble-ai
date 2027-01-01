@@ -7,6 +7,7 @@ import { go } from "../router.ts";
 import { agentReadiness, useDevices, type DeviceInfo } from "../devices.ts";
 import { CARD, Group, ICON, Line, Problem } from "./AgentSections.tsx";
 import { Button, Field, Input, Menu, Modal, Textarea, timeAgo } from "../components/ui.tsx";
+import { useBusy } from "../components/inflight.ts";
 import { MoreOptions } from "../components/MoreOptions.tsx";
 
 /** Harnesses Bubble AI starts on a device (natively or over ACP), as opposed to ones that join through MCP. */
@@ -157,20 +158,23 @@ function WriteRoutine({ agent, initial, onClose }: { agent: Agent; initial: Rout
   const [steps, setSteps] = useState("");
   const [schedule, setSchedule] = useState<string | null>(initial.schedule);
   const [error, setError] = useState<string | null>(null);
+  const work = useBusy();
   return (
     <Modal title={`New routine for ${agent.name}`} onClose={onClose} wide>
       <form
         className="space-y-4"
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
           const problem = routineProblem(name, result);
           if (problem) return setError(problem);
-          try {
-            await api("POST", "/api/routines", { agentId: agent.id, name: routineName(name, result), steps: routineSteps(result, steps), schedule, timezone: TZ });
-            onClose();
-          } catch (err) {
-            setError((err as Error).message);
-          }
+          void work.run(async () => {
+            try {
+              await api("POST", "/api/routines", { agentId: agent.id, name: routineName(name, result), steps: routineSteps(result, steps), schedule, timezone: TZ });
+              onClose();
+            } catch (err) {
+              setError((err as Error).message);
+            }
+          });
         }}
       >
         <Field label="What should happen?">
@@ -192,7 +196,7 @@ function WriteRoutine({ agent, initial, onClose }: { agent: Agent; initial: Rout
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary">Save</Button>
+          <Button type="submit" variant="primary" disabled={work.busy}>Save</Button>
         </div>
       </form>
     </Modal>
