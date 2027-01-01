@@ -57,7 +57,7 @@ describe("speech that never starts or never ends", () => {
     // about 250 ms a character, at the slowest speed (0.8 of 1.03), and 6 s before it begins
     const slowest = (text: string) => 6000 + (text.length * 250) / (1.03 * 0.8);
     for (const text of ["备份已经完成所有文件都在硬盘上".repeat(12), "バックアップが終わりました".repeat(14), "백업이모두끝났습니다".repeat(18)]) expect(speechDeadline(text)).toBeGreaterThan(slowest(text));
-    expect(speechDeadline("The backup is finished.")).toBe(12_000 + 23 * 120);
+    expect(speechDeadline("The backup is finished.")).toBe(17_000 + 23 * 120);
   });
   it("keeps an answer the browser won't let out, shows it, and says all of it after a tap", async () => {
     const f = await stuck();

@@ -277,3 +277,13 @@ export function unfinished(text: string): boolean {
 
 /** "Mm-hm" and "um": a noise, not something to answer or to stop for. */
 export const isNoise = (text: string) => /^(?:(?:m+|h+m+|mhm+|mm+ ?h?mm*|u+h+|u+m+|uh ?huh) ?)+$/.test(plainWords(text).join(" "));
+
+/**
+ * The longest a piece of speech is waited for. Bubble's voice has 5 s to get ready, and the device's, which then
+ * says it, two tries of up to 5 s to begin; speech at the slowest speed takes about 85 ms a letter, and about 300 ms
+ * a character where each one is a syllable or more (Chinese, Japanese, Korean).
+ */
+export const speechDeadline = (text: string) => {
+  const syllables = text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)?.length ?? 0;
+  return 17_000 + text.length * 120 + syllables * 280;
+};

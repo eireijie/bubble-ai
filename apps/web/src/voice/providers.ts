@@ -1,7 +1,7 @@
 import { LIVE_VOICES, type AgentSettings } from "@bubble-ai/core";
 import { api, getToken } from "../api.ts";
 import { callLanguage } from "./prefs.ts";
-import { speechPieces, voiceIndex } from "./text.ts";
+import { speechDeadline, speechPieces, voiceIndex } from "./text.ts";
 import { pickDeviceVoice, speaksLanguage, voicesListed, type VoiceInfo } from "./voices.ts";
 import { bubbleSpeaker, bubbleVoice, wakeBubbleVoice } from "./bubbleVoice.ts";
 import { SpeechOutput } from "./output.ts";
@@ -361,13 +361,16 @@ export async function wakeSpeech(engine: VoiceEngine | null): Promise<boolean> {
   // the device's voice needs no output of the page's
   return engine === "openai" || engine === "elevenlabs" ? online.wake() : true;
 }
-/** What the page has asked the device's voice to say, in order: a call and a voice sample share its one queue. */
-const deviceLine: object[] = [];
+/**
+ * Who wants the device's voice, in order: a call and a voice sample share it. Only the first has been handed to
+ * the browser, as calling one thing off there calls off everything it was given.
+ */
+const deviceLine: { say(): void }[] = [];
 /** For tests: as if nothing had played yet. */
 export const resetSpeechOutput = () => { online.close(); deviceLine.length = 0; };
 /** The device's voice begins within this long, or it's asked once more and then given up on. */
 export const DEVICE_START_MS = 2500;
-/** The same for one that comes over the internet. Twice this has to fit in `speechDeadline` (call.ts). */
+/** The same for one that comes over the internet. Twice this has to fit in `speechDeadline` (text.ts), after Bubble's voice wasn't ready. */
 export const REMOTE_START_MS = 5000;
 
 /** The online voice an agent speaks with: the picked one, else one of its own by its handle. */
@@ -426,17 +429,23 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
         const synthesis = window.speechSynthesis;
         return new Promise<void>((resolve, reject) => {
           let interval: ReturnType<typeof setInterval> | undefined, finished = false;
-          let late: ReturnType<typeof setTimeout> | undefined, keepGoing: ReturnType<typeof setInterval> | undefined;
+          let late: ReturnType<typeof setTimeout> | undefined, over: ReturnType<typeof setTimeout> | undefined, keepGoing: ReturnType<typeof setInterval> | undefined;
           let utterance: SpeechSynthesisUtterance | undefined;
-          const turn = {};
-          deviceLine.push(turn);
+          const turn = { say: () => say(false) };
           const silence = () => { if (utterance) utterance.onstart = utterance.onboundary = utterance.onend = utterance.onerror = null; };
           const end = (error?: Error) => {
             if (finished) return;
-            finished = true; if (deviceLine.includes(turn)) deviceLine.splice(deviceLine.indexOf(turn), 1); clearInterval(interval); clearInterval(keepGoing); clearTimeout(late); silence(); level(0);
+            finished = true; clearInterval(interval); clearInterval(keepGoing); clearTimeout(late); clearTimeout(over); silence(); level(0);
+            const at = deviceLine.indexOf(turn);
+            if (at >= 0) deviceLine.splice(at, 1);
             if (error) reject(error); else resolve();
+            if (at === 0) deviceLine[0]?.say();
           };
-          cancelCurrent = () => { end(); synthesis.cancel(); };
+          /** Calls it off in the browser too, if it was handed over. */
+          const drop = (error?: Error) => { if (finished) return; silence(); if (deviceLine[0] === turn) synthesis.cancel(); end(error); };
+          cancelCurrent = () => drop();
+          /** One that never says it ended mustn't keep the next from being said. */
+          const bound = () => { over ??= setTimeout(() => drop(), speechDeadline(text)); };
           const say = (again: boolean) => {
             const u = utterance = new SpeechSynthesisUtterance(text);
             u.voice = voice;
@@ -445,28 +454,27 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
             // Web Speech exposes word boundaries, not PCM. Use a quiet estimated mouth envelope.
             u.onstart = () => {
               clearTimeout(late);
+              bound();
               let t = 0; interval ??= setInterval(() => level(0.2 + 0.55 * Math.abs(Math.sin(++t * 1.7))), 90);
               // Chrome stops after about 15 seconds without saying that it ended. Not on Android: there a pause ends it
               if (!/Android/i.test(navigator.userAgent)) keepGoing ??= setInterval(() => { if (synthesis.speaking && !synthesis.paused) { synthesis.pause(); synthesis.resume(); } }, 10_000);
             };
             // a word of it means it began, where a browser doesn't say so
-            u.onboundary = () => { clearTimeout(late); level(0.85); };
+            u.onboundary = () => { clearTimeout(late); bound(); level(0.85); };
             u.onend = () => end();
             u.onerror = (e) => end(["canceled", "interrupted"].includes(e.error) ? undefined : new Error("Couldn't play the voice. Check your device's speech settings."));
             // one that doesn't begin (stuck after the last one was called off) is asked once more
-            const wait = () => { const behind = deviceLine[0] !== turn; late = setTimeout(() => (behind ? wait() : giveUp()), voice?.localService === false ? REMOTE_START_MS : DEVICE_START_MS); };
-            const giveUp = () => {
+            late = setTimeout(() => {
+              if (again) return drop(new Error("Your device's voice didn't start. Check its sound output, or pick another voice in Settings → Voice."));
               silence(); // before it's called off: some browsers say so at once, and that isn't the end of this
               synthesis.cancel();
-              if (again) return end(new Error("Your device's voice didn't start. Check its sound output, or pick another voice in Settings → Voice."));
               synthesis.resume();
               say(true);
-            };
-            // its time starts once what was asked for before it is over: calling it off sooner would cut that
-            wait();
+            }, voice?.localService === false ? REMOTE_START_MS : DEVICE_START_MS);
             synthesis.speak(u);
           };
-          say(false);
+          deviceLine.push(turn);
+          if (deviceLine[0] === turn) say(false);
         });
       }
       const controller = new AbortController();

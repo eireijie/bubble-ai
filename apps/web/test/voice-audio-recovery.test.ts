@@ -71,21 +71,39 @@ describe("the device's voice", () => {
   it("waits behind a reply that is being said instead of cutting it: the two share one queue", async () => {
     vi.useFakeTimers();
     const { synthesis, utterances } = device();
-    const reply = createSpeaker("device", {}, "seed").speak("A long reply", vi.fn());
+    const call = createSpeaker("device", {}, "seed"), other = createSpeaker("device", {}, "other");
+    const first = call.speak("Reply one", vi.fn());
     utterances[0]!.onstart!();
     const sample = vi.fn();
-    void createSpeaker("device", {}, "other").speak("A sample", vi.fn()).then(sample, sample);
+    void other.speak("A sample", vi.fn()).then(sample, sample);
     await vi.advanceTimersByTimeAsync(DEVICE_START_MS * 3.5);
-    expect(synthesis.cancel).not.toHaveBeenCalled();
+    // not handed over yet, so nothing that calls it off can reach the reply
+    expect(utterances.map((u) => u.text)).toEqual(["Reply one"]);
     utterances[0]!.onend!();
-    await reply;
-    // it has its full time from there
-    await vi.advanceTimersByTimeAsync(DEVICE_START_MS - 10);
-    expect(synthesis.cancel).not.toHaveBeenCalled();
+    await first;
+    // the reply's next piece calls off what it said before, which is over: the sample plays on
+    call.cancel();
+    const second = call.speak("Reply two", vi.fn());
+    expect(utterances.map((u) => u.text)).toEqual(["Reply one", "A sample"]);
     utterances[1]!.onstart!(); utterances[1]!.onend!();
     await vi.advanceTimersByTimeAsync(0);
     expect(sample).toHaveBeenCalledExactlyOnceWith(undefined);
+    expect(utterances.map((u) => u.text)).toEqual(["Reply one", "A sample", "Reply two"]);
+    utterances[2]!.onstart!();
+    other.cancel();
+    expect(synthesis.cancel).not.toHaveBeenCalled();
+    utterances[2]!.onend!();
+    await second;
     expect(vi.getTimerCount()).toBe(0);
+  });
+  it("that never says it ended doesn't keep the next one from being said", async () => {
+    vi.useFakeTimers();
+    const { utterances } = device();
+    void createSpeaker("device", {}, "seed").speak("Stuck", vi.fn());
+    utterances[0]!.onstart!();
+    void createSpeaker("device", {}, "other").speak("Next", vi.fn());
+    await vi.advanceTimersByTimeAsync(speechDeadline("Stuck") + 10);
+    expect(utterances.map((u) => u.text)).toEqual(["Stuck", "Next"]);
   });
   it("gets longer to begin when it comes over the internet, and a word of it counts as begun", async () => {
     vi.useFakeTimers();
@@ -99,8 +117,8 @@ describe("the device's voice", () => {
     expect(synthesis.cancel).not.toHaveBeenCalled();
     utterances[0]!.onend!();
     await expect(speaking).resolves.toBeUndefined();
-    // two tries fit before the call gives up on a piece
-    expect(REMOTE_START_MS * 2).toBeLessThan(speechDeadline("Yes."));
+    // Bubble's voice not being ready (5 s) and then two tries fit before the call gives up on a piece
+    expect(5000 + REMOTE_START_MS * 2).toBeLessThan(speechDeadline("Yes."));
   });
   it("is never paused on Android, where that ends it", async () => {
     vi.useFakeTimers();
