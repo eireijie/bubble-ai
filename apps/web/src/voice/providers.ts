@@ -361,10 +361,14 @@ export async function wakeSpeech(engine: VoiceEngine | null): Promise<boolean> {
   // the device's voice needs no output of the page's
   return engine === "openai" || engine === "elevenlabs" ? online.wake() : true;
 }
+/** What the page has asked the device's voice to say, in order: a call and a voice sample share its one queue. */
+const deviceLine: object[] = [];
 /** For tests: as if nothing had played yet. */
-export const resetSpeechOutput = () => online.close();
+export const resetSpeechOutput = () => { online.close(); deviceLine.length = 0; };
 /** The device's voice begins within this long, or it's asked once more and then given up on. */
 export const DEVICE_START_MS = 2500;
+/** The same for one that comes over the internet. Twice this has to fit in `speechDeadline` (call.ts). */
+export const REMOTE_START_MS = 5000;
 
 /** The online voice an agent speaks with: the picked one, else one of its own by its handle. */
 export function cloudVoice(engine: "openai" | "elevenlabs", voices: AgentSettings["voice"], seed: string): string {
@@ -424,10 +428,12 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
           let interval: ReturnType<typeof setInterval> | undefined, finished = false;
           let late: ReturnType<typeof setTimeout> | undefined, keepGoing: ReturnType<typeof setInterval> | undefined;
           let utterance: SpeechSynthesisUtterance | undefined;
+          const turn = {};
+          deviceLine.push(turn);
           const silence = () => { if (utterance) utterance.onstart = utterance.onboundary = utterance.onend = utterance.onerror = null; };
           const end = (error?: Error) => {
             if (finished) return;
-            finished = true; clearInterval(interval); clearInterval(keepGoing); clearTimeout(late); silence(); level(0);
+            finished = true; if (deviceLine.includes(turn)) deviceLine.splice(deviceLine.indexOf(turn), 1); clearInterval(interval); clearInterval(keepGoing); clearTimeout(late); silence(); level(0);
             if (error) reject(error); else resolve();
           };
           cancelCurrent = () => { end(); synthesis.cancel(); };
@@ -443,17 +449,21 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
               // Chrome stops after about 15 seconds without saying that it ended. Not on Android: there a pause ends it
               if (!/Android/i.test(navigator.userAgent)) keepGoing ??= setInterval(() => { if (synthesis.speaking && !synthesis.paused) { synthesis.pause(); synthesis.resume(); } }, 10_000);
             };
-            u.onboundary = () => level(0.85);
+            // a word of it means it began, where a browser doesn't say so
+            u.onboundary = () => { clearTimeout(late); level(0.85); };
             u.onend = () => end();
             u.onerror = (e) => end(["canceled", "interrupted"].includes(e.error) ? undefined : new Error("Couldn't play the voice. Check your device's speech settings."));
             // one that doesn't begin (stuck after the last one was called off) is asked once more
-            late = setTimeout(() => {
+            const wait = () => { const behind = deviceLine[0] !== turn; late = setTimeout(() => (behind ? wait() : giveUp()), voice?.localService === false ? REMOTE_START_MS : DEVICE_START_MS); };
+            const giveUp = () => {
               silence(); // before it's called off: some browsers say so at once, and that isn't the end of this
               synthesis.cancel();
               if (again) return end(new Error("Your device's voice didn't start. Check its sound output, or pick another voice in Settings → Voice."));
               synthesis.resume();
               say(true);
-            }, DEVICE_START_MS);
+            };
+            // its time starts once what was asked for before it is over: calling it off sooner would cut that
+            wait();
             synthesis.speak(u);
           };
           say(false);

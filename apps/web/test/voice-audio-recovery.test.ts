@@ -1,8 +1,9 @@
 // "Sometimes no audio": the device's voice that never starts or stops by itself, and an audio output
 // a tap has to start.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { speechDeadline } from "../src/voice/call.ts";
 import { RESUME_MS, resumeAudio, REST_MS, SOUND_BLOCKED, SpeechOutput } from "../src/voice/output.ts";
-import { createSpeaker, DEVICE_START_MS, resetSpeechOutput } from "../src/voice/providers.ts";
+import { createSpeaker, DEVICE_START_MS, REMOTE_START_MS, resetSpeechOutput } from "../src/voice/providers.ts";
 
 beforeEach(() => resetSpeechOutput());
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -66,6 +67,40 @@ describe("the device's voice", () => {
     await vi.advanceTimersByTimeAsync(DEVICE_START_MS * 2);
     expect(((await silent) as Error).message).toMatch(/didn't start/);
     expect(vi.getTimerCount()).toBe(0);
+  });
+  it("waits behind a reply that is being said instead of cutting it: the two share one queue", async () => {
+    vi.useFakeTimers();
+    const { synthesis, utterances } = device();
+    const reply = createSpeaker("device", {}, "seed").speak("A long reply", vi.fn());
+    utterances[0]!.onstart!();
+    const sample = vi.fn();
+    void createSpeaker("device", {}, "other").speak("A sample", vi.fn()).then(sample, sample);
+    await vi.advanceTimersByTimeAsync(DEVICE_START_MS * 3.5);
+    expect(synthesis.cancel).not.toHaveBeenCalled();
+    utterances[0]!.onend!();
+    await reply;
+    // it has its full time from there
+    await vi.advanceTimersByTimeAsync(DEVICE_START_MS - 10);
+    expect(synthesis.cancel).not.toHaveBeenCalled();
+    utterances[1]!.onstart!(); utterances[1]!.onend!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sample).toHaveBeenCalledExactlyOnceWith(undefined);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("gets longer to begin when it comes over the internet, and a word of it counts as begun", async () => {
+    vi.useFakeTimers();
+    const { synthesis, utterances } = device();
+    synthesis.getVoices = () => [{ name: "Google US English", lang: "en-US", voiceURI: "Google US English", localService: false }];
+    const speaking = createSpeaker("device", {}, "seed").speak("Hello there", vi.fn());
+    await vi.advanceTimersByTimeAsync(REMOTE_START_MS - 10);
+    expect(synthesis.cancel).not.toHaveBeenCalled();
+    (utterances[0]!.onboundary as () => void)();
+    await vi.advanceTimersByTimeAsync(REMOTE_START_MS * 2);
+    expect(synthesis.cancel).not.toHaveBeenCalled();
+    utterances[0]!.onend!();
+    await expect(speaking).resolves.toBeUndefined();
+    // two tries fit before the call gives up on a piece
+    expect(REMOTE_START_MS * 2).toBeLessThan(speechDeadline("Yes."));
   });
   it("is never paused on Android, where that ends it", async () => {
     vi.useFakeTimers();
