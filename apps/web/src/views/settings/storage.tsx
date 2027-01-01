@@ -5,6 +5,7 @@ import { api } from "../../api.ts";
 import { useStore } from "../../store.ts";
 import { AppTile, Dlg, Item, Label, Labeled, Note, Panel, Prim, Sec, Seg, TextBox, Tile } from "../../components/MarketParts.tsx";
 import { cx } from "../../components/ui.tsx";
+import { useBusy } from "../../components/inflight.ts";
 import { OwnersOnly, PageHeader } from "./parts.tsx";
 import { StorageLogo } from "./StorageLogo.tsx";
 
@@ -360,25 +361,39 @@ function ConnectionPage({ conn, isOwner, onBack, onChange }: { conn: StorageConn
   const agents = useStore((s) => s.agents);
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const save = async (patch: Partial<Pick<StorageConnection, "folders" | "allAgents" | "agentIds">>) => {
-    setError(null);
-    try {
-      await api("PATCH", `/api/storage/${conn.id}`, patch);
-      await onChange();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
+  // one change at a time: a patch is built from `conn`, so a second one before the refresh would undo the first
+  const work = useBusy();
+  const locked = !isOwner || work.busy;
+  const save = (patch: Partial<Pick<StorageConnection, "folders" | "allAgents" | "agentIds">>) =>
+    work.run(async () => {
+      setError(null);
+      try {
+        await api("PATCH", `/api/storage/${conn.id}`, patch);
+        await onChange();
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    });
   const remove = async () => {
     if (!confirm(`Remove ${conn.name}? Agents stop being able to use it. Nothing on the storage itself changes.`)) return;
-    await api("DELETE", `/api/storage/${conn.id}`).catch((e) => setError((e as Error).message));
-    await onChange();
-    onBack();
+    await work.run(async () => {
+      setError(null);
+      try {
+        await api("DELETE", `/api/storage/${conn.id}`);
+      } catch (e) {
+        // stay here so the error is seen
+        setError((e as Error).message);
+        return;
+      }
+      await onChange();
+      onBack();
+    });
   };
-  const forget = async (agentId: string, folder: string) => {
-    await api("DELETE", `/api/storage/${conn.id}/always/${encodeURIComponent(agentId)}?folder=${encodeURIComponent(folder)}`).catch((e) => setError((e as Error).message));
-    await onChange();
-  };
+  const forget = (agentId: string, folder: string) =>
+    work.run(async () => {
+      await api("DELETE", `/api/storage/${conn.id}/always/${encodeURIComponent(agentId)}?folder=${encodeURIComponent(folder)}`).catch((e) => setError((e as Error).message));
+      await onChange();
+    });
   const setAccess = (path: string, access: StorageAccess) => save({ folders: conn.folders.map((f) => (f.path === path ? { ...f, access } : f)) });
   const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? "An agent";
   const signedIn = conn.account ? `signed in as ${conn.account}` : null;
@@ -408,7 +423,7 @@ function ConnectionPage({ conn, isOwner, onBack, onChange }: { conn: StorageConn
                 <select
                   aria-label={`What agents can do in ${f.path}`}
                   value={f.access}
-                  disabled={!isOwner}
+                  disabled={locked}
                   onChange={(e) => void setAccess(f.path, e.target.value as StorageAccess)}
                   className="h-[34px] w-[124px] shrink-0 rounded-[10px] border border-control-line bg-control px-2 text-[13px] outline-none disabled:opacity-60"
                 >
@@ -416,13 +431,13 @@ function ConnectionPage({ conn, isOwner, onBack, onChange }: { conn: StorageConn
                   <option value="write">Can change</option>
                 </select>
                 {isOwner && (
-                  <button type="button" onClick={() => void save({ folders: conn.folders.filter((x) => x.path !== f.path) })} aria-label={`Remove ${f.path}`} className="grid size-8 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink">
+                  <button type="button" disabled={locked} onClick={() => void save({ folders: conn.folders.filter((x) => x.path !== f.path) })} aria-label={`Remove ${f.path}`} className="grid size-8 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink disabled:opacity-50">
                     <X size={15} />
                   </button>
                 )}
               </div>
             ))}
-            {isOwner && <Item icon={<span className="grid size-[18px] place-items-center"><Plus size={16} /></span>} title="Add folder" onClick={() => setPicking(true)} />}
+            {isOwner && <Item icon={<span className="grid size-[18px] place-items-center"><Plus size={16} /></span>} title="Add folder" onClick={() => !work.busy && setPicking(true)} />}
             {!isOwner && !conn.folders.length && <p className="px-4 py-4 text-sm text-muted">No folders yet.</p>}
           </Panel>
           {conn.always.length > 0 && (
@@ -432,7 +447,7 @@ function ConnectionPage({ conn, isOwner, onBack, onChange }: { conn: StorageConn
                 <span key={`${a.agentId}${a.folder}`} className="inline-flex h-7 items-center gap-1 rounded-[8px] bg-chip pl-2.5 pr-1">
                   {agentName(a.agentId)} in {a.folder === "/" ? "everything" : a.folder.slice(1)}
                   {isOwner && (
-                    <button type="button" onClick={() => void forget(a.agentId, a.folder)} className="grid size-5 place-items-center rounded-[8px] text-muted hover:text-ink" aria-label={`${agentName(a.agentId)} asks again in ${a.folder}`}>
+                    <button type="button" disabled={work.busy} onClick={() => void forget(a.agentId, a.folder)} className="grid size-5 place-items-center rounded-[8px] text-muted hover:text-ink" aria-label={`${agentName(a.agentId)} asks again in ${a.folder}`}>
                       <X size={12} />
                     </button>
                   )}
@@ -447,7 +462,7 @@ function ConnectionPage({ conn, isOwner, onBack, onChange }: { conn: StorageConn
           <div className="max-w-[300px]">
             <Seg
               label="Who can use it"
-              disabled={!isOwner}
+              disabled={locked}
               value={conn.allAgents ? "all" : "some"}
               onChange={(v) => void save({ allAgents: v === "all" })}
               options={[
@@ -466,7 +481,7 @@ function ConnectionPage({ conn, isOwner, onBack, onChange }: { conn: StorageConn
                     key={a.id}
                     type="button"
                     aria-pressed={on}
-                    disabled={!isOwner}
+                    disabled={locked}
                     onClick={() => void save({ agentIds: on ? conn.agentIds.filter((x) => x !== a.id) : [...conn.agentIds, a.id] })}
                     className={cx("h-8 rounded-[8px] px-3 text-sm disabled:opacity-60", on ? "bg-ink text-panel" : "border border-control-line bg-control hover:bg-hover")}
                   >
@@ -480,7 +495,7 @@ function ConnectionPage({ conn, isOwner, onBack, onChange }: { conn: StorageConn
 
         {error && <p className="text-sm text-bad">{error}</p>}
         {isOwner && (
-          <Sec className="text-bad" onClick={() => void remove()}>
+          <Sec className="text-bad" disabled={work.busy} onClick={() => void remove()}>
             Remove storage
           </Sec>
         )}

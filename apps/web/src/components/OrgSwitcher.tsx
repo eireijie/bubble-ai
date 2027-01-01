@@ -181,7 +181,7 @@ export function NewOrgDialog({ onClose }: { onClose: () => void }) {
           <Button type="button" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" disabled={!name.trim() || busy}>
+          <Button type="submit" variant="primary" disabled={!name.trim() || busy}>
             {busy ? "Creating…" : "Create"}
           </Button>
         </div>
@@ -221,7 +221,7 @@ export function JoinOrgDialog({ onClose }: { onClose: () => void }) {
           <Button type="button" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" disabled={!code.trim() || busy}>
+          <Button type="submit" variant="primary" disabled={!code.trim() || busy}>
             {busy ? "Joining…" : "Join"}
           </Button>
         </div>

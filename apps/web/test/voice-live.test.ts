@@ -195,6 +195,32 @@ describe("(c) stop, wait, never mind", () => {
   it("is only those words: a sentence that starts with them is sent", () => {
     for (const words of ["Stop the server and restart it", "wait for the build", "never mind the gap, book it"]) expect(isStopCommand(words)).toBe(false);
   });
+  it("never takes a stopped run's late words for the next answer, when it was first heard of after the stop", async () => {
+    const f = await started();
+    f.cb().final("Sort all the photos"); await f.settle();
+    f.cb().final("Stop"); await f.settle();
+    f.call.event(text("Sorting them by date now. "));
+    f.cb().final("Put them in albums"); await f.settle();
+    f.call.event(text("All of them are sorted by date now. "));
+    expect(f.said()).toEqual([]);
+    f.call.event(text("Making the albums now. ", { runId: "r2" }));
+    expect(f.said()).toEqual(["Making the albums now."]);
+    f.call.stop();
+  });
+  it("nor when it was first heard of while new words waited for the stop", async () => {
+    const f = await started();
+    let stopped!: () => void;
+    f.stopWork.mockImplementationOnce(() => new Promise<void>((r) => { stopped = r; }));
+    f.cb().final("Sort all the photos"); await f.settle();
+    f.cb().final("Actually, put them in albums"); await f.settle();
+    f.call.event(text("Sorting by date. "));
+    stopped(); await f.settle();
+    f.call.event(text("The last ones are sorted by date too. "));
+    expect(f.said()).toEqual([]);
+    f.call.event(text("Making the albums now. ", { runId: "r2" }));
+    expect(f.said()).toEqual(["Making the albums now."]);
+    f.call.stop();
+  });
   it("waits for a message that is still being sent, so the stop can't overtake it, and holds the next one back", async () => {
     const f = await started();
     let sent!: () => void;

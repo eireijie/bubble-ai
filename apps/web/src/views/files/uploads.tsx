@@ -61,8 +61,13 @@ export function addUploads(folder: string, files: File[]) {
 
 export const replace = (u: Upload) => void send(u, { replace: true });
 export async function keepBoth(u: Upload) {
+  // only from "exists", and out of it at once: a second click must not start a second send
+  if (list.find((x) => x.key === u.key)?.state !== "exists") return;
+  set(u.key, { state: "up", part: 0, error: undefined });
   try {
     const { entries } = await drive.list(u.folder);
+    // stopped meanwhile: there was nothing to call off yet, so it just isn't sent
+    if (!list.some((x) => x.key === u.key)) return;
     await send(u, { name: freeName(u.name, entries.map((e) => e.name)) });
   } catch (e) {
     set(u.key, { state: "error", error: (e as Error).message });

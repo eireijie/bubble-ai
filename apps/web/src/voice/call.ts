@@ -4,7 +4,8 @@ import { activityPhrase } from "../components/agentActivity.ts";
 import { dropJobs, endJobs, helperJob, startJob, type CallJob } from "./jobs.ts";
 import { announces } from "./opening.ts";
 import type { Whole } from "./native.ts";
-import { answerAfter, isAcknowledgement, isNoise, isScrap, isStopCommand, plainWords, quickAnswer, spokenAnswer, spokenReply, spokenSentences, unfinished, withoutEcho } from "./text.ts";
+import { SOUND_BLOCKED } from "./output.ts";
+import { answerAfter, endsSurely, firstSentence, isAcknowledgement, isNoise, isScrap, isStopCommand, plainWords, quickAnswer, speechDeadline, spokenAnswer, spokenReply, spokenSentences, unfinished, withoutEcho } from "./text.ts";
 
 /** Fits a question and small talk as well as a job. */
 const FILLER = "One sec…";
@@ -47,6 +48,7 @@ export const WORDS_MS = 1200;
 const SETTLE_MS = 900;
 /** The agent goes on talking until this many words have been heard, or a plain "stop". */
 const CUTS_IN = 3;
+export { speechDeadline };
 const DETAILS_IN_CHAT = "I've put the details in our chat.";
 /** Said in a voice just picked, when it wasn't talking. */
 export const NEW_VOICE = "Hi, this is how I sound now.";
@@ -116,11 +118,18 @@ export class VoiceCall {
   private streamed = "";
   private streamRun = "";
   private speech = 0;
+  /** stops waiting for the piece being said (speakOne) */
+  private release?: () => void;
   /**
    * what is waiting to be said; `reply` is the answer itself, not an aside like "One sec…". `asks`: a question
    * it reads out, by its id, or null for the agent's other words (missing: the call's own, which ask nothing)
    */
-  private queue: { text: string; reply: boolean; asks?: string | null }[] = [];
+  /** `shown`: its words are in the caption already. */
+  private queue: { text: string; reply: boolean; asks?: string | null; shown?: boolean }[] = [];
+  /** The browser lets no sound out until a tap: answers wait in the queue for it (soundOn). */
+  private blocked = false;
+  /** That tap came while the person was talking: what was kept is said once they're done. */
+  private tapped = false;
   private playing: { reply: boolean; asks?: string | null; from: number } | null = null;
   /** its voice was changed while it was talking: what is being said starts over in the new one */
   private again = false;
@@ -167,6 +176,8 @@ export class VoiceCall {
   private chain = Promise.resolve();
   private busy = 0;
   private stopping = 0;
+  /** the work was stopped and nothing has been asked since: whatever still shows up is that work's */
+  private halted = false;
   /** the start of a thought that stopped at a pause, waiting for the rest, and when that was begun */
   private held = "";
   private heldFrom = 0;
@@ -239,7 +250,8 @@ export class VoiceCall {
         if (over && !(cuts && options.speaker.throughPage && this.state.speaking)) return;
         if (!this.state.talking) this.soundAt = Date.now();
         this.update({ talking });
-        if (cuts) this.interrupt();
+        // an answer that waits for a tap isn't being said: only what they go on to ask takes its place
+        if (cuts && !this.blocked) this.interrupt();
       },
       partial: (text) => {
         if (this.stopped || this.state.muted || !this.state.ready) return;
@@ -250,7 +262,7 @@ export class VoiceCall {
           if (!mine || isNoise(mine)) return;
           // it goes on talking until this is clearly someone talking to it
           if (this.state.speaking && plainWords(mine).length < CUTS_IN && !isStopCommand(mine)) return;
-          this.interrupt();
+          if (!this.blocked) this.interrupt();
           this.dropEarly();
           if (this.held) this.hold(REST_BEGUN_MS);
         }
@@ -364,6 +376,7 @@ export class VoiceCall {
   private catchUp() {
     if (this.stopped || !this.state.ready || this.listening()) return;
     clearTimeout(this.later);
+    if (this.tapped) this.soundOn();
     const answer = this.unsaid;
     this.unsaid = null;
     if (answer) this.sayReply(answer);
@@ -454,8 +467,10 @@ export class VoiceCall {
     if (this.playing) this.spokenAt = Date.now();
     this.speech++;
     this.queue = [];
+    this.blocked = this.tapped = false;
     this.playing = null;
     this.options.speaker.cancel();
+    this.release?.();
     this.update({ speaking: false, speechLevel: 0 });
   }
   private saying(text: string) { this.spoken = `${this.spoken} ${text}`.slice(-1500); }
@@ -464,6 +479,7 @@ export class VoiceCall {
     if (!this.playing) return this.enqueue(NEW_VOICE);
     this.again = true;
     this.options.speaker.cancel();
+    this.release?.();
   }
   /** A voice sample is playing in the app: the call hears it and mustn't take it for the person. Returns what to do when it ends. */
   sample(text: string): () => void {
@@ -476,13 +492,58 @@ export class VoiceCall {
   private enqueue(text: string, reply = false, asks?: string | null) {
     if (this.stopped || !text || !this.state.ready) return;
     this.queue.push({ text, reply, asks });
-    if (this.playing) this.options.speaker.prepare?.(text);
+    if (this.blocked) this.keepForTap();
+    else if (this.playing) this.options.speaker.prepare?.(text);
     else void this.drain();
+  }
+  /** Shows what can't be heard yet. Only the agent's own words are kept: one about what it's doing would be old by the time of the tap. */
+  private keepForTap(again = false) {
+    const last = this.queue.at(-1);
+    this.queue = this.queue.filter((q) => q.reply || q.asks !== undefined);
+    let caption = this.queue.length ? "" : last?.text;
+    const asked = this.queue.filter((q) => q.asks !== undefined).at(-1);
+    // a question that shows can be answered, heard or not: when it's new, or kept once more (`again`). Nothing else
+    // opens it again to a "yes", as the person may have talked past it
+    const asks = asked && (again || !asked.shown);
+    for (const q of this.queue) caption = this.show(q);
+    if (asks) this.options.says?.(asked.asks!);
+    if (caption) this.update({ agentCaption: caption });
+  }
+  /** What the caption is with this piece: an answer's pieces add up. */
+  private show(piece: { text: string; reply: boolean; shown?: boolean }): string {
+    if (piece.reply && !piece.shown) this.replyCaption = `${this.replyCaption} ${piece.text}`.trim();
+    piece.shown = true;
+    return piece.reply ? this.replyCaption : piece.text;
+  }
+  /** A tap let the sound through: what was kept is said now. */
+  soundOn() {
+    if (this.stopped) return;
+    if (this.state.error === SOUND_BLOCKED) this.update({ error: "" });
+    if (!this.blocked) return;
+    this.tapped = this.listening() || !!this.held;
+    if (this.tapped) return this.settle();
+    this.blocked = false;
+    if (!this.playing) void this.drain();
   }
   /** Say this now, over whatever is being said. */
   private say(text: string) {
     this.interrupt();
     this.enqueue(text);
+  }
+  /** Say one piece. False when it never began, or never said it had ended: it's cut then, and the call goes on. */
+  private async speakOne(text: string, speech: number): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stuck = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), speechDeadline(text)); this.release = () => { clearTimeout(timer); resolve(false); }; });
+    try {
+      const spoke = this.options.speaker.speak(text, (speechLevel) => {
+        if (speech !== this.speech) return;
+        // it's heard now, so a tap did let the sound through
+        this.update({ speechLevel, ...(speechLevel > 0 && this.state.error === SOUND_BLOCKED ? { error: "" } : {}) });
+      });
+      const whole = await Promise.race([spoke.then(() => true), stuck]);
+      if (!whole && speech === this.speech) this.options.speaker.cancel();
+      return whole;
+    } finally { clearTimeout(timer); }
   }
   private async drain() {
     const speech = this.speech;
@@ -490,10 +551,9 @@ export class VoiceCall {
     while (speech === this.speech && !this.stopped) {
       const next = this.queue.shift();
       if (!next) break;
-      if (next.reply) this.replyCaption = `${this.replyCaption} ${next.text}`.trim();
-      const caption = next.reply ? this.replyCaption : next.text;
+      const caption = this.show(next);
       const from = Date.now();
-      let heard = true;
+      let heard = true, blocked = false;
       if (next.asks !== undefined) this.options.says?.(next.asks);
       // its voice is off: the words show and nothing plays, so none of them can be heard back
       if (this.options.quiet?.()) { this.update({ agentCaption: caption }); continue; }
@@ -501,11 +561,12 @@ export class VoiceCall {
       aloud = true;
       this.update({ speaking: true, agentCaption: caption });
       do {
-        this.again = false;
+        this.again = blocked = false;
         this.saying(next.text);
-        try { await this.options.speaker.speak(next.text, (speechLevel) => { if (speech === this.speech) this.update({ speechLevel }); }); }
-        catch (e) { heard = false; if (speech === this.speech) this.update({ error: (e as Error).message }); }
+        try { heard = await this.speakOne(next.text, speech); }
+        catch (e) { heard = false; blocked = (e as Error).message === SOUND_BLOCKED; if (speech === this.speech) this.update({ error: (e as Error).message }); }
       } while (this.again && speech === this.speech && !this.stopped);
+      if (blocked && speech === this.speech) { this.blocked = true; this.queue.unshift(next); this.keepForTap(true); break; }
       // to the end: not talked over, nor its voice turned off meanwhile
       if (next.asks && heard && speech === this.speech && !this.stopped && !this.options.quiet?.()) this.options.says?.(next.asks, from);
     }
@@ -562,7 +623,7 @@ export class VoiceCall {
     if (m.author.kind !== "agent" || m.author.id !== this.options.agentId || !isOwnReport(m)) return false;
     if (!this.seen.has(m.id)) {
       this.seen.add(m.id);
-      const first = spokenSentences(m.body, true)[0];
+      const first = firstSentence(m.body);
       if (first) this.reports.push(first);
       this.tellSoon();
     }
@@ -571,7 +632,7 @@ export class VoiceCall {
   /** Neither of you is talking, nothing is waiting to be said, and no reply is due. */
   private quietMoment() {
     const s = this.state;
-    return s.ready && !this.listening() && !s.speaking && !this.playing && !this.queue.length && !this.pending && !this.held && !this.utterance?.words && !this.samples;
+    return s.ready && !this.blocked && !this.listening() && !s.speaking && !this.playing && !this.queue.length && !this.pending && !this.held && !this.utterance?.words && !this.samples;
   }
   private tellSoon() {
     if (!this.reports.length || !this.quietMoment()) {
@@ -593,7 +654,9 @@ export class VoiceCall {
       if (!this.pending) return;
       this.update({ longWork: true });
       const text = "This needs a little longer. I'll ping you when it's ready. You can hang up; I'll keep working.";
-      if (this.state.talking) this.update({ agentCaption: text });
+      // an answer that waits for a tap stays
+      if (this.blocked && this.queue.length) return;
+      if (this.state.talking || this.blocked) this.update({ agentCaption: text });
       else if (this.playing?.reply) this.enqueue(text);
       else this.say(text);
     }, 20_000);
@@ -639,6 +702,7 @@ export class VoiceCall {
   /** "Stop", "wait", "never mind": the work stops, and nothing is sent. */
   private async halt(text: string) {
     const working = this.pending;
+    this.halted = !!this.options.stopWork;
     this.interrupt();
     this.drop();
     this.newReply();
@@ -673,6 +737,7 @@ export class VoiceCall {
   answered(text = "") {
     if (this.stopped || !this.state.ready) return;
     this.interrupt();
+    this.halted = false;
     this.pending = Math.max(1, this.pending);
     this.newReply();
     this.update({ userCaption: text, agentCaption: "", activity: "", talking: false, waiting: true, longWork: false, error: "" });
@@ -688,7 +753,7 @@ export class VoiceCall {
     if (early) this.ahead = null; else this.dropEarly();
     if (isStopCommand(text)) return this.halt(text);
     // begun before it got to its question, or barely so, a "yes" may be for what it said until then. It goes on to ask for it
-    const tooSoon = !typed && !!spokenAnswer(text) && (this.queue.some((q) => q.asks) || (!!this.playing?.asks && began - this.playing.from < ASKED_MS));
+    const tooSoon = !typed && !!spokenAnswer(text) && ((!this.blocked && this.queue.some((q) => q.asks)) || (!!this.playing?.asks && began - this.playing.from < ASKED_MS));
     const answered = tooSoon ? "unsure" : this.options.answer?.(text, typed || this.listener.sure?.() !== false, began);
     if (answered === "unsure" || answered === "again") {
       void early?.then((id) => { if (id) this.options.dropEarly?.(id); });
@@ -700,9 +765,12 @@ export class VoiceCall {
     // Talking over an agent that is still working replaces what it was asked: it is stopped and asked
     // again. (No AI app here can take new words into a run that has started.)
     const replaces = !!this.options.stopWork && this.pending > 0;
-    this.interrupt();
-    if (replaces && isAcknowledgement(text)) { this.update({ userCaption: text, talking: false }); return; }
+    const noted = replaces && isAcknowledgement(text);
+    // "okay" asks for nothing: an answer that waits for a tap still does
+    if (!noted || !this.blocked) this.interrupt();
+    if (noted) { this.update({ userCaption: text, talking: false }); return; }
     if (replaces) this.drop();
+    this.halted = false;
     this.pending++;
     this.newReply();
     this.update({ userCaption: text, agentCaption: "", activity: "", talking: false, waiting: true, longWork: false, error: "" });
@@ -781,10 +849,11 @@ export class VoiceCall {
       if (!e.message.threadId) this.markSeen(e.message);
       if (this.takeReport(e.message)) return;
     }
+    // a run of work that was stopped, first seen only now: its later words aren't the answer to what's asked next
+    if (e.type === "run_event" && (this.stopping || (this.halted && !this.pending)) && e.agentId === this.options.agentId && e.channelId === this.options.channelId && this.ours(e.threadId, e.threadPath)) this.dropped.add(e.runId);
     if (!this.pending) return;
     if (e.type === "run_event" && e.agentId === this.options.agentId && e.channelId === this.options.channelId && this.ours(e.threadId, e.threadPath)) {
-      // while work is being stopped, whatever still arrives is from it
-      if (this.stopping || this.dropped.has(e.runId)) return;
+      if (this.dropped.has(e.runId)) return;
       this.runs.add(e.runId);
       const ev = e.event;
       if (ev.type === "tool_call") {
@@ -802,13 +871,13 @@ export class VoiceCall {
         clearTimeout(this.tool);
         if (this.streamRun !== e.runId) { this.streamed = ""; this.streamRun = e.runId; }
         this.streamed = (this.streamed + ev.text).slice(0, 40_000);
-        // sentence by sentence as they finish, instead of waiting for the full reply
+        // piece by piece (sentences, long clauses) as they finish, instead of waiting for the full reply
         const sentences = spokenSentences(this.streamed, false);
         // it may only be about to do what was said for it already: that shows with the next sentence, or a tool
         if (!this.listening()) { if (!this.repeats(sentences)) this.sayNew(sentences, false); }
         else this.settle();
         clearTimeout(this.sentence);
-        if (ENDED.test(this.streamed)) this.sentence = setTimeout(() => { const all = spokenSentences(this.streamed, true); if (this.pending && !this.listening() && !this.repeats(all)) this.sayNew(all, true); }, SENTENCE_MS);
+        if (ENDED.test(this.streamed) && endsSurely(this.streamed)) this.sentence = setTimeout(() => { const all = spokenSentences(this.streamed, true); if (this.pending && !this.listening() && !this.repeats(all)) this.sayNew(all, true); }, SENTENCE_MS);
         if (!this.state.speaking) this.update({ agentCaption: this.replyCaption || spokenReply(this.streamed), activity: "" });
       }
     }
@@ -853,6 +922,6 @@ export class VoiceCall {
     this.stopped = true; this.capture++;
     this.clearTimers(); clearTimeout(this.micHint); clearTimeout(this.reportTimer);
     this.speech++; this.queue = [];
-    this.listener.stop(); this.options.speaker.cancel();
+    this.listener.stop(); this.options.speaker.cancel(); this.release?.();
   }
 }

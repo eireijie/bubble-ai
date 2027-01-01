@@ -93,11 +93,13 @@ export async function tapPcm(stream: MediaStream, chunk: (pcm: ArrayBuffer) => v
  * One listening session. Resolves once the Mac is listening, with how to stop; rejects (and leaves
  * nothing running) when it can't. `alive` turning false while it starts stops it again.
  */
-export async function listenOnMac({ bridge, stream, language, alive, partial, final, pause, resume, fail }: {
+export async function listenOnMac({ bridge, stream, language, alive, signal, partial, final, pause, resume, fail }: {
   bridge: ListenBridge;
   stream: MediaStream;
   language: string;
   alive(): boolean;
+  /** aborting hangs up at once: the session stops even while the Mac isn't ready yet, and this settles quietly */
+  signal?: AbortSignal;
   partial(text: string): void;
   /** `done`: how finished it sounded, once that's known (tone/tone.ts) */
   final(text: string, done?: Promise<number | null>, whole?: Whole): void;
@@ -111,7 +113,8 @@ export async function listenOnMac({ bridge, stream, language, alive, partial, fi
   let stopTap = () => {};
   let tone: ReturnType<typeof listenToTone> | undefined;
   let sounded: Promise<number | null> | undefined;
-  let listening = false;
+  // from the moment the Mac says so: the microphone's sound is still being set up then, and a problem must reach fail()
+  let readied = false;
   let settle: (error?: Error) => void = () => {};
   const ready = new Promise<void>((resolve, reject) => { settle = (error) => (error ? reject(error) : resolve()); });
   ready.catch(() => {});
@@ -121,7 +124,7 @@ export async function listenOnMac({ bridge, stream, language, alive, partial, fi
     bridge.sent && { text: e.whole ?? "", parts: e.parts ?? 0, sent: () => { if (!over && id !== null) bridge.sent!(id); } };
   const handle = (e: ListenEvent) => {
     if (over || e.id !== id) return;
-    if (e.type === "ready") settle();
+    if (e.type === "ready") { readied = true; settle(); }
     else if (e.type === "partial") partial(e.text);
     else if (e.type === "final") { const done = sounded; sounded = undefined; final(e.text, done, whole(e)); }
     else if (e.type === "pause") { sounded = tone?.done(); pause?.(e.text, whole(e)); }
@@ -129,7 +132,7 @@ export async function listenOnMac({ bridge, stream, language, alive, partial, fi
     else if (e.type === "needs-language" || e.type === "error") {
       const problem = e.type === "needs-language" ? needsLanguageProblem(e.language) : macProblem(e.message);
       stop();
-      if (listening) fail(problem);
+      if (readied) fail(problem);
       else settle(new Error(problem));
     }
   };
@@ -154,14 +157,18 @@ export async function listenOnMac({ bridge, stream, language, alive, partial, fi
     if (id !== null) bridge.stop(id);
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const hangUp = () => { stop(); settle(); };
+  if (signal?.aborted) hangUp(); else signal?.addEventListener("abort", hangUp, { once: true });
   try {
     const started = await bridge.start({ language });
     if (!started) throw new Error(macProblem("The app didn't start listening."));
     id = started.id;
+    if (over) { bridge.stop(id); return stop; } // hung up while the Mac was still starting
     if (!alive()) { stop(); return stop; }
     early.splice(0).forEach(handle);
     timer = setTimeout(() => settle(new Error(macProblem("It took too long to start."))), READY_MS);
     await ready;
+    if (over) return stop; // hung up before it was ready
     tone = listenToTone();
     const tap = await tapPcm(stream, (pcm) => {
       tone?.add(pcm);
@@ -171,12 +178,12 @@ export async function listenOnMac({ bridge, stream, language, alive, partial, fi
     });
     if (over || !alive()) { tap(); stop(); return stop; }
     stopTap = tap;
-    listening = true;
     return stop;
   } catch (e) {
     stop();
     throw e;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", hangUp);
   }
 }

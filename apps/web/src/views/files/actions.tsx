@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import { Download, FolderInput, Pencil, Trash2 } from "lucide-react";
 import type { DriveEntry } from "@bubble-ai/core/src/drive.ts";
 import { saveBlob } from "../../save.ts";
+import { createFlight, useBusy } from "../../components/inflight.ts";
 import { MoveDialog, NameDialog } from "./dialogs.tsx";
 import { drive, driveBlob } from "./driveApi.ts";
 import { fail, notify } from "./notice.tsx";
@@ -16,13 +17,24 @@ export function followPath(open: string, from: string, to: string | null) {
   location.replace(fileHref(next));
 }
 
-export async function download(entry: DriveEntry) {
-  try {
-    const saved = await saveBlob(await driveBlob(entry.id ?? entry.path), entry.name);
-    if (saved === "saved") notify({ text: `${entry.name} is in Downloads.` });
-  } catch (e) {
-    fail(e);
-  }
+const downloads = createFlight();
+
+/** One download of a file at a time: a second tap while it is coming would save it twice. */
+export function download(entry: DriveEntry) {
+  return downloads.run(entry.id ?? entry.path, async () => {
+    try {
+      const saved = await saveBlob(await driveBlob(entry.id ?? entry.path), entry.name);
+      if (saved === "saved") notify({ text: `${entry.name} is in Downloads.` });
+    } catch (e) {
+      fail(e);
+    }
+  });
+}
+
+/** For a Download button: busy while its file is coming, so it can be disabled. */
+export function useDownload(entry: DriveEntry) {
+  const b = useBusy();
+  return { busy: b.busy, start: () => void b.run(() => download(entry)) };
 }
 
 export function useFileActions(who: Who, open: string, changed: () => void) {

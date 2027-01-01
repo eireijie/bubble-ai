@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bell, CalendarDays, ChartColumn, ChevronRight, Gauge, MessageCircleQuestion, Moon, RefreshCw, ScanEye, Smartphone, Sparkles, Timer, X } from "lucide-react";
 import type { Agent, BackgroundSource, BackgroundUsage, BackgroundWork, ChatLoop, Followup } from "@bubble-ai/core";
 import { modelNames } from "@bubble-ai/core/src/model-name.ts";
@@ -82,7 +82,20 @@ export function BackgroundPanel({ agent, device, active, canEdit = true, onDirty
   const [error, setError] = useState<string | null>(null);
   const dirty = focus !== null && focus !== (state?.background?.focus ?? "");
   useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
-  const load = () => api<NonNullable<typeof state>>("GET", `/api/agents/${agent.id}/background`).then(setState, (e) => setError((e as Error).message));
+  // only the newest answer counts: a late one for an agent it has moved off is ignored
+  const seq = useRef(0);
+  const load = () => {
+    const n = ++seq.current;
+    return api<NonNullable<typeof state>>("GET", `/api/agents/${agent.id}/background`).then(
+      (r) => void (seq.current === n && setState(r)),
+      (e) => void (seq.current === n && setError((e as Error).message)),
+    );
+  };
+  useEffect(() => {
+    setState(null);
+    setError(null);
+    seq.current++;
+  }, [agent.id]);
   useEffect(() => {
     if (active) void load();
   }, [active, agent.id, version]);
@@ -139,7 +152,15 @@ export function BackgroundPanel({ agent, device, active, canEdit = true, onDirty
   const last = !b ? null : b.checking ? (offline ? "Waiting for its computer" : "Checking now") : b.lastAt ? `Checked ${timeAgo(b.lastAt)}` : on ? "Hasn't checked yet" : null;
   const how = [last, next].filter(Boolean).join(" \u00b7 ");
 
-  if (!state) return <Problem text={error} />;
+  if (!state)
+    return error ? (
+      <>
+        <Problem text={error} />
+        <button type="button" className="as-link" onClick={() => (setError(null), void load())}>Try again</button>
+      </>
+    ) : (
+      <p role="status" className="sr-only">Loading</p>
+    );
   if (state.notAllowed)
     return (
       <Group label="Background checks">

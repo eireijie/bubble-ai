@@ -392,7 +392,7 @@ final class RecognizerEngine: Engine, @unchecked Sendable {
   private var turn = 0
   private var carry: [Int16] = []
   private var preroll: [Int16] = []
-  private var turnSamples = 0
+  private var splitter = TurnSplitter(longest: maxTurnSeconds)
   private var heard = ""
 
   init(recognizer: SFSpeechRecognizer, silenceMs: Double) {
@@ -413,7 +413,6 @@ final class RecognizerEngine: Engine, @unchecked Sendable {
     var last = ""
     var done = false
     request = r
-    turnSamples = preroll.count
     if !preroll.isEmpty { r.append(buffer(preroll)); preroll = [] }
     tasks[id] = recognizer.recognitionTask(with: r) { [weak self] result, error in
       guard let self, !done else { return }
@@ -436,6 +435,7 @@ final class RecognizerEngine: Engine, @unchecked Sendable {
   private func end() {
     request?.endAudio()
     request = nil
+    splitter.close()
     heard = ""
   }
 
@@ -447,15 +447,15 @@ final class RecognizerEngine: Engine, @unchecked Sendable {
         let frame = Array(carry[offset..<offset + frameSamples])
         offset += frameSamples
         let change = endpointer.feed(frame[...])
-        if change == .started && request == nil { begin() }
-        if let request {
-          request.append(buffer(frame))
-          turnSamples += frame.count
-          if change == .ended || Double(turnSamples) / sampleRate > maxTurnSeconds { end() }
+        let step = splitter.step(change, talking: endpointer.talking, frame: frame.count, kept: preroll.count)
+        if step.begin { begin() }
+        if step.append {
+          request?.append(buffer(frame))
         } else {
           preroll += frame
           if preroll.count > Int(sampleRate / 2) { preroll.removeFirst(preroll.count - Int(sampleRate / 2)) }
         }
+        if step.end { end() }
       }
       carry.removeFirst(offset)
     }

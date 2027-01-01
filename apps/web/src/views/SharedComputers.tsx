@@ -112,7 +112,7 @@ export function NewSharedComputer({ devices, existing, onClose, onCreated }: { d
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" disabled={!name.trim() || busy}>
+          <Button type="submit" variant="primary" disabled={!name.trim() || busy}>
             {busy && <Loader2 size={15} className="animate-spin" />} Create
           </Button>
         </div>

@@ -75,23 +75,17 @@ export function TeamCards({ list, own, canEdit, onOpen, onDelete }: { list: Team
         const cast = teamCast(t);
         const mine = own.has(t.id);
         return (
-          <div
-            key={t.id}
-            role="button"
-            tabIndex={0}
-            aria-label={t.name}
-            onClick={() => onOpen(t)}
-            onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), onOpen(t))}
-            className="flex min-w-0 cursor-pointer flex-col gap-[9px] rounded-[14px] bg-card p-3.5 text-left outline-none hover:brightness-[1.04] focus-visible:ring-2 focus-visible:ring-ring/40"
-          >
-            <div className="flex items-center justify-between gap-2">
+          // the card's main action is a real button laid over it; the More menu is its sibling, never inside it
+          <div key={t.id} className="relative flex min-w-0 flex-col gap-[9px] rounded-[14px] bg-card p-3.5 text-left hover:brightness-[1.04]">
+            <button type="button" aria-label={t.name} onClick={() => onOpen(t)} className="absolute inset-0 cursor-pointer rounded-[14px] outline-none focus-visible:ring-2 focus-visible:ring-ring/40" />
+            <div className="pointer-events-none flex items-center justify-between gap-2">
               <BubbleStack cast={cast} size={30} overlap={10} />
               <span className="flex items-center gap-1 text-[12px] text-muted">
                 {agentsWord(cast.length)}
                 {mine && " · yours"}
                 {mine && canEdit && (
                   // the menu is drawn in a portal, but React still bubbles its clicks through here: keep them off the card
-                  <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} className="-my-1.5 -mr-1.5">
+                  <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} className="pointer-events-auto relative -my-1.5 -mr-1.5">
                     <Menu
                       align="right"
                       items={[{ label: "Delete template", danger: true, onSelect: () => onDelete(t) }]}
@@ -105,8 +99,8 @@ export function TeamCards({ list, own, canEdit, onOpen, onDelete }: { list: Team
                 )}
               </span>
             </div>
-            <div className="truncate text-[14.5px] font-semibold leading-5">{t.name}</div>
-            <div className="line-clamp-2 h-[34px] text-[12.5px] leading-[17px] text-muted">{t.blurb || (mine ? "Your own team." : "")}</div>
+            <div className="pointer-events-none truncate text-[14.5px] font-semibold leading-5">{t.name}</div>
+            <div className="pointer-events-none line-clamp-2 h-[34px] text-[12.5px] leading-[17px] text-muted">{t.blurb || (mine ? "Your own team." : "")}</div>
           </div>
         );
       })}

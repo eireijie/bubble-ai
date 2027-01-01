@@ -13,6 +13,7 @@ import { AgentAvatar, Button, CopyBlock, Field, IconButton, Input, Menu, Modal, 
 import { LEVEL_LABEL, folderPaths, pathLabel, subjectLabel } from "../../components/AccessDialog.tsx";
 import { AtAGlance, KindRow, useOverview } from "./workspaceGlance.tsx";
 import { VisitingAgents } from "./visitingAgents.tsx";
+import { useBusy } from "../../components/inflight.ts";
 import { Card, Row, SavedNote, Section, Select, Toggle, useSavedFlash } from "./parts.tsx";
 
 const useIsOwner = () => useStore((s) => s.me)?.role === "owner";
@@ -137,7 +138,7 @@ function DeleteOrg({ org, onClose }: { org: Org; onClose: () => void }) {
           <Button type="button" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="danger" disabled={busy || typed.trim() !== org.name}>
+          <Button type="submit" variant="danger" disabled={busy || typed.trim() !== org.name}>
             {busy ? "Deleting…" : "Delete workspace"}
           </Button>
         </div>
@@ -181,15 +182,18 @@ export function PeoplePage() {
   };
   useEffect(reload, [isOwner]);
   const owners = members.filter((m) => m.role === "owner").length;
-  const run = async (fn: () => Promise<unknown>) => {
-    setError(null);
-    try {
-      await fn();
-      reload();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
+  // one change at a time, so a double click can't make two invites
+  const work = useBusy();
+  const run = (fn: () => Promise<unknown>) =>
+    work.run(async () => {
+      setError(null);
+      try {
+        await fn();
+        reload();
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    });
 
   return (
     <div className="space-y-5">
@@ -208,6 +212,7 @@ export function PeoplePage() {
             </Select>
             <Button
               variant="primary"
+              disabled={work.busy}
               onClick={() =>
                 run(() =>
                   withPassword(async (own) => {
@@ -241,7 +246,7 @@ export function PeoplePage() {
             <Card className="mt-3">
               {invites.map((i) => (
                 <Row key={i.id} label={`Invite link for a ${i.role}`} hint={`Made ${timeAgo(i.createdAt)} · expires ${new Date(i.expiresAt).toLocaleDateString()}`}>
-                  <Button variant="ghost" onClick={() => run(() => api("DELETE", `/api/invites/${i.id}`))}>
+                  <Button variant="ghost" disabled={work.busy} onClick={() => run(() => api("DELETE", `/api/invites/${i.id}`))}>
                     Revoke
                   </Button>
                 </Row>
@@ -266,7 +271,7 @@ export function PeoplePage() {
                   <div className="text-xs text-muted truncate">{m.email}</div>
                 </div>
                 {isOwner && !(self && lastOwner) ? (
-                  <Select label={`${m.name}'s role`} value={m.role} onChange={(role) => run(() => withPassword((own) => api("PATCH", `/api/members/${m.id}`, { role, ...own })))}>
+                  <Select label={`${m.name}'s role`} value={m.role} disabled={work.busy} onChange={(role) => run(() => withPassword((own) => api("PATCH", `/api/members/${m.id}`, { role, ...own })))}>
                     <option value="owner">Owner</option>
                     <option value="member">Member</option>
                     <option value="guest">Guest</option>
@@ -280,7 +285,7 @@ export function PeoplePage() {
                   <Menu
                     align="right"
                     trigger={(_o, t) => (
-                      <button onClick={t} className="p-1.5 rounded-md hover:bg-hover text-muted" aria-label={`More for ${m.name}`} title={`More for ${m.name}`}>
+                      <button onClick={t} disabled={work.busy} className="p-1.5 rounded-md hover:bg-hover text-muted disabled:opacity-50" aria-label={`More for ${m.name}`} title={`More for ${m.name}`}>
                         <MoreHorizontal size={16} />
                       </button>
                     )}
@@ -312,18 +317,21 @@ function AddMember({ onClose }: { onClose: () => void }) {
   const [f, setF] = useState({ name: "", email: "", password: "", role: "member" });
   const [error, setError] = useState<string | null>(null);
   const { withPassword, prompt } = useOwnPassword("Continue");
+  const work = useBusy();
   if (prompt) return prompt;
   return (
     <Modal title="Add someone" onClose={onClose}>
       <form
         className="space-y-4"
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
-          try {
-            if (await withPassword((own) => api("POST", "/api/members", { ...f, ...own }))) onClose();
-          } catch (err) {
-            setError((err as Error).message);
-          }
+          void work.run(async () => {
+            try {
+              if (await withPassword((own) => api("POST", "/api/members", { ...f, ...own }))) onClose();
+            } catch (err) {
+              setError((err as Error).message);
+            }
+          });
         }}
       >
         <Field label="Name">
@@ -344,7 +352,9 @@ function AddMember({ onClose }: { onClose: () => void }) {
         </Field>
         {error && <p className="text-sm text-bad">{error}</p>}
         <div className="flex justify-end">
-          <Button variant="primary">Add</Button>
+          <Button variant="primary" type="submit" disabled={work.busy}>
+            Add
+          </Button>
         </div>
       </form>
     </Modal>
@@ -516,6 +526,7 @@ export function MemoryRules() {
   const [rules, setRules] = useState<AccessRule[]>([]);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const removing = useBusy();
   const refresh = () => api<AccessRule[]>("GET", "/api/access/rules").then(setRules, () => {});
   useEffect(() => {
     refresh();
@@ -537,7 +548,7 @@ export function MemoryRules() {
                 </Pill>
               )}
               {isOwner && (
-                <IconButton icon={<Trash2 size={15} />} label="Remove rule" tone="danger" onClick={() => (setError(null), api("DELETE", `/api/access/${r.id}`).then(refresh, (e) => setError((e as Error).message)))} />
+                <IconButton icon={<Trash2 size={15} />} label="Remove rule" tone="danger" disabled={removing.busy} onClick={() => void removing.run(() => (setError(null), api("DELETE", `/api/access/${r.id}`).then(refresh, (e) => setError((e as Error).message))))} />
               )}
             </div>
           ))}
@@ -654,7 +665,7 @@ function AddRule({ onClose }: { onClose: () => void }) {
         )}
         {error && <p className="text-sm text-bad">{error}</p>}
         <div className="flex justify-end">
-          <Button variant="primary">Add rule</Button>
+          <Button type="submit" variant="primary">Add rule</Button>
         </div>
       </form>
     </Modal>
@@ -714,7 +725,7 @@ export function OrgoPage() {
             }}
           >
             <Input wrapClassName="flex-1 min-w-48" className="font-mono" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={s?.orgo.configured ? "Replace the key" : "sk_..."} aria-label="Orgo API key" />
-            <Button variant="primary" disabled={busy || !key.trim()}>
+            <Button type="submit" variant="primary" disabled={busy || !key.trim()}>
               {s?.orgo.configured ? "Replace" : "Connect"}
             </Button>
             {s?.orgo.configured && (

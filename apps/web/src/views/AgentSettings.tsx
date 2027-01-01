@@ -17,7 +17,8 @@ import { AgentAvatar, CopyBlock, cx, timeAgo } from "../components/ui.tsx";
 import { setupNextStep } from "../components/AgentPanel.tsx";
 import { agentReadiness, useDevices, type DeviceInfo } from "../devices.ts";
 import { PAGES, PROFILE_TABS, TAB_ROUTE, agentPlace, depthOf, heldBy, pageIn, type AgentPage } from "../agentPages.ts";
-import { AccessPanel, AppsPage, Group, Line, RemoveConfirm } from "./AgentSections.tsx";
+import { AccessPanel, AppsPage, Group, Line, Problem, RemoveConfirm } from "./AgentSections.tsx";
+import { useInflight } from "../components/inflight.ts";
 import { WatchingPage } from "./AgentWatches.tsx";
 import { RoutinesPanel } from "./AgentComputer.tsx";
 import { TaughtList } from "../taught/TaughtList.tsx";
@@ -283,7 +284,13 @@ function PageTop({ agent, page, depth }: { agent: FullAgent; page: AgentPage; /*
 function ConnectPanel({ agent, canEdit }: { agent: FullAgent; canEdit: boolean }) {
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const get = () => api<{ token: string }>("POST", `/api/agents/${agent.id}/token`).then((r) => setToken(r.token), (e) => setError((e as Error).message));
+  const [getting, once] = useInflight();
+  // one key per press: each call makes a new one
+  const get = () =>
+    once(async () => {
+      setError(null);
+      await api<{ token: string }>("POST", `/api/agents/${agent.id}/token`).then((r) => setToken(r.token), (e) => setError((e as Error).message));
+    });
   return (
     <>
       {canEdit && (
@@ -293,7 +300,7 @@ function ConnectPanel({ agent, canEdit }: { agent: FullAgent; canEdit: boolean }
           ) : (
             <KitCard>
               <Line label="Sign-in key" sub={error ? <span className="text-bad">{error}</span> : `Lets that app work as ${agent.name}`}>
-                <PillButton onClick={() => void get()}>Get one</PillButton>
+                <PillButton onClick={() => void get()} disabled={getting}>Get one</PillButton>
               </Line>
             </KitCard>
           )}
@@ -314,6 +321,13 @@ function RemoteMcp({ agent, canEdit }: { agent: FullAgent; canEdit: boolean }) {
     api<typeof apps>("GET", `/api/agents/${agent.id}/apps`).then(setApps, () => {});
   }, [agent.id]);
   useEffect(load, [load]);
+  const [removing, once] = useInflight();
+  const [error, setError] = useState<string | null>(null);
+  const disconnect = (id: string) =>
+    once(async () => {
+      setError(null);
+      await api("DELETE", `/api/agents/${agent.id}/apps/${id}`).then(load, (e) => setError((e as Error).message));
+    });
   return (
     <>
       <Group label="An app that connects by link">
@@ -331,10 +345,11 @@ function RemoteMcp({ agent, canEdit }: { agent: FullAgent; canEdit: boolean }) {
           <KitCard>
             {apps.map((a) => (
               <Line key={a.id} label={a.name} sub={`${a.lastUsed ? `Used ${timeAgo(a.lastUsed)}` : `Added ${timeAgo(a.createdAt)}`}${a.approvedBy ? ` · ${a.approvedBy}` : ""}`}>
-                {(a.canDisconnect ?? canEdit) && <PillButton onClick={() => void api("DELETE", `/api/agents/${agent.id}/apps/${a.id}`).then(load, () => {})}>Disconnect</PillButton>}
+                {(a.canDisconnect ?? canEdit) && <PillButton onClick={() => void disconnect(a.id)} disabled={removing}>Disconnect</PillButton>}
               </Line>
             ))}
           </KitCard>
+          <Problem text={error} />
         </Group>
       )}
     </>

@@ -40,28 +40,35 @@ export function useAgentModels(agent: Agent, device?: DeviceInfo): { info: Agent
   return { info: loaded ? got.info : (known.get(key) ?? glimpse(agent, device)), loaded: loaded || known.has(key) };
 }
 
-/** The hub's word on an agent's computer when it has none of its own set: the shared one it gets when a task needs it, a person's own, or none. */
+/** The hub's word on an agent's computer when it has none of its own set: the shared one it gets when a task needs it, a person's own, or none ("unknown": it couldn't be asked). */
+export const UNKNOWN_COMPUTER: ComputerNow = { kind: "unknown", name: null, nodeId: null, status: "none", why: null };
+
 export interface ComputerNow {
-  kind: "shared" | "device" | "own" | "none";
+  kind: "shared" | "device" | "own" | "none" | "unknown";
   name: string | null;
   nodeId: string | null;
   status: "ready" | "off" | "starting" | "pending" | "offline" | "error" | "blocked" | "none";
   why: string | null;
 }
+/** After an ask that failed: what was known for the same agent and settings (`key`) stays, and only without that is it "unknown". */
+export const afterFailedAsk = (had: { key: string; now: ComputerNow } | null, key: string) => (had?.key === key ? had : { key, now: UNKNOWN_COMPUTER });
 export function useComputerNow(agent: Agent): ComputerNow | null {
   const guest = useStore((s) => s.me?.role === "guest");
   const ask = !agent.computerId && !guest;
-  const [now, setNow] = useState<ComputerNow | null>(null);
+  // goes up when the connection comes back: then it's asked again, so "Unavailable" doesn't stay
+  const version = useStore((s) => s.modelsVersion);
+  const [got, setGot] = useState<{ key: string; now: ComputerNow } | null>(null);
   const { headless, waitsForShared, noShared } = agent.settings;
   useEffect(() => {
-    if (!ask) return setNow(null);
+    if (!ask) return setGot(null);
     let live = true;
-    api<{ current: ComputerNow }>("GET", `/api/agents/${agent.id}/computer`).then((r) => live && setNow(r.current), () => {});
+    const key = JSON.stringify([agent.id, agent.nodeId, headless, waitsForShared, noShared]);
+    api<{ current: ComputerNow }>("GET", `/api/agents/${agent.id}/computer`).then((r) => live && setGot({ key, now: r.current }), () => live && setGot((had) => afterFailedAsk(had, key)));
     return () => {
       live = false;
     };
-  }, [agent.id, agent.nodeId, ask, headless, waitsForShared, noShared]);
-  return now;
+  }, [agent.id, agent.nodeId, ask, headless, waitsForShared, noShared, version]);
+  return got?.now ?? null;
 }
 
 export interface AgentPatch {

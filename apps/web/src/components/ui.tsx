@@ -26,7 +26,8 @@ export function cx(...c: (string | false | null | undefined)[]) {
 /** Buttons (tokens.css): ink primary, outlined secondary, bare ghost, red-text danger, and violet for app-level actions. 8px corners, never a capsule. */
 export function Button({ variant = "default", size, className, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "default" | "primary" | "ghost" | "danger" | "wisp"; size?: "sm" | "lg" }) {
   const look = { default: "btn-secondary", primary: "btn-primary", wisp: "btn-accent", ghost: "btn-ghost", danger: "btn-danger" }[variant];
-  return <button {...p} className={cx("btn", look, size && `btn-${size}`, className)} />;
+  // a plain button by default, so one inside a form never submits it by accident; submit buttons say type="submit"
+  return <button type="button" {...p} className={cx("btn", look, size && `btn-${size}`, className)} />;
 }
 
 /**
@@ -106,7 +107,7 @@ export function Modal({ title, onClose, children, wide, drawer = false, headerle
   useSheetBackdrop(!drawer && !still);
   const dialog = (
     <div className={cx(drawer ? "fixed inset-0 win:top-(--wc-h) flex justify-end" : cx(!still && "m-scrim", "fixed inset-0 win:top-(--wc-h) flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-12"), LAYER.modal)} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-label={label ?? (typeof title === "string" ? title : undefined)} tabIndex={-1} className={cx(drawer ? "m-drawer w-full max-w-[480px] h-full bg-panel border-l border-line overflow-y-auto safe-bottom" : cx(!still && "m-dialog", "w-full bg-panel border border-line rounded-t-[16px] sm:rounded-[16px] shadow-panel max-h-[calc(92vh-var(--wc-h))] overflow-y-auto safe-bottom"), !drawer && (wide ? "sm:max-w-2xl" : "sm:max-w-md"), className)}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={label ?? (typeof title === "string" ? title : undefined)} tabIndex={-1} className={cx(drawer ? "m-drawer w-full max-w-[480px] h-full bg-panel border-l border-line overflow-y-auto safe-bottom" : cx(!still && "m-dialog", "w-full bg-panel border border-line rounded-t-[16px] sm:rounded-[16px] shadow-panel max-h-[calc(92dvh-var(--wc-h))] overflow-y-auto safe-bottom"), !drawer && (wide ? "sm:max-w-2xl" : "sm:max-w-md"), className)}>
         {!headerless && <div className="flex items-center justify-between gap-4 px-5 pt-5 pb-3 sm:px-8 sm:pt-7">
           {typeof title === "string" ? <h2 className="t-title">{title}</h2> : <div className="t-title">{title}</div>}
           <button onClick={onClose} className="ibtn -mr-1.5" aria-label="Close" title="Close (Esc)">
@@ -324,12 +325,26 @@ export function Loader({ label = "Loading…", launch = false }: { label?: strin
   );
 }
 
+/** What a Copy button says: Copy, then Copied (or Failed) for a moment. */
+export type CopyState = "idle" | "copied" | "failed";
+export const copyLabel = (s: CopyState) => (s === "copied" ? "Copied" : s === "failed" ? "Failed" : "Copy");
+/** Runs a copy and says how it went; never throws. */
+export const copyOutcome = (copy: () => Promise<void>): Promise<CopyState> => copy().then((): CopyState => "copied", (): CopyState => "failed");
+
 export function CopyBlock({ text }: { text: string }) {
+  const [state, setState] = useState<CopyState>("idle");
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const copy = async () => {
+    setState(await copyOutcome(() => copyText(text)));
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), 2000);
+  };
   return (
     <div className="relative group">
       <pre className="bg-code rounded-lg p-3 pr-16 text-xs font-mono overflow-x-auto whitespace-pre-wrap break-all">{text}</pre>
-      <button className="absolute top-2 right-2 text-xs px-2 py-1 rounded-md bg-panel border border-line hover:bg-hover" onClick={() => void copyText(text).catch(() => {})}>
-        Copy
+      <button type="button" className={cx("absolute top-2 right-2 text-xs px-2 py-1 rounded-md bg-panel border border-line hover:bg-hover", state === "failed" && "text-bad")} onClick={() => void copy()} aria-live="polite">
+        {copyLabel(state)}
       </button>
     </div>
   );

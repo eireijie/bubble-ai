@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BUBBLE_VOICES } from "@bubble-ai/core";
-import { bubbleSpeaker, bubbleVoice, parts, resetBubbleVoice, speaksIt, warmBubbleVoice, type BubbleStatus } from "../src/voice/bubbleVoice.ts";
+import { bubbleSpeaker, bubbleVoice, parts, resetBubbleVoice, speaksIt, wakeBubbleVoice, warmBubbleVoice, type BubbleStatus } from "../src/voice/bubbleVoice.ts";
+import { RESUME_MS, SOUND_BLOCKED } from "../src/voice/output.ts";
 
 const real = { ...parts };
 beforeEach(() => {
@@ -83,6 +84,30 @@ describe("Bubble's own voice on this device", () => {
     await french.speaker.speak("Bonjour.", () => {});
     expect(french.other.speak).toHaveBeenCalled();
     expect(french.said).toEqual([]);
+  });
+
+  it("says that sound is blocked when its output never starts, instead of waiting for ever, and plays once a tap woke it", async () => {
+    const f = fixture();
+    const make = parts.context;
+    let state = "suspended";
+    const made: { resume: ReturnType<typeof vi.fn> }[] = [];
+    parts.context = (() => {
+      const c = Object.assign(make(), { resume: vi.fn(() => (state === "running" ? Promise.resolve() : new Promise<void>(() => {}))) });
+      Object.defineProperty(c, "state", { get: () => state });
+      made.push(c as never);
+      return c;
+    }) as never;
+    const failed = f.speaker.speak("Hello there.", () => {}).catch((e: Error) => e.message);
+    await vi.advanceTimersByTimeAsync(RESUME_MS + 10);
+    expect(await failed).toBe(SOUND_BLOCKED);
+    expect(f.played).toHaveLength(0);
+    wakeBubbleVoice();
+    expect(made.at(-1)!.resume).toHaveBeenCalled();
+    state = "running";
+    void f.speaker.speak("Hello again.", () => {});
+    await settle();
+    expect(f.played).toHaveLength(3);
+    expect(made).toHaveLength(1);
   });
 
   it("says nothing after being stopped while it was still getting ready", async () => {

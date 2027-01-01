@@ -577,7 +577,7 @@ function Rename({ current, onSave, onClose }: { current: string; onSave: (name: 
       >
         <Input value={name} onChange={(e) => setName(e.target.value)} aria-label="Name" />
         <div className="flex justify-end">
-          <Button variant="primary" disabled={!name.trim()}>
+          <Button type="submit" variant="primary" disabled={!name.trim()}>
             Save
           </Button>
         </div>

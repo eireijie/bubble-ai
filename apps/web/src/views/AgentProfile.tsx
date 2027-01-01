@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { ChartPie, File as FileIcon, FileText, Folder, Hourglass, Image as ImageIcon, Loader2, Network, Plus } from "lucide-react";
 import type { Agent } from "@bubble-ai/core";
 import { api, fileUrl } from "../api.ts";
@@ -159,9 +159,21 @@ function RecentRuns({ agent }: { agent: Agent }) {
   const canEdit = useStore((s) => s.me?.role !== "guest");
   const [runs, setRuns] = useState<RunRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const load = () => api<RunRow[]>("GET", `/api/agents/${agent.id}/runs?limit=50`).then(setRuns, () => setRuns([]));
+  const [failed, setFailed] = useState(false);
+  // only the newest answer counts: a late one for another agent is ignored
+  const seq = useRef(0);
+  const load = () => {
+    const n = ++seq.current;
+    return api<RunRow[]>("GET", `/api/agents/${agent.id}/runs?limit=50`).then(
+      (r) => void (seq.current === n && (setRuns(r), setFailed(false))),
+      () => void (seq.current === n && setFailed(true)),
+    );
+  };
   useEffect(() => {
+    setRuns(null);
+    setFailed(false);
     void load();
+    return () => void seq.current++;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agent.id]);
   const retry = async (r: RunRow) => {
@@ -173,6 +185,13 @@ function RecentRuns({ agent }: { agent: Agent }) {
       setError((e as Error).message);
     }
   };
+  if (runs === null && failed)
+    return (
+      <>
+        <Problem text="Couldn't load its recent work." />
+        <button type="button" className="as-link" onClick={() => (setFailed(false), void load())}>Try again</button>
+      </>
+    );
   if (runs === null) return <p role="status" className="sr-only">Loading</p>;
   if (runs.length === 0) return <p className="as-note text-faint">Nothing yet</p>;
   return (

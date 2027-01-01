@@ -5,6 +5,7 @@ import { useStore } from "../../store.ts";
 import { CopyBlock, cx, timeAgo } from "../../components/ui.tsx";
 import { MoreOptions } from "../../components/MoreOptions.tsx";
 import { obsidianLink, onHubMachine, type MemoryStorage } from "../../obsidian.ts";
+import { useInFlight } from "../../components/inflight.ts";
 import { MemoryDialog, Overline, field, pill, pillPrimary } from "./parts.tsx";
 
 const Code = ({ children }: { children: ReactNode }) => <code className="rounded bg-code px-1 py-0.5 text-[12px] break-all">{children}</code>;
@@ -141,6 +142,8 @@ function Obsidian({ storage, reload }: { storage: MemoryStorage; reload: () => v
   const [fresh, setFresh] = useState<{ id?: string; token: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const local = onHubMachine();
+  // a double click must not make two tokens: the first would be lost but still valid
+  const flight = useInFlight();
   const remoteUrl = (token: string) => {
     const u = new URL(window.location.origin);
     u.username = "wisp";
@@ -148,17 +151,18 @@ function Obsidian({ storage, reload }: { storage: MemoryStorage; reload: () => v
     u.pathname = storage.sync.urlPath;
     return u.toString();
   };
-  const create = async () => {
-    setError(null);
-    try {
-      const r = await api<{ token: string }>("POST", "/api/memory/tokens", { label });
-      setFresh({ token: r.token });
-      setLabel("");
-      reload();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
+  const create = () =>
+    flight.run("create", async () => {
+      setError(null);
+      try {
+        const r = await api<{ token: string }>("POST", "/api/memory/tokens", { label });
+        setFresh({ token: r.token });
+        setLabel("");
+        reload();
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    });
   return (
     <>
       <Overline>Obsidian sync</Overline>
@@ -188,11 +192,13 @@ function Obsidian({ storage, reload }: { storage: MemoryStorage; reload: () => v
             className="flex gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              create();
+              void create();
             }}
           >
             <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Token name" aria-label="Token name" className={cx(field, "flex-1 min-w-0")} />
-            <button className={cx(pillPrimary, "h-11")}>Create token</button>
+            <button type="submit" disabled={flight.has("create")} className={cx(pillPrimary, "h-11 disabled:opacity-50")}>
+              Create token
+            </button>
           </form>
           {error && <p className="mt-2 text-sm text-bad">{error}</p>}
           {fresh && (
@@ -247,11 +253,19 @@ function Obsidian({ storage, reload }: { storage: MemoryStorage; reload: () => v
                   </div>
                 </div>
                 <button
-                  className={cx(pill, "text-bad")}
+                  className={cx(pill, "text-bad disabled:opacity-50")}
+                  disabled={flight.has(t.id)}
                   onClick={async () => {
                     if (!confirm(`Stop "${t.label || "Obsidian"}" from syncing? That computer keeps its copy but can't pull or push any more.`)) return;
-                    await api("DELETE", `/api/memory/tokens/${t.id}`).catch(() => {});
-                    reload();
+                    await flight.run(t.id, async () => {
+                      setError(null);
+                      try {
+                        await api("DELETE", `/api/memory/tokens/${t.id}`);
+                      } catch (e) {
+                        setError((e as Error).message);
+                      }
+                      reload();
+                    });
                   }}
                 >
                   Revoke

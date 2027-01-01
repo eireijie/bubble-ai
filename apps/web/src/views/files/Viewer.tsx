@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { Download, MoreHorizontal } from "lucide-react";
 import type { DriveEntry } from "@bubble-ai/core/src/drive.ts";
-import { download, useFileActions } from "./actions.tsx";
+import { useDownload, useFileActions } from "./actions.tsx";
 import { driveBlob } from "./driveApi.ts";
 import { crumbs, kindOf, parseCsv, sizeLabel, type EntryKind, type Who } from "./paths.ts";
 import { Bar, Blank, FileIcon, PointMenu, Quiet, ToolButton, under, type MenuAt } from "./parts.tsx";
@@ -13,6 +13,7 @@ export const PREVIEW_TEXT = 2_000_000;
 const TYPES: Record<string, string> = { svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", bmp: "image/bmp", mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", ogg: "audio/ogg", oga: "audio/ogg", flac: "audio/flac", aac: "audio/aac", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm", ogv: "video/ogg" };
 
 function Content({ entry, kind }: { entry: DriveEntry; kind: EntryKind }) {
+  const dl = useDownload(entry);
   const [state, setState] = useState<{ url?: string; text?: string; error?: string }>({});
   const [broken, setBroken] = useState(false);
   const words = kind === "text" || kind === "csv";
@@ -49,7 +50,7 @@ function Content({ entry, kind }: { entry: DriveEntry; kind: EntryKind }) {
         <p className="text-sm text-muted">
           {tooLong ? "This file is too long to show here." : broken ? "This file can’t be shown here." : "No preview for this kind of file."} {sizeLabel(entry.size)}
         </p>
-        <button type="button" className="btn btn-primary max-md:h-11" onClick={() => void download(entry)}>
+        <button type="button" className="btn btn-primary max-md:h-11" disabled={dl.busy} onClick={dl.start}>
           Download
         </button>
       </div>
@@ -104,10 +105,11 @@ function Content({ entry, kind }: { entry: DriveEntry; kind: EntryKind }) {
 export function Viewer({ entry, who, onBack, changed }: { entry: DriveEntry; who: Who; onBack?: () => void; changed(): void }) {
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const actions = useFileActions(who, entry.path, changed);
+  const dl = useDownload(entry);
   return (
     <section aria-label={entry.name} className="flex flex-1 flex-col min-w-0 min-h-0">
       <Bar crumbs={crumbs(entry.path, who)} onBack={onBack}>
-        <ToolButton label="Download" onClick={() => void download(entry)}>
+        <ToolButton label="Download" disabled={dl.busy} onClick={dl.start}>
           <Download size={16} strokeWidth={1.75} />
         </ToolButton>
         <ToolButton label="More" aria-haspopup="menu" onClick={(e) => setMenu(under(e.currentTarget, actions.items(entry)))}>

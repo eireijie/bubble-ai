@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { api } from "../../api.ts";
 import { useStore } from "../../store.ts";
 import { Button, Modal } from "../../components/ui.tsx";
+import { useBusy } from "../../components/inflight.ts";
 import { MotionMark } from "../../components/MotionMark.tsx";
 import { DesktopUpdates } from "./DesktopUpdates.tsx";
 import { RemoveWispRow } from "./RemoveWisp.tsx";
@@ -60,16 +61,20 @@ export function AboutPage() {
     return () => clearInterval(t);
   }, [busy, restarting]);
 
-  const update = async () => {
+  // a second click while the request is out would start the update twice
+  const updating = useBusy();
+  const update = () => {
     setError(null);
     setConfirm(false);
     setDismissed(false);
-    try {
-      const r = await api<{ update: UpdateInfo["update"] }>("POST", "/api/updates/hub");
-      setInfo((i) => i && { ...i, update: r.update });
-    } catch (e) {
-      setError((e as Error).message);
-    }
+    return updating.run(async () => {
+      try {
+        const r = await api<{ update: UpdateInfo["update"] }>("POST", "/api/updates/hub");
+        setInfo((i) => i && { ...i, update: r.update });
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    });
   };
   const desktop = typeof window !== "undefined" && !!window.wispDesktop?.updates;
   // the app's own version number (the hub's commit only exists in a git checkout)
@@ -102,7 +107,7 @@ export function AboutPage() {
           <p className="text-sm text-bad whitespace-pre-wrap">{u.message}</p>
           <div className="flex justify-center gap-2">
             {isOwner && (
-              <Button variant="primary" onClick={update}>
+              <Button variant="primary" disabled={updating.busy} onClick={update}>
                 Try again
               </Button>
             )}
@@ -130,7 +135,7 @@ export function AboutPage() {
         <SRow id="version" value={hubShown ? `${version} · ${status}` : version}>
           {hubShown &&
             (c?.canUpdate && isOwner ? (
-              <Button variant="primary" onClick={() => setConfirm(true)}>
+              <Button variant="primary" disabled={updating.busy} onClick={() => setConfirm(true)}>
                 Update
               </Button>
             ) : (
@@ -145,7 +150,7 @@ export function AboutPage() {
         <Note bad>
           The last update didn't finish: {u.message}{" "}
           {isOwner && (
-            <button className="underline" onClick={update}>
+            <button type="button" className="underline disabled:opacity-50" disabled={updating.busy} onClick={update}>
               Try again
             </button>
           )}
@@ -164,7 +169,7 @@ export function AboutPage() {
         <Modal title="Update and restart the hub?" onClose={() => setConfirm(false)}>
           <p className="text-body text-muted mb-5">Everyone will briefly disconnect. Bubble AI comes back by itself.</p>
           <div className="flex flex-col gap-2">
-            <Button variant="primary" className="h-12" onClick={update}>
+            <Button variant="primary" className="h-12" disabled={updating.busy} onClick={update}>
               Update and restart
             </Button>
             <Button variant="ghost" className="h-12" onClick={() => setConfirm(false)}>

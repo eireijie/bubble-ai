@@ -26,7 +26,7 @@ import { keepWords } from "../drafts.ts";
 import { postSaid } from "./outgoing.ts";
 import { spokenAnswer } from "./text.ts";
 import { VoiceRow } from "./VoiceRow.tsx";
-import { createListener, createSpeaker, effectiveListen, getVoiceSettings, inDesktopApp, listenPlan, liveVoice, type VoiceSpeaker } from "./providers.ts";
+import { createListener, createSpeaker, effectiveListen, getVoiceSettings, inDesktopApp, listenPlan, liveVoice, wakeSpeech, type VoiceSpeaker } from "./providers.ts";
 import "./voice.css";
 
 /** What to do about a blocked microphone, in the words of the place Bubble AI is running. */
@@ -167,6 +167,8 @@ function OneCall({ agent, channelId, mention }: { agent: Agent; channelId: strin
       const settings = await getVoiceSettings();
       if (disposed) return;
       useLive.setState({ speak: settings.speak });
+      // the press that started the call still counts as one
+      void wakeSpeech(settings.speak);
       // what stops it hearing you, if anything: you can still type
       const deaf = micAvailable() ? listenPlan(settings).problem : MIC_NEEDS_SECURE;
       // the voice and speed are read at every reply, so changing them in the agent panel is heard right away
@@ -246,6 +248,13 @@ function OneCall({ agent, channelId, mention }: { agent: Agent; channelId: strin
   };
   useEffect(() => said("you", state.userCaption), [state.userCaption]);
   useEffect(() => said("agent", state.agentCaption), [state.agentCaption]);
+  // browsers let sound play from a tap or a key: each one during a call wakes its voice, so it isn't silent
+  useEffect(() => {
+    const wake = () => void wakeSpeech(useLive.getState().speak).then((on) => { const call = session.current; if (on && call instanceof VoiceCall) call.soundOn(); });
+    window.addEventListener?.("pointerdown", wake, true);
+    window.addEventListener?.("keydown", wake, true);
+    return () => { window.removeEventListener?.("pointerdown", wake, true); window.removeEventListener?.("keydown", wake, true); };
+  }, []);
   const needsMic = useRef(false);
   needsMic.current = state.needsMic;
   useEffect(() => {
@@ -386,7 +395,7 @@ export function CallPage({ who, name }: { who: CallWith; name: string }) {
   const small = [aside(state, facts), facts.timer].filter(Boolean).join(" · ");
   const quiet = facts.offline ? `${agent.name} is asleep` : trouble ? "" : facts.label;
   return (
-    <section aria-label={`Call with ${agent.name}`} className="type-app flex min-h-0 min-w-0 flex-1 flex-col bg-app" style={who.mention ? undefined : bubbleVars(agent)}>
+    <section aria-label={`Call with ${agent.name}`} className="type-app flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-app" style={who.mention ? undefined : bubbleVars(agent)}>
       <header className="grid shrink-0 grid-cols-[80px_1fr_80px] items-start px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <button type="button" onClick={leave} aria-label="Go back and keep talking" className="call-well grid size-11 place-items-center rounded-full text-ink outline-none focus-visible:ring-2 focus-visible:ring-ink md:invisible"><ChevronDown size={22} strokeWidth={1.75} aria-hidden /></button>
         <span className="flex min-w-0 flex-col items-center">
@@ -398,7 +407,7 @@ export function CallPage({ who, name }: { who: CallWith; name: string }) {
           <button type="button" onClick={leave} aria-label="Go back and keep talking" title="Go back and keep talking" className="grid size-9 place-items-center rounded-full text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ink max-md:hidden"><Minimize2 size={18} strokeWidth={1.75} /></button>
         </span>
       </header>
-      <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6">
+      <div data-call-scroll className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto overscroll-contain px-6">
         <div className="my-auto flex w-full flex-col items-center gap-[26px] py-4">
           <div className="relative grid shrink-0 place-items-center" style={{ width: size * 1.56, height: size * 1.56, "--lvl": loudness(state).toFixed(2) } as CSSProperties}>
             <span aria-hidden className="call-ring absolute inset-0 rounded-full" />
@@ -411,7 +420,7 @@ export function CallPage({ who, name }: { who: CallWith; name: string }) {
           ) : (
             <div aria-live="polite" className="flex w-full max-w-[640px] flex-col items-center gap-2.5 text-center">
               {state.userCaption && <YourWords text={state.userCaption} />}
-              {state.agentCaption ? <p className="line-clamp-4 text-balance text-[24px] font-semibold leading-[1.32] md:text-[28px]">{state.agentCaption}</p> : quiet && <p className="text-[20px] font-medium text-muted">{quiet}</p>}
+              {state.agentCaption ? <p className="line-clamp-4 max-w-full text-balance text-[24px] font-semibold leading-[1.32] [overflow-wrap:anywhere] md:text-[28px]">{state.agentCaption}</p> : quiet && <p className="text-[20px] font-medium text-muted">{quiet}</p>}
             </div>
           )}
           <CallTrouble agent={agent} state={state} facts={facts} onRetry={() => controls?.retry()} />
@@ -419,10 +428,15 @@ export function CallPage({ who, name }: { who: CallWith; name: string }) {
         </div>
       </div>
       <footer className="flex shrink-0 flex-col items-center gap-5 px-4 pb-[max(2.25rem,calc(env(safe-area-inset-bottom)+1rem))] pt-3">
-        {ask && <AskPill ask={ask} onAnswered={() => controls?.answered()} />}
-        {open === "type" && <CallTyping name={agent.name} onSend={(t, began) => controls?.type(t, began) ?? false} onClose={() => setOpen(null)} />}
-        {open === "voice" && speak && <VoiceRow agent={agent} engine={speak} onTry={(v) => controls?.voice(v)} onClose={() => setOpen(null)} />}
-        <div role="group" aria-label="Call" className="flex justify-center gap-2 min-[380px]:gap-3 md:gap-5">
+        {(ask || open) && (
+          // a long question, or the voices on a small window, scroll by themselves: the buttons below never leave the screen
+          <div data-call-extras className="flex max-h-[40dvh] w-full flex-col items-center gap-5 overflow-y-auto overscroll-contain px-1 py-1 [&>*]:shrink-0">
+            {ask && <AskPill ask={ask} onAnswered={() => controls?.answered()} />}
+            {open === "type" && <CallTyping name={agent.name} onSend={(t, began) => controls?.type(t, began) ?? false} onClose={() => setOpen(null)} />}
+            {open === "voice" && speak && <VoiceRow agent={agent} engine={speak} onTry={(v) => controls?.voice(v)} onClose={() => setOpen(null)} />}
+          </div>
+        )}
+        <div role="group" aria-label="Call" className="flex shrink-0 justify-center gap-2 min-[380px]:gap-3 md:gap-5">
           <CallButton icon={<MuteIcon muted={state.muted} size={24} />} label={state.muted ? "Unmute" : "Mute"} on={state.muted} aria-pressed={state.muted} onClick={() => controls?.mute()} disabled={facts.offline || (!state.ready && !state.muted)} />
           <CallButton icon={<Keyboard size={24} strokeWidth={1.7} />} label="Type" on={open === "type"} aria-expanded={open === "type"} onClick={() => setOpen(open === "type" ? null : "type")} disabled={facts.offline || (!state.ready && !state.needsMic)} />
           {mayPick && <CallButton icon={<AudioLines size={24} strokeWidth={1.7} />} label="Voice" on={open === "voice"} aria-expanded={open === "voice"} onClick={() => setOpen(open === "voice" ? null : "voice")} disabled={facts.offline || !speak} />}
@@ -437,7 +451,7 @@ export function CallPage({ who, name }: { who: CallWith; name: string }) {
 function YourWords({ text }: { text: string }) {
   const box = useRef<HTMLParagraphElement>(null);
   useEffect(() => { const el = box.current; if (el) el.scrollTop = el.scrollHeight; }, [text]);
-  return <p ref={box} className="max-h-[100px] max-w-full shrink-0 overflow-y-auto text-balance text-[14px] leading-5 text-faint">“{text}”</p>;
+  return <p ref={box} className="max-h-[100px] max-w-full shrink-0 overflow-y-auto text-balance text-[14px] leading-5 text-faint [overflow-wrap:anywhere]">“{text}”</p>;
 }
 
 /** Everything said so far ("Show transcript"), following the newest line. */
@@ -447,7 +461,7 @@ function Transcript({ lines }: { lines: CallLine[] }) {
   return (
     <div ref={box} aria-live="polite" className="flex max-h-[min(320px,40vh)] w-full max-w-[560px] flex-col gap-2 overflow-y-auto">
       {lines.map((l, i) => (
-        <div key={i} className={cx("max-w-[80%] rounded-2xl px-[13px] py-[7px] text-[14px] leading-5", l.who === "you" ? "self-end bg-[var(--bubble-me)] text-[var(--bubble-me-ink)]" : "self-start bg-[var(--bubble-them)] text-ink")}>{l.text}</div>
+        <div key={i} className={cx("max-w-[80%] rounded-2xl px-[13px] py-[7px] text-[14px] leading-5 [overflow-wrap:anywhere]", l.who === "you" ? "self-end bg-[var(--bubble-me)] text-[var(--bubble-me-ink)]" : "self-start bg-[var(--bubble-them)] text-ink")}>{l.text}</div>
       ))}
     </div>
   );

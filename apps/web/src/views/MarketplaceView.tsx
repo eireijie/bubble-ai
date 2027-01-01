@@ -1,5 +1,6 @@
 import { openTeamFlow } from "../components/teamFlow.ts";
 import { PlaceTabs, appsTitle } from "../components/Places.tsx";
+import { useInFlight } from "../components/inflight.ts";
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AudioLines,
@@ -313,7 +314,9 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
   const [sharing, setSharing] = useState<Skill | "import" | "pick" | null>(null);
   const [editing, setEditing] = useState<Skill | "new" | null>(null);
   // what is being added right now: a row's key, or "n of m" while everything found comes in
-  const [adding, setAdding] = useState<string | null>(null);
+  // several adds can be out at once, each one keyed so only its own button waits
+  const flight = useInFlight();
+  const adding = (key: string) => flight.has(key);
   const [bringing, setBringing] = useState<string | null>(null);
   const [looking, setLooking] = useState(false);
   // an item just added: the toast that says so
@@ -527,9 +530,11 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
     else setDetail({ kind: "store", skill: s.store, icon: s.bigIcon });
   };
   /** Add a skill for every agent, or for the one agent this was opened for (who can use it is on its page). `open` lands on its page. */
-  async function addSkill(body: Record<string, string>, key: string, open = false) {
+  function addSkill(body: Record<string, string>, key: string, open = false) {
+    return flight.run(key, () => addSkillNow(body, key, open));
+  }
+  async function addSkillNow(body: Record<string, string>, key: string, open: boolean) {
     setError(null);
-    setAdding(key);
     try {
       const made = await api<Skill>("POST", "/api/skills", { ...body, ...who });
       if (!open) setKept((k) => [...k, key]);
@@ -538,8 +543,6 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
       if (open && got) setDetail({ kind: "skill", open: { skill: got } });
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      setAdding(null);
     }
   }
 
@@ -685,19 +688,23 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
   };
 
   // --- items that change the whole app (Apple, Code, Storage…): only owners add and remove them ---
-  async function setFeature(k: FeatureKey, on: boolean) {
-    setError(null);
-    try {
-      await setFeatures({ [k]: on });
-      setToast(on ? k : null);
-    } catch (e) {
-      setError(`Couldn't save that: ${(e as Error).message}`);
-    }
+  function setFeature(k: FeatureKey, on: boolean) {
+    return flight.run(`feat:${k}`, async () => {
+      setError(null);
+      try {
+        await setFeatures({ [k]: on });
+        setToast(on ? k : null);
+      } catch (e) {
+        setError(`Couldn't save that: ${(e as Error).message}`);
+      }
+    });
   }
   /** Add Apple (or some of its apps): every agent gets it now, then the Mac is asked for what those apps need. */
-  async function addApple(apps?: AppleApp[]) {
+  function addApple(apps?: AppleApp[]) {
+    return flight.run("apple", () => addAppleNow(apps));
+  }
+  async function addAppleNow(apps?: AppleApp[]) {
     setError(null);
-    setAdding("apple");
     try {
       const v = await api<AppleView>("POST", "/api/apple/add", apps ? { apps } : {});
       setAppleView(v);
@@ -706,8 +713,6 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
       if (await askMac(v, apps ?? APPLE_APPS, setAppleView)) setDetail({ kind: "feature", key: "apple", sheet: true });
     } catch (e) {
       setError(`Couldn't add Apple: ${(e as Error).message}`);
-    } finally {
-      setAdding(null);
     }
   }
 
@@ -758,7 +763,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
             name: i.kind === "skill" ? skillTitle(i.name) : i.name,
             desc: `${i.description ? `${i.description} · ` : ""}${harnessName(i.harness)} on ${p.device.nodeName}${p.device.online ? "" : " · offline"}`,
             action: (
-              <GoPill onClick={() => bringIn(p)} disabled={adding === foundKey(p) || !!bringing} aria-label={`${verb} ${i.name}`}>
+              <GoPill onClick={() => bringIn(p)} disabled={adding(foundKey(p)) || !!bringing} aria-label={`${verb} ${i.name}`}>
                 {verb}
               </GoPill>
             ),
@@ -828,7 +833,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
             View
           </GoPill>
         ) : (
-          <GoPill onClick={() => void addSkill("library" in s ? { catalogId: s.library.id } : { storeId: s.store.id }, s.key)} disabled={adding === s.key} aria-label={`Add ${s.name}`}>
+          <GoPill onClick={() => void addSkill("library" in s ? { catalogId: s.library.id } : { storeId: s.store.id }, s.key)} disabled={adding(s.key)} aria-label={`Add ${s.name}`}>
             Add
           </GoPill>
         )),
@@ -846,7 +851,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
       ? { status: <Done word="Added" /> }
       : {
           action: isOwner && (
-            <GoPill onClick={() => void setFeature(k, true)} aria-label={`Add ${FEATURE_INFO[k].name}`}>
+            <GoPill onClick={() => void setFeature(k, true)} disabled={flight.has(`feat:${k}`)} aria-label={`Add ${FEATURE_INFO[k].name}`}>
               Add
             </GoPill>
           ),
@@ -873,7 +878,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
               ? { status: <Done word="Added" /> }
               : {
                   action: canAdd && (
-                    <GoPill onClick={() => void addApple([a])} disabled={adding === "apple"} aria-label={`Add ${APPLE_APP_INFO[a].name}`}>
+                    <GoPill onClick={() => void addApple([a])} disabled={adding("apple")} aria-label={`Add ${APPLE_APP_INFO[a].name}`}>
                       Add
                     </GoPill>
                   ),
@@ -898,7 +903,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
       </>
     ),
     head: isOwner && appleLeft.length > 1 && (
-      <TextBtn className="-my-2 py-2 text-[13px]" onClick={() => void addApple()} disabled={adding === "apple"}>
+      <TextBtn className="-my-2 py-2 text-[13px]" onClick={() => void addApple()} disabled={adding("apple")}>
         Add all
       </TextBtn>
     ),
@@ -1216,9 +1221,9 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
       return detail.key === "apple" ? (
         <ApplePage openSheet={!!detail.sheet} onAdded={() => setToast("apple")} />
       ) : (
-        <FeaturePage k={detail.key} on={!!features[detail.key]} isOwner={isOwner} onAdd={() => void setFeature(detail.key, true)} onRemove={() => void setFeature(detail.key, false)} />
+        <FeaturePage k={detail.key} on={!!features[detail.key]} isOwner={isOwner} busy={flight.has(`feat:${detail.key}`)} onAdd={() => void setFeature(detail.key, true)} onRemove={() => void setFeature(detail.key, false)} />
       );
-    if (detail.kind === "found") return <FoundPage found={detail} canEdit={canEdit} busy={adding === foundKey(detail)} onBring={() => bringIn(detail, true)} />;
+    if (detail.kind === "found") return <FoundPage found={detail} canEdit={canEdit} busy={adding(foundKey(detail))} onBring={() => bringIn(detail, true)} />;
     return (
       <SkillDetail
         open={detail.open}
@@ -1347,7 +1352,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
 }
 
 /** An item that changes the whole app (Code, Tasks board, Storage…): what it is; Add until it's added; then where it lives, its settings (Storage), and Remove. */
-function FeaturePage({ k, on, isOwner, onAdd, onRemove }: { k: FeatureKey; on: boolean; isOwner: boolean; onAdd: () => void; onRemove: () => void }) {
+function FeaturePage({ k, on, isOwner, busy, onAdd, onRemove }: { k: FeatureKey; on: boolean; isOwner: boolean; busy?: boolean; onAdd: () => void; onRemove: () => void }) {
   const [more, setMore] = useState(false);
   const [removing, setRemoving] = useState(false);
   const info = FEATURE_INFO[k];
@@ -1355,7 +1360,7 @@ function FeaturePage({ k, on, isOwner, onAdd, onRemove }: { k: FeatureKey; on: b
     <div className="space-y-4">
       <ItemHead tile={<Tile size={56}>{FEATURE_ICON[k](26)}</Tile>} name={info.name} line={`${FEATURE_SECTION_TITLE[info.section]} · ${info.words}`}>
         {!on && isOwner && (
-          <Button variant="primary" onClick={onAdd}>
+          <Button variant="primary" disabled={busy} onClick={onAdd}>
             Add
           </Button>
         )}
@@ -1371,7 +1376,7 @@ function FeaturePage({ k, on, isOwner, onAdd, onRemove }: { k: FeatureKey; on: b
       ) : (
         on && (
           <div className="pt-3">
-            <RemoveBtn onClick={() => setRemoving(true)}>Remove</RemoveBtn>
+            <RemoveBtn disabled={busy} onClick={() => setRemoving(true)}>Remove</RemoveBtn>
           </div>
         )
       )}

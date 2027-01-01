@@ -1580,14 +1580,15 @@ function FileChip({ id, name }: { id: string; name: string }) {
   if (kind === "image" && url)
     return (
       <>
-        <img
-          src={url}
-          alt={name}
-          onClick={() => setPreview(true)}
-          onLoad={(e) => rememberImageSize(id, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
-          style={box}
-          className="max-h-64 max-w-full rounded-3xl cursor-pointer"
-        />
+        <button type="button" onClick={() => setPreview(true)} aria-label={`Open ${name}`} className="block max-w-full cursor-pointer rounded-3xl outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <img
+            src={url}
+            alt={name}
+            onLoad={(e) => rememberImageSize(id, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+            style={box}
+            className="max-h-64 max-w-full rounded-3xl"
+          />
+        </button>
         {dialog}
       </>
     );
