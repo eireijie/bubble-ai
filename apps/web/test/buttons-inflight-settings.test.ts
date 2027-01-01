@@ -38,6 +38,8 @@ describe("settings: one request per click", () => {
     expect(s).toMatch(/variant="ghost" disabled=\{work\.busy\} onClick=\{\(\) => run\(\(\) => api\("DELETE", `\/api\/invites/);
     expect(s).toMatch(/label="Remove rule"[^>]*disabled=\{removing\.busy\}/);
     expect(after(s, "function AddMember", 700)).toContain("work.run(");
+    // removing someone is confirmed first: it mustn't be offered while it would only be dropped
+    expect(s).toMatch(/<button onClick=\{t\} disabled=\{work\.busy\}[^>]*aria-label=\{`More for/);
     expect(s).toMatch(/type="submit" disabled=\{work\.busy\}>\s*Add\s*</);
   });
 
@@ -77,6 +79,7 @@ describe("marketplace and files: in-flight keys", () => {
     expect(s).toContain("disabled={flight.has(`feat:${k}`)}");
     expect(s).toContain("busy={flight.has(`feat:${detail.key}`)}");
     expect(s).toMatch(/<Button variant="primary" disabled=\{busy\} onClick=\{onAdd\}>/);
+    expect(s).toMatch(/<RemoveBtn disabled=\{busy\} onClick=\{\(\) => setRemoving\(true\)\}>/);
   });
 
   it("Keep both only runs from 'exists' and leaves it before it awaits anything", () => {

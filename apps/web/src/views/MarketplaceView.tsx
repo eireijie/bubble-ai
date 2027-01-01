@@ -1376,7 +1376,7 @@ function FeaturePage({ k, on, isOwner, busy, onAdd, onRemove }: { k: FeatureKey;
       ) : (
         on && (
           <div className="pt-3">
-            <RemoveBtn onClick={() => setRemoving(true)}>Remove</RemoveBtn>
+            <RemoveBtn disabled={busy} onClick={() => setRemoving(true)}>Remove</RemoveBtn>
           </div>
         )
       )}

@@ -285,7 +285,7 @@ export function PeoplePage() {
                   <Menu
                     align="right"
                     trigger={(_o, t) => (
-                      <button onClick={t} className="p-1.5 rounded-md hover:bg-hover text-muted" aria-label={`More for ${m.name}`} title={`More for ${m.name}`}>
+                      <button onClick={t} disabled={work.busy} className="p-1.5 rounded-md hover:bg-hover text-muted disabled:opacity-50" aria-label={`More for ${m.name}`} title={`More for ${m.name}`}>
                         <MoreHorizontal size={16} />
                       </button>
                     )}
