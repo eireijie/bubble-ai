@@ -176,3 +176,17 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - Cut from the first release: Composio in apps, data-shape changes in team apps, the message-box button in closed apps, private universal links on iPhone.
 - Also fixed: a bad version can always be undone; the M2a write test uses Notion, because the built-in Google, GitHub and Linear sign-ins are read-only today; sharing isn't blocked by harmless words that match saved data; M1 no longer waits for all of Chat C1 and C2; previews are asked for by the person's own page, so a code run needs no Market operation; a mod conversion that would have failed; missing tables and wrong milestone rows.
 - Next: tell Chat and Code, then the Codex run at 8:02.
+
+## 2027-01-01 04:42 ET: Codex re-review dropped at Yug's word
+- Yug: "dont worry about codex just continue". The queued 8:02 run is cancelled.
+- So the plan has four finished Codex rounds (all findings fixed) but no clean final Codex pass. The final check is a second fresh Claude reviewer on the current text, running now.
+- Chat confirmed all three last contract changes. Passes with no person are gone from this plan.
+
+## 2027-01-01 04:48 ET: second fresh Claude review, Chat's cross-check, and fixes
+- Result: 0 P0, 2 P1, 13 P2, 10 P3. All accepted. Chat's own cross-check of the three plans added four points, also in.
+- P1s, both solved by removing work:
+  1. Turning old mods into apps clashed with switches being off by default, and deleted data. Dropped. Old mods keep running as they are and show as "Old tool"; you can ask an agent to rebuild one as an app (D39). M2b is now only about sharing.
+  2. Links and publishing needed a Market sign-in on your Bubble, which only comes in M5. Both now happen on the website, from a saved file (D40).
+- From Chat: "It did" and "Send again" for uncertain changes, so they can end; the ledger's fifth call; "Pause all agents"; <data>/local/ stays out of backups; "Start again" after putting a backup back.
+- Other changes worth knowing: one live app per page, always (simpler, and it closed a gap between private and team apps); the exact checked list is read before the word test; the permission sheet now carries every warning section 6.6 promises; copies and remixes of a stopped app are stopped or paused too; only the Market service ever signs; each milestone's tests only need what exists by then.
+- Next: a last check of the changed parts, then done.
