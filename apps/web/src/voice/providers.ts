@@ -5,7 +5,7 @@ import { speechPieces, voiceIndex } from "./text.ts";
 import { pickDeviceVoice, speaksLanguage, voicesListed, type VoiceInfo } from "./voices.ts";
 import { bubbleSpeaker, bubbleVoice, wakeBubbleVoice } from "./bubbleVoice.ts";
 import { SpeechOutput } from "./output.ts";
-import { MIC_NEEDS_SECURE, micAvailable, planListening, type ListenEngine, type ListenPlan } from "./engine.ts";
+import { MIC_NEEDS_SECURE, micAvailable, micError, planListening, recognitionError, type ListenEngine, type ListenPlan } from "./engine.ts";
 import { listenBridge, listenOnMac, type Whole } from "./native.ts";
 import { faint, onlyNear, type NearMicrophone } from "./near.ts";
 
@@ -316,14 +316,14 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
           rec.onerror = (e) => {
             if (!active || current !== generation || rec !== recognition) return;
             if (["aborted", "no-speech"].includes(e.error)) return;
-            fail(e.error === "not-allowed" || e.error === "service-not-allowed" ? "Microphone or speech access was denied. Allow it in your browser settings, then call again." : "Speech recognition isn't available right now. Try again, or choose OpenAI in Settings → Notifications → Voice.");
+            fail(recognitionError(e.error));
           };
           rec.onend = () => { if (active && current === generation) { flush(); restart = setTimeout(boot, 150); } };
           try { rec.start(); } catch { fail("Couldn't start speech recognition. Please try calling again."); }
         };
         boot();
         await started;
-      } catch (e) { if (current === generation) { stop(); throw (e as Error).name === "NotAllowedError" ? new Error("Microphone access was denied. Allow the microphone in your browser or system settings, then call again.") : e; } }
+      } catch (e) { if (current === generation) { stop(); throw micError(e); } }
     },
   };
 }
