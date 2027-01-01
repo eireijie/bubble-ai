@@ -122,3 +122,16 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - Turned down: nothing outright. Softer than the reviewer on one point: actions that look like reads but aren't on the checked list can run if the person ticks them, labelled as unchecked. Blocking them would make most connectors useless in apps.
 - Lined up with BUBBLE_CHAT.md at the same time: its rollout switch, action gate, outside mark, budget, deep link format and shortcut file.
 - Next: round 2.
+
+## 2027-01-01 03:36 ET: Codex review, round 2 (gpt-6.3-astra), and fixes
+- Result: 4 P0, 10 P1, 9 P2, 3 P3. All accepted. The pattern: wherever my rule needed an exception, the exception was the hole. So this round removes features from the first release instead of adding rules.
+- P0s:
+  1. A job id alone isn't proof of who an agent works for. Apps now need Chat's run pass (C1), and M1 depends on it.
+  2. Two different frame rules in one document. There's now one place with the exact headers (7.2). A shell that fails the basic test runs no apps at all.
+  3. A shared app could put one person's mail in workspace data. Private access and workspace data can't be in one app for now (D31).
+  4. Who added a connector isn't who is signed in. Only accounts you signed in to yourself work with apps; lent ones don't (D30).
+- P1s: a yes per agent and app (D34); everything an app returns is outside text, always (D32); notes that steer agents are off limits; apps with access never update silently (D33); data moves to a new shape per person, on a copy, with clear ways back; old mod rows are deleted at conversion; safe rules for reading an agent's folder; no command connectors at all (D28); the shell must announce itself and the page tests its own policy; previews and pictures have a design (6.9).
+- P2s and P3s fixed: sharing makes a copy (D35), "uncertain" sends use Chat's table, revocation list format, offline rule only for Market things, a proper database copy, purchase checks at download time, staff accounts and where checks run, one place in the menu.
+- M2 is split: M2a (your things, private apps) and M2b (sharing, old mods).
+- From the other plans: run passes, outward_actions, connector lending and the general pre-update copy from Chat; the Chat / Code / Market switch from Code (Q3 changed: the place is "Market", with "Your apps" and "Browse"; on iPhone "Apps").
+- Next: tell Chat and Code what changed, then round 3.
