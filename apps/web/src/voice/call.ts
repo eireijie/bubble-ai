@@ -4,7 +4,7 @@ import { activityPhrase } from "../components/agentActivity.ts";
 import { dropJobs, endJobs, helperJob, startJob, type CallJob } from "./jobs.ts";
 import { announces } from "./opening.ts";
 import type { Whole } from "./native.ts";
-import { answerAfter, endsSurely, isAcknowledgement, isNoise, isScrap, isStopCommand, plainWords, quickAnswer, spokenAnswer, spokenReply, spokenSentences, unfinished, withoutEcho } from "./text.ts";
+import { answerAfter, endsSurely, firstSentence, isAcknowledgement, isNoise, isScrap, isStopCommand, plainWords, quickAnswer, spokenAnswer, spokenReply, spokenSentences, unfinished, withoutEcho } from "./text.ts";
 
 /** Fits a question and small talk as well as a job. */
 const FILLER = "One sec…";
@@ -584,7 +584,7 @@ export class VoiceCall {
     if (m.author.kind !== "agent" || m.author.id !== this.options.agentId || !isOwnReport(m)) return false;
     if (!this.seen.has(m.id)) {
       this.seen.add(m.id);
-      const first = spokenSentences(m.body, true)[0];
+      const first = firstSentence(m.body);
       if (first) this.reports.push(first);
       this.tellSoon();
     }

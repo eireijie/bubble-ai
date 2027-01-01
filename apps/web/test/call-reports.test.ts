@@ -52,6 +52,21 @@ describe("what it finished on its own", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("is said to the end of that sentence, past a colon or a line break", async () => {
+    for (const [body, said] of [
+      ["The backup is finished: 42 files were copied to the drive. Nothing failed.", "The backup is finished: 42 files were copied to the drive."],
+      ["The weekly report is ready\nIt covers all five shops. More is in the file.", "The weekly report is ready It covers all five shops."],
+      ["Dr. Lee moved your visit; it's now on Friday at 5 p.m. Nothing else changed.", "Dr. Lee moved your visit; it's now on Friday at 5 p.m."],
+      ["The upload is finished: all of it is there", "The upload is finished: all of it is there"],
+    ] as const) {
+      const f = await fixture();
+      f.call.event(posted(report(body)));
+      await vi.advanceTimersByTimeAsync(REPORT_PAUSE_MS);
+      expect(f.said()).toEqual([said]);
+      f.call.stop();
+    }
+  });
+
   it("is never said over you, or before the answer you're waiting for", async () => {
     const f = await fixture();
     f.cb().activity(true);

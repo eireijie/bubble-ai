@@ -222,6 +222,18 @@ export function spokenSentences(markdown: string, done: boolean): string[] {
   return speechPieces(first.replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n"), complete).pieces;
 }
 
+/** The whole first sentence of a finished text, for when only that is said: a clause alone ("The backup is finished:") would leave out the point. */
+export function firstSentence(markdown: string): string {
+  const pieces = spokenSentences(markdown, true);
+  const ends = (piece: string) => {
+    const chars = [...piece];
+    while (CLOSERS.has(chars.at(-1)!)) chars.pop();
+    return SENTENCE_END.has(chars.at(-1)!);
+  };
+  const last = pieces.findIndex(ends);
+  return pieces.slice(0, last < 0 ? undefined : last + 1).join(" ");
+}
+
 /** What is written so far is whole pieces, whatever comes after it: "Done." is, "at 5 p.m." and "I asked Dr." may go on. */
 export const endsSurely = (markdown: string) => spokenSentences(`${markdown} a`, false).length === spokenSentences(markdown, true).length;
 
