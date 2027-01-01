@@ -51,8 +51,19 @@ export function AgentsView({ agentId, tab, onBack }: { agentId: string | null; t
   const devices = useDevices();
   const [q, setQ] = useState("");
   useEffect(() => {
-    api<NodeInfo[]>("GET", "/api/nodes").then(setNodes);
+    let live = true;
+    // a failed fetch keeps the list it had; a late answer after a newer one is ignored
+    api<NodeInfo[]>("GET", "/api/nodes").then((n) => live && setNodes(n), () => {});
+    return () => {
+      live = false;
+    };
   }, [agents]);
+  // opened on an agent (a link) before the agents have come in: wait for them, don't say there are none
+  const [asked, setAsked] = useState(false);
+  useEffect(() => {
+    if (!agentId || agents.length) return;
+    void useStore.getState().refreshAgents().catch(() => {}).finally(() => setAsked(true));
+  }, [agentId, agents.length]);
   const selected = agents.find((a) => a.id === agentId);
   // desktops: one agent is the panel beside the chat; only the app it runs on is a pop-up
   const popup = !!useInPopup();
@@ -71,6 +82,8 @@ export function AgentsView({ agentId, tab, onBack }: { agentId: string | null; t
         {newSheets}
       </>
     );
+
+  if (agentId && !asked && agents.length === 0) return <p role="status" className="px-6 py-8 text-[13px] text-muted">Loading</p>;
 
   const needle = q.trim().toLowerCase();
   const shown = agents.filter((a) => !needle || a.name.toLowerCase().includes(needle) || a.handle.toLowerCase().includes(needle));

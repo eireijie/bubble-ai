@@ -1,4 +1,5 @@
 import { Suspense, useEffect, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { harnessInfo, harnessLabel, type Agent } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import type { DeviceInfo } from "../devices.ts";
@@ -22,6 +23,9 @@ export function AppScreen({ agent, device }: { agent: Agent; device: DeviceInfo 
   const why = appBlock(agent, device);
   const url = `/api/nodes/${agent.nodeId}/harness-terminal/${agent.harness}`;
   useEffect(() => {
+    // a new page for another agent or computer starts clean
+    setTarget(null);
+    setError(null);
     if (why) return;
     let live = true;
     // which computer it opens on, and whether that asks for a code first
@@ -39,6 +43,12 @@ export function AppScreen({ agent, device }: { agent: Agent; device: DeviceInfo 
       <div className="flex h-[30px] shrink-0 items-center px-3.5 font-mono text-[11.5px] text-white/50">
         {harnessInfo(agent.harness)?.settings} · {device?.name}
       </div>
+      {!target && !why && !error && (
+        <p role="status" className="flex items-center gap-2 px-3.5 font-mono text-[11.5px] text-white/50">
+          <Loader2 size={12} className="animate-spin" aria-hidden />
+          Opening
+        </p>
+      )}
       {target && (
         <Suspense fallback={null}>
           <TerminalPane key={n} bare focused target={target} session={`${agent.harness}-setup`} launch={agent.harness} label="settings" onFocus={() => {}} onClose={() => setN((x) => x + 1)} open={(code) => api<{ url: string }>("POST", url, { agentId: agent.id, ...(code ? { code } : {}) })} />

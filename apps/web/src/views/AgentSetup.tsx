@@ -72,6 +72,7 @@ export function SetupTab({ agent: saved, nodes, canEdit = true, active = true, u
 export function worksOn(computer: Pick<ComputerInfo, "name" | "kind" | "config"> | undefined, now: ComputerNow | null, device: Pick<DeviceInfo, "name"> | undefined): string {
   if (computer) return isSharedComputer(computer) ? "Shared computer" : computer.kind === "window" ? "Its own window" : computer.kind === "vm" ? "Its own computer" : computer.name;
   if (now?.kind === "shared") return "Shared computer";
+  if (now?.kind === "unknown") return "Unavailable";
   return device?.name ?? "None yet";
 }
 

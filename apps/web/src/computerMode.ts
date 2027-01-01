@@ -11,6 +11,8 @@ interface ComputerMode {
   advanced: boolean;
   sharedComputerId: string | null;
   loaded: boolean;
+  /** the last load failed (the page says so and offers Try again, instead of staying blank) */
+  failed: boolean;
   load: () => Promise<void>;
   setAdvanced: (on: boolean) => Promise<void>;
 }
@@ -19,9 +21,15 @@ export const useComputerModeStore = create<ComputerMode>((set) => ({
   advanced: false,
   sharedComputerId: null,
   loaded: false,
+  failed: false,
   load: async () => {
-    const r = await api<{ advanced?: boolean; sharedComputerId?: string | null }>("GET", "/api/settings/computers");
-    set({ advanced: !!r.advanced, sharedComputerId: r.sharedComputerId ?? null, loaded: true });
+    try {
+      const r = await api<{ advanced?: boolean; sharedComputerId?: string | null }>("GET", "/api/settings/computers");
+      set({ advanced: !!r.advanced, sharedComputerId: r.sharedComputerId ?? null, loaded: true, failed: false });
+    } catch (e) {
+      set({ failed: true });
+      throw e;
+    }
   },
   setAdvanced: async (on) => {
     const r = await api<{ advanced?: boolean; sharedComputerId?: string | null }>("PUT", "/api/settings/computers", { advanced: on });

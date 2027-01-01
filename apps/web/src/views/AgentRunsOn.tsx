@@ -119,7 +119,14 @@ export function RunsOn({ agent, nodes, canEdit = true }: { agent: Agent; nodes: 
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const hub = useComputerNow(agent);
-  if (!mode.loaded) return null;
+  if (mode.failed)
+    return (
+      <>
+        <Problem text="Couldn't load the computers." />
+        <PillButton onClick={() => void mode.load().catch(() => {})}>Try again</PillButton>
+      </>
+    );
+  if (!mode.loaded) return <p role="status" className="sr-only">Loading</p>;
   const current = computers.find((c) => c.id === agent.computerId);
   const list = places({ agent, nodes, computers, agents, sharedId: mode.sharedComputerId, isOwner });
   // with no computer set, the hub says whether it gets the shared one when a task needs it, or has none

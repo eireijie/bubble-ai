@@ -40,9 +40,11 @@ export function useAgentModels(agent: Agent, device?: DeviceInfo): { info: Agent
   return { info: loaded ? got.info : (known.get(key) ?? glimpse(agent, device)), loaded: loaded || known.has(key) };
 }
 
-/** The hub's word on an agent's computer when it has none of its own set: the shared one it gets when a task needs it, a person's own, or none. */
+/** The hub's word on an agent's computer when it has none of its own set: the shared one it gets when a task needs it, a person's own, or none ("unknown": it couldn't be asked). */
+export const UNKNOWN_COMPUTER: ComputerNow = { kind: "unknown", name: null, nodeId: null, status: "none", why: null };
+
 export interface ComputerNow {
-  kind: "shared" | "device" | "own" | "none";
+  kind: "shared" | "device" | "own" | "none" | "unknown";
   name: string | null;
   nodeId: string | null;
   status: "ready" | "off" | "starting" | "pending" | "offline" | "error" | "blocked" | "none";
@@ -56,7 +58,7 @@ export function useComputerNow(agent: Agent): ComputerNow | null {
   useEffect(() => {
     if (!ask) return setNow(null);
     let live = true;
-    api<{ current: ComputerNow }>("GET", `/api/agents/${agent.id}/computer`).then((r) => live && setNow(r.current), () => {});
+    api<{ current: ComputerNow }>("GET", `/api/agents/${agent.id}/computer`).then((r) => live && setNow(r.current), () => live && setNow(UNKNOWN_COMPUTER));
     return () => {
       live = false;
     };
