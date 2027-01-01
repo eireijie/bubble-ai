@@ -8,11 +8,12 @@
 
 - **Ask an agent for an app and use it a minute later.** It opens inside Bubble as a page, or as a panel beside a chat. It runs in a locked box that can't see your sign-in, your chats or the internet unless you say so.
 - **One package for everything with a screen.** Yug's "features" (add-ons) and "apps" (full apps) are the same file format. Where it shows is a setting inside it.
-- **Sharing an app never shares your data.** Give it to your workspace, send a file, send a link, or publish it.
+- **Sharing an app doesn't send its saved data.** Give it to your workspace, send a file, send a link, or publish it. You see what's inside before it goes.
+- **Every app is treated as a stranger,** even one your own agent made. It gets its own small set of rights. Calling an agent, a connector or a background job never gives it more.
 - **The public Market comes fourth, not first.** Every Bubble runs on its own server, so a public Market is a new central service with accounts, review, reports and legal duties. Apps are useful without it.
 - **Money comes last.** Paid apps, then paid boosts, then Bubble hosting, each behind its own go or no-go.
 
-**What has to be true before any of this ships:** the box holds. We ran a hostile test page through the planned design in Chromium, WebKit and Firefox, and nothing got out (section 6.3). Real desktop and phone shells still have to pass the same test. That is milestone M0.
+**What has to be true before any of this ships:** the box holds. A first experiment in Chromium, WebKit and Firefox went well: none of the escapes we tried worked (section 6.3). It's early evidence, not proof. Some channels and every real app shell are still untested. That is milestone M0, and permissions stay off on any shell that hasn't passed.
 
 ### What Yug asked for, and where it is
 
@@ -25,7 +26,7 @@
 | One package: signature, permissions, versions, sandbox | 5, 6, 8.2 |
 | Shared privately, by link or as a file, no data shared | 4.3, M1 (file), M4 (link) |
 | One-tap remix | 4.4, M1 (own and shared), M4 (Market) |
-| Self-host first, Bubble hosting later with costs passed on | 9.4, M7 |
+| Self-host first, Bubble hosting later with costs passed on | 9.4, M7a |
 | Paid apps, 5–10% cut, Stripe Connect | 9.1, M5 |
 | Paid ads to boost listings | 9.3, M6 |
 | Apple and Google rules | 10 |
@@ -42,7 +43,7 @@
 
 **Not in this plan**
 - Native code, browser extensions, or apps that run shell commands. Connectors and agents already cover that.
-- Apps with their own always-on server. Until M7, an app is a screen, saved data, and small scheduled jobs on your own hub.
+- Apps with their own always-on server. An app is a screen, saved data, and small scheduled jobs on your own hub.
 - Copy protection for paid apps. Hubs are self-hosted, so it can't work honestly (D17).
 - Ratings with stars at launch. Small numbers mislead and invite cheating. We show who made it, when it was checked, and what it can reach.
 - The marketing site's design. It has its own plan; section 11.11 lists only the pages the Market needs.
@@ -170,7 +171,7 @@ Proposed words: **Bubble Market** (the store), **Apps** (things with a screen), 
 1. You write to any agent: *"Make me a dashboard for my stocks. AAPL, NVDA, and my cash."*
 2. The agent asks at most one question, then works. A card appears in the chat with a live picture of the app. It's usable straight away.
 3. You press **Open**. It fills the page, with a thin Bubble bar on top showing its name.
-4. You say *"make the losses red"*. The same card updates to version 2. **Go back** is one press away.
+4. You say *"make the losses red"*. A new card shows version 2, and the open app offers to reload. **Go back** is one press away.
 5. The app wants live prices. Bubble, not the app, asks: *"Stocks wants to get data from api.example.com."* **Allow** or **Not now**.
 
 There is no code review card for a private app that asks for nothing, because it can't reach anything. Today's flow shows the owner the code of every mod before it runs. That is right for code with memory access, and too heavy for a to-do list. "See the code" is always one press away.
@@ -192,7 +193,9 @@ There is no code review card for a private app that asks for nothing, because it
 | Link | Anyone with the link, for 30 days | Yes |
 | Publish | Everyone, after a check | Yes |
 
-The other person gets the app, empty. Never your data, your connections, your keys or your chat.
+The other person gets the app, empty. Bubble leaves out saved data, connections, keys and the chat it was made in.
+
+**One honest limit:** an agent could write something private straight into the app's own text, such as "Welcome back, Sam" or your real holdings as an example. No scanner catches all of that. So three things happen: agents are told to keep your information in saved data, and `app_check` fails a package that contains values from your saved data or profile; sharing opens the app **empty**, so you see what's baked in; and the share screen lists names, emails, amounts and paths it found. This applies to workspace sharing too.
 
 ### 4.4 Remix
 
@@ -221,34 +224,57 @@ signature.json     only when the file came from the Market
   "format": "bubble-app/1",
   "id": "stocks",
   "version": "1.2.0",
+  "dataVersion": 1,
   "name": "Stocks",
   "summary": "Your holdings and today's change.",
   "icon": "chart-line",
   "rating": "everyone",
   "license": "MIT",
+  "remix": true,
+  "remixOf": null,
   "minBubble": "0.3.0",
   "shows": {
     "page":   { "entry": "ui/index.html" },
     "panel":  { "entry": "ui/index.html", "minWidth": 320 },
-    "widget": { "from": "logic:summary", "kind": "number" }
+    "widget": { "run": "summary", "kind": "number" }
   },
+  "logic": { "file": "logic.js", "api": "app-1" },
   "tools": [
-    { "name": "add_holding", "description": "Add shares you own.", "effect": "write",
-      "input": { "type": "object", "properties": { "symbol": { "type": "string" }, "shares": { "type": "number" } } } }
+    { "name": "add_holding", "run": "addHolding", "effect": "write",
+      "description": "Add shares you own.",
+      "input": { "type": "object", "required": ["symbol", "shares"],
+        "properties": { "symbol": { "type": "string" }, "shares": { "type": "number" } } } }
   ],
   "permissions": [
-    { "ask": "net", "hosts": ["api.example.com"], "key": { "label": "Example API key", "header": "x-api-key" }, "why": "Get live prices" },
-    { "ask": "schedule", "every": "15m", "run": "logic:refresh", "why": "Keep prices fresh" }
+    { "ask": "net", "hosts": ["api.example.com"], "send": false,
+      "key": { "label": "Example API key", "header": "x-api-key" }, "why": "Get live prices" },
+    { "ask": "schedule", "every": "15m", "run": "refresh", "why": "Keep prices fresh" }
   ],
-  "storage": { "scope": "person" },
-  "remixOf": null,
-  "files": { "ui/index.html": { "sha256": "…", "size": 1840 } }
+  "storage": { "person": true, "shared": "none" },
+  "files": {
+    "ui/index.html": { "sha256": "…", "size": 1840 },
+    "ui/main.js":    { "sha256": "…", "size": 9120 },
+    "logic.js":      { "sha256": "…", "size": 2210 }
+  }
 }
 ```
 
+What the less obvious fields mean:
+
+| Field | Meaning |
+|---|---|
+| `logic.api` | `app-1`, or `mod-1` for a converted mod. `run` names a function that `logic.js` exports; a missing one fails the check |
+| `dataVersion` | Goes up when the shape of saved data changes. Lets Bubble tell when an old version can't read newer data |
+| `storage.shared` | `none`, `managers` (only people who manage the app write shared data) or `members` |
+| `remix` | Whether others may remix it. Bubble hides **Remix** when it's false. The licence says what's legal; this says what's offered |
+| `rating` | `everyone`, `13`, `16` or `18`. Public listings stop at `16` at launch |
+| `net.send` | `false` allows GET only. See 6.6 |
+
+`logic.js` exports plain functions: `(input, state) → { data?, value?, requests? }`. A request names a bridge method and its parameters. The hub answers them and calls again with the results, as mods do now. Throwing, running out of time, or asking for something not allowed ends the job with an error the app can show. The full JSON Schema for the manifest, `signature.json` and logic requests is the first thing M1 writes, in `packages/core/src/apps.ts`.
+
 - **Strict.** Unknown fields, unknown permissions and a newer `format` are refused with a plain sentence. Today's mod format already works this way (`packages/core/src/mods.ts`).
 - **`why` is required** for every permission, and is shown as the maker's words, never as Bubble's.
-- **Limits:** 10 MB zipped, 25 MB unpacked, 500 files, 5 MB per file. Paths are checked for `..`, absolute paths, links and name clashes before anything is written. Unpacking stops at the limit, so a zip bomb fails.
+- **Limits:** 10 MB zipped, 25 MB unpacked, 500 files, 5 MB per file, counted in bytes as sent. The hub takes request bodies up to 5 MB today (`apps/hub/src/app.ts:140`), so files go up one at a time as raw bytes, and import has its own 10 MB limit, read as a stream. Paths are checked for `..`, absolute paths, links and name clashes before anything is written. Unpacking stops at the limit, so a zip bomb fails.
 - **Fingerprint (`digest`):** the SHA-256 of `bubble.json`, written in one fixed way. `files` holds every other file's hash and size, and the hub fills it in on save. So the fingerprint covers the whole package. `signature.json` is left out of it.
 - **Icons:** a name from Bubble's own line-icon set. Listed apps may add a picture once a person has looked at it (D21).
 - **Versions:** a save without a higher `version` gets the next patch number. Nobody has to think about it.
@@ -270,7 +296,7 @@ They keep their own formats. The Market wraps each one in the same listing (make
 
 | Kind | Payload | Change needed |
 |---|---|---|
-| Skill | `SKILL.md` folder, the open Agent Skills format | Keep the licence and files; pin to a fingerprint |
+| Skill | One `SKILL.md`, in the open Agent Skills format | Pin to a fingerprint, keep the licence. **Text only at first.** Skills with scripts and extra files need a plan for getting them onto each computer, running them and removing them, so they wait |
 | Agent | `.bubbleagent` (`bubble-agent/1`) | Carry apps the way it carries mods now |
 | Team | New `bubble-team/1`, built from `templateFromTeam` in `packages/core/src/team-flow.ts` | Needs a format, a version, and the same scrubbing agents get |
 | Connector | A pointer to an MCP server, plus how to sign in | No code of ours; names the server, version and maker |
@@ -301,32 +327,38 @@ flowchart LR
 
 The app's screen is an `<iframe sandbox="allow-scripts allow-forms">`. It is **never** given `allow-same-origin`. The browser then treats it as a stranger: no cookies, no storage, no way to read the page around it.
 
-- **Where files come from:** `GET /api/app-frame/<ticket>/<path>` on your own hub. A ticket is random, lasts while the app is open, and is tied to one person, one installation and one version. It opens package files and nothing else. It's under `/api`, so the service worker leaves it alone. Tickets are hidden in logs the way invites are (`redactUrl` in `apps/hub/src/app.ts`).
+- **Where files come from:** `GET /api/app-frame/<ticket>/<path>` on your own hub. A ticket is random, lasts while the app is open, and is tied to one person, one installation and one version. It opens package files and nothing else. The app can see its own ticket, and that's fine: it's worth nothing except the app's own files. Calls to the hub use your sign-in plus a separate session id that only Bubble's page holds. It's under `/api`, so the service worker leaves it alone. Tickets are hidden in logs the way invites are (`redactUrl` in `apps/hub/src/app.ts`).
 - **The frame's policy:** `sandbox allow-scripts allow-forms; default-src 'none'; script-src <ticket path>; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'`, with images, styles, fonts and media from the ticket path, `data:` and `blob:` where harmless.
-- **Bubble's own page gains a `frame-src` rule,** so an app can't send its own frame to another site with your data in the address. Pages that need other frames (the PDF preview) keep working through `blob:`.
+- **Bubble's own page gains a `frame-src` rule** that allows only `/api/app-frame/` and `blob:` (for the PDF preview). An app can't send its own frame to another site with your data in the address, and can't point it at the rest of your hub either.
+
 - **No inline scripts and no `eval`.** So every line of script comes through the hub. The hub puts one line in front of each file that removes `RTCPeerConnection` and its relatives, because browsers don't let a page policy block WebRTC today. Only files with a script type are served as script, and every one of those gets the line.
 - **The builder handles this for the author:** `app_check` moves inline scripts into files and says so.
 - **If a frame loads a second document, Bubble closes it.** The message channel belongs to the first load only.
-- **A stuck app:** Bubble asks the app for a sign of life. If there's none for 10 seconds, the bar offers **Close**.
+- **One app with access at a time.** Two frames on one page can send each other messages, and we measured it. An app that reads your mail could pass it to one that can go online. So when an app holds any permission, no other app runs on that page. Opening a second one closes the first. Previews in chat are pictures, not live apps.
+- **A frozen app freezes the page** in browsers that run both in one process. We measured that too. The desktop app turns on separate processes for locked frames, which fixed it in our test. Elsewhere, Bubble notes which app it was opening. If the page never heard back, the next start says "Stocks froze Bubble last time" and doesn't open it by itself.
+- **Access is switched on per shell.** An app can only be lent something on a shell (desktop, each browser engine, iPhone, Android) that has passed M0.
 
 **Why not a second web address, as Claude and ChatGPT do?** They own their domains. Most Bubbles are reached at an IP address, `localhost` or a private network name, and can't be given a second one. A frame with no origin works everywhere with no setup (D5). Bubble-hosted servers can add a second address later as an extra wall.
 
 ### 6.3 What we already tested
 
-A throwaway script ran a hostile page inside this exact setup on January 1, 2027.
+Throwaway scripts ran hostile pages inside this setup on January 1, 2027. This is a browser experiment. M0 turns it into a permanent test in the repo.
 
 | | Chromium 161 | WebKit 27.2 | Firefox 162 |
 |---|---|---|---|
 | Read the sign-in, storage or cookies around it | Blocked | Blocked | Blocked |
 | fetch, WebSocket, image, beacon, style, prefetch to another server | 0 arrived | 0 arrived | 0 arrived |
 | Open a window, move the whole page, send a form | Blocked | Blocked | Blocked |
-| Move its own frame to another site | Blocked | Blocked | Blocked |
+| Move its own frame to another site, or to the hub's API | Blocked | Blocked | Blocked |
 | Inline script, `eval`, blob script, blob worker | Blocked | Blocked | Blocked |
 | WebRTC, also from a nested frame | Gone | Gone | Gone |
+| **Message another app on the same page** | **Works** | **Works** | **Works** |
+| **Freeze the page with an endless loop** | **Yes**, no with separate processes | **Yes** | **Yes** |
+| Read a file you pick with the browser's own picker | Works | Works | Works |
 
-With the `frame-src` rule and the script line taken out, data escaped in all three through the frame's own address, and WebRTC packets left in Chromium and WebKit. **Both parts are needed, and both need a test that fails if someone removes them.**
+With the `frame-src` rule and the script line taken out, data escaped in all three through the frame's own address, and WebRTC packets left in Chromium and WebKit. **Both parts are needed, and both need a test that fails if someone removes them.** The bold rows are why "one app with access at a time" and the freeze rule exist.
 
-**Not yet proven:** the packaged desktop app, iPhone and Android shells, tiny leaks through DNS lookups, WebRTC packets in Firefox (our control sent none either, though the API is gone), a frozen app freezing the page around it, and hubs behind a proxy or tunnel. All of these are M0.
+**Not yet proven:** the packaged desktop app, iPhone and Android shells, tiny leaks through DNS lookups, WebRTC packets in Firefox (our control sent none either, though the API is gone), paste, drag and camera capture inside a frame, and hubs behind a proxy or tunnel. All of these are M0.
 
 ### 6.4 The bridge
 
@@ -348,50 +380,98 @@ hub  → page → app:  { id: 4, result: { status: 200, body: "…" } }
 `logic.js` holds small functions for three things: tools an agent can call, scheduled refresh **with no AI model**, and the value a widget shows. They run in the QuickJS box mods use now (no network, files or Node), with three changes:
 
 - They move to a **worker thread**, so a slow app never holds up chats.
-- 1 second of computing and 64 MB per step, up to 8 steps and 30 seconds in all. Two run at a time per hub, and the rest queue.
+- 1 second of computing and 64 MB per step, up to 8 steps and 30 seconds in all. Two run at a time per hub. At most 50 wait, 5 per person, taken in turn so one person can't fill the line. Past that the job is refused, not stored up.
 - They ask for things in rounds, as mods do, through the **same permission gate** as the screen.
 
 ### 6.6 Permissions
 
-| Permission | You choose | Before each use | On iPhone |
-|---|---|---|---|
-| Save its own data | Always on | | Yes |
-| Read notes / change notes | Which folder. Its own new folder by default, or "All notes I can read" | | Yes |
-| Read from a connector | Which connector, which actions | | Yes |
-| Change things through a connector | Same | Bubble shows exactly what will be sent. "Always" is a separate choice for that one action, never offered for deleting or moving money | Yes |
-| Ask an agent | Which agent. 10 a day to start | Counts on that agent's daily budget (Chat plan) | Yes |
-| Post in a chat | Which chat | Shown before it's sent, unless "Always" | Yes |
-| Get data from the internet | The listed hosts, and your key if it needs one | | Yes |
-| Refresh by itself | How often. 5 minutes at the least | | Runs on the hub |
-| Send you notifications | | 5 a day, always named after the app | Yes |
-| Open a file you pick | | The picker is the yes | Not at first (Apple 4.7.2) |
-| Copy to the clipboard | | Needs your click | Not at first (Apple 4.7.2) |
+**The rule behind all the others: an app is its own party.** What it can do is the smallest of three things: what its package asks for, what you allowed, and what the person or agent using it may do anyway. That stays true through an agent, a connector, a background job, a new version and a shared workspace.
 
-**Never offered:** sign-in tokens, saved passwords, computers and terminals, other apps' data, people's private chats, camera, microphone, location.
+| Permission | You choose | Before each use |
+|---|---|---|
+| Save its own data | Always on | |
+| Read notes / change notes | Which folder. Its own new folder by default, or "All notes I can read" | |
+| Read from a connector | Which connector, which actions | See "Reads" below |
+| Change things through a connector | Same | Bubble shows exactly what will be sent |
+| Ask an agent a question | Which agent. 10 a day | See "Asking an agent" |
+| Post in a chat | Which chat | Shown before it's sent, unless "Always" |
+| Connect to the internet | The listed hosts, and your key if it needs one | Changes with your key are shown first |
+| Refresh by itself | How often. 5 minutes at the least | |
+| Send you notifications | | 5 a day, always named after the app, and Chat's quiet hours and mute apply |
+| Copy to the clipboard | | Needs your click. Not on iPhone (Apple 4.7.2) |
+
+**Opening a file needs no permission from us.** Any web page can show the browser's own file picker, and your pick is the yes. We can't honestly offer a switch for it. M0 checks picking, pasting, dragging and camera capture on every shell.
+
+**Never offered:** sign-in tokens, saved passwords, computers and terminals, other apps' data, other people's chats, the microphone, location.
 
 **Rules**
 1. **Two yeses.** An owner lets an app into the workspace. Each person then decides what it may do with **their** things, the first time it asks. One person's yes never counts for another.
-2. **A call can do no more than its caller.** An app opened by someone with limited access has that person's limits, minus whatever they didn't allow. An agent calling an app's tool is held to the agent's own access **and** the grant of the person it works for.
-3. **Background work belongs to a person.** It runs as whoever turned it on and stops if they leave or take it back.
-4. **Code changes are treated as changes.** Any new version clears "Always". If an agent writes a new version of an app that has access, it waits until you apply it. Apps with no access update at once.
-5. **More access always asks again.** An update that wants a new permission, host, folder, connector action or shorter timer doesn't run until you answer. Meanwhile the old version keeps working.
-6. **Combinations are spelled out.** If an app can read something of yours and also send things out, the sheet says so in one sentence: *"It can read your Gmail and send what it reads to api.example.com."* In the Market those always get a second, closer human look.
-7. **Keys stay with Bubble.** An API key you type is sealed like other secrets (`apps/hub/src/secret-box.ts`), sent only to the host it was given for, and never shown to the app.
-8. **You can always look.** "What it can reach" shows each permission, when it was last used, and a switch.
+2. **Background work belongs to a person.** It runs as whoever turned it on, and stops if they leave, take it back, or press Chat's "Pause all agents".
+3. **Code changes are treated as changes.** Any new version clears "Always". Who may put a new version in place is in 6.7.
+4. **More access always asks again.** In your own app, the old version keeps running until you answer. In a shared app there is one version for everybody: whoever manages it decides on the update, and each person's new permission stays **off** until they say yes. The rest of the app works meanwhile.
+5. **Combinations are spelled out.** If an app can read something of yours and can also send things out, the sheet says so in one sentence: *"It can read your Gmail and send what it reads to api.example.com."* In the Market those always get a second, closer human look.
+6. **Any internet access counts as sending.** Even a plain request can carry your data in its address. So the sheet never says "only reads the internet". It says *"Anything this app can see could be sent to api.example.com."*
+7. **You can always look.** "What it can reach" shows each permission, when it was last used, and a switch.
 
-**Connectors need care,** because today they are given to agents, not to people or apps. Section 7.3 says who may lend which connector to an app, and how Bubble decides whether an action only reads. In short: lend only what is yours, and treat an action as a change unless there is good reason not to.
+**Asking an agent.** This is the easiest way for an app to get more than it was given, because an agent may have your mail, files and computer. So the agent that answers an app runs **with no tools, no memory and no chat history**. It sees only the text the app sent, and its answer goes back to the app. It's marked as started by outside text, charged to you on Chat's budget, and limited to 10 a day. Chat's plan already needs such a run (`tools: "none"`).
 
-**Internet access goes through the hub,** never from the frame: `https` only, listed hosts only, public addresses only (checked after the name is looked up, and again on every redirect), 2 MB per answer, 60 a minute. The app's own requests carry no cookies.
+When the app wants the agent to really **do** something, it can only fill in your message box: *"Scout, move these three meetings."* You read it, change it, and press send. From then on it's your message, with the app named on it.
 
-### 6.7 What can still go wrong inside the box
+**What agents put into apps.** If you ask an agent to fill an app, and that app can send things out, the agent is told so. In a run started by outside text, writing to such an app goes through Chat's action gate like any other send. What an agent reads **from** an app that someone else made counts as outside text.
+
+**Reads and changes through connectors.** Chat's plan has one action gate, and Market uses the same one. Actions fall into five kinds: reads, changes, deletes, money, and not sure.
+
+| Kind | How we know | In an app |
+|---|---|---|
+| Reads | On Bubble's checked list for that connector | Runs once you allowed it |
+| Looks like it only reads | The name says read, and the server says so too. Not on our list | You tick it yourself: "Bubble hasn't checked this action" |
+| Changes | On the checked list as a change | Shown each time. "Always" may be chosen for that one action |
+| Deletes, money, not sure | On the list as such, or anything that fits nothing above | Shown each time. Never "Always" |
+
+A name or a server's own word can make an action **more** careful, never less.
+
+**Connectors: only your own.** An app may use a connector only if you added it, or the person who added it turned on "Others may use this in apps". Having no saved password doesn't make a connector harmless, so that is never used as the test. Connectors that run as a **command on a computer** are not available to apps at all, except ones on Bubble's checked list. They can reach files and accounts on that computer, and apps never get a computer. Your yes is tied to the exact address, account and actions. If any of those change, it's off until you say yes again.
+
+**The internet goes through the hub,** never from the frame:
+- `https` only, listed hosts only, public addresses only. The hub checks the address it actually connects to.
+- GET only, unless the package says `send` and you allow it.
+- A request that changes something **and** carries your key, such as placing a trade, is shown to you each time, like a connector change.
+- 60 a minute, 2 MB per answer. No cookies either way. Only a short list of harmless response headers reaches the app.
+
+**Keys.** A key you type is sealed like other secrets (`apps/hub/src/secret-box.ts`) and joins the list Bubble hides everywhere (`hub.redact`). The hub adds it in the header the package named, for its one host, and drops it on **any** redirect. If the answer contains the key, it's blanked out. We can't stop a service from sending it back in disguise, so we say "Bubble doesn't show your key to the app", not "the app can never learn it".
+
+### 6.7 Who may do what
+
+"Manager" is the person who owns a private app, or a workspace owner for a shared one. An agent counts only in a run a person asked for, and then as **that person's helper**. It can never do more than both of them may.
+
+| Action | Private app | Shared app |
+|---|---|---|
+| See it, open it | Its owner | Any member |
+| Use its tools | Its owner; an agent the owner asked | Any member; agents the manager listed, for the person who asked |
+| Read and write personal data | Its owner; an agent the owner asked | Each person, only their own; an agent they asked |
+| Write shared data | n/a | Whoever `storage.shared` allows |
+| Read the code | Its owner; an agent the owner asked | Any member |
+| **Put new code in place** | Its owner. An agent the owner asked: at once if the app has no access, else it waits for the owner | Only a manager, on a card that names the exact fingerprint |
+| Suggest new code | n/a | Any member, or their agent. It waits as a suggestion |
+| Lend it something | Its owner | Each person, only their own things |
+| Share, publish, remove, go back | Its owner | A manager |
+| Approve a change it wants to make | The person whose things it uses. Nobody else, owners included | Same |
+
+**Who an agent is working for must be certain.** Every app call from an agent needs the id of a job that is running right now, belongs to that agent, and was asked for by a person who is still a member. No id, an old one, two possible jobs, or a job nobody asked for: the agent gets **no** personal data and no private apps. It can still use shared data in shared apps that list it. Bubble never guesses from "the latest job" or from who owns the computer. Today's `runFor` in `apps/hub/src/hub.ts` already finds a job strictly when given an id; apps use that and nothing looser.
+
+**Approvals are private.** A change shows real recipients and text, so only the person whose account it uses can see it or answer it. In a shared chat, others see "Waiting for Sam" and no details. Each approval is tied to one person, app, version, connector, account, action and set of values. It works once, runs out after 10 minutes, and everything is checked again at the moment it runs.
+
+### 6.8 What can still go wrong inside the box
 
 | Risk | Answer |
 |---|---|
 | A fake sign-in screen drawn by an app | Bubble's bar is always on top and outside the frame. Bubble never asks for its password inside an app. Checked in review |
-| An app that reads Gmail posts it to its own server | Only if you allowed both. Rule 6, and review |
-| Text in an app steers an agent | What an app says to an agent is marked as coming from an app, not from you. It can't approve anything |
+| An app that reads Gmail posts it to its own server | Only if you allowed both. Rule 5, and review |
+| Text in an app steers an agent | The agent that answers an app has no tools. Anything more goes through your own message box |
+| Two apps work together | Only one app with access runs at a time. Two apps you gave the same notes folder could still pass things through it, so the folder picker says which other apps use it |
 | An agent is tricked into building a nasty app | A new app reaches nothing. Every permission comes back to you, drawn by Bubble |
-| Slow leaks through timing or DNS | Small. The real limit is what you let an app read. Measured in M0, and stated honestly |
+| Someone fills the disk or hogs the hub | Limits per person and per hub (7.1), a fair queue, and clean-up of old versions and failed uploads |
+| Slow leaks through timing or DNS | Small. The real limit is what you let an app read. Measured in M0, and written down here |
 | The box itself has a hole | One switch turns all apps off. The Market can revoke a single app. Engines update with the apps we ship |
 
 ## 7. Data and interfaces
@@ -430,11 +510,18 @@ CREATE TABLE IF NOT EXISTS app_versions (
   id TEXT PRIMARY KEY, app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
   seq INTEGER NOT NULL, version TEXT NOT NULL,
   manifest_json TEXT NOT NULL, digest TEXT NOT NULL, signature_json TEXT,
-  status TEXT NOT NULL CHECK (status IN ('pending','ready','failed','rolled_back')), error TEXT,
+  status TEXT NOT NULL CHECK (status IN ('pending','suggested','ready','failed')), error TEXT,
+  data_version INTEGER NOT NULL DEFAULT 1,
   note TEXT NOT NULL DEFAULT '',
-  data_before_sha TEXT,                   -- blob: app_data as it was when this version took over
   created_by_kind TEXT NOT NULL, created_by_id TEXT NOT NULL, created_at TEXT NOT NULL,
   UNIQUE (app_id, seq)
+);
+
+-- which version ran when. Versions never change; going back is a new row here, not a new version
+CREATE TABLE IF NOT EXISTS app_activations (
+  id INTEGER PRIMARY KEY, app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+  version_id TEXT NOT NULL, reason TEXT NOT NULL CHECK (reason IN ('first','update','back','crashed')),
+  by_kind TEXT NOT NULL, by_id TEXT NOT NULL, at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS app_files (
@@ -455,12 +542,43 @@ CREATE TABLE IF NOT EXISTS app_grants (
 
 CREATE TABLE IF NOT EXISTS app_data (
   app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
-  scope TEXT NOT NULL CHECK (scope IN ('person','workspace')),
-  user_id TEXT NOT NULL DEFAULT '',       -- '' for workspace scope
+  scope TEXT NOT NULL CHECK (scope IN ('person','agent','workspace')),
+  subject_id TEXT NOT NULL DEFAULT '',    -- the person, or the agent (converted mods only); '' for workspace
   key TEXT NOT NULL, value_json TEXT NOT NULL, bytes INTEGER NOT NULL, rev INTEGER NOT NULL DEFAULT 1,
   updated_by_kind TEXT NOT NULL, updated_by_id TEXT NOT NULL, updated_at TEXT NOT NULL,
-  PRIMARY KEY (app_id, scope, user_id, key),
-  CHECK ((scope = 'workspace') = (user_id = ''))
+  PRIMARY KEY (app_id, scope, subject_id, key),
+  CHECK ((scope = 'workspace') = (subject_id = ''))
+);
+
+-- saved data as it was before dataVersion went up. Same owner columns, so it's deleted with the person too
+CREATE TABLE IF NOT EXISTS app_data_before (
+  app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, data_version INTEGER NOT NULL,
+  scope TEXT NOT NULL, subject_id TEXT NOT NULL DEFAULT '', key TEXT NOT NULL, value_json TEXT NOT NULL,
+  at TEXT NOT NULL, PRIMARY KEY (app_id, data_version, scope, subject_id, key)
+);
+
+-- something waiting for one person's yes. Only user_id may see or answer it
+CREATE TABLE IF NOT EXISTS app_asks (
+  id TEXT PRIMARY KEY, app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('change','version','share')),
+  version_id TEXT NOT NULL, run_id TEXT,
+  exact_json TEXT NOT NULL,               -- sealed: connector identity, action, every value
+  exact_hash TEXT NOT NULL, expires_at TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting','running','done','declined','expired','failed')),
+  created_at TEXT NOT NULL, answered_at TEXT
+);
+CREATE INDEX IF NOT EXISTS app_asks_for ON app_asks(user_id, state);
+
+-- the last value an app gave its widget
+CREATE TABLE IF NOT EXISTS app_widgets (
+  app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, user_id TEXT NOT NULL,
+  kind TEXT NOT NULL, value_json TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (app_id, user_id)
+);
+
+-- mods already converted, kept for good so a removed one can't come back
+CREATE TABLE IF NOT EXISTS app_mods_done (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, mod_id TEXT NOT NULL,
+  app_id TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (workspace_id, mod_id)
 );
 
 -- audit: what was called, never arguments or results
@@ -514,25 +632,23 @@ CREATE TABLE IF NOT EXISTS market_items (
 CREATE INDEX IF NOT EXISTS market_items_listing ON market_items(listing_id);
 ```
 
-Two columns in `ADDED_COLUMNS`:
+One column in `ADDED_COLUMNS`:
 
 ```ts
-// may other people lend this connector to an app: "mine" (only whoever added it) or "members"
+// may other people use this connector in their apps: "mine" (only whoever added it) or "members"
 ["connectors", "app_lending", "TEXT NOT NULL DEFAULT 'mine'"],
-// an app waiting for a yes: a write by an agent, sharing with the workspace, or a wider new version
-["approvals", "app_json", "TEXT"],
 ```
 
 #### `granted_json`
 
 ```json
 { "notes": { "folder": "people/usr_x/apps/app_x", "write": true },
-  "connectors": [ { "kind": "linear", "connectorId": "conn_x", "agentId": null,
-      "tools": [ { "name": "list_issues", "effect": "read", "shape": "sha256…" } ], "always": [] } ],
+  "connectors": [ { "kind": "linear", "connectorId": "conn_x", "identity": "sha256…",
+      "tools": [ { "name": "list_issues", "effect": "read", "checked": true, "shape": "sha256…" } ], "always": [] } ],
   "agentId": "agt_x", "chatId": "chn_x", "net": ["api.example.com"], "notify": true, "schedule": true }
 ```
 
-`effect` and `shape` are set by the hub. The client never sends them.
+`effect`, `checked`, `shape` and `identity` are set by the hub. The client never sends them. `identity` covers the address, the headers' names, the signed-in account and a counter that goes up each time someone signs in again. If any of it changes, that part of the grant is off until the person says yes again.
 
 #### State keys, uniqueness and quotas
 
@@ -541,9 +657,15 @@ Two columns in `ADDED_COLUMNS`:
 | Installation | `apps.id` | Two apps may share a slug |
 | Version | `(app_id, seq)` | Keep the last 10, plus the current and previous |
 | Grant | `(app_id, user_id)` | One per person |
-| Personal data | `(app_id,'person',user_id,key)` | key 200 chars, value 256 KB, 1,000 keys, 5 MB per person |
+| Personal data | `(app_id,'person',person id,key)` | key 200 chars, value 256 KB, 1,000 keys, 5 MB per person |
 | Shared data | `(app_id,'workspace','',key)` | Same per key; 5 MB |
 | All data of one app | sum of `bytes` | 25 MB |
+| Apps per person | | 50, removed ones included until they're purged |
+| Files and old versions, per person | sum of blobs, each counted once | 250 MB |
+| All apps on a hub | blobs, data, earlier data | 5 GB, or a tenth of the free disk if less. An owner can change it |
+| Uploads | | 2 at a time per person. Unfinished ones go after an hour |
+| Waiting jobs | | 5 per person, 50 per hub, taken in turn |
+| Waiting approvals | `app_asks` | 5 per app and person |
 | Audit | `app_calls.id` | 30 days, and 10,000 rows per app |
 | Market item | `(workspace_id, kind, local_id)` | One origin per local thing |
 
@@ -555,8 +677,8 @@ Two columns in `ADDED_COLUMNS`:
 |---|---|
 | Uninstall | `state='removed'`, `purge_at` = now + 30 days. Grants, keys and schedules are deleted at once. Data and versions wait |
 | Restore within 30 days | Data returns. Permissions are asked again |
-| Purge | An hourly sweep deletes the row (cascade), then any blob no `app_files` or `data_before_sha` row names |
-| Member removed | In the `removeMember` transaction (`apps/hub/src/store.ts:306`): delete their grants, keys, personal data, schedules and private apps. Apps they shared stay and pass to the owner who removed them |
+| Purge | An hourly sweep deletes the row (cascade), then any blob no `app_files` row names |
+| Member removed | In the `removeMember` transaction (`apps/hub/src/store.ts:306`): delete their grants, keys, personal data (earlier copies in `app_data_before` too), approvals, widgets, schedules and private apps. Apps they shared stay and pass to the owner who removed them |
 | Member becomes a guest | Delete their grants and schedules |
 | Agent removed | Take it out of `agents_json`. Grant entries that name it stop working |
 | Connector removed | The grant entry fails at the next call |
@@ -578,7 +700,7 @@ Two columns in `ADDED_COLUMNS`:
 
 | From | To |
 |---|---|
-| `community_mods` row | An `apps` row: `source='mod'`, `visibility='workspace'`, owner = first workspace owner |
+| `community_mods` row | An `apps` row, and a row in `app_mods_done`: `source='mod'`, `visibility='workspace'`, owner = first workspace owner |
 | `package.code` | `logic.js`, run by the old request-round runner. The manifest needs one field saying so (`logic.api: "mod-1"`) |
 | Fields, text and actions | One stock `ui/` that Bubble ships |
 | `memory.search`, `memory.read` | `notes.read` |
@@ -586,24 +708,28 @@ Two columns in `ADDED_COLUMNS`:
 | `grants_json` | `allowed_json` only. **No person grants are made.** Each person is asked on first use |
 | `agents_json` | `agents_json` |
 | State for `user:<id>` | `app_data`, person scope, key `state` |
-| State for `agent:<id>` | `app_data`, workspace scope, key `mod-state:agent:<id>` |
+| State for `agent:<id>` | `app_data`, **agent** scope, for that agent only. People and other agents can't read it, as now |
 
-- The old tables are never changed or dropped. An older hub still runs the mods. It will not see data written after the conversion.
+- **One way to run a mod.** After conversion, `mod_list`, `mod_run`, `mod_check`, `mod_propose` and every `/api/mods` route look up `app_mods_done` and act on the app: its state, grants and revocation. Nothing runs from `community_mods` any more.
+- **Removing stays removed.** Removing a converted app also deletes its old `community_mods` row, and `app_mods_done` stops it from being converted again. So neither this hub nor an older one brings it back.
+- **Going back to an older Bubble:** mods you still have run there as they did, with the data they had at conversion. Changes made since aren't seen.
+
 - `.bubbleagent` files can carry mods (`packages/core/src/agent-share.ts:53`). Import converts them.
-- `mod_list`, `mod_run`, `mod_check` and `mod_propose` stay as aliases for one release.
+- The old tool names stay for one release.
 
 #### When an update fails
 
 1. Write the new version as `pending`. Unpack to blobs. Check every hash, the manifest and the limits. Load `logic.js` once in the worker.
 2. Any failure marks it `failed`. `current_version_id` does not move.
-3. On success, save a snapshot of `app_data` (`data_before_sha`), then move the pointer in one transaction.
-4. If the new logic crashes 3 times in a row, or the view never answers `ui/initialize` 3 times, move the pointer back. Mark it `rolled_back` and set `market_items.update_state='held'`.
-5. "Go back" moves the pointer and leaves data alone. If the old version can't read the newer data, Bubble offers to put the data back too, and says newer entries will be lost. In a shared app that covers the shared data and your own, never other people's.
+3. On success, if `dataVersion` went up, copy saved data into `app_data_before`. Then add a row to `app_activations` and move the pointer, in one transaction.
+4. If the new logic crashes 3 times in a row, or the screen never answers `ui/initialize` 3 times, activate the last good version (`reason='crashed'`) and set `market_items.update_state='held'`.
+5. **Go back** activates an older version. The version itself is never copied or changed, so its fingerprint and signature still hold. Data stays as it is. If the older version has a lower `dataVersion`, Bubble offers to put the earlier data back, and says newer entries will be lost. In a shared app that covers shared data and your own, never other people's.
+6. Only the last earlier copy of the data is kept, for 30 days.
 
 #### Market service (D1)
 
 ```sql
-CREATE TABLE accounts (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL,
+CREATE TABLE accounts (id TEXT PRIMARY KEY, email TEXT UNIQUE, created_at TEXT NOT NULL, -- email is NULL once deleted
   status TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok','suspended','deleted')));
 CREATE TABLE account_tokens (hash TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   kind TEXT NOT NULL CHECK (kind IN ('signin','session')), expires_at TEXT NOT NULL, used_at TEXT);
@@ -648,10 +774,16 @@ CREATE TABLE orders (id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES ac
   status TEXT NOT NULL CHECK (status IN ('open','paid','refunded','disputed')), at TEXT NOT NULL);
 CREATE TABLE stripe_events (id TEXT PRIMARY KEY, at TEXT NOT NULL); -- each webhook handled once
 -- an entitlement is a signed receipt. No DRM.
-CREATE TABLE entitlements (account_id TEXT NOT NULL REFERENCES accounts(id), listing_id TEXT NOT NULL REFERENCES listings(id),
-  order_id TEXT REFERENCES orders(id), source TEXT NOT NULL CHECK (source IN ('purchase','free','gift')),
-  receipt_json TEXT NOT NULL, key_id TEXT NOT NULL, signature TEXT NOT NULL,
-  at TEXT NOT NULL, revoked_at TEXT, PRIMARY KEY (account_id, listing_id));
+CREATE TABLE entitlements (id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id),
+  listing_id TEXT NOT NULL REFERENCES listings(id), order_id TEXT UNIQUE REFERENCES orders(id),
+  source TEXT NOT NULL CHECK (source IN ('purchase','gift')),
+  state TEXT NOT NULL CHECK (state IN ('active','paused','ended')), state_at TEXT NOT NULL,
+  receipt_json TEXT NOT NULL, key_id TEXT NOT NULL, signature TEXT NOT NULL, at TEXT NOT NULL);
+CREATE UNIQUE INDEX one_active ON entitlements(account_id, listing_id) WHERE state = 'active';
+-- Bubbles an account has linked (M5). The hub's name is the person's own label; no address is kept
+CREATE TABLE hub_links (id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE, label TEXT NOT NULL, created_at TEXT NOT NULL, last_used_at TEXT, revoked_at TEXT);
+
 CREATE TABLE boosts (id TEXT PRIMARY KEY, listing_id TEXT NOT NULL REFERENCES listings(id),
   account_id TEXT NOT NULL REFERENCES accounts(id), slot TEXT NOT NULL, starts_at TEXT NOT NULL, ends_at TEXT NOT NULL,
   budget_cents INTEGER NOT NULL, payment_ref TEXT,   -- Bubble's own charge, not a seller's
@@ -660,35 +792,41 @@ CREATE TABLE audit (id INTEGER PRIMARY KEY AUTOINCREMENT, account_id TEXT, actio
   target_kind TEXT NOT NULL, target_id TEXT NOT NULL, detail_json TEXT, at TEXT NOT NULL);
 ```
 
-- Published versions are never edited or reused. Account deletion blanks the email and keeps order records as the law requires.
+- Published versions are never edited or reused. Account deletion sets the email to NULL and keeps order records as the law requires.
 - Blobs live in R2, named by digest.
 - Payments use Stripe Connect **direct charges**. The seller is the merchant of record and Stripe bills the seller. Bubble takes an application fee. No card data reaches Bubble.
-- A receipt names the account, listing, order and date, signed by the Market. It unlocks download and updates. A hub keeps it and never blocks a running app over it. Only a revocation for harm stops an app.
+- A receipt names the account, listing, order and date, signed by the Market. It unlocks download and updates (9.1). A hub keeps it and never blocks a running app over it. Only a revocation for harm stops an app.
 
 ### 7.2 Hub routes
 
 "Person" is `need({ member: true })`. "Person or agent" is `need({ notGuest: true })`. "Owner" is `need({ owner: true })`. Every body is parsed with a strict zod schema. No route is added to `VISITOR_ROUTES` or to `widgets.answering`.
 
-One helper, `appFor(caller, id)`, returns 404 unless the app is in the caller's workspace and either shared with it, or owned by the person the caller is or works for (`requesterOf`).
+**Two helpers, and every route uses both.**
+- `appCaller(req)` says who is asking: a person, or an agent **with a job that is running, named in the request, and asked for by a current member**. It builds on `runFor` (`apps/hub/src/hub.ts`) with an id required, and has no fallback. It must not use `requesterOf` or `currentRun`, which are allowed to guess.
+- `mayApp(caller, app, action)` is the table in 6.7 as code: `see`, `open`, `use`, `readData`, `writeData`, `writeShared`, `readCode`, `suggest`, `activate`, `lend`, `manage`. Anything not listed is refused. Apps a caller can't see answer 404.
+
+"Person or agent" below means "if `mayApp` allows that action".
 
 | Method and path | Who | What |
 |---|---|---|
 | `GET /api/apps` | Person or agent | Apps the caller can see |
 | `GET /api/apps/:id` | Person or agent | Manifest, state, own grant |
 | `GET /api/apps/:id/files/*` | Person or agent | "See the code", as plain text |
-| `GET /api/apps/:id/export` | Person | `.bubbleapp` file. No data. Refused if a secret is found |
+| `GET /api/apps/:id/export` | Manager | `.bubbleapp` file, without saved data. Refused if a secret, or a value from saved data, is found |
+| `GET /api/apps/:id/my-data` | Person | Your own saved data as JSON. Works for stopped and revoked apps too |
 | `POST /api/apps/check` | Person or agent | Validate files and run logic on sample input. Saves nothing |
 | `POST /api/apps` | Person or agent | Create an app from files. Private to the person |
-| `POST /api/apps/:id/versions` | Person or agent | Save a new version |
+| `POST /api/apps/uploads`, `PUT /api/apps/uploads/:id/files/*` | Person or agent | Start an upload, then send files one at a time as raw bytes |
+| `POST /api/apps/:id/versions` | Person or agent | Save a version from an upload. Ready, waiting or a suggestion, by 6.7 |
+| `POST /api/apps/:id/activate` `{versionId, digest}` | Manager | Put one exact version in place |
 | `GET /api/apps/:id/versions` | Person | History |
-| `POST /api/apps/:id/revert` | Person (who may manage it) | Go back, optionally with data |
 | `POST /api/apps/inspect`, `POST /api/apps/import` | Person | File or link. Plan and hash first; import must send the same hash, as agent share does |
 | `POST /api/apps/:id/remix` | Person | Copy with a new id and `remixOf`, no data or grants |
-| `POST /api/apps/:id/open` | Person | Returns `{ticket, frameUrl, versionId, needs}` |
+| `POST /api/apps/:id/open` `{shell}` | Person | Returns `{session, frameUrl, versionId, needs}`. `shell` decides whether access can be switched on |
 | `GET /api/app-frame/:ticket/*` | Ticket only | Package files, never data |
 | `PUT`, `DELETE /api/apps/:id/grant` | Person, own grant only | Lend or take back |
 | `POST /api/apps/:id/call` | Person | The bridge |
-| `POST /api/apps/:id/confirm` | Person | Approve one waiting write |
+| `GET /api/apps/asks`, `POST /api/apps/asks/:id` | The one person it's for | See and answer what's waiting. Never through `/api/approvals` |
 | `POST /api/apps/:id/run` | Person or agent | Call one of the app's own tools |
 | `GET`, `PUT /api/apps/:id/data` | Person or agent | `app_data_get`, `app_data_put` |
 | `PUT`, `DELETE /api/apps/:id/keys/:host` | Person, own key only | Save or remove an API key. Never read back |
@@ -697,7 +835,7 @@ One helper, `appFor(caller, id)`, returns 404 unless the app is in the caller's 
 | `POST /api/apps/:id/share` | Person | Ask for "This workspace". An owner's card |
 | `PUT /api/apps/:id/allowed`, `.../agents` | Owner | What a shared app may ask for, and which agents |
 | `DELETE /api/apps/:id`, `POST .../restore` | Whoever manages it | Uninstall, restore |
-| `GET /api/market/search` | Person or agent | Searches the local snapshot only |
+| `GET /api/market/search` | Person or agent | Searches the local catalogue only. The public MCP Registry is a separate call the person chooses |
 | `GET /api/market/items/:id` | Person or agent | One listing |
 | `POST /api/market/inspect`, `POST /api/market/add` | Person (shared apps and connectors follow today's owner rules) | Plan and hash, then add |
 | `GET /api/market/updates`, `POST /api/market/updates/:kind/:id` | Person who manages it | See and accept updates |
@@ -729,11 +867,11 @@ Cache-Control: private, no-store
 - `Access-Control-Allow-Origin` is needed. The frame's origin is `null`, and browsers load module scripts and fonts with CORS.
 - `<origin>` is the host the person's browser used, written without a scheme, since a hub behind a proxy may not know the real one. M0 checks this through Tailscale and a tunnel.
 - Every file with a script type starts with the line that removes WebRTC (6.2). `nosniff` stops any other file from running as a script.
-- The hub's own page adds `frame-src 'self' blob:`.
+- The hub's own page adds `frame-src <origin>/api/app-frame/ blob:`. This route never redirects, because browsers stop checking the path after a redirect.
 
 ### 7.3 The bridge, and who may lend what
 
-`postMessage`, JSON-RPC 2.0. The host page checks `event.source` is the frame, adds the ticket, and forwards to `POST /api/apps/:id/call {ticket, method, params}`. The frame never gets a token.
+`postMessage`, JSON-RPC 2.0. On first load the page hands the frame one private channel (`MessageChannel`) and listens to nothing else from it. It adds the session id, which the frame never sees, and forwards to `POST /api/apps/:id/call {session, method, params}`. The frame never gets a sign-in token.
 
 From the MCP Apps vocabulary (check the names against the spec in M0):
 
@@ -749,19 +887,21 @@ Bubble methods:
 |---|---|---|---|---|
 | `bubble/storage.get`, `.list` | `{scope, key}` or `{scope, prefix, cursor}` | storage | `{value, rev}` or `{items, cursor}` | 100 per page |
 | `bubble/storage.set`, `.delete` | `{scope, key, value, ifRev?}` | storage | `{rev}` | quotas above |
+| `bubble/storage.changed` (page → app) | `{scope, key, rev}` | storage | | Sent when an agent, a job or another screen changed it |
+
 | `bubble/notes.list`, `.read`, `.search` | `{path}` or `{query}` | `notes.read` | notes | 1 MB, 20 hits |
 | `bubble/notes.write` | `{path, content, ifVersion?}` | `notes.write` | `{path}` | 1 MB |
 | `bubble/connector.call` | `{connector, tool, args}` | `connector.read` or `.write` | `{content, structuredContent?, isError?}` | 60 s, 1 MB, 30 a minute |
-| `bubble/agents.ask` | `{prompt}` | `agents.ask` | `{askId}`, then `bubble/agents.answered` | 4,000 chars; 10 a day; counts on the agent's daily budget |
+| `bubble/agents.ask` | `{prompt}` | `agents.ask` | `{askId}`, then `bubble/agents.answered {text}` | 16,000 chars; 10 a day. Runs with no tools, memory or history |
+| `bubble/chat.draft` | `{text}` | none, needs a click | `{}` | Host page only. Fills your message box; you press send |
 | `bubble/chats.post` | `{text}` | `chats.post` | `{messageId}` | 4,000 chars; 10 an hour |
-| `bubble/net.fetch` | `{url, method, headers, body}` | `net` | `{status, headers, body}` | 30 s, 1 MB up, 2 MB down, 60 a minute |
+| `bubble/net.fetch` | `{url, method, headers, body}` | `net`; anything but GET needs `send` | `{status, headers, body}` | 30 s, 1 MB up, 2 MB down, 60 a minute. With your key and not GET: shown to you first |
 | `bubble/notify` | `{title, body}` | `notify` | `{}` | 5 a day |
 | `bubble/schedule.set`, `.clear` | `{name, everyMinutes}` | `schedule` | `{nextAt}` | min 5 minutes; 5 per person |
-| `bubble/files.pick` | `{accept}` | `files.pick` | `{name, mime, size, data}` | Host page only; 5 MB |
 | `bubble/clipboard.write` | `{text}` | `clipboard.write` | `{}` | Host page only; needs a click |
 | `bubble/permissions.request` | `{}` | none | `{granted}` | Host page draws the sheet |
 
-Across all methods: 1 MB per message, 120 calls a minute and 8 at once per person per app.
+Across all methods: 4 MB per message as sent (so 2 MB of bytes still fits once encoded), 120 calls a minute and 8 at once per person per app.
 
 Errors:
 
@@ -780,73 +920,76 @@ Errors:
 
 Notes on three methods:
 
-- **Notes:** reuse the existing note routes as the person, as mods do (`apps/hub/src/api-mods.ts:106-118`). Check the folder **after** the path is normalised (`noteFor`, `apps/hub/src/api.ts`), never on the raw string. The default folder is `people/<user>/apps/<app id>/`.
-- **Agents and chats:** `chats.post` uses `route: false`, so app text cannot wake or command agents. `agents.ask` posts into the person's own chat with the chosen agent, labelled with the app, so it is visible.
-- **Net:** https only, exact listed hosts, public addresses only, at most 5 redirects, each on the list. Resolve once, check the address, and connect to that address.
+- **Notes:** reuse the existing note routes as the person, as mods do (`apps/hub/src/api-mods.ts:106-118`). Check the folder **after** the path is normalised (`noteFor`, `apps/hub/src/api.ts`), never on the raw string. Search passes one test, "this person may read it **and** it's in the folder", into `Vault.search` as its `allow` argument, so notes outside the folder affect neither results, snippets nor counts. The default folder is `people/<user>/apps/<app id>/`.
+- **Agents and chats:** `chats.post` uses `route: false`, so app text cannot wake or command agents. `agents.ask` starts a run with `tools: "none"`, no memory, no history and the outside mark. It shows in the app's activity, not in your chat. It's charged to you on Chat's ledger.
+- **Net:** https only, exact listed hosts, public addresses only. Resolve once, check the address, and connect to that address. At most 5 redirects, each on the list and checked the same way, always without the key. The app may not set `host`, `cookie`, `authorization` or the key's own header.
+- **Live changes:** a write to saved data sends a new `app_data` event over the existing `/ws` socket, only to people who may read that row, with the key and revision but not the value. After a reconnect the page tells the app to read again.
 
 #### Connectors through `POST /api/apps/:id/call`
 
 Checks, in this order, on **every** call:
 
-1. `need({ member: true })`, then `appFor`. The app is `on`.
-2. The ticket is this person's, this app's and this version's.
-3. The manifest of that version declares the connector kind and tool.
+1. `appCaller`, then `mayApp`. The app is on, and not revoked (8.2).
+2. The session is this person's, this app's and the active version's, on a shell where access is switched on.
+3. The manifest of that version declares the connector kind and action.
 4. For a shared app, `allowed_json` allows it.
-5. The person's grant names a connector id and that tool.
+5. The person's grant names a connector id and that action.
 6. **Authorize the connector.** `openApp` is a transport, so all of this happens before it:
-   - The connector is in this workspace and enabled.
+   - The connector is in this workspace, enabled, and not a command (unless on Bubble's checked list).
    - `mayLend(person, connector)` is still true (table below).
-   - Its kind still matches. For a built-in kind, both `catalogId` and the address host match the catalogue.
-   - The tool's name, input schema and annotations still hash to `shape`. If not, ask again.
-7. Classify read or write. A write needs `connector.write`, then a confirm unless "Always for this app".
+   - Its `identity` still matches the grant. For a built-in kind, both `catalogId` and the address host match the catalogue.
+   - The action's name, input schema and notes still hash to `shape`.
+   - If the caller is an agent, it also holds the connector itself (`connectors.forAgent`).
+7. Ask Chat's action gate what kind of action this is, with its values (6.6). If it must be shown, stop here with an `app_asks` row.
 8. `link = await openApp(hub, connector, agentId, userId)`, then `listTools`, `callTool`, `close`.
 9. Hide known secrets in the result (`hub.redact`). Write the audit row.
 
-`openApp` refreshes sign-ins, refuses disabled and key-only connectors, and applies the device rules for stdio (`apps/hub/src/mcp-watch.ts:404,499-514`). Who may use the connector is decided by this route, in step 6.
+`openApp` refreshes sign-ins, refuses disabled and key-only connectors, and applies the device rules for commands (`apps/hub/src/mcp-watch.ts:404,499-514`). Who may use the connector is decided by this route, in step 6.
 
 ##### Who may lend which connector
 
 A connector being granted to an agent gives a **person** no right to lend it.
 
-| Connector | May this person put it in their grant? |
+| Connector | May this person use it in an app? |
 |---|---|
-| They added it | Yes |
-| Someone else added it and it holds no secret (`holdsSecrets`) | Yes |
-| Someone else added it, it holds a secret, `app_lending='members'` | Yes |
-| Someone else added it, it holds a secret, `app_lending='mine'` | No. "Ask <name>, or connect your own" |
-| Old row with no `created_by` | Owners only |
-| `kind='secret'` | No. It has no tools |
+| They added it, and it's reached by address | Yes |
+| Someone else added it and turned on "Others may use this in apps" | Yes, while that stays on. Each use shows whose account it is |
+| Someone else added it, not turned on | No. "Ask <name>, or connect your own" |
+| It runs as a command on a computer | No, unless it's on Bubble's checked list **and** they added it |
+| Old row with no `created_by` | No, until an owner adds it again or claims it |
+| `kind='secret'` | No. It has no actions |
 
-- Only the person who added a connector can set `app_lending='members'`. A workspace owner cannot open a member's Gmail to others.
-- Stdio connectors also keep today's rules: added by an owner or on its creator's device (`apps/hub/src/connectors.ts:405`). One with no home device needs an `agentId` that holds it and that this person may use.
+- Only the person who added a connector can turn lending on. A workspace owner can't open a member's Gmail to others.
 - **When an agent is the caller**, the agent must also hold the connector (`connectors.forAgent`), and its own note access applies. Otherwise an app would be a way around agent permissions.
 
-##### Read or write
+##### What kind of action is it
 
-The hub decides. The manifest can raise a tool to write, never lower it. Take the first row that fits:
+One function, shared with Chat's gate (planned as `apps/hub/src/action-gate.ts`). It gets the connector, the action **and its values**. The package can raise an action, never lower it. Take the first row that fits:
 
 | Test | Result |
 |---|---|
-| `destructiveHint: true` or `readOnlyHint: false` | write |
-| A writing word in the name (`WRITES`, `apps/hub/src/mcp-watch.ts:35`) | write |
-| A verified built-in connector, and the tool is on Bubble's reviewed read list | read |
-| `readOnlyHint: true` **and** a reading word in the name | read |
-| Anything else, including no hint | write |
+| On Bubble's checked list for this connector's real address | What the list says: read, change, delete or money |
+| It runs other actions (Composio) | Judge the inner action by these same rows. The app names the inner action; the hub builds the wrapper (`runnerCall`, `apps/hub/src/mcp-watch.ts:116-134`) |
+| The server says it deletes or changes, or the name has a changing word (`WRITES`, `mcp-watch.ts:35`) | Not sure: shown each time |
+| The server says it only reads **and** the name has a reading word | Looks like it only reads: needs the person's own tick |
+| Anything else | Not sure: shown each time |
 
-- Both signals are required. Neither the hint nor the name is enough alone.
-- A tool that runs other tools (Composio) is never called directly. The manifest names the inner tool, and the hub builds the wrapper with `runnerCall` (`apps/hub/src/mcp-watch.ts:116-134`). The app controls only the inner arguments.
-- A hostile server can still lie. The user already trusts that server with the data. The fence protects against an app misusing an honest one.
+- The list starts with the connectors we test ourselves: Gmail, Google Calendar, Google Drive, GitHub, Linear, Notion, Slack, Vercel, Supabase. It's data, shipped with Bubble, with a test per entry.
+- A server can still lie about what it did. You already trust it with your account. This protects you from an app misusing an honest server.
 
 ##### Confirming a write
 
-- From a view: `/call` returns `{status:"confirm", confirmId, connector, tool, args}`. The host page draws it outside the frame. `/confirm {confirmId, approve, always}` runs exactly the stored arguments, once, within 10 minutes. The bridge never forwards `/confirm`.
-- From an agent: an approval card (`app_json`). A yes runs that exact call once.
-- From a schedule: writes run only if already "Always". Otherwise they are refused and logged.
+- **From the screen:** `/call` returns `{status: "waiting", askId}`. Bubble's page draws it outside the frame, from the stored row. The app can't see or answer it.
+- **From an agent:** the same row, shown in the person's own "Needs you" and nowhere else. A shared chat gets one line: "Waiting for Sam".
+- **Yes** moves the row from `waiting` to `running` in one step, so two clicks can't send twice. Then all nine checks run again, the values must still match `exact_hash`, and it runs once.
+- **From a background job:** not possible. Jobs can't make changes (below).
 
 #### App logic
 
 - `logic.js` runs in QuickJS in a `worker_threads` worker, never on the main thread.
 - Keep today's request-round pattern: return requests, the hub checks and runs them, call again. No live host functions inside the sandbox.
+- **Background jobs may:** read and write the app's own data, read granted notes, make GET requests to granted hosts, use connector reads on the checked list or ticked by the person, set the widget, and send a notification through Chat's rules. **They may not** ask an agent, post in a chat, or change anything outside. That keeps apps from becoming a second kind of always-on agent. If the point is to tell you something or act on it, that's an agent's watch, and Chat owns those.
+- Three failures in a row pause a job and say so in the app's bar. "Pause all agents" pauses these jobs too.
 - Limits: 64 MB, 1 s CPU a round, 8 rounds, 30 s in total, 2 workers per hub.
 
 ### 7.4 Tools for agents
@@ -856,7 +999,8 @@ New file `packages/mcp/src/app-tools.ts`, registered like the others in `package
 | Tool | Input | Does |
 |---|---|---|
 | `app_check` | `{files}` or `{app_id}` | What is wrong, or what it renders |
-| `app_save` | `{app_id?, files: [{path, content, base64?}], note?}` | New app or version, and a preview card |
+| `app_save` | `{app_id?, folder?, files?: [{path, content}], note?}` | Saves a version. `folder` is in the agent's working folder: the tool reads it where the agent runs and sends each file as bytes. `files` is for small text apps, 1 MB in all |
+
 | `app_list` | `{}` | Apps the person asking can see, with their tools |
 | `app_get` | `{app_id, path?}` | Manifest or one file, to edit or remix |
 | `app_call` | `{app_id, tool, arguments}` | Runs one of the app's tools |
@@ -865,8 +1009,10 @@ New file `packages/mcp/src/app-tools.ts`, registered like the others in `package
 | `market_search` | `{query, kind?}` | Searches the local snapshot |
 | `market_suggest` | `{ids, why}` | A card for the person. Never installs |
 
-- An agent acts for the person who asked for its run. With nobody asking, it reaches only shared data of shared apps that list it.
-- A new app with no permissions needs no approval. A new version of an app that holds permissions is covered by D12.
+- An agent acts for the person who asked for its running job, checked by `appCaller`. With nobody asking, or any doubt about who, it reaches only shared data of shared apps that list it.
+- `app_save` follows 6.7: in place at once for the asker's own app without access, otherwise it waits for a yes that names the exact fingerprint.
+- `app_data_get` marks what it returns as outside text unless the app was made by that person or their agents. `app_data_put` into an app that can send things out goes through Chat's gate in a run started by outside text.
+
 - `bubble_guide` gets an `apps` topic (`apps/hub/src/guide.ts`).
 
 ### 7.5 Market service routes
@@ -889,7 +1035,8 @@ Hubs only use the first group. They send no hub id, account or search.
 | `GET /v1/admin/queue`, `POST /v1/admin/reviews`, `POST /v1/admin/revocations` | Our staff | The human look and kill switch |
 | `POST /v1/publisher/stripe` (M5) | Publisher | Start Stripe onboarding for the seller's account |
 | `POST /v1/checkout` (M5) | Account | A Checkout Session on the seller's account, with our application fee |
-| `GET /v1/entitlements` (M5) | Account | Signed receipts |
+| `POST /v1/hubs/start`, `/v1/hubs/finish`, `DELETE /v1/hubs/:id` (M5) | Hub, then account | Link a Bubble with a short code, and unlink it |
+| `GET /v1/entitlements` (M5) | Linked hub or account | Signed receipts, current state |
 | `POST /v1/stripe/webhook` (M5) | Stripe, signature checked | Connected-account events: paid, refunded, disputed |
 | `POST /v1/boosts` (M6) | Publisher | Ads, always labelled |
 
@@ -907,7 +1054,23 @@ There is no central Bubble server today. "Publish" puts a mod in your own worksp
 - **Two keys.** An offline root key, held by Yug on a hardware key with a sealed backup, names the online key. The online key signs the catalogue. Every Bubble ships with the root key's public half. If the online key leaks, the root replaces it.
 - **No going backwards.** The catalogue has a rising number and expires after 7 days. A hub refuses an older one, and says "Can't check for updates" when it's out of date. Installed apps keep working.
 - **The Market signs what it checked:** this maker's account published this fingerprint, and a person looked at it. A `.bubbleapp` file from the Market carries that, so it still checks out when passed along. Makers don't need to handle keys (D9).
-- **Pulling back:** a signed list of revoked fingerprints and makers, checked every 6 hours and when you open an app. Revoked for harm: the app stops, your data stays and can be exported, and you're told why. Revoked for other reasons, such as a copyright claim: no new installs, yours keeps working.
+- **Pulling back:** a signed list of revoked fingerprints and makers, checked every 6 hours and when the Market opens. One function, `isRevoked(item)`, is asked at every door:
+
+| Door | What happens when something is revoked for harm |
+|---|---|
+| Installing, importing a file, opening a link | Refused, even if the file carries a good signature |
+| An app that's open | Bubble closes the frame within a minute of getting the list |
+| A running job | Stopped. Queued ones are dropped |
+| A waiting approval | Cancelled |
+| Going back to an older version | Refused if that version is on the list |
+| Background refresh, widget | Off. The widget says "Stopped" |
+| A skill | Taken out of every agent's instructions from the next job on, and its file removed from the notes. Jobs already running are stopped if they had it. Agents that used it are listed, so you can look at what they did |
+| An agent or team made from a listing | Paused, with the reason. It's your copy, so you decide what to keep |
+| A connector | Switched off, and you're told to end the sign-in at the service |
+
+  Your saved data stays, and you can download it. Revoked for other reasons, such as a copyright claim: no new installs, yours keeps working.
+- **A hub that's offline** can't hear about it. Installed apps keep working on the last list it has. After 7 days without a fresh one, apps lose internet and connector access until the hub has checked again. Apps without access carry on.
+
 - **Updates wait.** A new version reaches hubs 3 days after it's listed, unless it fixes a safety problem. It updates by itself only if it asks for nothing new and comes from the same maker and signing key. That pause is the answer to attacks where a trusted add-on is taken over and quietly pushes a bad update, which is how the big editor marketplaces were hit in 2025 and 2026.
 - **Skills never update by themselves.** See 8.4.
 
@@ -916,6 +1079,7 @@ There is no central Bubble server today. "Publish" puts a mod in your own worksp
 | You do this | The Market sees |
 |---|---|
 | Search or browse inside Bubble | Nothing. It's your own copy |
+| Press "Search the public list too" for connectors | Nothing to us. Your words go to the public MCP Registry, as every connector search does today. It's a separate button that says so |
 | Add something free | A download of one fingerprint, as any file host would. No hub id, no account. We keep a daily count and no addresses |
 | Open a shared link | That the link was used |
 | Report something | What you wrote, and a contact if you give one |
@@ -932,11 +1096,11 @@ No tracking pixels, no third-party scripts on Market pages, no ads aimed at a pe
 | 1. Automatic | Format, limits, secrets, hidden characters, known-bad files, permissions against actual use, run in a test box | Secrets, hidden characters, commands that download and run things, links, scripts, requests for passwords or for turning off safety | Address answers, maker owns the domain or repo, what it can change |
 | 2. A Bubble agent writes a report | Yes | Yes | Yes |
 | 3. A person decides | Yes | Yes | Yes |
-| 4. A second, closer look | Reads something **and** can send it out; changes things; money, health, children | Carries scripts, or asks for full access | Money or health |
+| 4. A second, closer look | Reads something **and** can send it out; changes things; money, health, children | Tells an agent to run commands, or asks for full access | Money or health |
 
 - **Everything public is looked at by a person before it's listed.** At launch that person is Yug or someone Yug names. Goal: an answer within 3 days. If the queue passes 50, new makers wait; we don't lower the bar.
 - **Updates get the same checks.** A small change from a maker in good standing can be approved from the report and the difference. New permissions and new scripts get a full look.
-- **Skills:** pinned to one exact version. An update shows what changed, in words and as a difference, and waits for you.
+- **Skills:** text only at first, one `SKILL.md`. Pinned to one exact version. An update shows what changed, in words and as a difference, and waits for you.
 - **Labels are plain:** "Checked by Bubble on Jan 12" and "Not checked". Never "safe" or "verified secure".
 - **Copied from elsewhere:** skills from public GitHub repos keep their licence and maker. We list only open licences, as `skillLicense` in `packages/core/src/shop.ts` does now.
 
@@ -986,9 +1150,30 @@ A website can't know where your Bubble is. Home Assistant solved the same proble
 - **Lowest price: $3.** Below that, card fees eat the sale.
 - **One-time prices only at first.** Subscriptions need renewals, failed cards and cancelling rules. Later.
 - **Refunds:** 14 days, no questions. A direct charge comes out of the maker's balance. Bubble gives its cut back.
-- **What you get:** a signed receipt tied to your Market account. You link your Bubble once with a short code. It then may download that app and its updates, and works offline afterwards.
+- **What you get:** a signed receipt tied to your Market account. It lets a linked Bubble download that app and its updates, and works offline afterwards.
+- **One purchase covers one Bubble and the people on it,** and up to three Bubbles of your own.
 - **No copy protection.** We say so to makers. They sell convenience, updates and trust.
 - **Tax is the open hole.** Many US states and countries make the marketplace collect sales tax or VAT even when the maker is the seller. Stripe's own "we handle tax for you" product doesn't accept marketplaces. **M5 can't start without a tax adviser's answer** (Q5).
+
+**Linking a Bubble to your account**
+
+1. Your Bubble shows an 8-letter code, good for 10 minutes and one use. You type it on the Market site, signed in, and see which Bubble it is by the label you gave it.
+2. Your Bubble gets its own key. It can read your receipts and download what you bought. It can't buy, publish or change your account.
+3. You can see and unlink Bubbles on the site. Lost a server? Unlink it and link the new one. Lost your account? Email code plus passkey, or a recovery code from sign-up.
+
+**What can happen to a purchase**
+
+| Event | Receipt | On your Bubble |
+|---|---|---|
+| Paid | `active` | Download and updates |
+| Dispute opened | `paused` | The app keeps working. No updates |
+| Dispute won by the maker | `active` | Updates again |
+| Refunded, or dispute lost | `ended` | We ask you to remove it. No updates. It isn't switched off |
+| Bought again later | A new receipt | As paid |
+| Listing removed | Stays | Keeps working. Download stays open for 90 days |
+| Maker banned for harm | `ended`, refunded where possible | Stopped, by revocation |
+
+Payment messages can arrive twice or in the wrong order. So each is handled once by its id, and the Market then **asks Stripe for the current state** instead of trusting the order.
 
 ### 9.2 Before the first dollar
 
@@ -1005,7 +1190,10 @@ A company to hold the contracts (Q4), maker terms, buyer terms, refund policy, a
 ### 9.4 Hosting
 
 - **Now:** everything runs on your own hub, free.
-- **M7:** two separate things people might pay for: (a) a public page for an app, open to people without Bubble; (b) an app that keeps going when your hub is off. Cloudflare Workers for Platforms fits: $25 a month to start, listed, then by use. Costs pass through with a small, visible margin and a hard monthly cap the person sets. Same package, same permissions.
+- **M7a, a public page for an app.** People without Bubble can open it. Only for apps that hold nothing of yours: no notes, connectors or agents, just their own shared data. Visitors have no identity, and what they write is kept apart and limited. Cloudflare Workers for Platforms fits: $25 a month to start, listed, then by use.
+- **M7b, apps that run while your Bubble is off.** This isn't "the same thing in the cloud". Your notes, keys, sign-ins and agents live on your own hub, and would have to be copied or lent to ours. That needs its own storage, encryption, key handling, syncing and way to take it back. **It gets its own design and security review before anyone plans dates.** For most people a small cloud server running their whole Bubble, which the desktop app can already set up, is the better answer.
+- Costs pass through with a small, visible margin and a hard monthly cap the person sets.
+
 - Skip it if M4 doesn't show people asking.
 
 ## 10. Phones and the store rules
@@ -1016,7 +1204,7 @@ Read from Apple's page on January 1, 2027. **This corrects one thing in our note
 |---|---|
 | 3.2.2(i): no App Store look-alike | iPhone shows **Your apps** only: ones you made, were given, or added on the web. No browsing of other people's apps, no charts, no prices, no ads |
 | 4.7.1: filter, report, block | Report on every app, block a maker, revocation list, content rules |
-| 4.7.2: no native abilities for mini apps without Apple's yes | The bridge offers Bubble's own things only. No clipboard, file picker, camera or contacts for apps on iPhone |
+| 4.7.2: no native abilities for mini apps without Apple's yes | The bridge offers Bubble's own things only. No clipboard, camera or contacts through it on iPhone. The web view's own file picker is WebKit's, not ours; M0 tests it, and we ask Apple |
 | 4.7.3: consent for each app, each time data is shared | Permissions are per app and per person. Ask Apple whether our "remember" choice is fine (Q6) |
 | 4.7.4: index with universal links | A public page per listed app, and an index page. Needs our own web address. Private apps are listed in Your apps; ask Apple how to treat them |
 | 4.7.5: age | Age rating on each app, held back by the phone's declared age |
@@ -1075,7 +1263,7 @@ New routes:
 - **Layout:** title "Apps". Tabs **Your apps | Market**. "{n} added" at top right. Search box. Chips. Sections, two rows wide.
 - **Controls:** search ("Search the Bubble Market"). Chips **All · Apps · Connectors · Skills · Agents · Teams · More**. The Apps chip appears only when there are app listings (M4). "Community mods" goes. Row button: **Add**, **Connect**, **Use**, **Use this team**, or a check with **Added** / **Connected**. "Show all {n}". "Make or bring your own" adds **Add an app from a file**.
 - **All order:** as today (`MarketplaceView.tsx:1022`), with **Apps** first once it exists. Do not redesign the rest in this plan.
-- **Search:** over the local catalogue and what is on the hub. Nothing typed leaves the hub for Bubble listings. Connector search still asks the public MCP Registry through the hub (`api-connectors.ts:206`); say so in the privacy page.
+- **Search:** over the local catalogue and what is on the hub. Nothing typed leaves the hub. Under the connector results, a button **Search the public list too** with the line "Sends your words to the MCP Registry". Today every search goes there (`MarketplaceView.tsx:362-376`), so this is a change.
 
 | State | Text |
 |---|---|
@@ -1146,7 +1334,7 @@ Two shells, one frame component (`components/apps/AppFrame.tsx`).
 | "…" menu | **Change it**, **Remix**, **Versions**, **See the code**, **Open beside chat**, **Pin to sidebar**, **Report** and **Block maker** (not yours), **Remove** | same, plus Reload and Share |
 
 - **Body:** the frame fills the rest. Bubble passes theme colors and text size to the app.
-- **Panel rules:** one right pane at a time. Opening a thread closes the app. Phones open the page instead.
+- **Panel rules:** one right pane at a time. Opening a thread closes the app. An app with access is the only app running on the page. Phones open the page instead.
 - **Small windows:** the desk bubble and compact chat windows have no panel. Cards there say **Open in Bubble**.
 - **Keys:** keys typed in the app stay in the app. The SDK passes only Escape and ⌘K up.
 - **Dragging:** while the sidebar or pane edge is dragged, set `pointer-events: none` on frames, or the drag sticks.
@@ -1174,19 +1362,18 @@ Two shells, one frame component (`components/apps/AppFrame.tsx`).
 | Permission | Row words | Extra control |
 |---|---|---|
 | `notes.read` / `notes.write` | Read notes in {folder} / Change notes in {folder} | Folder picker, own folder by default |
-| `connector.read` / `connector.write` | Read from {Gmail} / Change things in {Gmail}, with the exact actions under "More" | **Connect** if not signed in |
-| `agents.ask` | Ask {agent} | Agent picker |
+| `connector.read` / `connector.write` | Read from {Gmail} / Change things in {Gmail}, with the exact actions under "More" | **Connect** if not signed in. Only your own connectors are listed. Actions Bubble hasn't checked have their own tick |
+| `agents.ask` | Ask {agent} questions. Under it: "It only sees what the app sends." | Agent picker |
 | `chats.post` | Post in {chat} | Chat picker |
-| `net` | Get information from {host, host} | |
+| `net` | Connect to {host, host}. Under it: "Anything this app can see could be sent there." | Key box, if the app needs one |
 | `notify` | Send you notifications | |
 | `schedule` | Update by itself | |
-| `files.pick` | Open files you choose | |
 | `clipboard.write` | Copy to your clipboard | |
 
 - **Buttons:** **Allow**, **Not now**. "Not now" opens the app with its own data only.
 - **Switches:** reads start on, writes start on, but every write still asks (11.12). All off is allowed.
 - **Owner step:** putting an app in front of the workspace asks "Let everyone here use {Name}?" **Allow for everyone**, **Cancel**. Each person still sees this sheet for their own data.
-- **Update wants more:** heading "{Name} wants more". Only new rows, marked "New". Buttons **Allow**, **Keep version {n}**.
+- **Update wants more:** heading "{Name} wants more". Only new rows, marked "New". In your own app: **Allow**, **Keep version {n}**. In a shared app: **Allow**, **Not now** (the rest keeps working).
 - **What it can reach** (after): same rows, editable, plus **Stop all access**.
 - **States:** saving (buttons off); "Couldn't save that." **Try again**; waiting on the owner: "Waiting for {owner}."
 - **No permissions:** no sheet at all.
@@ -1197,7 +1384,7 @@ Two shells, one frame component (`components/apps/AppFrame.tsx`).
 - **Purpose:** see it take shape, open it, ask for a change.
 - **Lives:** new message part `{type: "app", installationId, version}` (`core/src/types.ts:529`), `components/apps/AppCard.tsx`, rendered beside `ConnectCard` (`ChannelView.tsx:1424`). The message carries a text line so older clients show something.
 - **Layout:** icon, name, "by {agent}". One status line. Live preview, 16:10, card width. Buttons.
-- **Preview:** real app, no permissions, throwaway data. It never shows your things.
+- **Preview:** a picture, taken by running the version once with no access and made-up data. Not a live app, because two live apps on a page can talk to each other (6.2).
 
 | State | Status line | Buttons |
 |---|---|---|
@@ -1207,7 +1394,7 @@ Two shells, one frame component (`components/apps/AppFrame.tsx`).
 | Older version in history | "Version {n}. Newer one below." | **Open** |
 | Removed | "Removed." | |
 
-- **Ask for a change:** **Change it** goes to the chat that built it, opens the app beside it (desktop), and puts an "{App name}" chip on the message box with "What should change?". If nobody here built it: "Which agent?" then the same. The new version posts a new card. The open app shows "Updated. Reload".
+- **Ask for a change:** **Change it** goes to the chat that built it, opens the app beside it (desktop), and puts an "{App name}" chip on the message box with "What should change?". If nobody here built it: "Which agent?" then the same. The new version posts a new card; the old card stays as it was. The open app shows "Updated. Reload". If the app has access, the card says "Version {n} is ready" with **See what changed** and **Use it**.
 - **Only your own agents** can change your private app.
 - **Phone:** card full width. **Open** goes to the app page.
 
@@ -1217,7 +1404,7 @@ Two shells, one frame component (`components/apps/AppFrame.tsx`).
 - **Layout:** newest first. "Version {n}", "{date} · {who}", one line of what changed. Current one has a check.
 - **Row actions:** **Go back to this**, **See what changed**, **See the code**.
 - **Confirm:** "Go back to version {n}? Your data stays as it is." **Go back**, **Cancel**.
-- **Rules:** going back makes a new version with the old files. Data is not rolled back unless the old version can't read it (7.1); say so. If the old version wants more access, show 11.5.
+- **Rules:** going back switches to that version; nothing is copied. Data stays, unless the old version can't read it (7.1), then Bubble offers to put the earlier data back. If the old version wants more access, show 11.5.
 - **States:** one version: "This is the first version."; loading; "Couldn't go back." **Try again**.
 - **Market apps:** only versions this hub installed. "Stay on this version" turns off auto-update for this app.
 - **Phone:** full page list. Code view read only.
@@ -1235,8 +1422,8 @@ Two shells, one frame component (`components/apps/AppFrame.tsx`).
 | **Make a link** | hidden until the Market service exists | M4 |
 | **Publish to the Bubble Market** | same | M4 |
 
-- One line at the bottom: "Your data never goes with it."
-- **Before File, Link or Publish:** "Checking…" for secrets. If found: "Something secret is in here: {file}, line {n}." **Ask to fix**, **Back**. No override.
+- One line at the bottom: "Saved data stays here. Check what's written in the app."
+- **Before anyone else gets it, workspace included:** the app opens empty beside the list of names, emails, amounts and paths found in it. **Looks right**, **Ask to fix**. First, "Checking…" for secrets. If found: "Something secret is in here: {file}, line {n}." **Ask to fix**, **Back**. No override.
 - **Link:** **Copy link**, **Turn off link**.
 - **Remix** is in the "…" menu. It makes your own copy with a new id and empty data, then opens a chat: "What should change?"
 - **Phone:** sheet. "Save as a file" uses the system share sheet.
@@ -1246,7 +1433,7 @@ Two shells, one frame component (`components/apps/AppFrame.tsx`).
 - **Lives:** Market "Make or bring your own" → **Add an app from a file**. Also drop a file on Your apps, or paste a link there. `components/apps/AppAdd.tsx`, modelled on `ModsView.tsx:202` (`Look`) and `SharedAgentView.tsx:28`.
 - **Step 1:** **Choose a file**, or a box "Paste a link".
 - **Step 2:** "Add {name}?" · "Made by {publisher}. Nobody has checked it." · **What it can reach** rows · **See the code**. Buttons **Cancel**, **Add**.
-- **Same name or slug already here:** default adds a separate copy. A second choice, **Update {name} instead**, with "The new one will see that app's data." Never update by slug alone.
+- **Same name already here:** it's always added as a separate app with its own data and no access. Files never update an existing app, except a Market-signed file from the **same maker** as the one installed. To move to it: **Copy my data from {name}**, chosen by the person, after a picture of both makers.
 
 | Error | Text |
 |---|---|
@@ -1280,7 +1467,7 @@ Lives in `site/`. Static pages built from the catalogue. Small API for publish, 
 | Add | `/market/add/?item=<id>` | See below |
 | Report | `/market/report/?item=<id>` | Reason, details, optional email, **Send report**. No account. |
 
-- **Add to your Bubble:** first time: "Your Bubble's address" box, "Remember on this browser". Buttons **Add to your Bubble**, **Open the Bubble app**. It sends only the listing id to `…/#/marketplace/get/<id>`. The hub fetches the item from its own signed catalogue and always asks before adding. Never pass a download address.
+- **Add to your Bubble:** first time: "Your Bubble's address" box, "Remember on this browser". Buttons **Add to your Bubble**, **Open the Bubble app**. It sends only the listing id to `…/#/marketplace/get/<id>`. An address like that can't reach into a hub by itself: it only opens a page you then act on. The hub fetches the item from its own signed catalogue and always asks before adding. Never pass a download address.
 - **No Bubble yet:** "Get Bubble" → `/download/`.
 - **States:** not found: "This isn't in the Market."; taken down: "Taken down for safety."
 - **Phone:** one column. The site must work on a phone.
@@ -1292,9 +1479,10 @@ Lives in `site/`. Static pages built from the catalogue. Small API for publish, 
 - **Purpose:** nothing leaves in your name without you seeing it.
 - **Lives:** `components/apps/AppConfirm.tsx`. Bubble draws it over the frame. The app cannot see or press it.
 - **Layout:** "{App} wants to {send an email}". "Gmail · you@…". Every argument as a label and value, full length, scrollable. All recipients shown.
-- **Buttons:** the verb (**Send**, **Post**, **Delete**, else **Do it**), **Don't**. Checkbox "Always for this", for that one action. Never shown for deleting or paying.
+- **Buttons:** the verb (**Send**, **Post**, **Delete**, else **Do it**), **Don't**. Checkbox "Always for this", for that one action, and only if Bubble has checked it. Never shown for deleting, paying or anything Bubble isn't sure about.
 - **Queue:** one at a time, "1 of 3".
-- **Asked by an agent:** it becomes a card in Needs you (today's approvals). **On a schedule:** it's refused unless you chose "Always", so cards don't pile up while you're away.
+- **Asked by an agent:** the card goes to **your** Needs you only. A shared chat shows "Waiting for {name}". **Background jobs** can't ask at all.
+
 - **States:** "Sending…"; "Didn't send: {reason}" **Try again**; offline: verb button off; no answer in 10 minutes: dropped, app told "Not allowed".
 - **Phone:** bottom sheet. Same content.
 
@@ -1304,8 +1492,10 @@ One component, in the body of the app page or panel. The bar stays.
 
 | State | Headline | Line | Buttons |
 |---|---|---|---|
-| Revoked | "Bubble stopped this app" | "Your data is kept." | **Why**, **Remove** |
+| Revoked | "Bubble stopped this app" | "Your data is kept." | **Why**, **Download my data**, **Remove** |
 | Turned off by owner | "Turned off" | "{owner} turned this off." | **Your apps** |
+| Froze Bubble last time | "{Name} froze Bubble last time" | | **Open anyway**, **Ask {agent} to fix it**, **Go back a version** |
+| Access not available here | "Open this on your computer to use {Gmail}" | This device hasn't passed the access test yet | |
 | Crashed (frame or logic) | "This app stopped working" | plain reason | **Reload**, **Ask {agent} to fix it**, **Go back a version** |
 | Connector signed out | "Sign in to {Gmail} again" | | **Sign in** |
 | Connector removed | "{Gmail} isn't connected" | | **Connect** |
@@ -1327,7 +1517,7 @@ The iPhone shows only apps you own or were given. It never shows public listings
 - **Age:** each app carries a rating. Above the person's declared age range: "Not available for your age." If the age is unknown, show only apps rated for everyone.
 - **Consent:** 11.5 appears for each app, for each person, before that app gets any data.
 - **Runner** (`AppRunnerView.swift`, pushed page): native bar with Back, name, "…" (**Reload**, **What it can reach**, **Change it**, **Share**, **Report**, **Block maker**, **Remove**). Web view below. Permission sheet and write confirmation are native.
-- **No native features for apps** without Apple's permission: no clipboard and no native file picker. Their permission rows read "Not on iPhone" and the calls return an error. Notifications come from Bubble itself, not from the app (confirm with Apple).
+- **No native features through the bridge** without Apple's permission. The clipboard row reads "Not on iPhone" and the call returns an error. Notifications come from Bubble itself, not from the app (confirm with Apple).
 - **Files:** opening a `.bubbleapp` goes to a native "Add {name}?" page, same words as 11.9. M3 at the earliest; Apple review first.
 - States as 11.13. Offline: "Can't reach Bubble." **Try again**.
 
@@ -1339,16 +1529,14 @@ The iPhone shows only apps you own or were given. It never shows public listings
 
 ### 11.15 Widget and App Shortcut (M3)
 
-The Chat plan owns widgets and notifications. Market only needs:
+Two different things:
 
-| Need from Chat plan | Why |
-|---|---|
-| A widget row can belong to an installation, not only an agent | `widgets.agent_id` is required today (`apps/hub/src/widgets.ts` schema); `PUT /api/widgets` is agent only (`api-widgets.ts:140`) |
-| Values come from `logic.js` only, in the existing five shapes (`core/src/widgets.ts:23`) | No app HTML on a Home Screen |
-| A tap link `wisp://app?id=app_…` and a `WidgetLink.app` case | `WidgetLinks.swift` has no app target |
-| The snapshot lists the person's apps (id, name, icon) | For the widget picker and the shortcut |
-| App Shortcut "Open {app}" | A discoverable intent and an `AppShortcutsProvider`. Today every intent is hidden (`WidgetIntents.swift:39-55`). |
-| Refresh and notification limits apply per app | Today one background push per 20 minutes (`widgets.ts`) |
+| | Who builds it | What it shows |
+|---|---|---|
+| **"Open an app"** widget and shortcut | Chat (C7, `Shortcuts.swift`) | Name and icon. A tap opens the app |
+| **An app's own number, list or progress** | Market (M3), inside Chat's custom widget | The last value from `app_widgets` |
+
+What Market gives Chat: `GET /api/apps` with id, name and icon, and the app page behind `wisp://app/<install id>` (Chat's format). What Market needs from Chat: the widget snapshot also lists `app_widgets` rows, as a new source beside agent widgets, because agent widgets must name an agent (`apps/hub/src/widgets.ts`). Values come from `logic.js` only, in the five shapes Chat uses. Chat's refresh limits apply per app.
 
 Opening from a widget or shortcut uses the app's own sign-in, never the widget token.
 
@@ -1356,33 +1544,37 @@ Opening from a widget or shortcut uses the app's own sign-in, never the widget t
 
 Sizes are relative: S, M, L. Each milestone ships behind a switch that is **off by default**, because merging to `main` reaches cloud servers within about a day. Every new screen is designed in Claude Design and approved by Yug before it's built.
 
-### M0. Proof and decisions (S)
+### M0. Proof and decisions (M)
 
-Prove the box in the real shells, and settle what only Yug can settle.
+A security job across five shells, not a quick check. Each shell gets its own pass or fail. Settle what only Yug can settle alongside it.
 
 **Done when**
-- [ ] The hostile page from 6.3, kept in the repo as an automatic test, passes in Chromium, WebKit and Firefox, in the packaged desktop app on Mac and Windows, in an iPhone web view and in an Android web view: **0 requests and 0 packets** reach the test server.
+- [ ] The hostile pages from 6.3 are in the repo as an automatic test. They pass in Chromium, WebKit and Firefox, in the packaged desktop app on Mac and Windows, in an iPhone web view and in an Android web view: **0 requests and 0 packets** reach the test server.
 - [ ] The same test **fails** when the `frame-src` rule or the script line is removed, so neither can quietly disappear.
-- [ ] DNS lookups (`dns-prefetch`, `preconnect`) are measured with a name server we control. The result is written into 6.7, good or bad.
-- [ ] Module scripts, fonts, images and styles load in the frame on a hub reached by IP, by `localhost`, through Tailscale and through a Cloudflare tunnel.
-- [ ] An app with an endless loop: Bubble's page still answers, or the plan gets a changed answer for that shell.
+- [ ] Two apps at once: with the one-app rule on, no message passes from an app with access to any other frame, also across reloads, panels, previews and extra windows.
+- [ ] DNS lookups (`dns-prefetch`, `preconnect`) are measured with a name server we control. The result is written into 6.8, good or bad.
+- [ ] Picking, pasting and dragging a file, and camera capture, are tried on each shell. The permission screen says only what is true there.
+- [ ] Scripts, fonts, images and styles load in the frame on a hub reached by IP, by `localhost`, through Tailscale and through a Cloudflare tunnel.
+- [ ] An endless loop and a memory hog: on desktop Bubble keeps answering; elsewhere the "froze last time" guard works after a reload.
 - [ ] Back works after an app has moved around inside its own frame.
 - [ ] iPhone: one of the two ways to load app files (custom scheme, or the ticket address) is chosen on test results, and the page policy is shown to hold in it.
 - [ ] Two sample apps (a to-do list and a stock dashboard with fake prices) run in the prototype.
 - [ ] Yug has answered Q1, Q2 and Q3.
 
-**Stop if** data can leave on a shell we ship and can't be stopped. Then apps on that shell get no access to notes or connectors, or no apps at all.
+**A shell that fails** runs apps without access, or not at all, until it passes. If desktop or web fails for good, stop and rethink the frame.
 
 ### M1. Your apps (L)
 
-Build, open, change, go back, save as a file. Web, desktop and Android. No access to anything but the app's own data. Security requirements S1 to S8 ship here.
+Build, open, change, go back, save as a file. Web, desktop and Android. **Private apps only, and no access to anything but the app's own data.** Installed mods show in the list and run as they do today. Security requirements S1 to S8 ship here. Needs Chat's rollout switch (C0), or builds it if Market goes first.
 
 **Done when**
 - [ ] From a fresh Bubble, *"make me a habit tracker"* gives a working app in the chat with no approval card, using Claude Code and using Codex. 9 of 10 tries work without a fix. Real models, a throwaway Bubble.
 - [ ] *"Make it darker"* makes version 2; **Go back** returns version 1, with the data intact.
 - [ ] An agent adds a row with `app_data_put` and the open app shows it within 2 seconds.
 - [ ] A file saved on one Bubble opens on another, empty. A search of the file finds no name, path, key or data from the first.
-- [ ] Another member, a guest and another person's agent can't list, open or read a private app or its data. Automatic tests cover each route.
+- [ ] Another member, a guest and another person's agent can't list, open, read or change a private app or its data. Every row of the table in 6.7 has a test on every route.
+- [ ] Agents and who they work for: two jobs at once for two people, no job id, a finished job's id, a job nobody asked for, and a person who was just removed. Each gets nothing personal.
+- [ ] With example holdings put in the app's own text, sharing stops and points at them.
 - [ ] Two apps with the same package id never see each other's data.
 - [ ] Zip bombs, `..` paths, links and oversized files are refused before anything is written.
 - [ ] Removing an app stops it at once. Restoring it within 30 days brings the data back.
@@ -1392,21 +1584,28 @@ Build, open, change, go back, save as a file. Web, desktop and Android. No acces
 
 ### M2. Apps that use your things (L)
 
-Permissions, connectors, notes, internet, asking an agent, small jobs, sharing with the workspace, mods folded in.
+Permissions, connectors, notes, internet, asking an agent, small jobs, sharing with the workspace, mods folded in. **Needs Chat C1 (budget) and C2 (action gate, outside mark, runs without tools).** No second gate gets built here.
 
 **Done when**
 - [ ] The stock dashboard shows live prices through the hub with the person's own key, refreshes every 15 minutes with no AI model, and the key never appears in the app, the logs or an export.
 - [ ] An app reads Gmail only after that person allowed it. A second person in the same workspace is asked separately and gets their own mail, never the first person's.
 - [ ] Sending an email shows the real recipients and text, drawn by Bubble. Nothing is sent if the person walks away.
-- [ ] Every row of the connector table in 7.3 has a test, above all: nobody can lend a connector that holds someone else's sign-in.
+- [ ] Every row of the connector tables in 7.3 has a test. Above all: nobody can lend someone else's connector, commands are refused, and signing in to a different account switches the app's access off.
+- [ ] An app asks an agent that has Gmail: *"What's my newest mail?"* The agent can't look, and the run shows no tool calls.
+- [ ] An approval for Sam's mail can't be seen or answered by anyone else, the workspace owner included. Two clicks send once.
+- [ ] Notes outside the chosen folder don't show in results, snippets or counts.
+- [ ] The key is gone from redirects, from a page that echoes it, and from logs.
+- [ ] Filling the line with one person's jobs doesn't slow another person's app by more than one job.
 - [ ] A fetch to a private address, a listed name that points at a private address, and a redirect off the list are all refused.
 - [ ] A new version that asks for more keeps the old one running until the person answers. An agent's new version of an app **with** access waits for the person.
 - [ ] A slow or looping `logic.js` doesn't delay a chat message: under 100 ms added at the 95th percentile.
-- [ ] Every mod that ran before runs after conversion, and an older hub opens the same database.
+- [ ] Every mod that ran before runs after conversion, and an older hub opens the same database. A removed or revoked one runs nowhere, by any old route, before or after going back to an older Bubble. An agent's saved mod state is still private to that agent.
 - [ ] "What it can reach" shows each use and turns it off at once.
 - [ ] A separate security review finds nothing serious open.
 
 ### M3. Phones, widgets, shortcuts (M)
+
+Apple needs a way to report, an index and links on an address we own. So M3 includes **the first small slice of the Market service**: our domain, one report route that reaches a person, and a public index page for the apps we ship. Blocking and age limits are on the hub. Needs Chat C7.
 
 **Done when**
 - [ ] The M1 and M2 sample apps work on a real iPhone and a real Android phone, on the phone's own network, with no crash in a 30-minute session.
@@ -1417,14 +1616,14 @@ Permissions, connectors, notes, internet, asking an agent, small jobs, sharing w
 
 ### M4. The public Market, free (L)
 
-The service, the website, publishing, checks, reports, links, signed catalogue. Starts with about 40 things made or checked by us: 10 apps, 15 skills, 10 connectors, 5 agents or teams.
+The rest of the service, the website, publishing, checks, links, signed catalogue. Skills are text only. Starts with about 40 things made or checked by us: 10 apps, 15 skills, 10 connectors, 5 agents or teams.
 
 **Done when**
 - [ ] A maker with no help from us publishes an app and gets an answer within 3 days.
 - [ ] **Add to your Bubble** works from a computer and a phone to a self-hosted Bubble, and always asks there first.
 - [ ] A network recording of a hub searching, browsing and adding a free app shows no search words, no account and no hub id leaving.
 - [ ] A changed package, an older catalogue, an expired catalogue and a wrong key are all refused.
-- [ ] A test app marked as harmful stops on a connected hub within 6 hours, or the next time it's opened. Its data can still be exported.
+- [ ] A test app marked as harmful stops on a connected hub within 6 hours of the mark. Every door in the table in 8.2 has a test, for apps and skills. Its data can still be downloaded.
 - [ ] We practised replacing the online key, and restoring the service from backup.
 - [ ] 20 planted bad items (10 apps, 10 skills): **all** the ones that could do harm are stopped before listing. Any miss is fixed and the test repeated.
 - [ ] Updates wait their 3 days; skill updates show the difference and wait for a yes.
@@ -1448,9 +1647,13 @@ The service, the website, publishing, checks, reports, links, signed catalogue. 
 
 **Done when** a boost is always labelled with who paid, never beats the limit in 9.3, never shows on iPhone, and a hub shows it without telling anyone.
 
-### M7. Bubble hosting (L)
+### M7a. Public app pages (M)
 
-**Start only if** at least 30 people ask for it by name. **Done when** the same package runs unchanged, a monthly cap stops spending at the cap, and the bill matches the provider's within 2%.
+**Start only if** at least 30 people ask for it by name. **Done when** an app without access runs unchanged on a public page, a monthly cap stops spending at the cap, and the bill matches the provider's within 2%.
+
+### M7b. Apps that run while your Bubble is off (not planned)
+
+Needs its own design and security review first (9.4).
 
 ### Order across the three plans
 
@@ -1459,14 +1662,16 @@ flowchart LR
   M0 --> M1 --> M2 --> M3
   M2 --> M4 --> M5
   M4 --> M6
-  M4 --> M7
-  Chat1[Chat: daily budget] --> M2
-  Chat2[Chat: widgets and notifications] --> M3
+  M4 --> M7a
+  C0[Chat C0: rollout switch] --> M1
+  C1[Chat C1: budget] --> M2
+  C2[Chat C2: action gate, outside mark] --> M2
+  C7[Chat C7: widgets, notifications] --> M3
   M2 --> Code5[Code: Bubble app projects]
-  Domain[A web address we own] --> M4
+  Domain[A web address we own] --> M3
 ```
 
-M4 needs M2, not M3. If the phones are slow, the website can open first.
+M4 needs M2 and M3's small first slice of the service, not the phone apps. If the phones are slow, the website can open first. Chat's C7 lists "Open an app" among its shortcuts; until M1 is out, that one stays hidden.
 
 ### Trying it with people
 
@@ -1484,7 +1689,7 @@ Server files first, then each client. New names are suggestions.
 
 ### Server and shared
 
-Everything ships behind a flag that is off, because merging to `main` reaches cloud servers within a day. Use a feature key listed in `UNLISTED_FEATURES` and `OFF_UNTIL_ADDED` (`packages/core/src/features.ts`). Without the second list, older workspaces get it turned on.
+Everything ships behind a flag that is off, because merging to `main` reaches cloud servers within a day. Use the rollout switch the Chat plan adds in C0 (`packages/core/src/rollout.ts`), one key per milestone: `apps`, `appAccess`, `appsPhone`, `market`. The **hub** checks it on every route, job and old mod route, not just the screen. `packages/core/src/features.ts` stays for things people add themselves.
 
 | Milestone | File | Change |
 |---|---|---|
@@ -1492,31 +1697,34 @@ Everything ships behind a flag that is off, because merging to `main` reaches cl
 | M0 | `apps/hub/src/app.ts:146-149` | Add `frame-src 'self' blob:` |
 | M0 | `apps/hub/test/app-frame.test.ts` (new), plus the hostile page as a browser test | The checks in 6.3, and that each fence failing makes the test fail |
 | M1 | `packages/core/src/apps.ts` (new), `index.ts`, `features.ts` | Manifest schema, limits, flag |
-| M1 | `apps/hub/src/db.ts` | `apps`, `app_versions`, `app_files`, `app_data`, `app_grants`, `app_calls`, `market_items` |
+| M1 | `apps/hub/src/db.ts` | `apps`, `app_versions`, `app_activations`, `app_files`, `app_data`, `app_data_before`, `app_asks`, `app_calls`, `market_items` |
+| M1 | `apps/hub/src/app-auth.ts` (new) | `appCaller` and `mayApp`, used by every app route |
+| M1 | `packages/core/src/protocol.ts` | The `app_data` change event |
 | M1 | `apps/hub/src/apps.ts`, `app-package.ts`, `api-apps.ts` (new) | Store, blobs, zip in and out (new zip dependency; guard paths and zip bombs), routes |
 | M1 | `apps/hub/src/api.ts` | Register routes |
 | M1 | `apps/hub/src/store.ts:306`, `api-settings.ts:315` | Delete a removed member's app rows |
 | M1 | `apps/hub/src/guide.ts`, `packages/mcp/src/app-tools.ts` (new), `server.ts`, `packages/sdk/src/index.ts` | Agent tools and guide |
 | M1 | `apps/web/src/apps/` (new), `router.ts`, `App.tsx`, `views/MarketplaceView.tsx` | Frame, bridge, list, history, code view |
 | M1 | `apps/desktop/src/page-permissions.cjs`, `main.cjs` | Deny all in app frames, block frame navigation |
-| M2 | `apps/hub/src/db.ts` | `app_schedules`, the two new columns |
-| M2 | `apps/hub/src/app-call.ts`, `app-effects.ts`, `app-net.ts` (new) | Permissions, connector calls, read/write, safe fetch |
+| M2 | `apps/hub/src/db.ts` | `app_grants`, `app_keys`, `app_schedules`, `app_mods_done`, `connectors.app_lending` |
+| M2 | `apps/hub/src/app-call.ts`, `app-net.ts` (new) | Permissions, connector calls, safe fetch |
+| M2 | `apps/hub/src/action-gate.ts` (Chat C2 makes it) | Add the checked list and the "how sure are we" answer apps need |
 | M2 | `apps/hub/src/app-logic.ts`, `app-logic-worker.mjs` (new), `mods.ts` | Worker runtime; mods run there too |
-| M2 | `apps/hub/src/mcp-watch.ts` | Export the name test, runner test and `runnerCall` use |
+| M2 | `apps/hub/src/mcp-watch.ts` | Export `runnerCall` and the name tests to the shared gate |
 | M2 | `apps/hub/src/connector-auth.ts` | Export a pinned-address public fetch |
 | M2 | `apps/hub/src/connectors.ts`, `api-connectors.ts` | `app_lending`, `mayLend` |
-| M2 | `apps/hub/src/api-computers.ts`, `store.ts`, `packages/core/src/types.ts` | `app` approval card |
+| M2 | `apps/hub/src/app-asks.ts` (new) | Private approvals, and the one-line notice for shared chats |
 | M2 | `apps/hub/src/app-mods.ts` (new), `api-mods.ts`, `agent-share.ts` | Convert mods, keep aliases |
 | M2 | `apps/web/src/views/ModsView.tsx` | Removed once converted |
 | M3 | `apps/ios/Wisp/AppWebView.swift` (new) | Locked `WKWebView`, following `BubbleVoice.swift:128` |
-| M3 | `apps/android/.../MainActivity.kt` | Origin-scoped message listener, in place before any app runs |
-| M3 | `apps/hub/src/widget-snapshot.ts`, `widgets.ts`, `packages/core/src/widgets.ts` | Widget values from app logic; app approvals open in the app |
-| M4 | `services/market/` (new Worker, D1, R2) | Catalogue, publishing, links, reports |
+| M3 | `apps/hub/src/db.ts`, `widget-snapshot.ts` | `app_widgets` and `app_blocks`; the snapshot lists app values |
+| M3 | `services/market/` (new), `site/` | First slice: report route, index page, our domain |
+| M4 | `services/market/` (D1, R2) | Catalogue, publishing, links, reviews |
 | M4 | `apps/hub/src/market.ts`, `market-trust.ts`, `api-market.ts` (new), `db.ts` (`market_state`) | Signed snapshot, local search, updates, revocations |
-| M4 | `packages/core/src/team-flow.ts`, `skills.ts`, `apps/hub/src/skill-store.ts` | Versioned team format, scrubbed; skills pinned to a commit and scanned |
+| M4 | `packages/core/src/team-flow.ts`, `skills.ts`, `apps/hub/src/skill-store.ts` | Versioned team format, scrubbed; text skills pinned to a commit and scanned |
 | M5 | `services/market/` | Stripe onboarding, direct-charge checkout, webhooks, signed receipts |
 | M6 | `services/market/`, `site/` | Boosts |
-| M7 | `services/` (new), cloud setup | Bubble hosting |
+| M7a | `services/` (new) | Public app pages |
 
 M0 proof · M1 Your apps · M2 uses your things · M3 phones and widgets · M4 public Market.
 
@@ -1545,7 +1753,7 @@ File-by-file detail is kept outside this repository.
 
 | Id | Requirement | Files | M |
 |---|---|---|---|
-| S1 | Bubble's own page may frame only itself and `blob:` documents. The PDF preview still works. | `apps/hub/src/app.ts` | M0 |
+| S1 | Bubble's own page may frame only app files and `blob:` documents. The PDF preview still works. | `apps/hub/src/app.ts` | M0 |
 | S2 | App files are served by one new route with the headers below. The app has no origin and never holds a sign-in. | new hub route | M0 |
 | S3 | Desktop: only Bubble's own top page is ever granted a permission. An app frame gets none. | `apps/desktop/src/page-permissions.cjs` | M0 |
 | S4 | Desktop: a frame inside Bubble may go only to app files, `blob:`, `about:blank` or the built-in PDF viewer, in every window. | `apps/desktop/src/main.cjs` | M0 |
@@ -1595,7 +1803,7 @@ Notes for the builder:
 | `Wisp/MainBar.swift:132-148`, `MarketplaceView.swift` | Tab "Apps" with Your apps and one Add button; connector wording; Community out | M3 (words: M1) |
 | `Wisp/AppsView.swift`, `AppRunnerView.swift`, `AppWeb.swift`, `Store+Apps…` (new; `Store+Apps.swift` already exists for connectors, so rename it) | List, runner, native sheets | M3 |
 | `Wisp/ExploreSheet.swift`, `SearchView.swift` | App results | M3 |
-| `WidgetShared/WidgetLinks.swift`, `WidgetModels.swift`, `WidgetIntents.swift`, `Wisp/WispApp.swift:21` | App link, app list, shortcut | M3 |
+| `WidgetShared/WidgetLinks.swift`, `WidgetModels.swift`, `Wisp/WispApp.swift:21` | App values in the custom widget; the app page behind Chat's `wisp://app/<install id>` link | M3 |
 | `Wisp/AppsView.swift` and a small blocked-makers list; `Wisp/ReportSheet.swift` | Report, block, age rating, universal links | M3 |
 | `project.yml`, `Wisp.xcodeproj` | New files; `.bubbleapp` type; associated domains once a domain exists | M3, M4 |
 
@@ -1645,13 +1853,15 @@ Notes for the builder:
 | R10 | Tax or consumer law surprises | Medium | High | Nothing paid until an adviser has answered |
 | R11 | The root key is lost or stolen | Low | High | Hardware key, sealed backup, a second root key shipped in the app from day one, a practised replacement |
 | R12 | Losing focus: this is a fourth product | High | High | M1 alone is worth having. Each later step has its own start rule |
-| R13 | People share something private inside an app | Medium | Medium | Secrets block the export; names, paths and emails are shown to them first; data never included |
+| R13 | People share something private that an agent wrote into an app | High | Medium | Agents keep your information in saved data, a check compares the two, and you see the app empty before it goes. Not perfect, and we say so |
+| R14 | Chat's gate slips, and Market M2 with it | Medium | High | M1 is useful alone. Don't build a second gate to save time |
+| R15 | Our checked list of actions is too short, so apps ask too often | High | Medium | Start with nine connectors people use most; add the next from what people ask for |
 
 ## 15. Open questions for Yug
 
 | # | Question | Recommendation | Needed by |
 |---|---|---|---|
-| Q1 | **Which web address?** Bubble has none of its own yet. Market links, universal links, the signed catalogue and "Add to your Bubble" all need one | Buy one now and keep every Bubble service under it | M0 (used from M4) |
+| Q1 | **Which web address?** Bubble has none of its own yet. Market links, universal links, the signed catalogue and "Add to your Bubble" all need one | Buy one now and keep every Bubble service under it | M0 (used from M3) |
 | Q2 | **May "Apps" become "Connectors" for Gmail and the like?** Today the screen calls those "Apps". Two meanings would confuse everyone | Yes. Table in 3.3 | M0 |
 | Q3 | **What is the place called in the menu?** | **Apps**, with two tabs: "Your apps" and "Market". The store's full name stays "Bubble Market" | M0 |
 | Q4 | **Is there a company** to sign with Stripe, makers and Apple? | Needed before M5. Ideally before M4, so the terms have a party | M4 |
@@ -1677,8 +1887,8 @@ Each can be changed. Changing D5, D7 or D8 after M1 is expensive.
 - **decision D9: the Market signs; makers don't manage keys.** *Why:* most makers won't look after a key, and a lost key is worse than none. *Cost:* you trust the Market's account security, so publishing needs a passkey. Maker keys can be added later without changing the format.
 - **decision D10: hubs download the whole catalogue.** *Why:* private, fast, works offline, and nearly free to run. *Limit:* at about 20,000 listings we'd split it by kind.
 - **decision D11: no approval for a private app that asks for nothing.** *Why:* it can't reach anything, and a code card stops ordinary people. This changes the mod rule, which fits code that has memory access.
-- **decision D12: an agent's new version of an app with access waits for you.** *Why:* otherwise a tricked agent could rewrite an app you already trusted. Raised by the builder who read the server code.
-- **decision D13: a change through a connector asks each time.** "Always" is per action, never offered for deleting or money, and cleared whenever the code changes. *Why:* "always post" shouldn't also mean "always delete".
+- **decision D12: an agent's new version of an app with access waits for you, and shared apps change only on a manager's yes.** *Why:* otherwise a tricked agent could rewrite an app you already trusted. Raised by the builder who read the server code.
+- **decision D13: a change through a connector asks each time.** "Always" is per action, offered only for actions Bubble has checked, never for deleting or money, and cleared whenever the code changes. *Why:* "always post" shouldn't also mean "always delete".
 - **decision D14: a person looks at everything public.** *Why:* scanners have been beaten again and again on other registries. At our size a person is affordable, and it's a reason to trust us.
 - **decision D15: 10%, maker is the seller, maker pays card fees.** *Why:* at 5% on a $5 app with Bubble paying the fees, Bubble loses money on every sale.
 - **decision D16: iPhone runs your apps and shows no store.** *Why:* the cautious reading of 3.2.2(i), and what Yug's notes already say. Apple's rule is softer than the notes say, so this can loosen after Apple answers.
@@ -1688,17 +1898,39 @@ Each can be changed. Changing D5, D7 or D8 after M1 is expensive.
 - **decision D20: whoever runs the server can read what's on it.** App data isn't hidden from them, and the screens never claim it is.
 - **decision D21: app icons come from Bubble's line-icon set.** A listed app may use its own picture after a person has seen it. *Why:* no fake Gmail icons, and it fits the look.
 
+- **decision D22: every app is its own party.** Its rights are the smallest of: what it asks for, what you allowed, what the caller may do. *Why:* the review found that each shortcut (through an agent, a shared connector, a job, an update) was the same mistake. One rule closes them together.
+- **decision D23: an agent that answers an app has no tools.** To get something done, the app fills your message box and you press send. *Why:* an agent with your mail and computer would be a way around every permission. *Turned down for now:* limiting the agent's tools to the app's own rights. Right in theory, hard to get right across a dozen harnesses.
+- **decision D24: one app with access runs at a time.** *Why:* we measured two apps on one page passing messages. *Cost:* no wall of live apps side by side. A later version could give each its own process on desktop.
+- **decision D25: background jobs fetch, never act.** *Why:* acting by itself is what agents are for, and Chat owns the controls.
+- **decision D26: one shared version per app in a workspace.** A person who doesn't accept something new has it switched off, not an older copy. *Why:* two versions writing one set of data breaks both.
+- **decision D27: files always arrive as a new app.** *Why:* a file that says "I'm Stocks" shouldn't inherit what you gave Stocks.
+- **decision D28: no commands from apps in the first version.** Connectors that run on a computer stay with agents. *Why:* they can reach files and accounts there, whether or not Bubble holds a password for them.
+- **decision D29: M7b isn't planned yet.** *Why:* running someone's private app without their hub means holding their keys. That deserves its own design.
+
 ## 17. How this fits with Chat and Code
 
 | Topic | Who owns it | What the Market plan assumes |
 |---|---|---|
 | Package format, frame, bridge, permissions, publishing | **Market** | Code and Chat call it; they don't define their own |
-| Code projects, editor, preview pane, git | **Code** | A "Bubble app" project type comes in a later Code milestone and shows the app in the Market's frame. Ordinary web previews are Code's own problem and need a different, separate origin |
-| An agent's daily budget and always-on checks | **Chat** | `agents.ask` counts on that budget and stops when it's used up |
-| Widgets, notifications, App Shortcuts | **Chat** | They accept an app as an owner and as a tap target (11.15) |
+| Code projects, editor, preview pane, git | **Code** | A "Bubble app" project type comes in a later Code milestone. See the table below |
+| Rollout switches | **Chat** (C0) | Market adds its own keys |
+| Action gate, outside mark, runs without tools | **Chat** (C2) | Market adds a checked list of actions and asks the same gate. Apps are stricter than agents: an action must be on the list, or ticked by you, to run without being shown |
+| Daily budget and always-on checks | **Chat** (C1) | `agents.ask` is charged there, to the person who allowed it, and stops when it's used up |
+| The Android native bridge | **Market** (S6, M1) | Chat's pinned shortcuts wait for it |
+| Widgets, notifications, App Shortcuts, deep links | **Chat** (C7) | 11.15. The link is `wisp://app/<install id>` |
 | Watching a page, an inbox or a price | **Chat** | App refresh is for filling an app's own screen. If the point is to tell you something, it's an agent's watch |
 | Every agent gets a computer | **Chat** | Apps never get one |
 | Advanced settings stay out of sight | **Chat** | "See the code", hosts and connector actions sit under "More" |
+
+**Three kinds of preview, so nobody mixes them up**
+
+| | Where its files come from | What it runs as | What it may reach |
+|---|---|---|---|
+| An ordinary website in a Code project | Its own dev server, never the hub's address | Its own separate origin (Code's design) | Whatever that server allows |
+| A Bubble app being built in Code | The hub's app-frame route, from an unsaved upload | No origin, the locked frame | Nothing. Made-up data |
+| An installed app | The hub's app-frame route | No origin, the locked frame | What you allowed |
+
+"Served from the hub's address" and "runs as the hub" are different things. The locked frame has the hub's address in front of it and still counts as a stranger to the browser. **From Code to installed:** Code calls `POST /api/apps` or `/versions` like any agent, and the same rules in 6.7 apply. "Publish" calls the Market's publish route.
 
 ## 18. Sources
 

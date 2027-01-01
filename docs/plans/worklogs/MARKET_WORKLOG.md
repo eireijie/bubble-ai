@@ -105,3 +105,20 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - Added to the data model: app_blocks, app_keys (sealed keys the app never sees), passkeys, reports about links, encrypted share links with a use limit. Both SQL blocks load in SQLite.
 - Corrected the shared context on one point: Apple does not say browsing must be off iPhone (section 10, D16). The plan keeps the cautious choice anyway.
 - Next: commit, push, then the independent Codex review.
+
+## 2027-01-01 03:29 ET: Codex review, round 1 (gpt-6.3-astra, medium, read-only), and the big revision
+- Model accepted, no fallback needed. Result: 6 P0, 14 P1, 12 P2, 6 P3. Verdict: keep the direction, redo the security design before M1. I agree with almost all of it. Full text is in the private notes.
+- P0s and what I changed:
+  1. An agent could get the wrong person's rights (the plan leaned on a helper that guesses). Now every app call needs a running job named by id and asked for by a current member, with no fallback (6.7, 7.2).
+  2. Seeing an app and changing its code were mixed up. New table of who may do what (6.7), one function for it, suggestions for everyone else.
+  3. Asking an agent was a way around every permission. The agent that answers an app now has no tools, memory or history. Real work goes through your own message box (D23).
+  4. "Holds no secret" was used as "safe to lend". Now: only your own connectors, or ones the owner opened. Command connectors are out, apart from a checked list (D28).
+  5. The box was claimed too strongly. Reworded as an experiment, M0 is a real security milestone per shell, access stays off on a shell that hasn't passed.
+  6. Approvals could be seen or answered by the wrong person. New private approvals, for one person, one exact action, one use (app_asks).
+- I checked two code claims behind the P0s myself (requesterOf/currentRun fallbacks; rowHoldsSecrets) and both are right.
+- New measurements (throwaway script, 3 engines): a path-limited frame rule works; two apps on one page CAN message each other; the browser's own file picker works in the frame; an endless loop DOES freeze the page, but not in Chromium with separate processes for locked frames. These led to "one app with access at a time" (D24), dropping the file permission as something we can't promise, and the "froze last time" guard.
+- P1s: all 14 fixed. Main ones: folder limit inside search itself; agent-private mod data stays private; internet access described as "could be sent there"; keys never follow redirects; grants tied to account and address; one version per shared app; files always arrive as a new app; revocation at every door; limits for the whole hub; converted mods run one way only; background jobs fetch but never act; earlier copies of data are deleted with the person.
+- P2s and P3s: all fixed. Skills are text only at first. M3 includes a small first slice of the Market service. M7 is split, and the part that runs without your hub isn't planned until it has its own design.
+- Turned down: nothing outright. Softer than the reviewer on one point: actions that look like reads but aren't on the checked list can run if the person ticks them, labelled as unchecked. Blocking them would make most connectors useless in apps.
+- Lined up with BUBBLE_CHAT.md at the same time: its rollout switch, action gate, outside mark, budget, deep link format and shortcut file.
+- Next: round 2.
