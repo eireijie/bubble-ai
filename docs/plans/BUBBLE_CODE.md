@@ -1,6 +1,6 @@
 # Bubble Code: the plan
 
-Status: plan only, no product code. **Reviewed in two rounds by Codex (gpt-6.3-astra) and by independent Claude reviewers after that. The last Codex round was dropped at the owner's word, after the account's usage limit ran out.** Written 2027-01-01 against `main` at `fe9b6988` (0.1.25). T3 Code facts come from its v0.1.18 source; the full study is in [T3_CODE_TEARDOWN.md](T3_CODE_TEARDOWN.md), and IDs such as `DIFF-34` point to rows in it.
+Status: plan only, no product code. **Reviewed in two rounds by Codex (gpt-6.3-astra) and by independent Claude reviewers after that. The last Codex round was dropped at the owner's word, after the account's usage limit ran out. At the end of the last Claude round no P0 or P1 was open.** Written 2027-01-01 against `main` at `fe9b6988` (0.1.25). T3 Code facts come from its v0.1.18 source; the full study is in [T3_CODE_TEARDOWN.md](T3_CODE_TEARDOWN.md), and IDs such as `DIFF-34` point to rows in it.
 
 ## Summary
 
@@ -757,9 +757,9 @@ A fenced Git command cost about 27 ms. Hostile config, hooks, filters and attrib
 - **Clean checkout.** A folder the node makes from `store.git`; no agent or its run can ever read or write it. Everything that leaves the fence uses one; the agent's copy is never opened there, because its Git settings, hooks and ignored files are the agent's. Made in this order:
   1. Files of the snapshot, with no `.git`. Files that make an editor or a shell run things (`.vscode`, `.idea`, `.zed`, `.envrc`, `.mise.toml`, dev-container files; a list kept in code) are taken from the base when the agent changed them, and the app says "2 editor files left as they were · Include".
   2. Dependencies, if needed: a fenced install that may write this folder only. If it can't work fenced, the same yes may cover an unfenced install; the card says so.
-  3. Every process of the install is ended. The node checks that the snapshot's files are unchanged, sets aside anything named `.git`, and only then makes the real one by itself.
+  3. Every process of the install is ended. The node checks that the snapshot's files are unchanged, applies step 1's list again to anything the install created, sets aside anything named `.git`, and only then makes the real one by itself.
   4. Ticked private files.
-- **Two kinds.** `code/outside/<commandId>/`: one unsandboxed run, then gone. `code/checkouts/<session>/`: what **Open in Terminal** and **Open in editor** show, one per session, with its snapshot's time. **Refresh** is refused while it holds edits of yours: "You changed 2 files here", **Keep** or **Open a new one**. Rule 6 covers it too. Sending your edits to the session is LATER.
+- **Two kinds.** `code/outside/<commandId>/`: one unsandboxed run, then gone. `code/checkouts/<session>/`: what **Open in Terminal** and **Open in editor** show, one per session, with its snapshot's time. **Refresh** is refused while it holds edits of yours: "You changed 2 files here", **Keep** or **Open a new one**. Rule 6 covers it too, your uncommitted edits included. **Open a new one** moves the old one to Recently deleted after that check. Sending your edits to the session is LATER.
 - **Setup without the sandbox** works the same way: it runs in an `outside` folder, and the node then copies only the dependency and build folders named in the project's setup into the session's copy. Setup that must change other files has to work inside the fence.
 - Dependencies are copy-on-write clones or a store the session cannot write. The cache is per session, cloned from a project seed that only `prepare` updates.
 - **Command record.** Each command has a row: session, name, text digest, state, exit, output and times; the node keeps its process id and start time. Output streams like tool output, through its own journal and ack, and survives a reconnect. It ends by Stop or with the session; orphans are ended by process id and start time.
@@ -767,7 +767,7 @@ A fenced Git command cost about 27 ms. Hostile config, hooks, filters and attrib
 - **Trust.** Check output, PR comments, web tool results and marked notes make a run `outside`, and it sticks to the session. It is a label, not a wall: a page fetched by a shell command is not seen. It blocks agent-started sessions and memory writes.
 - **Budget.** A person's own sends are never held. Agent-started sessions, auto titles and commit text use Chat's ledger (BUBBLE_CHAT 5.1, `work_kind` `code`): reserve, then `sent` when the job leaves the hub, then settle or correct. Without `sent`, a hub restart would let go of a reserve whose run is still going. Code pushes through Chat's one sender, so its quiet hours and mute apply.
 - **Capacity** per computer, to be measured: 4 runs working, 6 kept-open harness processes, 6 commands and dev servers, across Chat and Code. A person's chat reply always gets a slot. After 15 minutes waiting on a person, when a slot is needed, the process is ended so its memory goes too; answering starts a follow-up run that queues.
-- **Apps** (CODE-5). In a Bubble app project, **Use as an app** and **Publish** are the person's clicks on Market's routes with their own sign-in; a code pass cannot call them. A preview uses Market's `POST /api/apps/previews` (BUBBLE_MARKET 6.9): the owner's page asks and the hub fetches the app folder from the computer for that one request (`code_rpc` `app`), so it works after the run has ended. Preview and Use as an app need Market M1; Publish needs M4.
+- **Apps** (CODE-5). In a Bubble app project, **Use as an app** is the person's click on Market's route with their own sign-in. **Publish** saves the app as a file and opens the Market website, where the person signs in and sends it for review; nothing in Bubble publishes by itself. A code pass can do neither. A preview uses Market's `POST /api/apps/previews` (BUBBLE_MARKET 6.9): the owner's page asks and the hub fetches the app folder from the computer for that one request (`code_rpc` `app`), so it works after the run has ended. Preview and Use as an app need Market M1; Publish needs M4.
 - **Rollout.** `codeSessions` is a rollout switch, off by default, in the module the Chat plan adds (`packages/core/src/rollout.ts`), not a `FeatureKey` (`packages/core/src/features.ts:69-75`). Each place in the Chat / Code / Market switch shows only if it is on; Code off changes nothing for Market.
 
 **By milestone.** CODE-1: store and copies, fence, Also readable, `edit` and `full`, model and effort per session, base and turn snapshots recorded with no UI, Recently deleted with Restore. CODE-2: `ask`, Plan, steer, web and desktop notifications for Needs you, Failed, Interrupted and Finished.
@@ -1163,7 +1163,7 @@ Files, chat, or both. Chat rewind starts a fresh harness session with a summary 
 4. **Restore** through a fenced helper that checks each file before replacing it.
 5. **After a crash** the node finishes or rolls back from the manifest, and says which.
 
-The branch is not moved and the remote is not touched. Restored: tracked and untracked files, executable bits, links (as links). Removed after backup: files new since then. Left alone: ignored and private files. Not kept: staged state, and the dialog says so. A nested repository or unmerged index means "No snapshot" for that turn. If a file keeps changing during capture (two captures compared), "No snapshot". Rewind to the start goes to the newest `setup` snapshot. Preparing a copy again adds new `base` and `setup` snapshots with the next numbers; old ones stay.
+The branch is not moved and the remote is not touched. Restored: tracked and untracked files, executable bits, links (as links). Removed after backup: files new since then. Left alone: ignored and private files. Not kept: staged state, and the dialog says so. A nested repository or unmerged index means "No snapshot" for that turn. If a file keeps changing during capture (two captures compared), "No snapshot". Rewind to before a message goes to the newest snapshot taken before that message; for the first one, that is the first `setup` snapshot. Preparing a copy again adds new `base` and `setup` snapshots with the next numbers; old ones stay.
 
 ### Commit, push, PR, merge
 
@@ -1472,7 +1472,7 @@ Scope: start a session from Chat; agent tools for sessions; projects inside Bubb
 | A failed check marks the session "Needs you" with **Fix** | PR watching test |
 | A session inside a Bubble Computer can't reach another agent's files, and uses the model connection Chat sets up for that computer | Depends on the Chat plan's C4 |
 | A Bubble app project previews in Market's frame, with no access and no saved data, and only for the session's owner, also after the run has ended | Uses Market's preview route (Market plan 6.9). Needs Market M1 |
-| **Use as an app** (Market M1) and **Publish** (Market M4) are the person's own clicks on Market's routes | A code pass holds no Market operation |
+| **Use as an app** (Market M1) is the person's own click. **Publish** (Market M4) saves the app as a file and opens the Market website, where the person sends it for review | A code pass holds no Market operation |
 
 ### CODE-6: teams in Code (not sized: needs its own design)
 
@@ -1613,7 +1613,7 @@ CODE-0, CODE-2 and CODE-3 wait for nothing outside this plan.
 | Advanced settings | One Advanced fold | | Shows model, effort and access openly: here they are the work |
 | The switch | First place, and home | Third place. A full page with "Your apps" and "Browse"; opens from Explore until the switch ships; called "Apps" on iPhone | Owns the switch (D1) |
 | The word "apps" | Follows Market's meaning | Things people build | Uses "AI app" only where a sentence needs it |
-| App previews | | Owns the format, frame and bridge. Its frame has an opaque origin even though the hub serves the files | Owns the pane, and uses Market's rules unchanged. The computer sends the built files to Market's preview route only when the session's owner opens the preview. A preview can't sit beside a live app that holds access |
+| App previews | | Owns the format, frame and bridge. Its frame has an opaque origin even though the hub serves the files | Owns the pane, and uses Market's rules unchanged. The computer sends the built files to Market's preview route only when the session's owner opens the preview. One live app per page, always: a preview closes any other live app, and the other way round |
 | Run passes, trust, budget | Owns the model (4.0, 4.1, 5.1) | Uses it | Uses the same module and ledger, with its own list of routes. Whoever needs the module first builds it |
 | Git from a VM | C4 moves clones into agents' private homes | | Commits cross as Git bundles streamed by the node. One module, `apps/node/src/builder-checkout.ts`, used by CODE-0 and C4, agreed before C4 starts |
 | Answering from a notification | In the app only | | In the app by default. Buttons appear only if you turn on "Show requests on the lock screen" |

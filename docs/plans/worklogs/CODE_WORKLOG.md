@@ -285,3 +285,11 @@ Output: <scratch>/teardown/11-runtime.md, shots/ beside it.
 - **Tested:** an install script planted its own Git settings, and nothing it planted ran in the finished checkout.
 - **Chat's five points are in:** secrets per process everywhere, hiding them from Claude Code and Codex is Code's in CODE-1, the ledger's `sent` call, Pause all from Chat C1, Chat's one notification sender and quiet hours. Output style and verbosity are Code's after all: Chat's current text says so.
 - **Next:** a yes or no on the five P1s, then done.
+
+## 2027-01-01 04:51 ET: finished (Opus orchestrator)
+- **Reviewer's verdict:** no P0 or P1 remains. Its four P2s were fixed as well.
+- **Market's last points are in:** one live app per page, and Publish opens the Market website. Chat and Market both say nothing is open with this plan.
+- **Reviews in total:** two Codex rounds (gpt-6.3-astra; 30 and 32 findings) and four passes by two fresh Claude reviewers. Codex round 3 was dropped at the owner's word.
+- **What still has to be proven by building, each with a test and a fallback in the plan:** Claude Code and Codex inside Bubble's sandbox, their sign-in without the keychain, live approvals, and speed on very large repos.
+- **Waiting on the owner:** the open questions in the plan, releasing the separate fix, who may merge, and whether the three background documents are published.
+- **Next:** nothing for this session. Building starts with CODE-0.
