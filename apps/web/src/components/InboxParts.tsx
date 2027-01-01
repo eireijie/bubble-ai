@@ -320,9 +320,10 @@ export function ConfirmDialog({ title, body, confirm, keep = "Keep reviewing", d
   }, [onClose]);
   return (
     <div className={`m-scrim fixed inset-0 win:top-(--wc-h) ${LAYER.modal} bg-black/55 flex items-end md:items-center justify-center p-3 pb-6 md:p-4`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="alertdialog" aria-modal="true" aria-label={title} className="m-dialog w-full max-w-[420px] rounded-xl bg-card border border-line shadow-panel px-5 pt-[22px] pb-3.5 flex flex-col gap-3">
+      <div role="alertdialog" aria-modal="true" aria-label={title} className="m-dialog w-full max-w-[420px] rounded-xl bg-card border border-line shadow-panel px-5 pt-[22px] pb-3.5 flex flex-col gap-3 max-h-full min-h-0">
         <h2 className="t-title">{title}</h2>
-        <p className="text-body leading-snug text-muted">{body}</p>
+        {/* a long body scrolls; the buttons below stay on screen */}
+        <p className="min-h-0 flex-1 overflow-y-auto text-body leading-snug text-muted">{body}</p>
         <CardButton tone={danger ? "danger" : "primary"} disabled={busy} onClick={onConfirm} className="h-[50px] md:h-11" autoFocus>
           {confirm}
         </CardButton>

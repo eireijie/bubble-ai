@@ -97,7 +97,7 @@ export function PhoneBar({ title, onBack, trailing, close }: { title: string; on
 /** A dialog: centered card on desktops, a sheet from the bottom on phones. Title and a close circle on top. */
 export function MemoryDialog({ title, onClose, children, footer, wide }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   return (
-    <Modal title={title} onClose={onClose} headerless wide={wide} className="sm:max-w-[560px]! rounded-t-[16px]! sm:rounded-xl! max-h-[94vh]! bg-panel">
+    <Modal title={title} onClose={onClose} headerless wide={wide} className="sm:max-w-[560px]! rounded-t-[16px]! sm:rounded-xl! max-h-[94dvh]! bg-panel">
       <div className="flex items-center gap-3 pt-5 pb-3 sticky top-0 bg-panel z-10">
         <h2 className="t-title flex-1">{title}</h2>
         <button onClick={onClose} className="circle" aria-label="Close">
