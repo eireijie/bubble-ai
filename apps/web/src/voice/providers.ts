@@ -439,8 +439,8 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
             u.onstart = () => {
               clearTimeout(late);
               let t = 0; interval ??= setInterval(() => level(0.2 + 0.55 * Math.abs(Math.sin(++t * 1.7))), 90);
-              // Chrome stops after about 15 seconds without saying that it ended
-              keepGoing ??= setInterval(() => { if (synthesis.speaking && !synthesis.paused) { synthesis.pause(); synthesis.resume(); } }, 10_000);
+              // Chrome stops after about 15 seconds without saying that it ended. Not on Android: there a pause ends it
+              if (!/Android/i.test(navigator.userAgent)) keepGoing ??= setInterval(() => { if (synthesis.speaking && !synthesis.paused) { synthesis.pause(); synthesis.resume(); } }, 10_000);
             };
             u.onboundary = () => level(0.85);
             u.onend = () => end();

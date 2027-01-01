@@ -67,6 +67,18 @@ describe("the device's voice", () => {
     expect(((await silent) as Error).message).toMatch(/didn't start/);
     expect(vi.getTimerCount()).toBe(0);
   });
+  it("is never paused on Android, where that ends it", async () => {
+    vi.useFakeTimers();
+    const { synthesis, utterances } = device();
+    vi.stubGlobal("navigator", { language: "en-US", userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/142.0.0.0 Mobile Safari/537.36" });
+    const speaking = createSpeaker("device", {}, "seed").speak("A long answer. ".repeat(40), vi.fn());
+    utterances[0]!.onstart!();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(synthesis.pause).not.toHaveBeenCalled();
+    utterances[0]!.onend!();
+    await speaking;
+    expect(vi.getTimerCount()).toBe(0);
+  });
   it("keeps a long utterance going (Chrome stops one after about 15 seconds without saying so)", async () => {
     vi.useFakeTimers();
     const { synthesis, utterances } = device();
