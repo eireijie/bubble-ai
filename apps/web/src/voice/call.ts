@@ -497,14 +497,16 @@ export class VoiceCall {
     else void this.drain();
   }
   /** Shows what can't be heard yet. Only the agent's own words are kept: one about what it's doing would be old by the time of the tap. */
-  private keepForTap() {
+  private keepForTap(again = false) {
     const last = this.queue.at(-1);
     this.queue = this.queue.filter((q) => q.reply || q.asks !== undefined);
     let caption = this.queue.length ? "" : last?.text;
-    for (const q of this.queue) caption = this.show(q);
-    // a question that shows can be answered, heard or not: also when it's kept once more
     const asked = this.queue.filter((q) => q.asks !== undefined).at(-1);
-    if (asked) this.options.says?.(asked.asks!);
+    // a question that shows can be answered, heard or not: when it's new, or kept once more (`again`). Nothing else
+    // opens it again to a "yes", as the person may have talked past it
+    const asks = asked && (again || !asked.shown);
+    for (const q of this.queue) caption = this.show(q);
+    if (asks) this.options.says?.(asked.asks!);
     if (caption) this.update({ agentCaption: caption });
   }
   /** What the caption is with this piece: an answer's pieces add up. */
@@ -564,7 +566,7 @@ export class VoiceCall {
         try { heard = await this.speakOne(next.text, speech); }
         catch (e) { heard = false; blocked = (e as Error).message === SOUND_BLOCKED; if (speech === this.speech) this.update({ error: (e as Error).message }); }
       } while (this.again && speech === this.speech && !this.stopped);
-      if (blocked && speech === this.speech) { this.blocked = true; this.queue.unshift(next); this.keepForTap(); break; }
+      if (blocked && speech === this.speech) { this.blocked = true; this.queue.unshift(next); this.keepForTap(true); break; }
       // to the end: not talked over, nor its voice turned off meanwhile
       if (next.asks && heard && speech === this.speech && !this.stopped && !this.options.quiet?.()) this.options.says?.(next.asks, from);
     }

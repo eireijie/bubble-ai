@@ -156,6 +156,14 @@ describe("speech that never starts or never ends", () => {
     expect(f.says).toHaveBeenLastCalledWith("ask1");
     f.call.stop();
   });
+  it("doesn't open a kept question to a yes again because of something the call itself has to say", async () => {
+    const f = await kept();
+    f.reply("The first part is about money. Shall I go ahead?", [{ type: "approval", approvalId: "ask1", summary: "Go ahead" }] as never);
+    const before = f.says.mock.calls.length;
+    f.call.voiceChanged();
+    expect(f.says).toHaveBeenCalledTimes(before);
+    f.call.stop();
+  });
   it("keeps the answer when the work goes on for long", async () => {
     const f = await kept();
     await vi.advanceTimersByTimeAsync(21_000);
