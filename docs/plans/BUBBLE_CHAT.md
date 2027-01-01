@@ -1068,17 +1068,18 @@ Accept when:
 
 **Secrets travel privately**
 
-Rule: Bubble hands a secret (an AI sign-in, a connector's key, a run pass) to a program it starts by a private file or a pipe, never in its environment or its arguments. This holds for every run on every computer, Chat's and Code's. The files belong to that run, other runs' sandboxes can't read them, and they're deleted when the run ends.
+Rule: Bubble hands a secret (an AI sign-in, a connector's key, a run pass) to a program it starts by a private file or a pipe, never in its environment or its arguments. This holds for every run on every computer, Chat's and Code's. The files sit in a folder that belongs to one process (`run-secrets/<process>/`). Only that process's sandbox can read it, and it's deleted when the process ends. An AI app kept open between messages keeps its folder, because a sandbox's rules can't change once it's running; the node replaces the run pass in it at each turn. A one-off run is the same thing with one turn. A process only ever serves one person, desk and set of permissions (4.4).
 
-Some AI apps only take a key from the environment (`packages/core/src/models.ts:84-136` lists how each takes it). For those, the node gives the app a key that's good for that one run and only on that computer, and adds the real one itself on the way to the provider. An app that can't do either isn't started on a computer that also runs Bubble Code, and the person is told why.
+Some AI apps only take a key from the environment (`packages/core/src/models.ts:84-136` lists how each takes it). For those, the node gives the app a key that's good for that process and only on that computer, and adds the real one itself on the way to the provider. An app that can't do either isn't started on a computer that also runs Bubble Code, and the person is told why.
 
 Files: `packages/adapters/src/credentials.ts`, `claude-code.ts`, `codex.ts`, `acp.ts`; `apps/node/src/daemon.ts`, `write-lock.ts`. It has to be done before Code's first release (CODE-1).
 
 Accept:
 
 - For every harness and sign-in kind, a planted secret appears 0 times in the environment and arguments of anything Bubble starts.
-- From inside one run's sandbox, another run's secret files can't be read, on Mac and Linux.
-- After a run ends, or the node is killed and started again, 0 of its secret files are left.
+- From inside one process's sandbox, another's secret folder can't be read, on Mac and Linux.
+- A run pass from an earlier turn is refused.
+- After a process ends, or the node is killed and started again, 0 of its secret files are left.
 - Every harness that worked with a saved connection still does, or is on the list of ones that don't, with the reason.
 
 **Dead paths go**
@@ -1095,6 +1096,7 @@ Accept: 0 references to `computer_switch` and `screenOn`; tests pass; device fil
 **Roles and switches**
 
 - Add `connector_accounts`, filled at each successful sign-in or typed key, so it's there when C1 and Market need it.
+- Notice a restored backup and hold everything until "Start again" (5.2). Later milestones add what they bring (passes, cards, standing yeses) to what it holds; Code and Market add theirs.
 - Add the "needs at least version" check, and the general pre-update copy (`before-update.ts`).
 
 - Check, role by role, who may change an agent, see its computer and answer its cards: owner, maker, other member, guest. Write the rule down once in `apps/hub/src/` and use it in every route.
@@ -1102,6 +1104,7 @@ Accept: 0 references to `computer_switch` and `screenOn`; tests pass; device fil
 
 Accept:
 
+- After putting back an older copy of the database: 0 runs, watches, schedules or follow-ups start, and a list shows what was on. "Start again" by one person starts only theirs. An ordinary restart or update holds nothing.
 - A table test covers every agent route for all four roles. Only the maker or an owner changes an agent, and today's rule stays that an agent running directly on someone's own device is only theirs to change.
 - With every switch off, screens and agent behaviour match the release before, except for the fixes above.
 
@@ -1258,7 +1261,7 @@ Accept:
 - With a profile open, after a kill and after a stop, a planted cookie and storage marker appear 0 times in the host's folders and volumes.
 - With sealing on, a person signs in to a test site once, and is still signed in after the desk stops and starts.
 - A scan of every place in 4.3's table finds 0 unsealed profiles after the update and after a crash of each kind. A version between C0 and C5 refuses to open the database.
-- After restoring an old backup: 0 runs, sends, watches or schedules start before "Start again".
+- After restoring an old backup, the hold from C0 also covers what C1 to C5 added: cards, sends, standing yeses, device permissions and lent connectors.
 - `page_read` for a watch that isn't that person's, or whose yes was taken back, is refused.
 - After a move, a search of the new computer finds 0 browser profiles and 0 AI sign-ins from the old one, and after the switch-over the old one has none either.
 - A redirected `page_read` gives 0 events and an error. An unchanged signed-in page gives 0 model runs over 10 reads.

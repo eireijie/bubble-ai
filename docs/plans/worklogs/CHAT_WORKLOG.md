@@ -170,3 +170,7 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - The Code session asked Chat to own one rule for every run on a computer: secrets go by private file or pipe, never in the environment or arguments. Agreed, because it concerns Chat's runs as much as Code's. It's in C0, and it has to be done before CODE-1. The reason is in the private notes.
 - I added what the request left open: some AI apps only accept a key from the environment. For those the node hands over a key that's good for that run only, and adds the real one itself.
 - Also lined up: code runs leave `stage` empty, Pause all never stops a session a person started, and Code waits for "Start again" after a restored backup.
+
+## 2027-01-01 04:07 ET: two timing fixes from the Code session
+- Secret files now belong to a process, not a run: an app kept open between messages can't be given new sandbox rules halfway. The pass inside is replaced at each turn, and an old one is refused.
+- Noticing a restored backup, and "Start again", moved from C5 to C0. It doesn't depend on sealed sign-ins, and Code needs it from CODE-1. Later milestones add to what it holds.
