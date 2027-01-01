@@ -431,7 +431,6 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
           };
           cancelCurrent = () => { end(); synthesis.cancel(); };
           const say = (again: boolean) => {
-            silence(); // the one before is called off, and that isn't the end of this
             const u = utterance = new SpeechSynthesisUtterance(text);
             u.voice = voice;
             u.lang = spoken;
@@ -448,6 +447,7 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
             u.onerror = (e) => end(["canceled", "interrupted"].includes(e.error) ? undefined : new Error("Couldn't play the voice. Check your device's speech settings."));
             // one that doesn't begin (stuck after the last one was called off) is asked once more
             late = setTimeout(() => {
+              silence(); // before it's called off: some browsers say so at once, and that isn't the end of this
               synthesis.cancel();
               if (again) return end(new Error("Your device's voice didn't start. Check its sound output, or pick another voice in Settings → Voice."));
               synthesis.resume();

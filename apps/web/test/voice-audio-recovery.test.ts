@@ -48,6 +48,25 @@ describe("the device's voice", () => {
     expect(level).toHaveBeenLastCalledWith(0);
     expect(vi.getTimerCount()).toBe(0);
   });
+  it("isn't over when the browser reports the call-off at once: the second try still counts", async () => {
+    vi.useFakeTimers();
+    const { synthesis, utterances } = device();
+    synthesis.cancel.mockImplementation(() => { utterances.at(-1)?.onerror?.({ error: "canceled" }); });
+    const over = vi.fn();
+    const speaking = createSpeaker("device", {}, "seed").speak("Hello there", vi.fn()).then(over);
+    await vi.advanceTimersByTimeAsync(DEVICE_START_MS);
+    expect(synthesis.speak).toHaveBeenCalledTimes(2);
+    expect(over).not.toHaveBeenCalled();
+    utterances[1]!.onstart!();
+    utterances[1]!.onend!();
+    await speaking;
+    expect(over).toHaveBeenCalledOnce();
+    // and one that never starts still says why, instead of passing for said
+    const silent = createSpeaker("device", {}, "seed").speak("Hello again", vi.fn()).catch((e: Error) => e);
+    await vi.advanceTimersByTimeAsync(DEVICE_START_MS * 2);
+    expect(((await silent) as Error).message).toMatch(/didn't start/);
+    expect(vi.getTimerCount()).toBe(0);
+  });
   it("keeps a long utterance going (Chrome stops one after about 15 seconds without saying so)", async () => {
     vi.useFakeTimers();
     const { synthesis, utterances } = device();
