@@ -27,7 +27,7 @@ export function andList(xs: readonly string[]): string {
 // --- How it starts -------------------------------------------------------------------------------
 
 /** Simple or Advanced, each shown, not described: a chat that starts right away, or its setup picked first. */
-export function StartStep({ name, path, onPath, onNext }: { name: string; path: SetupPath; onPath: (p: SetupPath) => void; onNext: () => void }) {
+export function StartStep({ name, path, onPath, onNext, busy }: { name: string; path: SetupPath; onPath: (p: SetupPath) => void; onNext: () => void; busy?: boolean }) {
   return (
     <div className="flex w-full max-w-[600px] flex-col items-center">
       <BubbleSlot size={96} />
@@ -64,7 +64,7 @@ export function StartStep({ name, path, onPath, onNext }: { name: string; path: 
           </span>
         </button>
       </div>
-      <button type="button" onClick={onNext} className="ob-primary mt-9 w-full max-w-[280px]">
+      <button type="button" onClick={onNext} disabled={busy} className="ob-primary mt-9 w-full max-w-[280px]">
         Continue
       </button>
     </div>

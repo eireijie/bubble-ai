@@ -130,6 +130,7 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   };
   /** Simple or Advanced also sets the organization's features (an owner's choice; it changes nothing for a member). */
   const startNext = () => {
+    if (busy) return;
     if (me.role === "owner") void setFeatures(featuresForExperience(path)).catch(() => {});
     // Advanced asks where it works first (an owner's choice); Simple puts it on the shared desktop
     if (adv) return goTo("where");
@@ -193,16 +194,20 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   const appleOn = async (_app: AppleApp) => {
     if (mine) await api("PUT", "/api/apple/settings", { macNodeId: mine.id }).catch(() => {});
   };
+  /** what the other AI knew, as it was remembered: coming back and going on again doesn't remember it twice */
+  const [kept, setKept] = useState("");
   // the introduction as sent, for the last page to find the agent's answer to it
   const [sent, setSent] = useState<{ channelId: string; messageId: string } | null>(null);
   /** Introduce yourself: the agent's instructions, then the message the page showed goes to it as the person's first message; it answers in the chat with the apps to connect. */
   const saveYours = async () => {
+    if (busy) return;
     setBusy(true);
     if (agent) {
       await api("PATCH", `/api/agents/${agent.id}`, { instructions: yoursInstructions(agent.name, person, [], "friendly", "needed", about) }).catch(() => {});
-      const broughtIn = known.trim()
+      const broughtIn = known.trim() && known.trim() !== kept
         ? !!(await api("POST", "/api/memory/remember", { kind: "detail", about: me.user.id, title: "What my other AI knew about me", text: known.trim(), force: true }).catch(() => null))
-        : false;
+        : !!kept && known.trim() === kept;
+      if (broughtIn) setKept(known.trim());
       // sent once; coming back to this page later doesn't send them again
       const r = await api<{ channelId: string; messageId: string }>("POST", `/api/agents/${agent.id}/setup-picks`, { text: helloMessage(called, person, about, broughtIn), goals: [], ...(macHere ? { mac: true } : {}) }).catch(() => null);
       if (r) setSent({ channelId: r.channelId, messageId: r.messageId });
@@ -256,7 +261,7 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
     );
   else if (screen === "goals" && agent)
     page = <YoursStep name={called} about={about} onAbout={setAbout} known={known} onKnown={setKnown} onNext={() => void saveYours()} busy={busy} />;
-  else if (screen === "start" && agent) page = <StartStep name={called} path={path} onPath={setPath} onNext={startNext} />;
+  else if (screen === "start" && agent) page = <StartStep name={called} path={path} onPath={setPath} onNext={startNext} busy={busy} />;
   else if (screen === "device" && agent && mine) page = <DeviceStep name={called} device={deviceLabel} code={agent.nodeId === mine.id} onAnswer={(allow, name) => void deviceDone(allow, name)} busy={busy} />;
   else if (screen === "access" && agent) page = <MacAccessStep name={called} id={accessAt} onPage={(p) => (setDir(1), setAccessAt(p))} onDone={() => goTo(macHere ? "apple" : "ai")} busy={busy} />;
   else if (screen === "apple" && agent) page = <AppleAppsStep name={called} device={deviceLabel} onDone={(apps) => void appleDone(apps)} busy={busy} />;
