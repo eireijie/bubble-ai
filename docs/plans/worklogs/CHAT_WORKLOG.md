@@ -114,3 +114,16 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - **P2s and P3s:** per-change verdicts, late schedules, shared classifier with Market's order, where deleted text can still live, context sized to the real window, external dependencies table, app notifications, isolation tests block the release (an engine that fails gets a container per agent), situations tested by script before the personas.
 - Lined up with Market's latest text: link form `wisp://app/<install id>`, and app widgets in Market's own table.
 - Next: round 3.
+
+## 2027-01-01 03:37 ET: review round 3 (gpt-6.3-astra) and the fixes
+- Result: 5 P0, 13 P1, 10 P2, 5 P3. It went past single runs to things that last: saved passwords, storage access, old browser copies, generated memory, schedules, other systems.
+- **P0s:**
+  1. Everything lent to an agent, not only connectors, now needs two yeses: the person may use it, and the agent was given it. Saved passwords, storage, Drive, attachments and standing yeses are in the table, and anything not listed is refused. Until desks can be kept apart, other people's requests get no computer.
+  2. A page read names the desk, watch and person, and the hub checks all three first.
+  3. A yes covers exactly what was shown, using the Market plan's approval contract.
+  4. Unattended work can only offer a coding session. The mark, job, budget and access travel with it.
+  5. A table of every place a browser sign-in can be, what happens to each, and a check at every start.
+- **P1s:** jobs, so a yes belongs to one piece of work; marks follow messages, skills and generated memory; jobs for restricted runs are built from nothing; passes are ordinary token rows with a label, as Code planned; numbered actions; schedule times as rows; one run holds an item at a time; a table of what may start under which limit; summaries know their sources; what can't be switched back off; old sign-ins start signed out unless only one person ever used that Bubble.
+- **P2s and P3s:** all taken. Context counting is more careful, session names are a fixed-length fingerprint, early voice runs go through the same builder with no voice file changed, cards expire, Pause all is defined, and the copy before an update stops the update if it fails.
+- The Market session sent five points to line up. All fit, and all are in: run passes for app operations, the classifier order, the outside mark on everything an app returns or posts, lending for agents only, and app questions showing in the app.
+- Next: round 4.
