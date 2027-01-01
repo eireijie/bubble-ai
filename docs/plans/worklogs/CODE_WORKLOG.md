@@ -279,3 +279,9 @@ Output: <scratch>/teardown/11-runtime.md, shots/ beside it.
 - **P2s:** a state for a session whose copy is gone; patch storage accepts two equal patches; the sandbox's full block list is written down; secrets belong to a process everywhere; the AI app's own options stay in Chat, as Chat's plan says.
 - **Tested by the orchestrator in a throwaway folder:** a planted Git setting ran from an agent's copy and not from a clean checkout; the wider check finds a detached commit that a branch check misses; a copy made whole still opens after its base is gone.
 - **Next:** the same reviewer confirms; then done.
+
+## 2027-01-01 04:50 ET: confirmation round and Chat's last cross-check (Opus orchestrator)
+- **Reviewer:** no P0 left; five P1s, all about the clean checkout added last round. Fixed: its Git folder is made last, after the install and after every install process has ended; editor and shell files the agent changed are left out until the person includes them; each unsandboxed run gets a fresh folder; Refresh never overwrites the person's edits; setup outside the sandbox hands back only dependency folders; cancelling a re-prepared old session keeps it. Its three P2s are fixed too.
+- **Tested:** an install script planted its own Git settings, and nothing it planted ran in the finished checkout.
+- **Chat's five points are in:** secrets per process everywhere, hiding them from Claude Code and Codex is Code's in CODE-1, the ledger's `sent` call, Pause all from Chat C1, Chat's one notification sender and quiet hours. Output style and verbosity are Code's after all: Chat's current text says so.
+- **Next:** a yes or no on the five P1s, then done.
