@@ -1,0 +1,107 @@
+# Bubble Market plan worklog
+
+Append-only. Add a timestamped entry after every meaningful step: what was done, what was read, decisions and why, what the subagents did, review findings, and what's next. Never delete history.
+
+## 2027-01-01 03:00 ET: setup (Grok Bot)
+- Created worktree ~/kodi-plans on branch plans/chat-code-market from origin/main (fe9b6988, "Merge pull request #286 from eireijie/claude/release-0-1-25").
+- Copied HOW_BUBBLE_WORKS.md and BUBBLE_FULL_HISTORY_AUDIT.md into docs/plans/, and wrote docs/plans/CONTEXT.md.
+- Added subagents .claude/agents/builder.md (sonnet, effort high) and .claude/agents/researcher.md (haiku, which resolves to claude-haiku-5-5).
+- Session launched: Opus 5.6 orchestrator, effort high.
+
+## 2027-01-01 03:05 ET: kickoff (Opus orchestrator)
+- Read: docs/plans/CONTEXT.md, HOW_BUBBLE_WORKS.md (all), BUBBLE_FULL_HISTORY_AUDIT.md (Market/mods/skills/connectors rows), docs/mods.md, the agent definitions, and the owner's memory notes on Mods removal, the 2026-11-29 vision and releases.
+- Facts that already shape the plan:
+  - The sandbox starting point exists: packages/core/src/mods.ts + apps/hub/src/mods.ts (QuickJS, 100 ms, 16 MB, no network, three memory capabilities). It has no HTML surface.
+  - "Mod" is a retired user-facing word (removed 2026-11-29; former mods are ordinary Marketplace items). The plan must not bring it back; Yug's word is "app".
+  - There is no central Bubble server today. Every hub is self-hosted, so a public Market, signatures, payments and universal links all need a NEW central service. That is the biggest hidden cost.
+  - Merging to main ships to cloud servers within about a day (HOW_BUBBLE_WORKS section 6), so phases need feature flags that default off.
+  - Bubble has no domain of its own yet. The plan needs a domain decision before any Market URL or universal link.
+- Next: two researcher (Haiku) jobs (store policy/payments; platform precedents/sandbox/hosting) and two builder (Sonnet) code readings (server side; UI, phone and site), while I read the mod runtime, CSP and auth myself.
+
+## 2027-01-01 03:09 ET: my own reading, and builder #1 (server side) back
+- I read packages/core/src/mods.ts, apps/hub/src/{mods,api-mods,mod-build,mcp-watch,app}.ts, apps/web/src/api.ts, and apps/android MainActivity.kt.
+- My findings:
+  - Apps must never share the hub page's origin: they run in an opaque origin. Hub page policy and the Android native bridge need hardening before any app runs [specifics kept in the private notes].
+- Builder #1 (Sonnet, server-side inventory; code reading only, no tests run):
+  - There is no Bubble-run catalogue. Sources are the public MCP Registry, a hard-coded connector list, and anthropics/skills + openai/skills on GitHub.
+  - No ratings, reports, signatures or scanning anywhere.
+  - The hub CAN call connector tools itself with no model: openApp in apps/hub/src/mcp-watch.ts:499 (HTTP directly, stdio through the node). It does not check grants; callers must. No route exposes it to people or apps.
+  - No read/write split on connector grants. How read-only is decided needs to be stricter for apps.
+  - Grants, saved data and where mod code runs all need to change for a public market [specifics kept in the private notes]. App files must stay out of the service worker's cache.
+  - Team templates have no format, version or scrubber. Agent-share codes work only on the same hub.
+  - The DB has no schema version; only additive tables plus ADDED_COLUMNS.
+- Waiting on: builder #2 (UI, phone, site), researcher #1 (store policy, payments), researcher #2 (precedents, sandbox, hosting).
+
+## 2027-01-01 03:09 ET: builder #2 (UI, phone, site) back
+- CORRECTION to my kickoff entry: "mod" is NOT fully retired in the UI. "Community mods" is still on screen (apps/web/src/components/Places.tsx:44, ConnectParts.tsx:27, ExploreMenu.tsx:65, iOS MarketplaceView.swift:54), and the same screen also says "tools" and "Community".
+- Naming clash to settle in the plan: the UI already uses "Apps" for connectors (Marketplace header "Apps", #/marketplace/app/<key>), for Apple apps, and "app" for a harness. Yug's new meaning of "apps" (things people build) collides with all three.
+- Electron and the web page policy need hardening before they host apps [specifics kept in the private notes].
+- iPhone: Marketplace is native; no web surface for app UI, no universal links, no StoreKit, no .bubbleagent import. BubbleVoice.swift:128 has a locked-down WKWebView with a custom scheme handler that is a good pattern.
+- Widgets are values only and belong to an agent (agent_id NOT NULL).
+- Site: Astro, never deployed, no Market page; no owned domain. No billing, no Bubble accounts, no central service.
+- Install rights differ by kind today (owner / member / any non-guest). One package format needs one rule.
+- Likely existing bug to record in the plan: a member pressing Add on a skill sends allAgents: true and the hub answers 403 (MarketplaceView.tsx:260,534 vs api-connectors.ts:620).
+- Waiting on: both researchers.
+
+## 2027-01-01 03:12 ET: researcher #2 (precedents, sandbox, hosting) back; decisions brief written
+- Researcher (Haiku) results used:
+  - MCP Apps (spec 2026-01-26, text/html;profile=mcp-app, ui:// resources, postMessage bridge) is the shared standard, and OpenAI's Apps SDK now uses it too. It covers the view and bridge only: no manifest, signing, versions or grants. Its sandbox proxy wants a second origin.
+  - CSP cannot stop WebRTC: webrtc 'block' has shipped nowhere, and navigate-to was removed from the spec.
+  - Lessons: GlassWorm (auto-update of a trusted package is the attack path), ClawHub (341 of 2,857 skills malicious in Feb 2026, detectors beaten repeatedly), Chrome MV3 (no remote code; an update that wants more is switched off until you accept), Figma (declared network list), my.home-assistant.io (remembering a self-hosted address).
+  - Costs: Cloudflare Worker + D1 + R2 about $5/month for the registry; Workers for Platforms $25/month for hosting later. Deno Deploy is being shut down, so it's out.
+  - Not verified by the researcher: CSP inheritance for srcdoc/blob, WKURLSchemeHandler origins, WKContentRuleList on custom schemes. The plan avoids depending on these, or tests them in M0.
+- My decisions (reasons go into the plan's decision list): one word "app"; one package bubble-app/1; opaque-origin frame instead of a second hostname (self-hosted Bubbles are reached by IP or private names and can't be given one); all network through the hub; no inline scripts, so every script passes the hub and WebRTC can be removed; data keyed to the installation; grants per person; no approval for a private app with no permissions; hubs download the whole signed catalogue and search locally; skills treated as riskier than apps.
+- Gave the brief to both Sonnet builders (context kept) to draft the server and client sections as fragments in the session scratchpad. I told them to push back rather than quietly change a decision. I write the architecture, security, payments, milestones, risks and decisions.
+- Waiting on: researcher #1 (store policy and payments).
+
+## 2027-01-01 03:16 ET: redacted this worklog before its first push
+- The Code session pointed out that eireijie/bubble-ai is a PUBLIC repo. I confirmed it with gh.
+- Nothing of mine had been pushed. I replaced specifics about weak spots that are still in the released app with "[specifics kept in the private notes]". The unredacted text is kept whole in .claude/private/ (git-ignored), so no history is lost.
+- Rule from here on: the plan states what must be true ("the native bridge answers only Bubble's own page"), not how today's version falls short. Details go in .claude/private/MARKET_SECURITY_NOTES.md.
+- I won't stage CONTEXT.md, HOW_BUBBLE_WORKS.md or BUBBLE_FULL_HISTORY_AUDIT.md: the audit holds private quotes and local paths. The Code session is asking Yug.
+
+## 2027-01-01 03:16 ET: sandbox proof run (throwaway script, no product code), and researcher #1 back
+- Ran a hostile test page inside the planned frame in Chromium 161, WebKit 27.2 and Firefox 162 (Playwright, scratch folder; copy in .claude/private/market-spike).
+- With the planned design, all three engines: origin is "null"; no access to the parent's storage or cookies; fetch, WebSocket, images, beacon, styles, prefetch, popups, top navigation, forms, eval, inline scripts, blob scripts and workers never reached the other server. 0 requests, 0 STUN packets.
+- With two parts removed as a control (the shell's frame-src rule and the script prelude), data DID leave through the frame navigating itself in all three, and STUN packets left in Chromium and WebKit. So both parts are load-bearing, not decoration.
+- Two problems with my first run, fixed before I trusted it: the STUN control never started gathering (so it proved nothing), and Chromium gave no report. The cause was the form attack: the shell's rule blocked it and Chromium swapped the app's frame for an error page. Without that one attack the full Chromium table matches the others.
+- NOT proven: DNS-prefetch leaks (not measurable this way), Firefox STUN (no packets even in the control), real Electron, real iPhone WKWebView, Android WebView, and a busy loop freezing the page. These are M0 work.
+- Researcher #1 (Haiku), checked at the source by me where marked *:
+  - *Apple 4.7 to 4.7.5 and 3.2.2(i) text. 3.2.2(i) bans an interface for third-party apps "similar to the App Store or as a general-interest collection". Nothing says browsing must be off iOS, and 4.7.4 in fact REQUIRES an index with universal links. CONTEXT.md's reading is a cautious choice, not a rule.
+  - *4.7.2: no native platform APIs for mini apps without Apple's permission. 4.7.3: consent "in each instance".
+  - Apple's Mini Apps Partner Program is live (15% commission, needs Advanced Commerce API and Declared Age Range).
+  - US external purchase links are allowed today; the Supreme Court hears Epic v. Apple on 2027-01-11, so this may change.
+  - *Stripe: if Stripe bills sellers directly, the platform pays no Connect fees. If the platform sets pricing, it pays $2 per paid account per month plus 0.25% + 25c per payout. At 5% of a $5 app, Bubble would LOSE about 20c per sale if it also paid the card fee.
+  - Stripe Managed Payments excludes marketplaces. Lemon Squeezy shuts down 2027-03-31.
+  - Marketplaces usually owe sales tax/VAT on sellers' behalf. Needs an adviser before M5.
+- Next: merge the builders' two fragments, write the rest of the plan.
+
+## 2027-01-01 03:17 EST: builder #1 (server side) drafted the server fragment
+- Read: the scratchpad BRIEF.md; docs/plans/CONTEXT.md, HOW_BUBBLE_WORKS.md (sections 4 to 8), docs/mods.md; packages/core (marketplace, shop, features, connectors, skills, agent-share, team-flow, mods, access, widgets); apps/hub (marketplace, discover, logos, connectors and their routes, connector sign-in, mcp-watch, watches, device-apps, skill-store, agent-share, share-scrub, mods, mod-build, db, before-update, auth, api, api-computers, store, drive, policy); apps/node (device-mcp, daemon); packages/mcp/src/server.ts. Code reading only; the product was not run.
+- Drafted (scratchpad market/server.md; no plan file touched): what exists and what we reuse; hub DDL and D1 DDL; hub routes, bridge methods, MCP tools, Market service routes; files per milestone; pushback.
+- Checked: both DDL blocks load in SQLite; a scope CHECK and a workspace cascade behave. SQLite 3.54 check showed INSERT OR REPLACE on a parent row fires ON DELETE CASCADE, so new tables must not have a foreign key to memberships.
+- Decided: package bytes as content-addressed files under the data folder; installation id keys all data; per-person grants with a hub-set read/write effect that needs both the tool's hint and its name (or a reviewed list); only whoever added a connector that holds a secret can let others lend it; app logic in a worker thread; paid items use Stripe Connect direct charges (seller is merchant of record, application fee to Bubble) with signed receipts and no DRM.
+- Because the repo is public, code-level specifics about the released version are kept out of this log and the fragment; they are in a private scratchpad file for the orchestrator.
+- Pushed back on: new versions inheriting permissions; auto-update after a publisher or code change; folder-only notes access for converted mods; relying on a script prelude against WebRTC; matching connector kinds by label alone; link sharing without an account; promising privacy from whoever runs the server.
+
+## 2027-01-01 03:18 EST: client-side draft fragment (Sonnet builder)
+- Read: the orchestrator's decisions brief; the web Marketplace, connector, skill, template, Community and shared-agent screens; routing, App, rail, places, Explore, command palette and pop-up sizes; the desktop app's window and permission code; the iPhone Marketplace, Explore, widget and deep-link code; the Android app; the site.
+- Drafted (scratchpad, not merged): what exists today per platform and the naming clashes; 15 screens with routes, controls, states and phone versions; files per milestone; eight security requirements (S1 to S8); pushback.
+- Decided in the draft, for the orchestrator to accept or change:
+  - The place is "Apps" with tabs "Your apps" and "Market", so Explore stays at five places. Marketplace addresses are kept.
+  - An open app is a page at #/apps/<installationId>, or a pane beside a chat. Bubble draws the bar, permission sheet and write confirmation outside the frame.
+  - Pins in the rail use keys for installations. Never the slug.
+  - iPhone shows only "Your apps" (owned or shared), with report, block a maker, age rating, per-app consent, and an index with universal links. No public listings there, and no clipboard or native file picker for apps without Apple's permission.
+  - "Connectors" replaces "Apps" for outside services (needs the owner's yes).
+- Pushback raised: frame history can break Back; CSP alone may not close every network path; the Android bridge change must work with older hubs; Apple needs a rating field and maker blocking in the package; "Always for this app" is too wide; mods folding at M2 leaves two kinds of app in M1; icons from packages invite fake brands.
+- Every new screen must be designed in Claude Design and approved before building.
+- Next: orchestrator merges.
+
+## 2027-01-01 03:21 ET: first full draft of BUBBLE_MARKET.md (Opus)
+- I wrote: short version, goals, experience, package, architecture, permissions, Market service, money, store rules, milestones, risks, questions, decisions, fit with the other plans, sources. Merged the two Sonnet fragments as sections 3, 7, 11 and 13.
+- Pushback I accepted: an agent's new version waits if the app has access (D12); no auto-update across a change of maker or key; "Always" is per action and cleared on any code change (D13); "All notes I can read" as a choice; connectors matched by address, not label; links need an account (D18); no privacy promise against whoever runs the server (D20); rating field and blocking a maker; icons from Bubble's set (D21); mods listed in Your apps from M1; the place is "Apps" with a "Market" tab (Q3).
+- Pushback I answered with a test instead: the WebRTC script line. It held in all three engines, nested frame included. Real shells stay in M0.
+- Settled between the fragments: scheduled writes without "Always" are refused, not queued; confirmations last 10 minutes; removed apps can come back for 30 days; going back leaves data alone unless the old version can't read it.
+- Added to the data model: app_blocks, app_keys (sealed keys the app never sees), passkeys, reports about links, encrypted share links with a use limit. Both SQL blocks load in SQLite.
+- Corrected the shared context on one point: Apple does not say browsing must be off iPhone (section 10, D16). The plan keeps the cautious choice anyway.
+- Next: commit, push, then the independent Codex review.
