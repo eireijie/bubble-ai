@@ -152,3 +152,12 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - Plan: run the same command again after 7:59 AM. Until then a fresh Claude reviewer, which hasn't seen my reasoning or the earlier reviews, reads the plan against the code and the other two plans. That helps, but it doesn't replace the codex review the owner asked for.
 - Put in from the other sessions: team review, merge and repo fields stay in Chat until Code has a design for team work (its CODE-6); only the terminals view and personal coding settings move at C8. `run_passes` is written down once, in section 5.1, and the other plans point to it. Market's operations are now named app.list, app.look, app.change, app.edit and app.preview.
 - The shared branch is on GitHub: the Market session pushed it, with my commits up to c588c3d3 in it.
+
+## 2027-01-01 03:54 ET: interim review by a fresh Claude reviewer, and the fixes
+- This is not the codex review the owner asked for. It filled the wait until the limit resets. The reviewer was told not to read earlier reviews.
+- Result: no P0, 8 P1, 12 P2, 7 wording leftovers, each with exact lines. I spot-checked the code claims, and they held. All are fixed.
+- **P1s:** an approved routine could be rewritten by an unattended run (approval is now tied to the exact words, and unattended runs can't write there); Bubble's own tools were missing from the table, including watching a new address; three rules disagreed on who an agent on someone's device answers; teams a person starts keep that person's tools; keeping a browser on one site now pins where the page goes, not what it loads; AI apps connected by web address have a rule; a coding session may wake on a failed check if its person switched that on; a computer move copies only a fixed list, so no sign-in of any kind comes along.
+- **Simpler:** because old sign-ins are never carried over, they're no longer sealed and kept. The person gets a week's notice, and they're deleted at the switch-over.
+- **P2s:** one shape for the pass table, how a restored backup is noticed, sign-in keys on networks without HTTPS, calls for agents that run inside, computer words appear only when they're true, two switches got a home, a table of what may follow what for outward actions, and Pause described once.
+- **From Market:** rows for a press inside an app may have no agent, run or job; operations are app.list, app.look, app.change and app.edit; Market M1 needs only the pass module.
+- Next: the codex review again at about 8:03 AM, then the final cross-check.
