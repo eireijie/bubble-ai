@@ -245,7 +245,7 @@ Someone else's request gets no shell for a reason: the harness runs on the agent
 - `outward_actions` is the one record of what was really done. Market's own asks point to a row there. Just before it runs, the hub checks again that the person, agent and connector are still allowed.
 - The text is sealed in the database, and removed 7 days after it's done.
 
-**Reading or changing?** One shared classifier and one set of test cases for Notice, Look, Act, Market and the gate. It follows the order in the Market plan's 7.3, and also says whether the action is on Bubble's checked list. It sorts an action into five kinds: **reads** (on Bubble's checked list), **looks like it only reads**, **changes**, **deletes or money**, **not sure**. A name or a server's own word can make an action more careful, never less. A tool that runs other tools is judged by the inner one. What each kind means then depends on who's asking:
+**Reading or changing?** One shared classifier and one set of test cases for Notice, Look, Act, Market and the gate. It follows the order in the Market plan's 7.3, and also says whether the action is on Bubble's checked list. It sorts an action into five kinds: **reads** (on Bubble's checked list), **looks like it only reads**, **changes**, **deletes or money**, **not sure**. An exact match on the checked list (the same address, action and shape) is looked at first, so `get_commit` counts as a read although "commit" is a changing word. For anything else, a name or a server's own word can make an action more careful, never less. A tool that runs other tools is judged by the inner one. What each kind means then depends on who's asking:
 
 | Kind | Look | Unattended Act | A person asks |
 |---|---|---|---|
@@ -348,7 +348,7 @@ flowchart TD
 What each stage may use is in 4.0. For Look that means, each with a test in C2:
 
 - Every connector call passes the gate: PR #207's hub proxy for web apps, and its wrapper for command apps. The tool list is filtered too. Connectors the gate can't check aren't offered.
-- Bubble's own tools are cut to: message the person, next check, follow-up, escalate, read memory, read a connector.
+- Bubble's own tools are cut to: message the person, next check, follow-up, escalate, read memory, read a connector, and read a shared team app that lists this agent. A person's private apps are only read when that person asked.
 - Its messages load no remote content.
 
 **How runs behave, by stage.** Today the model, the thread and the ending depend on `kind` (`hub.ts:2475-2498`, `1301-1325`), so a new Act would get the small model. From C1, `stage` decides:
@@ -1050,7 +1050,7 @@ flowchart LR
 
 C1 and C2 share a switch, so no check ever runs with the new rules half in place. C4 and C5 share one, so nobody is told a computer is private before its sign-ins are sealed. "Until then" means before the switch was ever on. Turning one off later is in 5.2.
 
-**What C7 can release by itself:** notifications and settings (once `work` is on); today's widgets, the "Keeps an eye on" widget and four shortcuts (any time after that); "Open an app" (once Market M1 lists apps); iPhone pushes for self-hosters (PR #277); Android shortcuts (after the bridge fix). App widgets are finished in Market M3.
+**What C7 can release by itself:** notifications and settings (once `work` is on); today's widgets, the "Keeps an eye on" widget and four shortcuts (any time after that); "Open an app" (once Market's `appsPhone` switch is on, its M3, because iPhones can't open apps before that); iPhone pushes for self-hosters (PR #277); Android shortcuts (after the bridge fix). App widgets are finished in Market M3.
 
 ### C0. Fix the floor
 
@@ -1326,7 +1326,7 @@ Accept when:
 - Hidden text: payloads hold no message, card or agent text.
 - Turning Hide message text on during a running Live Activity removes its text. Two people watching one job each get their own text.
 - The widget token is refused by every new `/api/me` route.
-- From TestFlight on a real iPhone, today's widgets and "Keeps an eye on" can be added, and the four agent shortcuts run. "Open an app" is tested when Market lists apps, and isn't shown before.
+- From TestFlight on a real iPhone, today's widgets and "Keeps an eye on" can be added, and the four agent shortcuts run. "Open an app" is tested with Market M3, and isn't shown before.
 - A new app on an older hub still registers widgets.
 
 ### C8. Hand-over, personas, switch on

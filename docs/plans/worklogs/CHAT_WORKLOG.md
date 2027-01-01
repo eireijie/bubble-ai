@@ -187,3 +187,7 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - Script checks: cited paths exist or are marked new, decisions D1 to D39 and questions 1 to 12 are in order, tables are even, no names or local paths.
 - **State of the reviews, plainly:** codex finished five rounds and never reached "no P0/P1"; its sixth was cut off by a usage limit, and the owner said to go on without it. Two Claude reviews came after. Everything they found at P0 and P1 is fixed, and the very last fixes haven't been reviewed again.
 - **For the owner:** the 12 questions in section 10, and whether the three background documents should be published. Not done on purpose: no PR, no merge, no product code.
+
+## 2027-01-01 04:48 ET: three matching words with Market
+- Market and Code have both taken the points from the final cross-check.
+- Changed here to match Market: an exact match on the checked list is looked at before the changing-word test; a Look may read only shared team apps that list the agent; "Open an app" waits for Market M3, because iPhones can't open apps before that.
