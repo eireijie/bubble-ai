@@ -14,7 +14,7 @@ How a call with an agent works, how fast it is, how well it hears, and what each
 4. **At 0.2 s of quiet the words so far are settled,** and a ChatGPT agent starts on them early. Nothing shows in the chat, nothing is said and its tools are held. If the caller goes on, that start is dropped.
 5. **The call decides whether they've finished.** It goes by how long it's quiet, whether the sentence can end there ("send it to the…" can't), and how it sounded.
 6. **The words go to the agent** as a chat message marked as spoken. The agent is asked to answer in one or two short sentences, and to think less hard where its model has that setting.
-7. **The answer is spoken sentence by sentence** as it's written. Longer detail stays in the chat.
+7. **The answer is spoken sentence by sentence** as it's written, and a long clause that ends in a colon, a semicolon or a line break doesn't wait for the rest. "Dr.", "5 p.m." and "e.g." don't end a sentence. Longer detail stays in the chat.
 8. **Talking over it stops it.** That takes real words. A noise or an "okay" doesn't.
 
 ```
@@ -22,7 +22,7 @@ microphone → near.ts (gate) → native.ts → bubble-listen
   → call.ts (whose words, is it finished, does it interrupt)
   → POST /api/channels/:id/messages {voice: true}
   → hub → device → the agent's app, kept open
-  → run_event text → call.ts (sentence by sentence) → bubbleVoice.ts → speakers
+  → run_event text → call.ts (piece by piece) → bubbleVoice.ts → speakers
 ```
 
 Steps 4 and 5 are complete only in the Mac app on macOS 26 or later, which has Apple's newer speech engine (`SpeechAnalyzer`). On an older macOS there's no early settling and no judging by tone.

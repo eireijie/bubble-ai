@@ -1,7 +1,7 @@
 import { LIVE_VOICES, type AgentSettings } from "@bubble-ai/core";
 import { api, getToken } from "../api.ts";
 import { callLanguage } from "./prefs.ts";
-import { voiceIndex } from "./text.ts";
+import { speechPieces, voiceIndex } from "./text.ts";
 import { pickDeviceVoice, speaksLanguage, voicesListed, type VoiceInfo } from "./voices.ts";
 import { bubbleSpeaker, bubbleVoice } from "./bubbleVoice.ts";
 import { MIC_NEEDS_SECURE, micAvailable, planListening, type ListenEngine, type ListenPlan } from "./engine.ts";
@@ -327,13 +327,13 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
   };
 }
 
-/** Split a reply into sentences so the first can play while the rest are still being made. */
+/** Split a reply into pieces (text.ts) so the first can play while the rest are still being made. */
 export function speechChunks(text: string): string[] {
-  const parts = text.match(/\S[\s\S]*?(?:[.!?…]+["')\]]*(?=\s|$)|$)/g)?.map((p) => p.trim()).filter(Boolean) ?? [];
   const chunks: string[] = [];
   // fold tiny pieces ("Sure.") into the next so playback doesn't stutter between requests
-  for (const p of parts) { if (chunks.length && chunks[chunks.length - 1].length < 24) chunks[chunks.length - 1] += ` ${p}`; else chunks.push(p); }
-  return chunks.length ? chunks : [text];
+  for (const p of speechPieces(text, true).pieces) { if (chunks.length && chunks[chunks.length - 1].length < 24) chunks[chunks.length - 1] += ` ${p}`; else chunks.push(p); }
+  // blank text is nothing to fetch: a request for it would only be refused
+  return chunks;
 }
 
 /** Audio already fetched or on its way, shared by every speaker so a prefetch survives a voice change. */
@@ -435,6 +435,7 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
         if (controller.signal.aborted) return;
         const voice = cloudVoice(engine, voices, seed);
         const chunks = speechChunks(text);
+        if (!chunks.length) return;
         const analyser = context.createAnalyser(); analyser.fftSize = 512;
         analyser.connect(context.destination);
         const data = new Float32Array(analyser.fftSize);

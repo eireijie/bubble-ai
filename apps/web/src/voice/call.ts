@@ -4,7 +4,7 @@ import { activityPhrase } from "../components/agentActivity.ts";
 import { dropJobs, endJobs, helperJob, startJob, type CallJob } from "./jobs.ts";
 import { announces } from "./opening.ts";
 import type { Whole } from "./native.ts";
-import { answerAfter, isAcknowledgement, isNoise, isScrap, isStopCommand, plainWords, quickAnswer, spokenAnswer, spokenReply, spokenSentences, unfinished, withoutEcho } from "./text.ts";
+import { answerAfter, endsSurely, isAcknowledgement, isNoise, isScrap, isStopCommand, plainWords, quickAnswer, spokenAnswer, spokenReply, spokenSentences, unfinished, withoutEcho } from "./text.ts";
 
 /** Fits a question and small talk as well as a job. */
 const FILLER = "One sec…";
@@ -802,13 +802,13 @@ export class VoiceCall {
         clearTimeout(this.tool);
         if (this.streamRun !== e.runId) { this.streamed = ""; this.streamRun = e.runId; }
         this.streamed = (this.streamed + ev.text).slice(0, 40_000);
-        // sentence by sentence as they finish, instead of waiting for the full reply
+        // piece by piece (sentences, long clauses) as they finish, instead of waiting for the full reply
         const sentences = spokenSentences(this.streamed, false);
         // it may only be about to do what was said for it already: that shows with the next sentence, or a tool
         if (!this.listening()) { if (!this.repeats(sentences)) this.sayNew(sentences, false); }
         else this.settle();
         clearTimeout(this.sentence);
-        if (ENDED.test(this.streamed)) this.sentence = setTimeout(() => { const all = spokenSentences(this.streamed, true); if (this.pending && !this.listening() && !this.repeats(all)) this.sayNew(all, true); }, SENTENCE_MS);
+        if (ENDED.test(this.streamed) && endsSurely(this.streamed)) this.sentence = setTimeout(() => { const all = spokenSentences(this.streamed, true); if (this.pending && !this.listening() && !this.repeats(all)) this.sayNew(all, true); }, SENTENCE_MS);
         if (!this.state.speaking) this.update({ agentCaption: this.replyCaption || spokenReply(this.streamed), activity: "" });
       }
     }
