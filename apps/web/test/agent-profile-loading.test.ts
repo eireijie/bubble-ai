@@ -49,6 +49,12 @@ describe("agent profile wiring", () => {
   it("a failed computer ask ends in the unknown state, not null", () => {
     expect(read("views/agentHooks.ts")).toMatch(/\(\) => live && setNow\(UNKNOWN_COMPUTER\)/);
   });
+  it("asks about the computer again once the connection is back, so Unavailable doesn't stay", () => {
+    const hook = read("views/agentHooks.ts").split("export function useComputerNow")[1]!.split("\n}\n")[0]!;
+    expect(hook).toMatch(/const version = useStore\(\(s\) => s\.modelsVersion\)/);
+    expect(hook).toMatch(/\}, \[[^\]]*\bversion\]\)/);
+    expect(read("store.ts").split("setConnected(connected) {")[1]!.slice(0, 900)).toContain("modelsVersion: s.modelsVersion + 1");
+  });
   it("Computers page shows an error with Try again, and Loading, not a blank page", () => {
     const s = read("views/AgentRunsOn.tsx");
     // a later load that fails doesn't take away a page that has its answer

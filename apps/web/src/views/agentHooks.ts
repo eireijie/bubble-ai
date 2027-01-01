@@ -53,6 +53,8 @@ export interface ComputerNow {
 export function useComputerNow(agent: Agent): ComputerNow | null {
   const guest = useStore((s) => s.me?.role === "guest");
   const ask = !agent.computerId && !guest;
+  // goes up when the connection comes back: then it's asked again, so "Unavailable" doesn't stay
+  const version = useStore((s) => s.modelsVersion);
   const [now, setNow] = useState<ComputerNow | null>(null);
   const { headless, waitsForShared, noShared } = agent.settings;
   useEffect(() => {
@@ -62,7 +64,7 @@ export function useComputerNow(agent: Agent): ComputerNow | null {
     return () => {
       live = false;
     };
-  }, [agent.id, agent.nodeId, ask, headless, waitsForShared, noShared]);
+  }, [agent.id, agent.nodeId, ask, headless, waitsForShared, noShared, version]);
   return now;
 }
 
