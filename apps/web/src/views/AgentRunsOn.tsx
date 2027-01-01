@@ -119,7 +119,7 @@ export function RunsOn({ agent, nodes, canEdit = true }: { agent: Agent; nodes: 
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const hub = useComputerNow(agent);
-  if (mode.failed)
+  if (!mode.loaded && mode.failed)
     return (
       <>
         <Problem text="Couldn't load the computers." />

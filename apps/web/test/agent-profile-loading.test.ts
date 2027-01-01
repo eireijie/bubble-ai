@@ -25,6 +25,12 @@ describe("computer mode load", () => {
     await useComputerModeStore.getState().load();
     expect(useComputerModeStore.getState()).toMatchObject({ loaded: true, failed: false, advanced: true, sharedComputerId: "c1" });
   });
+  it("saving the switch is an answer too: the failure from before is over", async () => {
+    useComputerModeStore.setState({ failed: true });
+    h.api.mockResolvedValueOnce({ advanced: true, sharedComputerId: null });
+    await useComputerModeStore.getState().setAdvanced(true);
+    expect(useComputerModeStore.getState()).toMatchObject({ loaded: true, failed: false });
+  });
 });
 
 describe("computer row when the hub can't be asked", () => {
@@ -45,7 +51,8 @@ describe("agent profile wiring", () => {
   });
   it("Computers page shows an error with Try again, and Loading, not a blank page", () => {
     const s = read("views/AgentRunsOn.tsx");
-    expect(s).toMatch(/if \(mode\.failed\)/);
+    // a later load that fails doesn't take away a page that has its answer
+    expect(s).toMatch(/if \(!mode\.loaded && mode\.failed\)/);
     expect(s).not.toMatch(/if \(!mode\.loaded\) return null;/);
   });
   it("Background and Recent runs ignore late answers and show failures", () => {

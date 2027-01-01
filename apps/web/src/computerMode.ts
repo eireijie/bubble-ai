@@ -33,7 +33,7 @@ export const useComputerModeStore = create<ComputerMode>((set) => ({
   },
   setAdvanced: async (on) => {
     const r = await api<{ advanced?: boolean; sharedComputerId?: string | null }>("PUT", "/api/settings/computers", { advanced: on });
-    set({ advanced: !!r.advanced, sharedComputerId: r.sharedComputerId ?? null, loaded: true });
+    set({ advanced: !!r.advanced, sharedComputerId: r.sharedComputerId ?? null, loaded: true, failed: false });
   },
 }));
 
