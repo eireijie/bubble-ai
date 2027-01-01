@@ -259,3 +259,10 @@ Output: <scratch>/teardown/11-runtime.md, shots/ beside it.
 - **Corrected by the builder:** the gate "can't read another program's environment" can't pass on a Mac. It now says that no secret of Bubble's is found there. Claude Code's sign-in without the keychain is the hardest open point, with a fallback written down and a question for the owner about the provider's terms.
 - **Checked by script:** T3 IDs, code paths, SQL loads twice, no private paths or names, public-wording guard.
 - **Next:** the same reviewer confirms the fixes; Codex round 3 after 8:00.
+
+## 2027-01-01 04:08 ET: fixes confirmed, one more P0 closed (Opus orchestrator)
+- The same reviewer checked its earlier findings: five fixed, two partly. Both gaps are closed: agents made before this are shown for approval at first pick, and removing a computer or a project's place also checks for commits found nowhere else.
+- **New P0, there from the start:** a remembered yes to run a command without the sandbox could later cover a changed script. That yes is now never remembered: it's asked at the computer for each start, with the changed files shown.
+- **Also fixed:** two snapshot columns had slipped into an SQL comment, so the tables loaded but lacked them (a check for that was added); cloned projects can link a folder at the first Bring; deleting while a computer is off; Compose described one way; a session you stopped yourself reads "Paused" and doesn't notify.
+- **Agreed with Chat:** secrets belong to one process, and "Start again" after a restored backup is in Chat's C0, with Code's sessions and jobs joining it in CODE-1.
+- **Next:** Codex round 3 after 8:00 on this version, then the cross-check.
