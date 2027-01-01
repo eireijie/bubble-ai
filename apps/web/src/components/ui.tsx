@@ -325,12 +325,26 @@ export function Loader({ label = "Loading…", launch = false }: { label?: strin
   );
 }
 
+/** What a Copy button says: Copy, then Copied (or Failed) for a moment. */
+export type CopyState = "idle" | "copied" | "failed";
+export const copyLabel = (s: CopyState) => (s === "copied" ? "Copied" : s === "failed" ? "Failed" : "Copy");
+/** Runs a copy and says how it went; never throws. */
+export const copyOutcome = (copy: () => Promise<void>): Promise<CopyState> => copy().then((): CopyState => "copied", (): CopyState => "failed");
+
 export function CopyBlock({ text }: { text: string }) {
+  const [state, setState] = useState<CopyState>("idle");
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const copy = async () => {
+    setState(await copyOutcome(() => copyText(text)));
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), 2000);
+  };
   return (
     <div className="relative group">
       <pre className="bg-code rounded-lg p-3 pr-16 text-xs font-mono overflow-x-auto whitespace-pre-wrap break-all">{text}</pre>
-      <button className="absolute top-2 right-2 text-xs px-2 py-1 rounded-md bg-panel border border-line hover:bg-hover" onClick={() => void copyText(text).catch(() => {})}>
-        Copy
+      <button type="button" className={cx("absolute top-2 right-2 text-xs px-2 py-1 rounded-md bg-panel border border-line hover:bg-hover", state === "failed" && "text-bad")} onClick={() => void copy()} aria-live="polite">
+        {copyLabel(state)}
       </button>
     </div>
   );
