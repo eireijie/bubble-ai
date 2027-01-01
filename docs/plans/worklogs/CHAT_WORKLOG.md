@@ -127,3 +127,11 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - **P2s and P3s:** all taken. Context counting is more careful, session names are a fixed-length fingerprint, early voice runs go through the same builder with no voice file changed, cards expire, Pause all is defined, and the copy before an update stops the update if it fails.
 - The Market session sent five points to line up. All fit, and all are in: run passes for app operations, the classifier order, the outside mark on everything an app returns or posts, lending for agents only, and app questions showing in the app.
 - Next: round 4.
+
+## 2027-01-01 03:42 ET: review round 4 (gpt-6.3-astra) and the fixes
+- Result: 5 P0, 12 P1, 10 P2, 4 P3. Narrower than before, and several were places where my own text disagreed with itself.
+- **P0s:** a connector belongs to whoever signed in to the account, not whoever added it; the device yes is a new grant per job, and the old sentence that kept the current one is gone; passes are refused-unless-listed, with no side doors (steering, retries, nodes, leaving the workspace, voice's early start); the plan now says what Bubble can't see (what a harness reads with its own tools) and treats such runs as marked, and unattended work gets its own folder; looking at a site and using it are separate yeses, and the browser runs as its own user behind a broker.
+- **P1s:** host and sign-in chosen together; agents that run directly on a device answer only its owner; nothing is deleted in a move until it's sealed and checked; key shares stay out of every backup; enforcement moved from C2 into C1, with one switch for both; "off" stops new work and never brings old rules back; one approval contract with Market; one ledger table for all three plans; every wake source listed and sent the same way; sessions end when a chat is edited or access changes; a checker choice is for one exact provider, address, account and place.
+- **P2s and P3s:** all taken. Changed by this round: with no small model, checks wait and the person is asked, instead of quietly using the big one.
+- Told the Code and Market sessions about the ledger table and the approval states.
+- Next: round 5.
