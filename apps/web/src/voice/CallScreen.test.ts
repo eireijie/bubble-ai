@@ -170,7 +170,8 @@ describe("the call in the page", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(useLive.getState().speak).not.toBe("live");
     expect(takeHeldPicks("dm1").picks).toHaveLength(1);
-    expect(said).toEqual({});
+    // only what wakes its voice still listens, for as long as the call is on
+    expect(Object.keys(said).sort()).toEqual(["keydown", "pointerdown"]);
   });
 });
 

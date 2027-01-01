@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createListener, createSpeaker, type ListenCallbacks } from "../src/voice/providers.ts";
+import { createListener, createSpeaker, resetSpeechOutput, type ListenCallbacks } from "../src/voice/providers.ts";
 
 // During a live session the Mac app hides the window, and a hidden window's animation frames stop.
 // Hearing you, the pause that ends a turn and the level of its voice must not depend on them.
@@ -70,6 +70,7 @@ describe("in a hidden window", () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(level).not.toHaveBeenCalled();
     expect(frames).not.toHaveBeenCalled();
+    resetSpeechOutput(); // the one thing still due is putting the page's output to sleep
     expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -3,7 +3,8 @@ import { api, getToken } from "../api.ts";
 import { callLanguage } from "./prefs.ts";
 import { speechPieces, voiceIndex } from "./text.ts";
 import { pickDeviceVoice, speaksLanguage, voicesListed, type VoiceInfo } from "./voices.ts";
-import { bubbleSpeaker, bubbleVoice } from "./bubbleVoice.ts";
+import { bubbleSpeaker, bubbleVoice, wakeBubbleVoice } from "./bubbleVoice.ts";
+import { SpeechOutput } from "./output.ts";
 import { MIC_NEEDS_SECURE, micAvailable, planListening, type ListenEngine, type ListenPlan } from "./engine.ts";
 import { listenBridge, listenOnMac, type Whole } from "./native.ts";
 import { faint, onlyNear, type NearMicrophone } from "./near.ts";
@@ -351,6 +352,19 @@ function fetchAudio(provider: "openai" | "elevenlabs", voice: string, text: stri
   return audio;
 }
 
+/** Where the online voices play: one output for the page (output.ts). */
+const online = new SpeechOutput(() => new AudioContext());
+/** From a tap or a key during a call: the voice that speaks on it may play from now on. */
+export function wakeSpeech(engine: VoiceEngine | null) {
+  if (typeof AudioContext === "undefined") return;
+  if (engine === "bubble") wakeBubbleVoice();
+  else if (engine === "openai" || engine === "elevenlabs") online.wake();
+}
+/** For tests: as if nothing had played yet. */
+export const resetSpeechOutput = () => online.close();
+/** The device's voice begins within this long, or it's asked once more and then given up on. */
+export const DEVICE_START_MS = 2500;
+
 /** The online voice an agent speaks with: the picked one, else one of its own by its handle. */
 export function cloudVoice(engine: "openai" | "elevenlabs", voices: AgentSettings["voice"], seed: string): string {
   return voices?.[engine] || (engine === "openai" ? OPENAI_VOICES[voiceIndex(seed, OPENAI_VOICES.length)] : ELEVEN_VOICES[voiceIndex(seed, ELEVEN_VOICES.length)].id);
@@ -404,42 +418,62 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
         // no voice for it: the words stay on screen. An empty list says nothing about what the system has,
         // and English then goes to whatever voice it uses by itself.
         if (!voice && (listed.length || !speaksLanguage({ lang: spoken }, "en"))) throw noVoice(spoken);
+        const synthesis = window.speechSynthesis;
         return new Promise<void>((resolve, reject) => {
-          const utterance = new SpeechSynthesisUtterance(text);
-          utterance.voice = voice;
-          utterance.lang = spoken;
-          utterance.rate = 1.03 * speed();
           let interval: ReturnType<typeof setInterval> | undefined, finished = false;
+          let late: ReturnType<typeof setTimeout> | undefined, keepGoing: ReturnType<typeof setInterval> | undefined;
+          let utterance: SpeechSynthesisUtterance | undefined;
+          const silence = () => { if (utterance) utterance.onstart = utterance.onboundary = utterance.onend = utterance.onerror = null; };
           const end = (error?: Error) => {
             if (finished) return;
-            finished = true; clearInterval(interval); level(0);
+            finished = true; clearInterval(interval); clearInterval(keepGoing); clearTimeout(late); silence(); level(0);
             if (error) reject(error); else resolve();
           };
-          cancelCurrent = () => { end(); window.speechSynthesis.cancel(); };
-          // Web Speech exposes word boundaries, not PCM. Use a quiet estimated mouth envelope.
-          utterance.onstart = () => { let t = 0; interval = setInterval(() => level(0.2 + 0.55 * Math.abs(Math.sin(++t * 1.7))), 90); };
-          utterance.onboundary = () => level(0.85);
-          utterance.onend = () => end();
-          utterance.onerror = (e) => end(["canceled", "interrupted"].includes(e.error) ? undefined : new Error("Couldn't play the voice. Check your device's speech settings."));
-          window.speechSynthesis.speak(utterance);
+          cancelCurrent = () => { end(); synthesis.cancel(); };
+          const say = (again: boolean) => {
+            silence(); // the one before is called off, and that isn't the end of this
+            const u = utterance = new SpeechSynthesisUtterance(text);
+            u.voice = voice;
+            u.lang = spoken;
+            u.rate = 1.03 * speed();
+            // Web Speech exposes word boundaries, not PCM. Use a quiet estimated mouth envelope.
+            u.onstart = () => {
+              clearTimeout(late);
+              let t = 0; interval ??= setInterval(() => level(0.2 + 0.55 * Math.abs(Math.sin(++t * 1.7))), 90);
+              // Chrome stops after about 15 seconds without saying that it ended
+              keepGoing ??= setInterval(() => { if (synthesis.speaking && !synthesis.paused) { synthesis.pause(); synthesis.resume(); } }, 10_000);
+            };
+            u.onboundary = () => level(0.85);
+            u.onend = () => end();
+            u.onerror = (e) => end(["canceled", "interrupted"].includes(e.error) ? undefined : new Error("Couldn't play the voice. Check your device's speech settings."));
+            // one that doesn't begin (stuck after the last one was called off) is asked once more
+            late = setTimeout(() => {
+              synthesis.cancel();
+              if (again) return end(new Error("Your device's voice didn't start. Check its sound output, or pick another voice in Settings → Voice."));
+              synthesis.resume();
+              say(true);
+            }, DEVICE_START_MS);
+            synthesis.speak(u);
+          };
+          say(false);
         });
       }
       const controller = new AbortController();
-      let context: AudioContext | undefined, source: AudioBufferSourceNode | undefined, meter: ReturnType<typeof setInterval> | undefined;
+      let source: AudioBufferSourceNode | undefined, meter: ReturnType<typeof setInterval> | undefined, analyser: AnalyserNode | undefined;
       let finish: (() => void) | undefined;
-      cancelCurrent = () => { controller.abort(); source?.stop(); finish?.(); clearInterval(meter); level(0); void context?.close().catch(() => {}); };
+      cancelCurrent = () => { controller.abort(); try { source?.stop(); } catch { /* it hadn't begun */ } finish?.(); clearInterval(meter); level(0); };
+      const chunks = speechChunks(text);
+      if (!chunks.length) return;
+      let using = false;
       try {
-        // Create/resume before awaiting the network so previews work with autoplay policies.
-        context = new AudioContext();
-        await context.resume();
+        const context = await online.use();
+        using = true;
         if (controller.signal.aborted) return;
         const voice = cloudVoice(engine, voices, seed);
-        const chunks = speechChunks(text);
-        if (!chunks.length) return;
-        const analyser = context.createAnalyser(); analyser.fftSize = 512;
-        analyser.connect(context.destination);
-        const data = new Float32Array(analyser.fftSize);
-        const tick = () => { analyser.getFloatTimeDomainData(data); level(Math.min(1, Math.sqrt(data.reduce((sum, v) => sum + v * v, 0) / data.length) * 5)); };
+        const meterOf = analyser = context.createAnalyser(); meterOf.fftSize = 512;
+        meterOf.connect(context.destination);
+        const data = new Float32Array(meterOf.fftSize);
+        const tick = () => { meterOf.getFloatTimeDomainData(data); level(Math.min(1, Math.sqrt(data.reduce((sum, v) => sum + v * v, 0) / data.length) * 5)); };
         let next = fetchAudio(engine, voice, chunks[0]);
         for (let i = 0; i < chunks.length; i++) {
           const current = next;
@@ -448,13 +482,19 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
           // decodeAudioData detaches its input, and the cached copy may be played again
           const buffer = await context.decodeAudioData((await current).slice(0));
           if (controller.signal.aborted) return;
-          source = context.createBufferSource(); source.buffer = buffer; source.playbackRate.value = speed();
-          source.connect(analyser);
-          await new Promise<void>((resolve) => { finish = resolve; source!.onended = () => resolve(); source!.start(); meter ??= setInterval(tick, LEVEL_MS); });
+          const rate = speed(), node = source = context.createBufferSource(); node.buffer = buffer; node.playbackRate.value = rate;
+          node.connect(meterOf);
+          await new Promise<void>((resolve) => {
+            // one whose end is never told (the output was taken away in the middle) is over when it should have been
+            const over = Number.isFinite(buffer.duration) ? setTimeout(resolve, (buffer.duration / rate) * 1000 + 1500) : undefined;
+            finish = () => { clearTimeout(over); resolve(); };
+            node.onended = finish;
+            node.start(); meter ??= setInterval(tick, LEVEL_MS);
+          });
           if (controller.signal.aborted) return;
         }
       } catch (e) { if (!controller.signal.aborted) throw e; }
-      finally { clearInterval(meter); level(0); if (context?.state !== "closed") await context?.close().catch(() => {}); }
+      finally { clearInterval(meter); level(0); analyser?.disconnect?.(); if (using) online.done(); }
     },
   };
 }

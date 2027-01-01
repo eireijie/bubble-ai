@@ -26,7 +26,7 @@ import { keepWords } from "../drafts.ts";
 import { postSaid } from "./outgoing.ts";
 import { spokenAnswer } from "./text.ts";
 import { VoiceRow } from "./VoiceRow.tsx";
-import { createListener, createSpeaker, effectiveListen, getVoiceSettings, inDesktopApp, listenPlan, liveVoice, type VoiceSpeaker } from "./providers.ts";
+import { createListener, createSpeaker, effectiveListen, getVoiceSettings, inDesktopApp, listenPlan, liveVoice, wakeSpeech, type VoiceSpeaker } from "./providers.ts";
 import "./voice.css";
 
 /** What to do about a blocked microphone, in the words of the place Bubble AI is running. */
@@ -167,6 +167,8 @@ function OneCall({ agent, channelId, mention }: { agent: Agent; channelId: strin
       const settings = await getVoiceSettings();
       if (disposed) return;
       useLive.setState({ speak: settings.speak });
+      // the press that started the call still counts as one
+      wakeSpeech(settings.speak);
       // what stops it hearing you, if anything: you can still type
       const deaf = micAvailable() ? listenPlan(settings).problem : MIC_NEEDS_SECURE;
       // the voice and speed are read at every reply, so changing them in the agent panel is heard right away
@@ -246,6 +248,13 @@ function OneCall({ agent, channelId, mention }: { agent: Agent; channelId: strin
   };
   useEffect(() => said("you", state.userCaption), [state.userCaption]);
   useEffect(() => said("agent", state.agentCaption), [state.agentCaption]);
+  // browsers let sound play from a tap or a key: each one during a call wakes its voice, so it isn't silent
+  useEffect(() => {
+    const wake = () => wakeSpeech(useLive.getState().speak);
+    window.addEventListener?.("pointerdown", wake, true);
+    window.addEventListener?.("keydown", wake, true);
+    return () => { window.removeEventListener?.("pointerdown", wake, true); window.removeEventListener?.("keydown", wake, true); };
+  }, []);
   const needsMic = useRef(false);
   needsMic.current = state.needsMic;
   useEffect(() => {

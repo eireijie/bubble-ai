@@ -6,6 +6,7 @@
 import { BUBBLE_VOICES, type AgentSettings } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { loadEngine, paceOf, type Engine } from "./bubbleEngine.ts";
+import { SpeechOutput } from "./output.ts";
 import type { VoiceSpeaker } from "./providers.ts";
 import { voiceIndex } from "./text.ts";
 
@@ -37,22 +38,22 @@ const WAIT_MS = 5000;
 const ASK_MS = 700;
 
 let engine: { pace: number; ready: Promise<Engine> } | null = null;
-let context: AudioContext | null = null;
+const output = new SpeechOutput(() => parts.context());
+/** From a tap or a key: its sound may play from now on. */
+export const wakeBubbleVoice = () => output.wake();
 let idle: ReturnType<typeof setTimeout> | undefined;
 
 function letGo() {
   const was = engine;
   engine = null;
   void was?.ready.then((e) => e.dispose(), () => {});
-  void context?.close().catch(() => {});
-  context = null;
 }
 function used() {
   clearTimeout(idle);
   idle = setTimeout(letGo, IDLE_MS);
 }
 /** For tests: as if it had never spoken. */
-export function resetBubbleVoice() { clearTimeout(idle); letGo(); }
+export function resetBubbleVoice() { clearTimeout(idle); letGo(); output.close(); }
 
 async function modelThere() {
   for (;;) {
@@ -107,9 +108,10 @@ export function bubbleSpeaker(voice: string, o: { speed: () => number; language:
       if (ended.signal.aborted) return;
       through = !!tts;
       if (!tts) return (other = o.other()).speak(text, level);
-      const ctx = (context ??= parts.context());
-      await ctx.resume();
-      if (ended.signal.aborted) return;
+      const using = output.use();
+      const ctx = await Promise.race([using, quiet.then(() => null)]);
+      if (!ctx) return void using.then(() => output.done(), () => {});
+      if (ended.signal.aborted) return output.done();
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
       analyser.connect(ctx.destination);
@@ -140,6 +142,7 @@ export function bubbleSpeaker(voice: string, o: { speed: () => number; language:
       } finally {
         cancelAnimationFrame(frame);
         analyser.disconnect();
+        output.done();
         if (!ended.signal.aborted) level(0);
         used();
       }

@@ -1,0 +1,136 @@
+// "Sometimes no audio": the device's voice that never starts or stops by itself, and an audio output
+// a tap has to start.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RESUME_MS, resumeAudio, REST_MS, SOUND_BLOCKED, SpeechOutput } from "../src/voice/output.ts";
+import { createSpeaker, DEVICE_START_MS, resetSpeechOutput } from "../src/voice/providers.ts";
+
+beforeEach(() => resetSpeechOutput());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+interface Utterance { text: string; onstart?: (() => void) | null; onend?: (() => void) | null; onerror?: ((e: { error: string }) => void) | null; onboundary?: unknown }
+function device() {
+  const utterances: Utterance[] = [];
+  const synthesis = { getVoices: () => [{ name: "Samantha", lang: "en-US", voiceURI: "Samantha", localService: true }], speak: vi.fn((u: Utterance) => { utterances.push(u); }), cancel: vi.fn(), resume: vi.fn(), pause: vi.fn(), speaking: true, paused: false };
+  vi.stubGlobal("window", { speechSynthesis: synthesis });
+  vi.stubGlobal("navigator", { language: "en-US" });
+  vi.stubGlobal("SpeechSynthesisUtterance", class { voice: unknown = null; lang = ""; constructor(public text: string) {} });
+  return { synthesis, utterances };
+}
+
+describe("the device's voice", () => {
+  it("is nudged once when it doesn't start, and then gives up with a reason instead of hanging", async () => {
+    vi.useFakeTimers();
+    const { synthesis } = device();
+    const speaking = createSpeaker("device", {}, "seed").speak("Hello there", vi.fn()).catch((e: Error) => e);
+    expect(synthesis.speak).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(DEVICE_START_MS);
+    // the nudge: the engine is woken and the same words asked for again
+    expect(synthesis.resume).toHaveBeenCalled();
+    expect(synthesis.speak).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(DEVICE_START_MS);
+    expect(((await speaking) as Error).message).toMatch(/didn't start/);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("that starts after the nudge plays normally", async () => {
+    vi.useFakeTimers();
+    const { utterances } = device();
+    const level = vi.fn();
+    const speaking = createSpeaker("device", {}, "seed").speak("Hello there", level);
+    const first = utterances[0]!.onerror;
+    await vi.advanceTimersByTimeAsync(DEVICE_START_MS);
+    // the one that was called off says so late: that isn't the end of this
+    expect(first).toBeTypeOf("function");
+    expect(utterances[0]!.onerror).toBeNull();
+    utterances[1]!.onstart!();
+    await vi.advanceTimersByTimeAsync(DEVICE_START_MS * 2);
+    utterances[1]!.onend!();
+    await expect(speaking).resolves.toBeUndefined();
+    expect(level).toHaveBeenLastCalledWith(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("keeps a long utterance going (Chrome stops one after about 15 seconds without saying so)", async () => {
+    vi.useFakeTimers();
+    const { synthesis, utterances } = device();
+    const speaker = createSpeaker("device", {}, "seed");
+    const speaking = speaker.speak("A long answer. ".repeat(40), vi.fn());
+    utterances[0]!.onstart!();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(synthesis.pause).toHaveBeenCalledTimes(1);
+    expect(synthesis.resume).toHaveBeenCalledTimes(1);
+    speaker.cancel(); await speaking;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("the page's output for speech", () => {
+  /** Outputs that start when they're asked to, unless `stuck`. */
+  function outputs() {
+    const t = { stuck: false, made: [] as (AudioContext & { state: string })[] };
+    const make = () => {
+      const c = { state: "suspended", resume: vi.fn(() => (t.stuck ? new Promise<void>(() => {}) : Promise.resolve().then(() => { c.state = "running"; }))), suspend: vi.fn(async () => { c.state = "suspended"; }), close: vi.fn(async () => { c.state = "closed"; }) };
+      t.made.push(c as never);
+      return c as unknown as AudioContext;
+    };
+    return Object.assign(t, { out: new SpeechOutput(make) });
+  }
+  it("is one, kept from reply to reply, and made again when the system took it away", async () => {
+    const t = outputs();
+    const first = await t.out.use(); t.out.done();
+    expect(await t.out.use()).toBe(first); t.out.done();
+    t.made[0]!.state = "closed";
+    expect(await t.out.use()).not.toBe(first); t.out.done();
+    expect(t.made).toHaveLength(2);
+    t.out.close();
+  });
+  it("says that sound is blocked instead of waiting for ever, and a tap wakes the same one", async () => {
+    vi.useFakeTimers();
+    const t = outputs();
+    t.stuck = true;
+    const failed = t.out.use().catch((e: Error) => e.message);
+    await vi.advanceTimersByTimeAsync(RESUME_MS + 10);
+    expect(await failed).toBe(SOUND_BLOCKED);
+    t.stuck = false;
+    t.out.wake();
+    expect(await t.out.use()).toBe(t.made[0]);
+    t.out.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("sleeps once nothing was said for a while, never in the middle of something, and wakes for the next reply", async () => {
+    vi.useFakeTimers();
+    const t = outputs();
+    const c = await t.out.use();
+    await vi.advanceTimersByTimeAsync(REST_MS * 2);
+    expect(c.suspend).not.toHaveBeenCalled();
+    t.out.done();
+    await vi.advanceTimersByTimeAsync(REST_MS + 1);
+    expect(c.state).toBe("suspended");
+    expect((await t.out.use()).state).toBe("running");
+    expect(t.made).toHaveLength(1);
+    t.out.done(); t.out.close();
+  });
+  it("counts as running when a browser doesn't say", async () => {
+    expect(await resumeAudio({ resume: async () => {} } as never)).toBe(true);
+  });
+});
+
+describe("an online voice", () => {
+  it("goes on when the end of a piece is never told", async () => {
+    vi.useFakeTimers();
+    const started = vi.fn();
+    vi.stubGlobal("AudioContext", class {
+      state = "running"; destination = {};
+      decodeAudioData = async () => ({ duration: 2 });
+      createAnalyser = () => ({ fftSize: 512, connect() {}, disconnect() {}, getFloatTimeDomainData() {} });
+      createBufferSource = () => ({ buffer: null, playbackRate: { value: 1 }, connect() {}, stop() {}, start: started });
+      close = async () => {};
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array([1]))));
+    let over = false;
+    void createSpeaker("openai", {}, "never-ends").speak("This one never says that it has ended.", () => {}).then(() => { over = true; });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(started).toHaveBeenCalledOnce();
+    expect(over).toBe(false);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(over).toBe(true);
+  });
+});
