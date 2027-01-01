@@ -191,3 +191,6 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 ## 2027-01-01 04:48 ET: three matching words with Market
 - Market and Code have both taken the points from the final cross-check.
 - Changed here to match Market: an exact match on the checked list is looked at before the changing-word test; a Look may read only shared team apps that list the agent; "Open an app" waits for Market M3, because iPhones can't open apps before that.
+
+## 2027-01-01 04:50 ET: last four points from Market
+- The Market plan is finished. Added here: installed mods keep working once `work` is on (mod.list, mod.run); every run records its person, job and trigger and carries a pass even with `work` off, which Market M1 needs; app_asks are described correctly; the size of the first checked list is Chat's call, and stays as written in C1.

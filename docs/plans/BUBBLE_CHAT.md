@@ -217,10 +217,13 @@ What's left: in an ordinary chat, a harness with a shell or web access can still
 | Web search and pages | no | no | no, unless ticked | yes | no |
 | Its browser | no | no | no, unless ticked: look at, or use, named sites | yes | a clean one, no sign-ins |
 | The person's devices | no | no | no, unless ticked | as granted | no |
+| Installed mods (`mod.list`, `mod.run`): small sealed tools with no network | no | no | yes | yes | no |
 | Message the person | no | yes | yes | yes | yes |
 | Bubble's own tools: watch a new address, post in another chat, hand out work, make an agent, share a note, change a setting | no | no | a card each time | as today, changes that leave Bubble get a card | no |
 
 Someone else's request gets no shell for a reason: the harness runs on the agent's AI sign-in, and a shell could read it. If Bubble can't switch the shell off for a harness, that agent doesn't answer other people.
+
+A mod reads and writes notes only as far as the run's own column allows.
 
 `summary` and `question` runs have no tools at all. A `question` also gets no memory and no chat history: only the text the app sent, and the answer goes back to the app and shows in that app's activity, not in the person's chat. That's the Market plan's rule for apps that ask an agent, and it counts on the same budget.
 
@@ -242,7 +245,7 @@ Someone else's request gets no shell for a reason: the harness runs on the agent
 - A yes is for exactly that, for that person and job. Anything different is a new card. A card from an agent waits 24 hours, because the person may be away. One from an app waits 10 minutes, because they're looking at it.
 - A yes moves it from `waiting` to `approved` in one step, so two clicks can't send twice. **Then the hub sends it, not the agent:** the run may be long over. If agents are paused, or a device is needed and it's off, it waits as `approved` for up to an hour, then the card asks again.
 - Only the signed-in app can say yes. An answer from a widget or a shortcut never counts as one (`widgets.ts:176-202`). Calls stay as they are: a spoken yes counts while the question is on the call's screen (`apps/ios/Wisp/CallAsk.swift`). Needing the button for deletes and payments there too is for the voice work to decide, so it's noted for them and not changed here. No answer from the service within 60 seconds means uncertain.
-- `outward_actions` is the one record of what was really done. Market's own asks point to a row there. Just before it runs, the hub checks again that the person, agent and connector are still allowed.
+- `outward_actions` is the one record of what was really done, for apps too. Market's `app_asks` are something else: questions about an app itself, such as a new version. Just before it runs, the hub checks again that the person, agent and connector are still allowed.
 - The text is sealed in the database, and removed 7 days after it's done.
 
 **Reading or changing?** One shared classifier and one set of test cases for Notice, Look, Act, Market and the gate. It follows the order in the Market plan's 7.3, and also says whether the action is on Bubble's checked list. It sorts an action into five kinds: **reads** (on Bubble's checked list), **looks like it only reads**, **changes**, **deletes or money**, **not sure**. An exact match on the checked list (the same address, action and shape) is looked at first, so `get_commit` counts as a read although "commit" is a changing word. For anything else, a name or a server's own word can make an action more careful, never less. A tool that runs other tools is judged by the inner one. What each kind means then depends on who's asking:
@@ -1031,7 +1034,7 @@ flowchart LR
 
 | For | Needs | If it's late |
 |---|---|---|
-| C1 run passes | agreed with Code and Market: one module. Market M1 needs only that and a node that can carry passes, not the `work` switch | whoever needs it first builds it |
+| C1 run passes | agreed with Code and Market: one module. Market M1 needs that, a node that can carry passes, and `person_id` and `trigger` on every run, all with `work` still off | whoever needs it first builds it |
 | C1 gate | PR #207's ideas, rebuilt | written fresh |
 | C4 coding checkouts | agreement with Code on how commits cross | coding agents stay on private computers |
 | C7 iPhone pushes for self-hosters | PR #277 | they get web push and in-app only |
@@ -1137,7 +1140,7 @@ Accept:
 | Stage limits, tool-less runs, jobs built from nothing | `packages/adapters/src/`, `daemon.ts`, `packages/core/src/protocol.ts`, `hub.ts` |
 | Gate, classifier, exact approvals, rebuilt from #207 | `action-gate.ts`, `gate.ts`, `connector-proxy.ts`, `connectors.ts`, `gate-wrapper.ts` |
 | Everything worked out per person; device yeses per job | `connectors.ts`, `vault-items.ts`, `logins.ts`, `storage.ts`, `file-access.ts`, `device-use.ts`, `api-sessions.ts` |
-| `createRun`, and every path in 4.0 moved to it | `hub.ts`, `own-work.ts`, `discussions.ts`, `api.ts` |
+| `createRun`, and every path in 4.0 moved to it. Recording the facts and issuing passes is always on; the `work` switch turns on what they're used for | `hub.ts`, `own-work.ts`, `discussions.ts`, `api.ts` |
 | Session names with person, desk, permissions and chat changes (4.4) | `hub.ts`, `daemon.ts`, `live-sessions.ts` |
 | **First of all:** a table of harness, system, engine and sign-in kind: works, doesn't, not tested. Anything not tested counts as doesn't | live tests, `docs/` |
 | Pause all: the state, its route and every check. C7 adds only the shortcut | `hub.ts`, `api.ts`, `background.ts`, `budget.ts` |
@@ -1155,6 +1158,7 @@ Accept:
 - Every wake source in 4.1's table leaves a job in the database before its run, and survives a restart.
 - Chat, Code and Market stubs all reserve and settle on the same ledger.
 - A skill written by an agent isn't used in unattended work until a person approves it, whatever it came from.
+- With `work` off, every run already has its person, job, trigger and pass, and nothing else changes: agents behave as in the release before.
 - No code path makes a run except `createRun`; a build check looks for one. An answered card, Try again, own work, a discussion and a restarted task each keep their job, person and limits.
 - Two workers never send the same approved action. Killing the hub while sending gives `uncertain`, not a second send.
 - A member who left has 0 routines, schedules or watches running, and nobody got them by default.
