@@ -50,22 +50,24 @@ export interface ComputerNow {
   status: "ready" | "off" | "starting" | "pending" | "offline" | "error" | "blocked" | "none";
   why: string | null;
 }
+/** After an ask that failed: what was known about this same agent stays, and only without that is it "unknown". */
+export const afterFailedAsk = (had: { id: string; now: ComputerNow } | null, id: string) => (had?.id === id ? had : { id, now: UNKNOWN_COMPUTER });
 export function useComputerNow(agent: Agent): ComputerNow | null {
   const guest = useStore((s) => s.me?.role === "guest");
   const ask = !agent.computerId && !guest;
   // goes up when the connection comes back: then it's asked again, so "Unavailable" doesn't stay
   const version = useStore((s) => s.modelsVersion);
-  const [now, setNow] = useState<ComputerNow | null>(null);
+  const [got, setGot] = useState<{ id: string; now: ComputerNow } | null>(null);
   const { headless, waitsForShared, noShared } = agent.settings;
   useEffect(() => {
-    if (!ask) return setNow(null);
+    if (!ask) return setGot(null);
     let live = true;
-    api<{ current: ComputerNow }>("GET", `/api/agents/${agent.id}/computer`).then((r) => live && setNow(r.current), () => live && setNow(UNKNOWN_COMPUTER));
+    api<{ current: ComputerNow }>("GET", `/api/agents/${agent.id}/computer`).then((r) => live && setGot({ id: agent.id, now: r.current }), () => live && setGot((had) => afterFailedAsk(had, agent.id)));
     return () => {
       live = false;
     };
   }, [agent.id, agent.nodeId, ask, headless, waitsForShared, noShared, version]);
-  return now;
+  return got?.now ?? null;
 }
 
 export interface AgentPatch {

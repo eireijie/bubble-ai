@@ -8,7 +8,7 @@ vi.mock("../src/theme.ts", () => ({ useMotionReduced: () => false, motionReduced
 import { useComputerModeStore } from "../src/computerMode.ts";
 import { computerRow } from "../src/views/AgentShort.tsx";
 import { worksOn } from "../src/views/AgentSetup.tsx";
-import { UNKNOWN_COMPUTER } from "../src/views/agentHooks.ts";
+import { afterFailedAsk, UNKNOWN_COMPUTER } from "../src/views/agentHooks.ts";
 
 const read = (p: string) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
 
@@ -46,8 +46,12 @@ describe("computer row when the hub can't be asked", () => {
 });
 
 describe("agent profile wiring", () => {
-  it("a failed computer ask ends in the unknown state, not null", () => {
-    expect(read("views/agentHooks.ts")).toMatch(/\(\) => live && setNow\(UNKNOWN_COMPUTER\)/);
+  it("a failed computer ask keeps what was known about that agent, and is unknown only without it", () => {
+    const had = { id: "a1", now: { ...UNKNOWN_COMPUTER, kind: "shared" as const, status: "ready" as const } };
+    expect(afterFailedAsk(had, "a1")).toBe(had);
+    expect(afterFailedAsk(had, "a2")).toEqual({ id: "a2", now: UNKNOWN_COMPUTER });
+    expect(afterFailedAsk(null, "a1").now).toBe(UNKNOWN_COMPUTER);
+    expect(read("views/agentHooks.ts")).toMatch(/\(\) => live && setGot\(\(had\) => afterFailedAsk\(had, agent\.id\)\)/);
   });
   it("asks about the computer again once the connection is back, so Unavailable doesn't stay", () => {
     const hook = read("views/agentHooks.ts").split("export function useComputerNow")[1]!.split("\n}\n")[0]!;
