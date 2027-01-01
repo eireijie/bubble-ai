@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ClientEvent, Message } from "@bubble-ai/core";
 import { speechDeadline, VoiceCall } from "../src/voice/call.ts";
+import { SOUND_BLOCKED } from "../src/voice/output.ts";
 import type { ListenCallbacks } from "../src/voice/providers.ts";
 
 afterEach(() => { vi.useRealTimers(); });
@@ -10,7 +11,7 @@ afterEach(() => { vi.useRealTimers(); });
 async function stuck() {
   vi.useFakeTimers();
   let cb!: ListenCallbacks;
-  const speaker = { throughPage: true, speak: vi.fn((_text: string) => new Promise<void>(() => {})), cancel: vi.fn(), prepare: () => {} };
+  const speaker = { throughPage: true, speak: vi.fn((_text: string, _level: (n: number) => void) => new Promise<void>(() => {})), cancel: vi.fn(), prepare: () => {} };
   const says = vi.fn();
   const call = new VoiceCall({
     agentId: "ghost", channelId: "dm", cloudListening: false, update: () => {}, says, speaker,
@@ -57,6 +58,22 @@ describe("speech that never starts or never ends", () => {
     const slowest = (text: string) => 6000 + (text.length * 250) / (1.03 * 0.8);
     for (const text of ["备份已经完成所有文件都在硬盘上".repeat(12), "バックアップが終わりました".repeat(14), "백업이모두끝났습니다".repeat(18)]) expect(speechDeadline(text)).toBeGreaterThan(slowest(text));
     expect(speechDeadline("The backup is finished.")).toBe(12_000 + 23 * 120);
+  });
+  it("takes back that sound is blocked as soon as it plays, and no other problem", async () => {
+    for (const [problem, left] of [[SOUND_BLOCKED, ""], ["Couldn't play the voice.", "Couldn't play the voice."]] as const) {
+      const f = await stuck();
+      f.speaker.speak.mockRejectedValueOnce(new Error(problem));
+      f.write("The first part is about money. ");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.call.state.error).toBe(problem);
+      f.write("The second part is about people. ");
+      const level = f.speaker.speak.mock.calls[1]![1];
+      level(0);
+      expect(f.call.state.error).toBe(problem);
+      level(0.4);
+      expect(f.call.state).toMatchObject({ error: left, speechLevel: 0.4 });
+      f.call.stop();
+    }
   });
   it("doesn't count a question as read out when it was cut", async () => {
     const f = await stuck();

@@ -4,6 +4,7 @@ import { activityPhrase } from "../components/agentActivity.ts";
 import { dropJobs, endJobs, helperJob, startJob, type CallJob } from "./jobs.ts";
 import { announces } from "./opening.ts";
 import type { Whole } from "./native.ts";
+import { SOUND_BLOCKED } from "./output.ts";
 import { answerAfter, endsSurely, firstSentence, isAcknowledgement, isNoise, isScrap, isStopCommand, plainWords, quickAnswer, spokenAnswer, spokenReply, spokenSentences, unfinished, withoutEcho } from "./text.ts";
 
 /** Fits a question and small talk as well as a job. */
@@ -504,7 +505,11 @@ export class VoiceCall {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const stuck = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), speechDeadline(text)); this.release = () => { clearTimeout(timer); resolve(false); }; });
     try {
-      const spoke = this.options.speaker.speak(text, (speechLevel) => { if (speech === this.speech) this.update({ speechLevel }); });
+      const spoke = this.options.speaker.speak(text, (speechLevel) => {
+        if (speech !== this.speech) return;
+        // it's heard now, so a tap did let the sound through
+        this.update({ speechLevel, ...(speechLevel > 0 && this.state.error === SOUND_BLOCKED ? { error: "" } : {}) });
+      });
       const whole = await Promise.race([spoke.then(() => true), stuck]);
       if (!whole && speech === this.speech) this.options.speaker.cancel();
       return whole;
