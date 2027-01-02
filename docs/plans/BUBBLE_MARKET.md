@@ -1708,7 +1708,7 @@ A security job across five shells, not a quick check. Each shell gets its own pa
 - [ ] Back works after an app has moved around inside its own frame.
 - [ ] iPhone: one of the two ways to load app files (custom scheme, or the ticket address) is chosen on test results, and the page policy is shown to hold in it.
 - [ ] Two sample apps (a to-do list and a stock dashboard with fake prices) run in the prototype.
-- [ ] Yug has answered Q1, Q2 and Q3.
+- [ ] Yug has answered Q1. (Q2 and Q3: yes, 2027-01-01.)
 
 **A shell that fails the basic test** runs no apps until it passes, or gets one of the other designs in 6.2. One that fails only the access test runs closed apps. If desktop or web fails for good, stop and rethink the frame.
 
@@ -2063,8 +2063,8 @@ Notes for the builder:
 | # | Question | Recommendation | Needed by |
 |---|---|---|---|
 | Q1 | **Which web address?** Bubble has none of its own yet. Market links, universal links, the signed catalogue and "Add to your Bubble" all need one | Buy one now and keep every Bubble service under it | M0 (used from M3) |
-| Q2 | **May "Apps" become "Connectors" for Gmail and the like?** Today the screen calls those "Apps". Two meanings would confuse everyone | Yes. Table in 3.3 | M0 |
-| Q3 | **What is the place called?** | **Market**, third in the Chat / Code / Market switch, with two tabs: "Your apps" and "Browse". On iPhone it says **Apps**, so it doesn't look like a store to Apple. The full name stays "Bubble Market" | M0 |
+| Q2 | **May "Apps" become "Connectors" for Gmail and the like?** Today the screen calls those "Apps". Two meanings would confuse everyone | **Answered 2027-01-01: yes.** Table in 3.3 | Done |
+| Q3 | **What is the place called?** | **Answered 2027-01-01: as recommended.** **Market**, third in the Chat / Code / Market switch, with two tabs: "Your apps" and "Browse". On iPhone it says **Apps**, so it doesn't look like a store to Apple. The full name stays "Bubble Market" | Done |
 | Q4 | **Is there a company** to sign with Stripe, makers and Apple? | Needed before M5. Ideally before M4, so the terms have a party | M4 |
 | Q5 | **Who pays sales tax and VAT** when the maker is the seller? | Ask an adviser. Start US-only if it's messy | M5 |
 | Q6 | **What does Apple say** about private apps in the index, remembered consent, and connectors and skills in the iPhone app? | Ask App Review in writing during M2a | M3 |

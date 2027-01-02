@@ -198,3 +198,8 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - State of reviews, plainly: four full Codex rounds, all findings fixed; a fifth stopped by the usage limit; a clean Codex pass was dropped at Yug's word. Two fresh Claude reviewers plus this check stand in for it. None of this tested a running product.
 - Open for Yug: Q1 to Q10 in section 15. Q1 (a web address), Q2 ("Connectors") and Q3 (the name of the place) come first.
 - CONTEXT.md, HOW_BUBBLE_WORKS.md and BUBBLE_FULL_HISTORY_AUDIT.md are still not committed, because the repo is public.
+
+## 2027-01-01 23:06 ET: Yug answered Q2 and Q3
+- Q2: yes. Gmail and the like become "Connectors"; "Apps" means apps made in Bubble.
+- Q3: yes. "Market" in the switch, with "Your apps" and "Browse"; "Apps" on iPhone.
+- Q1 (web address) is still open. Yug asked for a fuller explanation first.
