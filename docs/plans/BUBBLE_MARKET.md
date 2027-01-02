@@ -142,7 +142,7 @@ These hold however the code is built.
 
 ### 3.3 Words that clash today
 
-Proposed words: **Bubble Market** (the store), **Apps** (things with a screen), **Connectors** (Gmail, Vercel…), **AI app** stays for Claude Code, Codex and Hermes. "Mod", "Community mods" and "tools" (meaning mods) leave. The connector rename needs Yug's yes.
+Proposed words: **Bubble Market** (the store), **Apps** (things with a screen), **Connectors** (Gmail, Vercel…), **AI app** stays for Claude Code, Codex and Hermes. "Mod", "Community mods" and "tools" (meaning mods) leave. Yug said yes to the connector rename on 2027-01-01.
 
 | Place | Where | Says today | Proposed |
 |---|---|---|---|
