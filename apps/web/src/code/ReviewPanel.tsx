@@ -5,6 +5,7 @@ import { agentColor, cx } from "../components/ui.tsx";
 import { useStore } from "../store.ts";
 import type { TaskRow } from "../views/TasksView.tsx";
 import type { CodeTask } from "./data.ts";
+import { splitPatch } from "./patch.ts";
 
 /**
  * Review: what a task's branch changed, its files and its checks, with Merge and Send back.
@@ -36,22 +37,6 @@ interface Check {
 /** The pieces of a task that have a branch of their own (reviews share their builder's). */
 export function branchesOf(task: CodeTask): TaskRow[] {
   return task.family.filter((t) => !!t.branch && !t.reviewOf);
-}
-
-/** "diff --git a/x b/x" chunks, by file. */
-function splitPatch(patch: string): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  let cur: string[] | null = null;
-  for (const line of patch.split("\n")) {
-    const m = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
-    if (m) {
-      cur = [];
-      out.set(m[2], cur);
-      continue;
-    }
-    if (cur && !/^(index |--- |\+\+\+ |new file mode|deleted file mode|similarity index|rename (from|to) )/.test(line)) cur.push(line);
-  }
-  return out;
 }
 
 export function ReviewPanel({ task, tab, setTab, version, initial, act }: { task: CodeTask; tab: ReviewTab; setTab: (t: ReviewTab) => void; version: number; /** the piece whose branch shows first */ initial?: string; /** open already asking to merge or send back */ act?: "merge" | "back" }) {
