@@ -200,3 +200,8 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 - Added "Act without asking" (4.0, D40): one switch per agent, off by default, covering deletes and payments too. My addition: a separate tick for work done while the person is away, because that work is often started by text from strangers.
 - Also changed: the action table, grants, profile row, one route, C1 and C2 tests, risk R1, question 12.
 - The owner asked for a view on publishing the three background documents. Suggested: keep all three out of this public repo. They stay uncommitted.
+
+## 2027-01-01: one setting, and a proposed safety check
+- The owner asked why not just keep the harnesses' permissions, then agreed to one setting: Read only, Can edit files, Do anything. It replaces the separate "Act without asking" switch (4.0, D40).
+- The owner suggested a second AI that compares an action with what was asked, and asks for a password when it looks wrong. Added as a proposal (4.0, question 13) with tests. It can only make Bubble stricter.
+- Looked up Jev and one paper on this kind of check, through search summaries only. Jev's speed and price are its maker's claims.
