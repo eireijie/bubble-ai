@@ -194,3 +194,9 @@ Append-only. Add a timestamped entry after every meaningful step: what was done,
 
 ## 2027-01-01 04:50 ET: last four points from Market
 - The Market plan is finished. Added here: installed mods keep working once `work` is on (mod.list, mod.run); every run records its person, job and trigger and carries a pass even with `work` off, which Market M1 needs; app_asks are described correctly; the size of the first checked list is Chat's call, and stays as written in C1.
+
+## 2027-01-01 23:20 ET: question 12 answered
+- The owner's answer: yes, a card for every outside change, unless a person lets their agent do whatever it wants.
+- Added "Act without asking" (4.0, D40): one switch per agent, off by default, covering deletes and payments too. My addition: a separate tick for work done while the person is away, because that work is often started by text from strangers.
+- Also changed: the action table, grants, profile row, one route, C1 and C2 tests, risk R1, question 12.
+- The owner asked for a view on publishing the three background documents. Suggested: keep all three out of this public repo. They stay uncommitted.
