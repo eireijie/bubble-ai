@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import type { RunWorkspace } from "@bubble-ai/core";
 import { programPath } from "@bubble-ai/core/src/programs.ts";
 import { namedFolders } from "./agent-folders.ts";
+import { linkedCheckout } from "./inside.ts";
 
 const exec = promisify(execFile);
 
@@ -286,6 +287,30 @@ export async function checkedOut(root: string, branch: string): Promise<boolean>
   return (await git(root, ["worktree", "list", "--porcelain"])).split("\n").includes(`branch refs/heads/${branch}`);
 }
 
+/** The folder on this device that has `branch` checked out, as the repo records it. */
+async function holderOf(root: string, branch: string): Promise<string | null> {
+  const list = await git(root, ["worktree", "list", "--porcelain"]);
+  return (
+    list
+      .split("\n\n")
+      .map((b) => ({ path: b.match(/^worktree (.+)$/m)?.[1], branch: b.match(/^branch (.+)$/m)?.[1] }))
+      .find((b) => b.branch === `refs/heads/${branch}`)?.path ?? null
+  );
+}
+
+/**
+ * A merge takes what's committed on the branch, and the review shows what's in its checkout too:
+ * they're the same only once everything there is committed. Nothing is committed for the agent.
+ */
+async function allCommitted(dir: string, root: string, branch: string): Promise<void> {
+  const holder = await holderOf(root, branch);
+  if (!holder || !fs.existsSync(holder)) return;
+  const there = linkedCheckout(dir, holder) ? null : await checkoutOf(root, holder);
+  if (!there) throw new Error(`can't tell whether the work on ${branch} is committed: ${holder} isn't a checkout of this repo any more`);
+  const left = await git(there, ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty"]);
+  if (left) throw new Error(`The work on ${branch} isn't committed yet. Have it committed in ${holder}, then merge.`);
+}
+
 /**
  * Merge `branch` into `base` without touching anyone's working copy: the merge happens in a
  * temporary worktree, then goes to the remote, or (for a local repo) moves the base branch,
@@ -296,6 +321,7 @@ export async function mergeBranch(dir: string, w: { repo: string; branch: string
   if (remote) await git(root, ["fetch", "--quiet", "--prune", "origin"]).catch(() => undefined);
   const from = await bestRef(root, remote, w.branch);
   if (!from) throw new Error(`branch ${w.branch} not found${remote ? " (has it been pushed?)" : ""}`);
+  await allCommitted(dir, root, w.branch);
   const onto = remote && (await hasRef(root, `refs/remotes/origin/${w.base}`)) ? `origin/${w.base}` : w.base;
   if (!(await hasRef(root, onto))) throw new Error(`base branch ${w.base} not found`);
 
@@ -352,12 +378,9 @@ export async function branchHome(dir: string, w: { repo: string; branch: string;
   if (!branch) throw new Error(`branch ${w.branch} isn't on this device yet`);
   const base = (await bestRef(root, remote, w.base)) ?? (remote && (await hasRef(root, `refs/remotes/origin/${w.base}`)) ? `origin/${w.base}` : null);
   if (!base) throw new Error(`base branch ${w.base} not found`);
-  const list = await git(root, ["worktree", "list", "--porcelain"]);
-  const checkout =
-    list
-      .split("\n\n")
-      .map((b) => ({ path: b.match(/^worktree (.+)$/m)?.[1], branch: b.match(/^branch (.+)$/m)?.[1] }))
-      .find((b) => b.branch === `refs/heads/${w.branch}`)?.path ?? null;
+  const checkout = await holderOf(root, w.branch);
+  // leaving it out would pass off the branch alone as all there is
+  if (checkout && fs.existsSync(checkout) && linkedCheckout(dir, checkout)) throw new Error(`the checkout of ${w.branch} at ${checkout} is a link now, so it isn't read`);
   // read as the repo says, not as the checkout does
   const at = checkout ? await checkoutOf(root, checkout) : null;
   return { root, branch, base, checkout: at ? checkout : null, at: at ?? root };

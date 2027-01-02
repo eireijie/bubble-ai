@@ -18,7 +18,10 @@ const powershell = async (script) => (await promisify(execFile)("powershell.exe"
 const inApp = `Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith(${quoted(path.dirname(exe) + "\\")}, [StringComparison]::OrdinalIgnoreCase) }`;
 /** The app's own windows: whose they are, and what they say. */
 const windows = async () => JSON.parse((await powershell(`ConvertTo-Json -Compress @(${inApp} | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { @{ id = $_.Id; title = $_.MainWindowTitle } })`)) || "[]");
-const installed = () => powershell(`(Get-Item -LiteralPath ${quoted(exe)} -ErrorAction SilentlyContinue).VersionInfo.ProductVersion`);
+/** The version the app's file has. Windows writes four numbers: 0.1.25.0 */
+const installed = async () => (await powershell(`(Get-Item -LiteralPath ${quoted(exe)} -ErrorAction SilentlyContinue).VersionInfo.ProductVersion`)).split(".").slice(0, 3).join(".");
+const log = path.join(process.env.APPDATA, "Bubble AI", "logs", "updates.log");
+const said = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "");
 async function until(what, seconds, ask) {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(1000)) {
     const got = await ask().catch(() => null);
@@ -68,7 +71,9 @@ try {
     throw new Error(`${err.message}; it said ${JSON.stringify(await Promise.race([answer, sleep(1000)]))}, ${JSON.stringify(await page.evaluate(() => window.wispDesktop.updates.status()).catch(() => null))}`);
   });
   console.log("it quit");
-  await until(`${version} to be installed`, 300, async () => (await installed()) === version).catch(async (err) => {
+  // (not looking at its files while they're replaced)
+  await until("the installer to finish", 300, async () => said().includes("update installer finished"));
+  await until(`${version} to be installed`, 30, async () => (await installed()) === version).catch(async (err) => {
     throw new Error(`${err.message}; ${(await installed()) || "nothing"} is installed`);
   });
   console.log(`PASS: the installed app replaced itself, ${before} with ${version}`);
@@ -81,7 +86,6 @@ try {
   console.log(`FAILED: ${err.message}`);
   code = 1;
 }
-const log = path.join(process.env.APPDATA, "Bubble AI", "logs", "updates.log");
-if (fs.existsSync(log)) console.log(`== updates.log\n${fs.readFileSync(log, "utf8").slice(-3000)}`);
+console.log(`== updates.log\n${said().slice(-3000)}`);
 await powershell(`${inApp} | Stop-Process -Force`).catch(() => {});
 process.exit(code);

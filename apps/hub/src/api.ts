@@ -2653,7 +2653,14 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     } else if (c.viewer.role === "guest") return reply.code(403).send({ error: "guests can't merge" });
     const via = c.actor.kind === "agent" ? c.actor.id : (task.toAgentId ?? team.leadId);
     if (!via) return reply.code(409).send({ error: "nobody's device has this repo anymore: the agent that did the work was removed" });
-    const r = await hub.requestMerge(via, { repo: team.repo, branch: task.branch, base: team.baseBranch });
+    const w = { repo: team.repo, branch: task.branch, base: team.baseBranch };
+    // an agent on another device merges there, which can't see what the builder's checkout still holds
+    const builder = task.toAgentId ? store.agent(task.toAgentId) : undefined;
+    if (builder?.nodeId && builder.nodeId !== store.agent(via)?.nodeId) {
+      const there = await hub.requestReview(builder.id, "diff", w);
+      if (there.ok && (JSON.parse(there.output) as { uncommitted?: boolean }).uncommitted) return reply.code(409).send({ error: `The work on ${task.branch} isn't committed yet. Have @${builder.handle} commit it, then merge.` });
+    }
+    const r = await hub.requestMerge(via, w);
     if (!r.ok) return reply.code(409).send({ error: r.output });
     store.markTaskMerged(task.id);
     if (task.channelId) hub.postMessage({ channelId: task.channelId, threadId: task.threadId, author: c.actor, body: `Merged \`${task.branch}\` into \`${team.baseBranch}\`.`, parts: [{ type: "notice", text: r.output }], route: false });

@@ -53,6 +53,8 @@ class FakeNode {
   held: string[] = [];
   /** Set by a test: runs it picks stay open (`held`) like "HOLD:", as while an agent is still working; the test ends them itself with run_done. */
   holdIf: ((agentId: string, prompt: string) => boolean) | null = null;
+  /** Set by a test: what this device's checkout of a branch says when asked for its diff. */
+  uncommitted = false;
   constructor(
     readonly token: string,
     readonly reply: (prompt: string, agentId: string) => string,
@@ -68,6 +70,7 @@ class FakeNode {
           this.send({ type: "capabilities", capabilities: { platform: "linux", arch: "x64", screen: { ok: false, detail: "off" }, vm: { ok: false, detail: "none" }, paused: false } });
           resolve();
         }
+        if (msg.type === "review") this.send({ type: "git_done", requestId: msg.requestId, ok: true, output: JSON.stringify({ uncommitted: this.uncommitted }) });
         if (msg.type === "merge") {
           this.runs.push(msg);
           this.send({ type: "git_done", requestId: msg.requestId, ok: !msg.branch.includes("conflict"), output: msg.branch.includes("conflict") ? "doesn't merge cleanly" : `Merged ${msg.branch} into ${msg.base}.` });
@@ -671,6 +674,28 @@ describe("coding together", () => {
     expect(merged.data.output).toBe(`Merged ${task.branch} into main.`);
     expect(merged.data.task.mergedAt).toBeTruthy();
     expect((await channelMessagesIn(team.channelId, task.threadId)).some((m) => m.body === `Merged \`${task.branch}\` into \`main\`.`)).toBe(true);
+  });
+
+  it("won't merge from another device while the builder's has work that isn't committed", async () => {
+    const n = (await api("POST", "/api/nodes", { name: "laptop" })).data;
+    const far = new FakeNode(n.token, () => "built");
+    await far.connect();
+    onTestFinished(() => far.ws.close());
+    const pip = (await api("POST", "/api/agents", { handle: "pip", name: "Pip", harness: "codex", nodeId: n.node.id })).data;
+    const apart = await makeTeam({ name: "apart", leadId: atlas.id, members: [{ agentId: pip.id }], repo: "/srv/apart" });
+    const task = (await api<any>("POST", "/api/tasks", { to: "pip", title: "Add footer", brief: "x", channelId: apart.channelId }, nodeToken, as(atlas))).data;
+    await waitFor(async () => far.runs.find((r) => r.type === "run" && r.run.threadId === task.threadId));
+
+    far.uncommitted = true;
+    const refused = await api<any>("POST", `/api/tasks/${task.id}/merge`, undefined, nodeToken, as(atlas));
+    expect(refused.status).toBe(409);
+    expect(refused.data.error).toMatch(/isn't committed yet/);
+    expect(node.runs.some((r) => r.type === "merge" && r.branch === task.branch)).toBe(false);
+
+    far.uncommitted = false;
+    const merged = await api<any>("POST", `/api/tasks/${task.id}/merge`, undefined, nodeToken, as(atlas));
+    expect(merged.status).toBe(200);
+    await api("DELETE", `/api/agents/${pip.id}`);
   });
 
   it("only team work gets a branch, and leads hand work out in the team's channel", async () => {

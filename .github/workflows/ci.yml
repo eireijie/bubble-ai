@@ -28,4 +28,4 @@ jobs:
           cache: npm
       - run: npm ci
       - run: git config --global user.email ci@example.com && git config --global user.name CI
-      - run: npx vitest run packages/core packages/adapters/test/start.test.ts packages/vault/test/git-program.test.ts apps/node/test/git-safe.test.ts apps/node/test/review.test.ts apps/node/test/device-shell.test.ts apps/node/test/own-commands.test.ts apps/node/test/own-settings.test.ts
+      - run: npx vitest run packages/core packages/adapters/test/start.test.ts packages/vault/test/git-program.test.ts apps/node/test/git-safe.test.ts apps/node/test/review.test.ts apps/node/test/review-safety.test.ts apps/node/test/device-shell.test.ts apps/node/test/own-commands.test.ts apps/node/test/own-settings.test.ts
